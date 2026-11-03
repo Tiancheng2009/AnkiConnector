@@ -14,3 +14,5 @@ First testing version.
 - **Restrict edits (off by default):** limit the assistant to the editing tools you list.
 - **ChatGPT support:** Tools > Connect ChatGPT (Codex)... adds Anki to Codex in the ChatGPT desktop app, point
   and click. Still local only: it works on this computer while Anki is open.
+- **AI connection details:** Tools > AI connection details... shows your own MCP URL and token, with setup to
+  paste into Claude Code, Codex or any MCP app, and a button to replace the token.

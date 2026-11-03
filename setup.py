@@ -3,6 +3,8 @@
 - Connect Claude Code (MCP)...: adds anki-plus to ~/.claude.json.
 - Connect ChatGPT (Codex)...: adds anki-plus to Codex's config.toml, which Codex in the ChatGPT desktop app
   reads. Like everything else here, it only works on this computer while Anki is open.
+- AI connection details...: shows this computer's own MCP URL and token, with ready-to-paste setup for apps
+  that connect to an MCP server by URL, and a button to replace the token.
 
 The Claude desktop app is connected by installing the anki-plus.mcpb extension instead.
 """
@@ -186,8 +188,103 @@ def connect_chatgpt() -> None:
     showInfo(msg, title="AI Assistant Connector")
 
 
+# ---------------------------------------------------------------- connection details (direct URL)
+
+def connection_snippets(url: str, token: str) -> dict[str, str]:
+    """Setup text for apps that connect to the add-on's MCP server directly, filled in with this install's details."""
+    header = f"Bearer {token}"
+    return {
+        "Claude Code": f'claude mcp add --transport http {SERVER_KEY} {url} --header "Authorization: {header}"',
+        "ChatGPT (Codex)": (f"# Add to {codex_config_path()}\n"
+                            f"[mcp_servers.{SERVER_KEY}]\n"
+                            f"url = {_toml_str(url)}\n"
+                            f"http_headers = {{ Authorization = {_toml_str(header)} }}\n"
+                            f"tool_timeout_sec = {CODEX_TOOL_TIMEOUT}\n"),
+        "Other MCP apps (JSON)": json.dumps({"mcpServers": {SERVER_KEY: {
+            "type": "http", "url": url, "headers": {"Authorization": header}}}}, indent=2),
+    }
+
+
+def show_connection_details() -> None:
+    from aqt.qt import (QApplication, QComboBox, QDialog, QGridLayout, QLabel, QLineEdit, QPlainTextEdit,
+                        QPushButton)
+    from aqt.utils import tooltip
+
+    from . import server
+
+    dialog = QDialog(mw)
+    dialog.setWindowTitle("AI connection details")
+    grid = QGridLayout(dialog)
+    intro = QLabel("Your own MCP connection to Anki. Most people don't need this: the Connect menu items set "
+                   "everything up. Use these details for apps that connect to an MCP server by URL.\n\n"
+                   "Keep the token private: anyone with it can use Anki through this connection on this "
+                   "computer. It only works on this computer, while Anki is open.")
+    intro.setWordWrap(True)
+    grid.addWidget(intro, 0, 0, 1, 3)
+
+    def copy(text: str, what: str) -> None:
+        QApplication.clipboard().setText(text)
+        tooltip(f"{what} copied", parent=dialog)
+
+    url_box = QLineEdit(server.connection_url())
+    url_box.setReadOnly(True)
+    token_box = QLineEdit(server.current_token())
+    token_box.setReadOnly(True)
+    token_box.setEchoMode(QLineEdit.EchoMode.Password)
+    rows = (("URL", url_box), ("Token", token_box))
+    for i, (label, box) in enumerate(rows, start=1):
+        grid.addWidget(QLabel(label), i, 0)
+        grid.addWidget(box, i, 1)
+        button = QPushButton("Copy")
+        button.clicked.connect(lambda _=False, b=box, l=label: copy(b.text(), l))
+        grid.addWidget(button, i, 2)
+    show = QPushButton("Show token")
+    show.setCheckable(True)
+    show.toggled.connect(lambda on: token_box.setEchoMode(
+        QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
+    grid.addWidget(show, 3, 1)
+
+    app_choice = QComboBox()
+    snippet = QPlainTextEdit()
+    snippet.setReadOnly(True)
+
+    def refresh() -> None:
+        texts = connection_snippets(server.connection_url(), server.current_token())
+        if app_choice.count() == 0:
+            app_choice.addItems(list(texts))
+        snippet.setPlainText(texts[app_choice.currentText()])
+
+    app_choice.currentIndexChanged.connect(lambda _: refresh())
+    grid.addWidget(QLabel("Setup for"), 4, 0)
+    grid.addWidget(app_choice, 4, 1)
+    copy_snippet = QPushButton("Copy")
+    copy_snippet.clicked.connect(lambda: copy(snippet.toPlainText(), "Setup"))
+    grid.addWidget(copy_snippet, 4, 2)
+    grid.addWidget(snippet, 5, 0, 1, 3)
+
+    def new_token() -> None:
+        if not askUser("Replace your token?\n\nApps connected with the Connect menu items or the Claude "
+                       "extension keep working. Apps you set up with the old token must be given the new one.",
+                       parent=dialog, title="AI connection details"):
+            return
+        token_box.setText(server.rotate_token())
+        refresh()
+        tooltip("New token created; the old one no longer works", parent=dialog)
+
+    rotate = QPushButton("New token...")
+    rotate.clicked.connect(new_token)
+    grid.addWidget(rotate, 6, 0)
+    close = QPushButton("Close")
+    close.clicked.connect(dialog.accept)
+    grid.addWidget(close, 6, 2)
+    refresh()
+    dialog.resize(640, 460)
+    dialog.exec()
+
+
 def add_menu() -> None:
-    for label, handler in (("Connect Claude Code (MCP)...", connect), ("Connect ChatGPT (Codex)...", connect_chatgpt)):
+    for label, handler in (("Connect Claude Code (MCP)...", connect), ("Connect ChatGPT (Codex)...", connect_chatgpt),
+                           ("AI connection details...", show_connection_details)):
         action = QAction(label, mw)
         action.triggered.connect(handler)
         mw.form.menuTools.addAction(action)

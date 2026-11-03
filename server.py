@@ -59,6 +59,7 @@ def instructions() -> str:
     return text
 
 _token = ""
+_port = 8767
 _httpd: ThreadingHTTPServer | None = None
 
 
@@ -66,6 +67,28 @@ def user_files() -> str:
     path = os.path.join(os.path.dirname(__file__), "user_files")
     os.makedirs(path, exist_ok=True)
     return path
+
+
+def connection_url() -> str:
+    return f"http://127.0.0.1:{_port}/mcp"
+
+
+def current_token() -> str:
+    return _token
+
+
+def rotate_token() -> str:
+    """Replace this computer's token. Connections made through the bridge pick it up on their own; apps
+    connected straight to the URL must be given the new one."""
+    global _token
+    token = secrets.token_urlsafe(32)
+    path = os.path.join(user_files(), "token.txt")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(token)
+    os.replace(tmp, path)
+    _token = token
+    return token
 
 
 def _load_token() -> str:
@@ -225,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def start(config: dict) -> None:
-    global _token, _httpd
+    global _token, _httpd, _port
     if _httpd is not None:
         return
     _token = _load_token()
@@ -234,6 +257,7 @@ def start(config: dict) -> None:
     if not 1024 <= port <= 65535:
         print(f"AI Assistant Connector: invalid port {port}; using 8767")
         port = 8767
+    _port = port
     try:
         _httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError as e:
