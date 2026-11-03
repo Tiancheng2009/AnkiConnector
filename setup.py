@@ -1,4 +1,8 @@
-"""Tools > Connect Claude Code (MCP): registers the bridge with Claude Code on any OS.
+"""Tools menu items that register the bridge with an AI app, point and click, on any OS.
+
+- Connect Claude Code (MCP)...: adds anki-plus to ~/.claude.json.
+- Connect ChatGPT (Codex)...: adds anki-plus to Codex's config.toml, which Codex in the ChatGPT desktop app
+  reads. Like everything else here, it only works on this computer while Anki is open.
 
 The Claude desktop app is connected by installing the anki-plus.mcpb extension instead.
 """
@@ -7,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -74,7 +79,115 @@ def connect() -> None:
     showInfo(msg, title="Claude MCP Server")
 
 
+# ---------------------------------------------------------------- ChatGPT (Codex)
+
+# The bridge waits up to 330 s for Anki; let Codex wait as long instead of its 60 s default.
+CODEX_TOOL_TIMEOUT = 330
+CODEX_STARTUP_TIMEOUT = 20
+
+
+def codex_config_path() -> str:
+    home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+    return os.path.join(home, "config.toml")
+
+
+def _toml_str(value: str) -> str:
+    if "'" not in value and "\n" not in value:
+        return f"'{value}'"  # literal string: Windows backslashes need no escaping
+    return json.dumps(value)  # a JSON string is also a valid TOML basic string
+
+
+def codex_block() -> str:
+    cmd = bridge_command()
+    args = ", ".join(_toml_str(a) for a in cmd["args"])
+    return (f"[mcp_servers.{SERVER_KEY}]\n"
+            f"command = {_toml_str(cmd['command'])}\n"
+            f"args = [{args}]\n"
+            f"startup_timeout_sec = {CODEX_STARTUP_TIMEOUT}\n"
+            f"tool_timeout_sec = {CODEX_TOOL_TIMEOUT}\n")
+
+
+_HEADER = re.compile(r"^\s*\[")
+_OURS = re.compile(rf"^\s*\[\s*mcp_servers\s*\.\s*(?:{re.escape(SERVER_KEY)}|\"{re.escape(SERVER_KEY)}\")\s*(?:\]|\.)")
+
+
+def merge_codex_config(text: str) -> str:
+    """Replace our [mcp_servers.anki-plus] table (and its sub-tables) or append it; leave the rest untouched."""
+    lines = text.splitlines(keepends=True)
+    out, skipping, inserted = [], False, False
+    for line in lines:
+        if _HEADER.match(line):
+            if _OURS.match(line):
+                if not inserted:
+                    out.append(codex_block())
+                    inserted = True
+                skipping = True
+                continue
+            skipping = False
+        if not skipping:
+            out.append(line)
+    merged = "".join(out)
+    if not inserted:
+        if merged and not merged.endswith("\n"):
+            merged += "\n"
+        merged += ("\n" if merged.strip() else "") + codex_block()
+    return merged
+
+
+def _valid_toml(text: str) -> bool:
+    try:
+        import tomllib  # Python 3.11+
+    except ImportError:
+        return True  # older Python: nothing to check with
+    try:
+        tomllib.loads(text)
+        return True
+    except tomllib.TOMLDecodeError:
+        return False
+
+
+def register_codex(path: str) -> str:
+    text = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if not _valid_toml(text):
+            return "your existing config.toml has a syntax error, so it was left unchanged"
+    merged = merge_codex_config(text)
+    if merged == text:
+        return "already connected"
+    if not _valid_toml(merged):
+        return "could not update config.toml safely, so it was left unchanged"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    backup = path + ".bak-anki"
+    if text and not os.path.exists(backup):
+        shutil.copyfile(path, backup)
+    tmp = path + ".tmp-anki"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(merged)
+    os.replace(tmp, path)
+    return "connected"
+
+
+def connect_chatgpt() -> None:
+    path = codex_config_path()
+    if not askUser("Connect Anki to ChatGPT now?\n\nThis adds Anki to Codex in the ChatGPT desktop app "
+                   f"(its settings file: {path}). It works only on this computer, while Anki is open.",
+                   title="Claude MCP Server"):
+        return
+    try:
+        status = register_codex(path)
+    except Exception as e:  # noqa: BLE001 - shown to the user
+        status = f"failed: {e}"
+    msg = f"ChatGPT (Codex): {status}"
+    if status == "connected" or status == "already connected":
+        msg += ("\n\nRestart the ChatGPT desktop app, then use Codex there and ask it about your Anki "
+                "collection. Keep Anki open while you do.")
+    showInfo(msg, title="Claude MCP Server")
+
+
 def add_menu() -> None:
-    action = QAction("Connect Claude Code (MCP)...", mw)
-    action.triggered.connect(connect)
-    mw.form.menuTools.addAction(action)
+    for label, handler in (("Connect Claude Code (MCP)...", connect), ("Connect ChatGPT (Codex)...", connect_chatgpt)):
+        action = QAction(label, mw)
+        action.triggered.connect(handler)
+        mw.form.menuTools.addAction(action)

@@ -69,6 +69,7 @@ jobs:
           python tests/test_safety.py
           python tests/test_grammar.py
           python tests/test_restrict.py
+          python tests/test_chatgpt.py
 
       - name: Build .ankiaddon and .mcpb
         if: steps.version.outputs.new == 'true'

@@ -2,6 +2,11 @@
 
 Each version's section becomes the "What's new" part of its GitHub release.
 
+## Unreleased
+
+- **ChatGPT support:** Tools > Connect ChatGPT (Codex)... adds Anki to Codex in the ChatGPT desktop app, point
+  and click. Still local only: it works on this computer while Anki is open.
+
 ## 0.1.0
 
 First testing version.

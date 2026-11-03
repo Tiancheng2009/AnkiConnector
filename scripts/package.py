@@ -150,8 +150,12 @@ RELEASE_NOTES = """\
 | **claude_anki_mcp.ankiaddon** | The Anki add-on. In Anki: **Tools > Add-ons > Install from file...**, then restart Anki. |
 | **anki-plus.mcpb** | The Claude desktop app extension. Double-click it, or drag it into Claude's **Settings > Extensions**. |
 
-You need both. For Claude Code instead of the desktop app, install the add-on, then in Anki choose \
-**Tools > Connect Claude Code (MCP)...**. Keep Anki open while you use Claude with it.
+For the Claude desktop app you need both files. For other apps, install only the add-on, then in Anki choose:
+
+- **Claude Code:** **Tools > Connect Claude Code (MCP)...**
+- **ChatGPT:** **Tools > Connect ChatGPT (Codex)...**, then restart the ChatGPT desktop app and use Codex there.
+
+Keep Anki open while you use it.
 
 You can ignore the "Source code" downloads; GitHub adds them to every release.
 
