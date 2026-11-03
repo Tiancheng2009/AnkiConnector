@@ -82,3 +82,7 @@ git push origin main
 ```
 
 To build locally without Anki: `python scripts/package.py` (output in `dist/`). Tests need `pip install anki`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

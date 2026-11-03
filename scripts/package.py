@@ -22,7 +22,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
-ADDON_FILES = ["README.md", "__init__.py", "appnap.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
+ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
                "manifest.json", "server.py", "setup.py", "tools.py"]
 # Every place the version is written: (file, regex whose group 1 is the version).
 VERSION_SPOTS = [
@@ -121,6 +121,7 @@ def manifest(version: str) -> dict:
             "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires "
             "the 'Claude MCP Server' Anki add-on (claude_anki_mcp.ankiaddon). Keep Anki open while using it."),
         "author": {"name": "Tiancheng Zheng"},
+        "license": "MIT",
         "icon": "icon.png",
         "server": {
             "type": "binary",
@@ -179,6 +180,7 @@ def build(version: str) -> list[str]:
         z.writestr("manifest.json", json.dumps(manifest(version), indent=2, ensure_ascii=False))
         z.writestr("README.md", EXT_README)
         z.write(os.path.join(ROOT, "assets", "icon.png"), "icon.png")
+        z.write(os.path.join(ROOT, "LICENSE"), "LICENSE")
         for name in ("bridge.ps1", "bridge.sh"):
             z.write(os.path.join(ROOT, name), name)
     return [addon, mcpb]

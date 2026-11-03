@@ -15,7 +15,7 @@ from aqt.qt import QColor, QFont, QImage, QPainter, QRectF, Qt
 VERSION = "0.1.0"
 ADDON = os.path.join(mw.addonManager.addonsFolder(), "claude_anki_mcp")
 OUT = os.path.dirname(os.path.abspath(BUILD_SCRIPT))  # noqa: F821 - set by the caller
-SKIP = {"meta.json", "user_files", "__pycache__", "build.py", ".gitignore"}
+SKIP = {"meta.json", "user_files", "__pycache__", "build.py", ".gitignore", "CHANGELOG.md"}
 
 
 def build_ankiaddon() -> str:
@@ -84,6 +84,7 @@ def build_mcpb() -> str:
             "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires the 'Claude MCP Server' Anki "
             "add-on (claude_anki_mcp.ankiaddon). Keep Anki open while using it."),
         "author": {"name": "Tiancheng Zheng"},
+        "license": "MIT",
         "icon": "icon.png",
         "server": {
             "type": "binary",
@@ -109,6 +110,7 @@ def build_mcpb() -> str:
         z.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
         z.writestr("README.md", EXT_README)
         z.write(icon, "icon.png")
+        z.write(os.path.join(ADDON, "LICENSE"), "LICENSE")
         for name in ("bridge.ps1", "bridge.sh"):
             z.write(os.path.join(ADDON, name), name)
     os.remove(icon)
