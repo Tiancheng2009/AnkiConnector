@@ -1,18 +1,40 @@
-# Runs every test suite (safety, grammar, restrict, edge cases) every day at 04:00 UTC, and on demand from the
-# Actions tab. GitHub only runs scheduled workflows from the default branch, and may start them a few minutes late.
-# To use a different time, change the cron line (it is always UTC), e.g. "0 9 * * *" for 04:00 US Eastern (EST).
+# Runs every test suite (safety, grammar, restrict, edge cases) every day at 04:00 US Central time
+# (America/Chicago), and on demand from the Actions tab.
+#
+# GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
+# standard time (CST). Both are scheduled; the "when" job lets only the one that is 04:00 in Chicago that day go
+# ahead. GitHub only runs scheduled workflows from the default branch, and may start them a few minutes late.
 name: Daily tests
 
 on:
   schedule:
-    - cron: "0 4 * * *"
+    - cron: "0 9 * * *"   # 04:00 CDT
+    - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  when:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          offset=$(TZ=America/Chicago date +%z)   # -0500 in CDT, -0600 in CST
+          case "$SCHEDULE|$offset" in
+            "|"*|"0 9 * * *|-0500"|"0 10 * * *|-0600") run=true ;;
+            *) run=false; echo "Not 04:00 in Chicago today (UTC offset $offset); the other schedule runs instead." ;;
+          esac
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: when
+    if: needs.when.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

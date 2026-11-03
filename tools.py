@@ -1131,13 +1131,27 @@ def _download(url: str) -> bytes:
     raise ToolError("Too many redirects.")
 
 
+def _decode_base64(text: str) -> bytes:
+    """Strict base64: invalid characters are an error instead of being silently dropped (which can store an empty
+    or corrupted file). Accepts line breaks, a data: URL prefix, missing padding and the URL-safe alphabet."""
+    s = re.sub(r"(?is)^\s*data:[^,]*;base64,", "", str(text))
+    s = "".join(s.split()).replace("-", "+").replace("_", "/").rstrip("=")
+    try:
+        data = base64.b64decode(s + "=" * (-len(s) % 4), validate=True)
+    except ValueError as e:  # binascii.Error
+        raise ToolError(f"data_base64 is not valid base64 ({e}). Send the whole file, base64-encoded.") from e
+    if not data:
+        raise ToolError("data_base64 decodes to an empty file.")
+    return data
+
+
 @tool("store_media", "Add a file to the media folder from base64 data, a local path, or a URL. Returns the stored "
       "filename to reference in fields (<img src=\"name\"> or [sound:name]).",
       {"filename": S("Desired file name."), "data_base64": S("File contents."), "path": S("Local media file to copy (not from Anki's own folders)."),
        "url": S("URL to download.")}, required=("filename",), writes=True)
 def store_media(col, a):
     if a.get("data_base64"):
-        data = base64.b64decode(a["data_base64"])
+        data = _decode_base64(a["data_base64"])
     elif a.get("path"):
         with open(_safe_local_path(a["path"]), "rb") as f:
             data = f.read(MAX_MEDIA_BYTES + 1)
