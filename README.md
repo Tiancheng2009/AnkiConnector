@@ -70,14 +70,14 @@ To revoke access: disable the add-on in Tools > Add-ons, or delete `user_files/t
 
 ## Releases
 
-Each pushed version tag builds `claude_anki_mcp.ankiaddon` and `anki-plus.mcpb` and attaches them to a GitHub
-Release (`.github/workflows/release.yml`). The tests must pass and the tag must match the files' version:
+When a new version lands on `main`, GitHub Actions runs the tests, builds `claude_anki_mcp.ankiaddon` and
+`anki-plus.mcpb`, and publishes them as the `vX.Y.Z` release (`.github/workflows/release.yml`). Nothing is
+published if a test fails, and a version that already has a release is skipped.
 
 ```
 python scripts/package.py --set-version 0.2.0
 git commit -am "Version 0.2.0"
-git tag v0.2.0
-git push origin main v0.2.0
+git push origin main
 ```
 
 To build locally without Anki: `python scripts/package.py` (output in `dist/`). Tests need `pip install anki`.
