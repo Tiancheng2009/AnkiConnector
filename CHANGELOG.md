@@ -2,11 +2,6 @@
 
 Each version's section becomes the "What's new" part of its GitHub release.
 
-## Unreleased
-
-- **ChatGPT support:** Tools > Connect ChatGPT (Codex)... adds Anki to Codex in the ChatGPT desktop app, point
-  and click. Still local only: it works on this computer while Anki is open.
-
 ## 0.1.0
 
 First testing version.
@@ -17,3 +12,5 @@ First testing version.
 - **Grammar check (off by default):** fixes misspelled single words in tomorrow's review cards, with extra care
   for medical terms.
 - **Restrict edits (off by default):** limit Claude to the editing tools you list.
+- **ChatGPT support:** Tools > Connect ChatGPT (Codex)... adds Anki to Codex in the ChatGPT desktop app, point
+  and click. Still local only: it works on this computer while Anki is open.
