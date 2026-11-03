@@ -1,6 +1,6 @@
 import importlib.util, os, sys, types, tempfile
 """Shared harness: real Anki library (pip install anki), a stand-in for Anki's window. Run from the repo root:
-    python tests/test_safety.py && python tests/test_grammar.py && python tests/test_restrict.py"""
+    python tests/test_safety.py && python tests/test_grammar.py && python tests/test_restrict.py && python tests/test_edge.py"""
 ADDON = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 tmp = tempfile.mkdtemp()
 from anki.collection import Collection

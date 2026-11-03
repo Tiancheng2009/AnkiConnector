@@ -82,3 +82,6 @@ git push origin main
 ```
 
 To build locally without Anki: `python scripts/package.py` (output in `dist/`). Tests need `pip install anki`.
+
+All test suites (`tests/test_*.py`, including the edge-case and safety checks in `test_edge.py`) also run
+every day at 04:00 UTC (`.github/workflows/daily-tests.yml`); start a run by hand from the Actions tab.
