@@ -3,6 +3,7 @@
     python scripts/package.py                    # build into dist/
     python scripts/package.py --expect 0.2.0     # also fail unless every file says version 0.2.0
     python scripts/package.py --set-version 0.2.0  # bump the version everywhere, then build
+    python scripts/package.py --release-notes notes.md  # also write the GitHub release text
 
 GitHub Actions runs this for every pushed version tag (.github/workflows/release.yml). build.py does the same
 job from inside Anki; keep the manifest text in both in step.
@@ -140,6 +141,33 @@ def manifest(version: str) -> dict:
     }
 
 
+RELEASE_NOTES = """\
+## Download
+
+| File | What it's for |
+| --- | --- |
+| **claude_anki_mcp.ankiaddon** | The Anki add-on. In Anki: **Tools > Add-ons > Install from file...**, then restart Anki. |
+| **anki-plus.mcpb** | The Claude desktop app extension. Double-click it, or drag it into Claude's **Settings > Extensions**. |
+
+You need both. For Claude Code instead of the desktop app, install the add-on, then in Anki choose \
+**Tools > Connect Claude Code (MCP)...**. Keep Anki open while you use Claude with it.
+
+You can ignore the "Source code" downloads; GitHub adds them to every release.
+
+## What's new in {version}
+
+{changes}
+"""
+
+
+def changelog_section(version: str) -> str:
+    text = read("CHANGELOG.md")
+    match = re.search(rf"^## {re.escape(version)}\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not match or not match.group(1).strip():
+        sys.exit(f"CHANGELOG.md has no section for {version}. Add a '## {version}' section before releasing.")
+    return match.group(1).strip()
+
+
 def build(version: str) -> list[str]:
     os.makedirs(DIST, exist_ok=True)
     addon = os.path.join(DIST, "claude_anki_mcp.ankiaddon")
@@ -160,12 +188,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--expect", help="Fail unless every file has this version (e.g. from the git tag).")
     parser.add_argument("--set-version", help="Write this version into every file before building.")
+    parser.add_argument("--release-notes", metavar="FILE", help="Also write the GitHub release text to FILE.")
     args = parser.parse_args()
     if args.set_version:
         if not SEMVER.fullmatch(args.set_version):
             sys.exit("Use X.Y.Z, e.g. 0.2.0")
         set_version(args.set_version)
     version = check_version(args.expect.lstrip("v") if args.expect else None)
+    if args.release_notes:
+        with open(args.release_notes, "w", encoding="utf-8") as f:
+            f.write(RELEASE_NOTES.format(version=version, changes=changelog_section(version)))
     for path in build(version):
         print(path)
 

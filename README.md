@@ -72,7 +72,8 @@ To revoke access: disable the add-on in Tools > Add-ons, or delete `user_files/t
 
 When a new version lands on `main`, GitHub Actions runs the tests, builds `claude_anki_mcp.ankiaddon` and
 `anki-plus.mcpb`, and publishes them as the `vX.Y.Z` release (`.github/workflows/release.yml`). Nothing is
-published if a test fails, and a version that already has a release is skipped.
+published if a test fails, and a version that already has a release is skipped. The release text comes from that
+version's section in `CHANGELOG.md`, so add one before bumping the version (editing it later updates the text).
 
 ```
 python scripts/package.py --set-version 0.2.0
