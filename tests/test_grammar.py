@@ -1,0 +1,76 @@
+exec(open(__file__.replace("test_grammar.py","test_safety.py")).read().split('print("== raw access")')[0])
+def add(front, back, due_days=None, nt="Basic"):
+    m = col.models.by_name(nt); note = col.new_note(m)
+    keys = list(note.keys()); note[keys[0]] = front
+    if len(keys) > 1: note[keys[1]] = back
+    col.add_note(note, 1)
+    if due_days is not None: col.sched.set_due_date([c.id for c in note.cards()], str(due_days))
+    return note
+t1 = add("Teh heart has four chambres.", "<b>Myocardail</b> infarction affects the <i>hart</i> muscle. ACE inhibtors.", 1)
+t2 = add("{{c1::Hepatocytes::liver cels}} make bile. See [sound:teh.mp3] <img src=\"teh.png\">", "", 1, "Cloze")
+later = add("Teh later card", "x", 5)
+for i in range(3): add(f"note {i} uses dyspnoea and colour", "y")   # established spellings
+add("one note mentions the drug metoprolol", "z")
+add("Myocardial and inhibitors appear here", "z")
+G = lambda fixes: call("grammar_fix_words", {"fixes": fixes})
+fx = lambda nid, field, w, r, med=False: {"note_id": nid, "field": field, "word": w, "replacement": r, "medical": med}
+
+print("== off by default")
+check("grammar tools hidden when off", lambda: None if not ({"grammar_check_cards","grammar_fix_words"} & names()) else 1/0)
+check("grammar_check_cards refused when off", lambda: call("grammar_check_cards", {}), "Grammar check is off")
+check("grammar_fix_words refused when off", lambda: G([]), "Grammar check is off")
+cfg["grammar_check"] = True
+check("grammar tools listed when on", lambda: None if {"grammar_check_cards","grammar_fix_words"} <= names() else 1/0)
+check("instructions mention grammar when on", lambda: None if "Grammar check is on" in server.instructions() else 1/0)
+
+print("== reading tomorrow's cards")
+r = check("lists only notes due tomorrow", lambda: call("grammar_check_cards", {}))
+ids = {x["note_id"] for x in r["notes"]}
+check("includes both tomorrow notes, not the later one", lambda: (ids == {t1.id, t2.id}) or 1/0)
+check("markup stripped from text", lambda: ("<b>" not in r["notes"][0]["fields"]["Back"]) or 1/0)
+
+print("== applying fixes")
+due_before = {c.id: (c.due, c.ivl) for c in t1.cards()}
+r = G([fx(t1.id,"Front","Teh","The"), fx(t1.id,"Front","chambres","chambers"),
+       fx(t1.id,"Back","hart","heart"), fx(t1.id,"Back","Myocardail","Myocardial", True)])
+check("4 typo fixes applied", lambda: (len(r["applied"]) == 4) or 1/0)
+t1.load()
+check("front fixed, structure intact", lambda: (t1["Front"] == "The heart has four chambers.") or 1/0)
+check("back fixed, HTML intact", lambda: (t1["Back"] == "<b>Myocardial</b> infarction affects the <i>heart</i> muscle. ACE inhibtors.") or 1/0)
+check("scheduling untouched", lambda: ({c.id: (c.due, c.ivl) for c in t1.cards()} == due_before) or 1/0)
+check("medical fix confirmed by other notes applied", lambda: G([fx(t1.id,"Back","inhibtors","inhibitors", True)])["applied"] or 1/0)
+
+print("== refusals")
+def refused(label, fixes, reason):
+    check(label, lambda: G(fixes)["refused"][0]["reason"], None)
+    rr = G(fixes)["refused"]; ok_ = rr and reason in rr[0]["reason"]
+    print(("   PASS" if ok_ else "   FAIL") + f" reason contains '{reason}': {rr[0]['reason'] if rr else rr}")
+    globals()["ok"] += bool(ok_); globals()["fail"] += not ok_
+refused("multi-word replacement", [fx(t1.id,"Front","heart","cardiac organ")], "single word")
+refused("rewording (too different)", [fx(t1.id,"Front","four","several")], "too different")
+refused("left->right style meaning change", [fx(t1.id,"Front","heart","lung")], "too different")
+refused("abbreviation", [fx(t1.id,"Back","ACE","ACT")], "abbreviation")
+refused("note not due tomorrow", [fx(later.id,"Front","Teh","The")], "due tomorrow")
+refused("medical 3-edit fix", [fx(t2.id,"Text","Hepatocytes","Hepatozitez", True)], "limit 2")
+refused("unconfirmed medical 1-letter change needs the user", [fx(t2.id,"Text","Hepatocytes","Hepatocites", True)], "ask the user")
+t2.load(); check("correct medical term left alone", lambda: ("Hepatocytes" in t2["Text"]) or 1/0)
+r = G([dict(fx(t2.id,"Text","Hepatocytes","Hepatocites", True), user_confirmed=True)])
+check("applies once the user confirmed", lambda: r["applied"] or 1/0)
+G([dict(fx(t2.id,"Text","Hepatocites","Hepatocytes", True), user_confirmed=True)])
+t3 = add("Patient has dyspnoea and the drug metoprolol", "", 1)
+refused("spelling used in 3 other notes (non-medical)", [fx(t3.id,"Front","dyspnoea","dyspnea")], "intentional")
+refused("medical spelling used in 1 other note", [fx(t3.id,"Front","metoprolol","metoprolo", True)], "ask the user")
+refused("word not present", [fx(t1.id,"Front","banana","bananas")], "not found")
+
+print("== protected markup")
+r = G([fx(t2.id,"Text","teh","the")])
+t2.load()
+check("sound/img names untouched", lambda: ('[sound:teh.mp3]' in t2["Text"] and 'src="teh.png"' in t2["Text"]) or 1/0)
+check("nothing editable -> refused", lambda: ("not found" in r["refused"][0]["reason"]) or 1/0)
+r = G([fx(t2.id,"Text","cels","cells")])
+t2.load()
+check("cloze hint is protected", lambda: ("liver cels" in t2["Text"]) or 1/0)
+check("log written", lambda: os.path.getsize(os.path.join(ADDON,"user_files","grammar_log.jsonl")) or 1/0)
+print(f"\n{ok} passed, {fail} failed")
+col.close()
+sys.exit(1 if fail else 0)

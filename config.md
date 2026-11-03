@@ -1,5 +1,49 @@
 **port** – Local port the Claude connector listens on (default `8767`). Restart Anki after changing it.
 
+**enable_raw_access** – `false` (default) hides `run_python` (runs any Python inside Anki, with the same access
+to your computer as Anki itself) and `sql_execute` (writes to the database directly, bypassing Anki's checks and
+Undo). Set it to `true` only while you need them, then turn it back off. Applies immediately; restart Claude to
+refresh its tool list. Even when on, Claude is told not to use them to change FSRS data, but that can't be enforced.
+
+**grammar_check** – `false` (default). When `true`, Claude gets two tools for checking the wording of every
+note with a card due for review tomorrow, and fixing misspelled or wrong single words. Ask Claude to "run the
+grammar check". The add-on itself enforces the limits, whatever Claude asks for:
+
+- one word is replaced by one word; nothing is reworded, reordered, added or removed;
+- HTML, cloze markers and hints, sound/image references, LaTeX/MathJax and links are never touched;
+- the change must look like a typo or small grammar fix (at most 2 letter edits, 3 for words of 8+ letters);
+- abbreviations (all capitals) are never changed;
+- a spelling used in 3 or more of your other notes is treated as intentional and left alone;
+- medical terms (extra careful): applied automatically only if your other notes already use the corrected
+  spelling and never the original one. Otherwise Claude must ask you about that exact fix first;
+- only notes with a card due tomorrow can be changed; scheduling and FSRS data are not touched.
+
+Each run is one Anki undo step, a backup is taken first, and every change is logged in
+`user_files/grammar_log.jsonl`.
+
+**restrict_edits** – `false` (default): every editing tool is available, as before. `true`: Claude can still read
+everything, but the only editing tools it sees or can run are the ones named in **allowed_edit_tools**. Anything
+else is refused by Anki, however Claude asks. Applies immediately; restart Claude to refresh its tool list.
+
+**allowed_edit_tools** – the editing tools allowed while `restrict_edits` is on. Default:
+`["grammar_fix_words"]`. A tool listed here still needs its own setting too (grammar fixes need `grammar_check`,
+`run_python` / `sql_execute` need `enable_raw_access`). If this isn't a list, no edits are allowed. Editing tools
+you can list:
+
+- notes: `add_notes`, `update_notes`, `delete_notes`, `find_replace`, `change_note_type`, `grammar_fix_words`
+- cards: `cards_move`, `cards_suspend`, `cards_bury`, `cards_flag`, `cards_set_due`, `cards_forget`,
+  `cards_reposition`, `cards_edit`
+- reviewing: `answer_card`, `gui_answer`
+- decks: `create_deck`, `rename_deck`, `delete_decks`, `update_deck_options`, `set_deck_preset`,
+  `filtered_deck`, `filtered_deck_action`
+- note types: `create_note_type`, `update_note_type`, `note_type_fields`, `delete_note_type`
+- tags: `add_tags`, `remove_tags`, `rename_tag`, `clear_unused_tags`
+- media: `store_media`, `delete_media`, `check_media`
+- other: `undo`, `sync`, `run_python`, `sql_execute`
+
+Example, grammar fixes and quizzing only: `"restrict_edits": true, "allowed_edit_tools": ["grammar_fix_words",
+"answer_card", "gui_answer"]`.
+
 **macos_power_saving** – macOS only; ignored on Windows and Linux.
 
 - `true` (default): normal macOS behaviour. To save power, macOS puts apps you aren't looking at to sleep

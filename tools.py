@@ -11,6 +11,7 @@ import fnmatch
 import io
 import mimetypes
 import os
+import re
 import time
 from typing import Any, Callable
 
@@ -35,13 +36,22 @@ class Tool:
         self.name, self.description, self.schema = name, description, schema
         self.fn, self.writes, self.destructive = fn, writes, destructive
 
+    @property
+    def edits(self) -> bool:
+        """Changes the collection (including tools that manage their own undo, like undo and sync)."""
+        return self.writes or self.name in EDITS_WITHOUT_UNDO_STEP
+
     def spec(self) -> dict:
         return {
             "name": self.name,
             "description": self.description,
             "inputSchema": self.schema,
-            "annotations": {"readOnlyHint": not self.writes, "destructiveHint": self.destructive},
+            "annotations": {"readOnlyHint": not self.edits, "destructiveHint": self.destructive},
         }
+
+
+# These change the collection but must not be wrapped in an undo step of their own.
+EDITS_WITHOUT_UNDO_STEP = {"undo", "gui_answer", "sync"}
 
 
 TOOLS: dict[str, Tool] = {}
@@ -56,7 +66,60 @@ def tool(name: str, description: str, properties: dict | None = None, required: 
     return deco
 
 
+# Tools that run arbitrary code or unchecked SQL. Off unless the user sets enable_raw_access in the add-on config.
+RAW_TOOLS = {"run_python", "sql_execute"}
+ADDON_KEY = __name__.split(".")[0]
+
+
+def raw_access_enabled() -> bool:
+    try:
+        return (mw.addonManager.getConfig(ADDON_KEY) or {}).get("enable_raw_access") is True
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+
+
+def _config() -> dict | None:
+    try:
+        return mw.addonManager.getConfig(ADDON_KEY) or {}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def edit_allowlist() -> set[str] | None:
+    """None = no restriction. Otherwise only these editing tools may run (fails closed on a bad config)."""
+    config = _config()
+    if config is None:
+        return set()
+    if config.get("restrict_edits") is False or "restrict_edits" not in config:
+        return None
+    allowed = config.get("allowed_edit_tools")
+    if config.get("restrict_edits") is not True or not isinstance(allowed, list):
+        return set()
+    return {str(n) for n in allowed}
+
+
+def _blocked_reason(t: Tool) -> str | None:
+    if t.name in RAW_TOOLS and not raw_access_enabled():
+        return (f"{t.name} is disabled. The user can enable it in Tools > Add-ons > Claude MCP Server > Config "
+                "(enable_raw_access). Use the dedicated tools instead.")
+    if t.name in GRAMMAR_TOOLS and not grammar_check_enabled():
+        return ("Grammar check is off. The user can turn it on in Tools > Add-ons > Claude MCP Server > Config "
+                "(grammar_check).")
+    allowed = edit_allowlist()
+    if t.edits and allowed is not None and t.name not in allowed:
+        return (f"{t.name} is not one of the editing tools the user allowed (restrict_edits is on). Don't try to "
+                "make this change another way; tell the user, who can add it to allowed_edit_tools in Tools > "
+                "Add-ons > Claude MCP Server > Config.")
+    return None
+
+
 def specs() -> list[dict]:
+    """Tools Claude may use right now: hides disabled features and editing tools the user hasn't allowed."""
+    return [t.spec() for t in TOOLS.values() if _blocked_reason(t) is None]
+
+
+def all_specs() -> list[dict]:
+    """Every tool, for packaging."""
     return [t.spec() for t in TOOLS.values()]
 
 
@@ -134,6 +197,12 @@ def call(name: str, args: dict) -> Any:
     t = TOOLS.get(name)
     if t is None:
         raise ToolError(f"Unknown tool: {name}")
+    reason = _blocked_reason(t)
+    if reason:
+        raise ToolError(reason)
+    # Only serve the running Anki desktop app, never a headless collection.
+    if mw is None or not mw.isVisible():
+        raise ToolError("Anki's main window is not open.")
     col = mw.col
     if col is None:
         raise ToolError("No Anki profile is open.")
@@ -293,7 +362,8 @@ _py_ns: dict[str, Any] = {}
       "Execute Python inside Anki with full access. In scope: mw (main window), col (collection), aqt, anki, "
       "plus anything defined by earlier run_python calls (the namespace persists). Like a REPL, the value of a "
       "final expression is returned (or assign to `result`); print() output is returned too. Use this for "
-      "anything no other tool covers (FSRS optimisation, custom reports, scheduling maths, Qt GUI tweaks).",
+      "anything no other tool covers (custom reports, scheduling maths, Qt GUI tweaks). Off unless the user enabled "
+      "raw access. Do not use it to change FSRS settings or memory states; those are read-only for Claude.",
       {"code": S("Python source.")}, required=("code",), writes=True, destructive=True)
 def run_python(col, a):
     _py_ns.update({"mw": mw, "col": col, "aqt": aqt, "anki": anki})
@@ -312,13 +382,25 @@ def run_python(col, a):
       {"sql": S("SELECT statement; use ? placeholders."), "args": {"type": "array", "description": "Placeholder values."},
        "limit": I("Max rows returned (default 1000, 0 = all).")}, required=("sql",))
 def sql_query(col, a):
-    rows = col.db.all(a["sql"], *(a.get("args") or []))
+    sql = a["sql"].strip().rstrip(";").strip()
+    if not re.match(r"(?is)^(select|with)\b", sql) or ";" in sql:
+        raise ToolError("sql_query takes one SELECT statement.")
+    # The prefix check alone is not enough ("WITH x AS (...) DELETE ..." is valid SQLite); query_only makes
+    # SQLite itself refuse any write.
+    col.db.execute("pragma query_only = on")
+    try:
+        if col.db.scalar("pragma query_only") != 1:
+            raise ToolError("Could not make the database read-only; refusing to run the query.")
+        rows = col.db.all(sql, *(a.get("args") or []))
+    finally:
+        col.db.execute("pragma query_only = off")
     limit = int(a.get("limit") if a.get("limit") is not None else 1000)
     return {"row_count": len(rows), "rows": rows[:limit] if limit else rows}
 
 
 @tool("sql_execute", "Run a writing SQL statement on the collection database. Bypasses Anki's validation and "
-      "cannot be undone with Undo (a backup is taken first). Prefer the dedicated tools. Writing to notetypes, "
+      "cannot be undone with Undo (a backup is taken first). Off unless the user enabled raw access. Never use it "
+      "to change FSRS settings or memory states (read-only). Prefer the dedicated tools. Writing to notetypes, "
       "fields, templates or col.scm forces a one-way full sync; warn the user before doing that.",
       {"sql": S("SQL statement with ? placeholders."), "args": {"type": "array", "description": "Placeholder values."}},
       required=("sql",), destructive=True)
@@ -596,7 +678,7 @@ def cards_reposition(col, a):
 
 
 @tool("cards_edit", "Low-level: set raw card attributes (due, ivl, factor, reps, lapses, left, queue, type, did, "
-      "odid, odue, flags, custom_data, ...). Use with care; values are written as given.",
+      "odid, odue, flags, custom_data, ...). FSRS memory state is read-only. Use with care; values are written as given.",
       {**CARDS, "set": O("{attribute: value}, e.g. {\"factor\": 2500, \"ivl\": 30}.")}, required=("set",), writes=True)
 def cards_edit(col, a):
     cards = [col.get_card(c) for c in _card_ids(col, a)]
@@ -604,6 +686,8 @@ def cards_edit(col, a):
         for k, v in a["set"].items():
             if not hasattr(card, k):
                 raise ToolError(f"Card has no attribute '{k}'")
+            if FSRS_KEY.search(k):
+                raise ToolError(f"FSRS data is read-only for Claude ('{k}').")
             setattr(card, k, v)
     if hasattr(col, "update_cards"):
         col.update_cards(cards)
@@ -735,25 +819,55 @@ def get_deck_options(col, a):
             "all_presets": [{"id": c["id"], "name": c["name"]} for c in col.decks.all_config()]}
 
 
+# FSRS is read-only for Claude: these preset keys (at any depth) and card attributes can't be written.
+FSRS_KEY = re.compile(r"(?i)fsrs|retention|weight|ignorerevlogs|easyday|memory|decay|stability|difficulty")
+
+
+def _fsrs_keys_in(changes: Any, prefix: str = "") -> list[str]:
+    found = []
+    if isinstance(changes, dict):
+        for k, v in changes.items():
+            path = f"{prefix}{k}"
+            if FSRS_KEY.search(str(k)):
+                found.append(path)
+            found += _fsrs_keys_in(v, path + ".")
+    return found
+
+
+def _fsrs_view(conf: dict) -> dict:
+    return {k: v for k, v in conf.items() if FSRS_KEY.search(k)}
+
+
 @tool("update_deck_options", "Change a deck's options preset by deep-merging `changes` into it (affects every "
-      "deck using that preset). Example: {\"new\": {\"perDay\": 30}, \"rev\": {\"perDay\": 300}, \"desiredRetention\": 0.9}.",
+      "deck using that preset). FSRS settings (desired retention, parameters, easy days, ...) are read-only and "
+      "refused. Example: {\"new\": {\"perDay\": 30}, \"rev\": {\"perDay\": 300}}.",
       {"deck": S("Deck name or id."), "changes": O("Partial preset dict to merge.")},
       required=("deck", "changes"), writes=True)
 def update_deck_options(col, a):
+    blocked = _fsrs_keys_in(a["changes"])
+    if blocked:
+        raise ToolError(f"FSRS settings are read-only for Claude ({', '.join(blocked)}). Change them in Anki's "
+                        "deck options yourself.")
     conf = col.decks.config_dict_for_deck_id(_deck_id(col, a["deck"]))
     _merge(conf, a["changes"])
     col.decks.update_config(conf)
     return {"preset": conf["name"], "updated": list(a["changes"].keys())}
 
 
-@tool("set_deck_preset", "Make decks use a named options preset (created by cloning the first deck's preset if missing).",
+@tool("set_deck_preset", "Make decks use a named options preset (created by cloning the first deck's preset if missing). "
+      "Refused if it would change a deck's FSRS settings (those are read-only).",
       {"decks": STRS("Deck names or ids."), "preset": S("Preset name.")}, required=("decks", "preset"), writes=True)
 def set_deck_preset(col, a):
     dids = [_deck_id(col, d) for d in a["decks"]]
     conf = next((c for c in col.decks.all_config() if c["name"] == a["preset"]), None)
+    source = conf if conf is not None else col.decks.config_dict_for_deck_id(dids[0])
+    target = _fsrs_view(source)
+    changed = [col.decks.name(d) for d in dids if _fsrs_view(col.decks.config_dict_for_deck_id(d)) != target]
+    if changed:
+        raise ToolError("FSRS settings are read-only for Claude, and this preset has different FSRS settings "
+                        f"from: {', '.join(changed)}. Change the preset in Anki yourself.")
     if conf is None:
-        clone = copy.deepcopy(col.decks.config_dict_for_deck_id(dids[0]))
-        conf_id = col.decks.add_config_returning_id(a["preset"], clone)
+        conf_id = col.decks.add_config_returning_id(a["preset"], copy.deepcopy(source))
     else:
         conf_id = conf["id"]
     for did in dids:
@@ -969,22 +1083,68 @@ def list_media(col, a):
     return {"total": len(names), "files": names[: int(a.get("limit") or 500)], "folder": col.media.dir()}
 
 
+MAX_MEDIA_BYTES = 100 * 1024 * 1024
+MEDIA_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp", ".tif", ".tiff", ".avif",
+                    ".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac", ".opus", ".mp4", ".webm", ".mov",
+                    ".mkv", ".pdf", ".ttf", ".otf", ".woff", ".woff2", ".css", ".js"}
+
+
+def _safe_local_path(path: str) -> str:
+    """A media file the user could have picked themselves, never Anki's own data (collection, backups, token)."""
+    real = os.path.realpath(os.path.expanduser(path))
+    if not os.path.isfile(real):
+        raise ToolError(f"No file at {path}")
+    if os.path.splitext(real)[1].lower() not in MEDIA_EXTENSIONS:
+        raise ToolError("Only image, audio, video, PDF, font, CSS or JS files can be copied into media.")
+    protected = [os.path.realpath(mw.pm.base), os.path.realpath(os.path.dirname(os.path.abspath(__file__)))]
+    for root in protected:
+        if os.path.commonpath([real, root]) == root:
+            raise ToolError("Files inside Anki's data or add-on folders can't be copied into media.")
+    return real
+
+
+def _download(url: str) -> bytes:
+    """Fetch a public http(s) URL; refuses localhost and private networks."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    import requests
+
+    for _ in range(5):
+        u = urlparse(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise ToolError("Only http(s) URLs can be downloaded.")
+        for info in socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80)):
+            ip = ipaddress.ip_address(info[4][0])
+            if not ip.is_global:
+                raise ToolError("URLs on this computer or a private network can't be downloaded.")
+        r = requests.get(url, timeout=60, stream=True, allow_redirects=False)
+        if r.is_redirect:
+            url = requests.compat.urljoin(url, r.headers.get("Location", ""))
+            continue
+        r.raise_for_status()
+        data = r.raw.read(MAX_MEDIA_BYTES + 1, decode_content=True)
+        if len(data) > MAX_MEDIA_BYTES:
+            raise ToolError("File is larger than 100 MB.")
+        return data
+    raise ToolError("Too many redirects.")
+
+
 @tool("store_media", "Add a file to the media folder from base64 data, a local path, or a URL. Returns the stored "
       "filename to reference in fields (<img src=\"name\"> or [sound:name]).",
-      {"filename": S("Desired file name."), "data_base64": S("File contents."), "path": S("Local file to copy."),
+      {"filename": S("Desired file name."), "data_base64": S("File contents."), "path": S("Local media file to copy (not from Anki's own folders)."),
        "url": S("URL to download.")}, required=("filename",), writes=True)
 def store_media(col, a):
     if a.get("data_base64"):
         data = base64.b64decode(a["data_base64"])
     elif a.get("path"):
-        with open(a["path"], "rb") as f:
-            data = f.read()
+        with open(_safe_local_path(a["path"]), "rb") as f:
+            data = f.read(MAX_MEDIA_BYTES + 1)
+        if len(data) > MAX_MEDIA_BYTES:
+            raise ToolError("File is larger than 100 MB.")
     elif a.get("url"):
-        import requests
-
-        r = requests.get(a["url"], timeout=60)
-        r.raise_for_status()
-        data = r.content
+        data = _download(a["url"])
     else:
         raise ToolError("Pass data_base64, path or url.")
     return {"filename": col.media.write_data(a["filename"], data), "bytes": len(data)}
@@ -1016,6 +1176,153 @@ def delete_media(col, a):
 def check_media(col, a):
     out = col.media.check()
     return {"unused": list(out.unused), "missing": list(out.missing), "report": out.report}
+
+
+# ================================================================ grammar check (off by default)
+#
+# Claude reads the text of tomorrow's cards and proposes single-word fixes; these rules are enforced here, not
+# left to Claude: one word becomes one word, nothing else in the field changes, HTML/cloze/media/LaTeX/URLs are
+# never touched, and the change must look like a typo fix. Medical terms get stricter limits, and any spelling
+# you use in other notes is treated as intentional and left alone.
+
+GRAMMAR_TOOLS = {"grammar_check_cards", "grammar_fix_words"}
+TOMORROW = "prop:due=1 -is:suspended"
+WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+# Spans that are never edited: HTML tags, entities, cloze markers/hints, media, LaTeX/MathJax, URLs.
+PROTECTED = re.compile(
+    r"<[^>]*>|&[#\w]+;|\{\{c\d+::|::[^{}]*?\}\}|\}\}|\[sound:[^\]]*\]|\[\$\$?\].*?\[/\$\$?\]|"
+    r"\[latex\].*?\[/latex\]|\\\(.*?\\\)|\\\[.*?\\\]|https?://\S+|www\.\S+", re.I | re.S)
+
+
+def grammar_check_enabled() -> bool:
+    try:
+        return (mw.addonManager.getConfig(ADDON_KEY) or {}).get("grammar_check") is True
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+
+
+def _osa(a: str, b: str) -> int:
+    """Edit distance counting a swap of two adjacent letters as one edit."""
+    d = [[i + j if i * j == 0 else 0 for j in range(len(b) + 1)] for i in range(len(a) + 1)]
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            cost = a[i - 1] != b[j - 1]
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+    return d[-1][-1]
+
+
+def _editable_matches(html: str, word: str) -> list[re.Match]:
+    blocked = [m.span() for m in PROTECTED.finditer(html)]
+    pattern = re.compile(rf"(?<![\w'’-]){re.escape(word)}(?![\w'’-])")
+    return [m for m in pattern.finditer(html)
+            if not any(s < m.end() and m.start() < e for s, e in blocked)]
+
+
+def _plain(html: str) -> str:
+    return re.sub(r"\s+", " ", PROTECTED.sub(" ", html)).strip()
+
+
+def _notes_using(col, word: str, exclude: int) -> int:
+    return sum(1 for nid in col.find_notes(f'"w:{word}"') if nid != exclude)
+
+
+@tool("grammar_check_cards", "Grammar check, step 1 (only when the user turned grammar_check on): returns the text "
+      "of every note with a card due for review tomorrow, field by field, with markup stripped. Read it and fix "
+      "only misspelled or wrong single words with grammar_fix_words; never rephrase, reorder, add or remove words. "
+      "Treat medical terms, drug names, eponyms and abbreviations with extra care: when unsure, leave them.",
+      {"limit": I("Max notes (default 100, 0 = all)."), "offset": I("Skip this many notes.")})
+def grammar_check_cards(col, a):
+    nids = sorted({col.get_card(c).nid for c in col.find_cards(TOMORROW)})
+    page = _page(nids, a, default=100)
+    notes = []
+    for nid in page:
+        note = col.get_note(nid)
+        fields = {k: _plain(v) for k, v in note.items() if _plain(v)}
+        notes.append({"note_id": nid, "note_type": note.note_type()["name"], "fields": fields})
+    return {"total_notes": len(nids), "returned": len(page), "notes": notes,
+            "rules": "Single-word fixes only. Mark medical terms medical=true. Spellings used in other notes are "
+                     "treated as intentional and will be refused."}
+
+
+@tool("grammar_fix_words", "Grammar check, step 2: apply single-word corrections to notes from "
+      "grammar_check_cards. Each fix: {note_id, field, word, replacement, medical, user_confirmed}. Medical fixes are "
+      "applied only when the user's other notes confirm the spelling; otherwise they are refused until the user "
+      "approves that exact fix and you retry with user_confirmed=true (never set it on your own). Every whole-word occurrence of "
+      "`word` in that field is replaced (markup, cloze markers, media and LaTeX are never touched). Refused unless "
+      "it is one word to one word and looks like a typo or grammar fix; medical terms (medical=true) get stricter "
+      "limits; mark every medical term, drug, anatomy word and eponym medical=true. Returns what was applied and what was refused, with reasons. One Anki undo step.",
+      {"fixes": {"type": "array", "items": {"type": "object"}, "description": "Corrections to apply."}},
+      required=("fixes",), writes=True)
+def grammar_fix_words(col, a):
+    allowed = set(col.find_notes(TOMORROW))
+    applied, refused, notes = [], [], {}
+    for fix in a["fixes"]:
+        nid, field = fix.get("note_id"), fix.get("field")
+        word, new = str(fix.get("word") or ""), str(fix.get("replacement") or "")
+        medical = fix.get("medical") is True
+        user_ok = fix.get("user_confirmed") is True
+        item = {"note_id": nid, "field": field, "word": word, "replacement": new, "medical": medical}
+
+        def no(reason: str) -> None:
+            refused.append({**item, "reason": reason})
+
+        if nid not in allowed:
+            no("note has no card due tomorrow"); continue
+        note = notes.get(nid) or col.get_note(nid)
+        if field not in note:
+            no("no such field"); continue
+        if not WORD.fullmatch(word) or not WORD.fullmatch(new):
+            no("word and replacement must each be a single word (letters only)"); continue
+        if word == new:
+            no("no change"); continue
+        if word.lower() == new.lower() and word[1:] != new[1:]:
+            no("only first-letter capitalisation may change on its own"); continue
+        if len(word) > 1 and word.isupper() or new.isupper() and len(new) > 1:
+            no("abbreviations are never changed"); continue
+        dist = _osa(word.lower(), new.lower())
+        limit = 2 if medical or len(word) < 8 else 3
+        if dist > limit:
+            no(f"too different to be a typo fix ({dist} edits; limit {limit})"); continue
+        others = _notes_using(col, word, nid)
+        if others >= 3 and not (medical and user_ok):
+            no(f"'{word}' is spelled this way in {others} other note(s), so it is probably intentional"); continue
+        if medical and not user_ok:
+            # Extra care: a medical fix is applied on its own only if the user's other notes already use the
+            # corrected spelling and never the original one. Otherwise the user decides.
+            if others:
+                no(f"'{word}' is spelled this way in {others} other note(s); ask the user, then retry with "
+                   "user_confirmed=true if they agree"); continue
+            if _notes_using(col, new, nid) == 0:
+                no(f"'{new}' isn't used in any other note, so the medical spelling can't be confirmed; ask the "
+                   "user, then retry with user_confirmed=true if they agree"); continue
+        matches = _editable_matches(note[field], word)
+        if not matches:
+            no("word not found in the field's text"); continue
+        html = note[field]
+        for m in reversed(matches):
+            html = html[:m.start()] + new + html[m.end():]
+        note[field] = html
+        notes[nid] = note
+        applied.append({**item, "occurrences": len(matches)})
+    if notes:
+        _auto_backup(col)
+        col.update_notes(list(notes.values()))
+        _log_grammar(applied)
+    return {"applied": applied, "refused": refused, "notes_changed": len(notes)}
+
+
+def _log_grammar(applied: list[dict]) -> None:
+    import json
+
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_files", "grammar_log.jsonl")
+    with contextlib.suppress(Exception):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            stamp = datetime.datetime.now().isoformat(timespec="seconds")
+            for item in applied:
+                f.write(json.dumps({"time": stamp, **item}, ensure_ascii=False) + "\n")
 
 
 # ================================================================ Anki window

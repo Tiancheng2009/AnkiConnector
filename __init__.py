@@ -10,6 +10,14 @@ from aqt import gui_hooks, mw
 from . import appnap, server, setup
 
 
+def _on_config_changed(config: dict) -> None:
+    _apply_power_saving(config)
+    try:
+        server.write_tool_cache()  # enable_raw_access shows or hides run_python / sql_execute
+    except Exception as e:  # noqa: BLE001
+        print(f"Claude MCP Server: could not refresh the tool list: {e}")
+
+
 def _apply_power_saving(config: dict) -> None:
     try:
         appnap.apply(bool(config.get("macos_power_saving", True)))
@@ -22,7 +30,7 @@ def _start() -> None:
     server.start(config)
     setup.add_menu()
     _apply_power_saving(config)
-    mw.addonManager.setConfigUpdatedAction(__name__, _apply_power_saving)
+    mw.addonManager.setConfigUpdatedAction(__name__, _on_config_changed)
 
 
 gui_hooks.main_window_did_init.append(_start)

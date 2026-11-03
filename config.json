@@ -1,4 +1,8 @@
 {
     "port": 8767,
-    "macos_power_saving": true
+    "macos_power_saving": true,
+    "enable_raw_access": false,
+    "grammar_check": false,
+    "restrict_edits": false,
+    "allowed_edit_tools": ["grammar_fix_words"]
 }

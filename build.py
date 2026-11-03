@@ -1,4 +1,5 @@
-"""Build both installers from the live add-on folder. Run inside Anki (run_python: exec(open(path).read())).
+"""Build both installers from the live add-on folder. Run inside Anki's Debug Console (Ctrl+Shift+;):
+    BUILD_SCRIPT = r"path/to/build.py"; exec(open(BUILD_SCRIPT).read())
 
 - claude_anki_mcp.ankiaddon : the Anki add-on (Tools > Add-ons > Install from file)
 - anki-plus.mcpb            : the Claude desktop extension (double-click to install in Claude)
@@ -11,10 +12,10 @@ import zipfile
 from aqt import mw
 from aqt.qt import QColor, QFont, QImage, QPainter, QRectF, Qt
 
-VERSION = "1.0.0"
+VERSION = "0.1.0"
 ADDON = os.path.join(mw.addonManager.addonsFolder(), "claude_anki_mcp")
 OUT = os.path.dirname(os.path.abspath(BUILD_SCRIPT))  # noqa: F821 - set by the caller
-SKIP = {"meta.json", "user_files", "__pycache__"}
+SKIP = {"meta.json", "user_files", "__pycache__", "build.py", ".gitignore"}
 
 
 def build_ankiaddon() -> str:
@@ -55,28 +56,32 @@ def first_sentence(text: str) -> str:
 EXT_README = """# anki-plus (Claude desktop extension)
 
 Lets Claude read and change your Anki collection: notes, cards, decks, note types, tags, media, scheduling,
-statistics and Anki's own windows, plus run_python / SQL for anything else.
+statistics and Anki's own windows. FSRS settings and memory states are read-only. Raw Python / SQL writes are off
+unless you enable them in the add-on's config.
 
 This extension is only the Claude side. It needs the **Claude MCP Server** Anki add-on
-(claude_anki_mcp.ankiaddon), and Anki must be open while you use it.
+(claude_anki_mcp.ankiaddon). Anki must be open on this computer while you use it; nothing works without it.
 
 If Anki is installed somewhere unusual, set the environment variable ANKI_MCP_ADDON_DIR to the add-on folder.
 """
 
 
 def build_mcpb() -> str:
-    tools = json.load(open(os.path.join(ADDON, "user_files", "tools.json"), encoding="utf-8"))
+    import importlib
+
+    tools = importlib.import_module(f"{os.path.basename(ADDON)}.tools").all_specs()
     manifest = {
         "manifest_version": "0.3",
         "name": "anki-plus",
         "display_name": "Anki (anki-plus)",
         "version": VERSION,
-        "description": "Full read/write control of your Anki collection from Claude.",
+        "description": "Read/write control of your open Anki collection from Claude (FSRS read-only).",
         "long_description": (
             "Connects Claude to the Anki desktop app on this computer: search, add and edit notes; reschedule, "
-            "suspend, flag and move cards; manage decks, deck options (including FSRS), note types, tags and "
-            "media; study statistics; and run_python / SQL for anything else. Every change is one Anki undo "
-            "step, and risky changes back up your collection first.\n\nRequires the 'Claude MCP Server' Anki "
+            "suspend, flag and move cards; manage decks, deck options (FSRS read-only), note types, tags and "
+            "media; and study statistics. FSRS settings and memory states are read-only, and raw Python / SQL "
+            "writes are off unless enabled in the add-on config. Every change is one Anki undo step, and risky "
+            "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires the 'Claude MCP Server' Anki "
             "add-on (claude_anki_mcp.ankiaddon). Keep Anki open while using it."),
         "author": {"name": "Tiancheng Zheng"},
         "icon": "icon.png",

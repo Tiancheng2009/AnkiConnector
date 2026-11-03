@@ -16,23 +16,47 @@ from aqt import mw
 from . import tools
 
 SERVER_NAME = "anki-plus"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "0.1.0"
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 MAIN_THREAD_TIMEOUT = 300
 MAX_TEXT = 800_000
 
 INSTRUCTIONS = """\
-Full read/write access to the user's open Anki collection (runs inside Anki).
+Read/write access to the user's open Anki collection (runs inside the Anki desktop app, on this computer only).
 - Targets: most card/note tools accept explicit ids OR an Anki search `query` \
 (e.g. "deck:Spanish tag:verbs is:due"), so bulk edits need one call.
 - Every write is one undo step in Anki (Edit > Undo, or the `undo` tool).
 - Destructive tools take an automatic collection backup first (at most every 10 minutes).
-- If no dedicated tool fits, `run_python` executes Python inside Anki with `mw`, `col`, \
-`aqt`, `anki` in scope; it is the escape hatch for anything Anki's API can do.
+- FSRS settings and card memory states are read-only: read them, but never change them.
 - Change, add or delete only what the user asked for. `sync` contacts AnkiWeb; nothing else does.
 - Schema changes (note type fields, adding/removing templates, changing or deleting note types) force a \
-one-way full sync with AnkiWeb. Warn the user and get their OK before any of these, including via \
-run_python or sql_execute; the dedicated tools refuse until confirm_full_sync=true."""
+one-way full sync with AnkiWeb. Warn the user and get their OK before any of these; the dedicated tools \
+refuse until confirm_full_sync=true."""
+
+RAW_INSTRUCTIONS = """
+- Raw access is enabled: `run_python` executes Python inside Anki (`mw`, `col`, `aqt`, `anki` in scope) and \
+`sql_execute` writes SQL. Use them only when no dedicated tool fits, never to change FSRS data, and get the \
+user's OK before schema changes made this way."""
+
+
+GRAMMAR_INSTRUCTIONS = """
+- Grammar check is on. When the user asks for it, call grammar_check_cards (tomorrow's review cards), then \
+grammar_fix_words with single-word fixes only, and report what was applied and refused. Do not use \
+update_notes or find_replace for grammar fixes. Be extra careful with medical terms: mark them medical=true and \
+leave them unless you are certain the spelling is wrong. List refused medical fixes for the user and set \
+user_confirmed=true only for the exact fixes they approve."""
+
+
+def instructions() -> str:
+    text = (INSTRUCTIONS + (RAW_INSTRUCTIONS if tools.raw_access_enabled() else "")
+            + (GRAMMAR_INSTRUCTIONS if tools.grammar_check_enabled() else ""))
+    allowed = tools.edit_allowlist()
+    if allowed is not None:
+        listed = sorted(n for n in allowed if n in tools.TOOLS and tools.TOOLS[n].edits) or ["none"]
+        text += ("\n- Edits are restricted by the user. The only editing tools you may use are: " + ", ".join(listed)
+                 + ". Don't make other changes by any route; if the user asks for one, say it is blocked and that "
+                 "they can allow it in the add-on's config.")
+    return text
 
 _token = ""
 _httpd: ThreadingHTTPServer | None = None
@@ -57,10 +81,13 @@ def _load_token() -> str:
     return token
 
 
-def _write_tool_cache() -> None:
-    # The bridge serves this list when Anki is closed, so Claude still sees the tools.
+def write_tool_cache() -> None:
+    # The bridge serves this list when Anki is closed, so Claude still sees the tools (calls still fail).
     with open(os.path.join(user_files(), "tools.json"), "w", encoding="utf-8") as f:
         json.dump(tools.specs(), f, ensure_ascii=False)
+
+
+_write_tool_cache = write_tool_cache
 
 
 def on_main(fn: Callable[[], Any], timeout: float = MAIN_THREAD_TIMEOUT) -> Any:
@@ -129,7 +156,7 @@ def handle(msg: Any) -> dict | None:
                 "protocolVersion": requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(),
             }
         elif method == "ping":
             result = {}
@@ -161,7 +188,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _authorized(self) -> bool:
-        # Host and Origin checks block DNS-rebinding and browser pages; the token blocks other local apps.
+        # Only this computer: the peer must be loopback, Host/Origin checks block DNS-rebinding and browser
+        # pages, and the token blocks other local apps.
+        if self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            return False
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
         if host not in ("127.0.0.1", "localhost") or self.headers.get("Origin"):
             return False
@@ -199,8 +229,11 @@ def start(config: dict) -> None:
     if _httpd is not None:
         return
     _token = _load_token()
-    _write_tool_cache()
+    write_tool_cache()
     port = int(config.get("port", 8767))
+    if not 1024 <= port <= 65535:
+        print(f"Claude MCP Server: invalid port {port}; using 8767")
+        port = 8767
     try:
         _httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError as e:

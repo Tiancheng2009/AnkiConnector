@@ -1,0 +1,174 @@
+"""Build the release files without Anki: claude_anki_mcp.ankiaddon and anki-plus.mcpb.
+
+    python scripts/package.py                    # build into dist/
+    python scripts/package.py --expect 0.2.0     # also fail unless every file says version 0.2.0
+    python scripts/package.py --set-version 0.2.0  # bump the version everywhere, then build
+
+GitHub Actions runs this for every pushed version tag (.github/workflows/release.yml). build.py does the same
+job from inside Anki; keep the manifest text in both in step.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import re
+import sys
+import types
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIST = os.path.join(ROOT, "dist")
+ADDON_FILES = ["README.md", "__init__.py", "appnap.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
+               "manifest.json", "server.py", "setup.py", "tools.py"]
+# Every place the version is written: (file, regex whose group 1 is the version).
+VERSION_SPOTS = [
+    ("manifest.json", r'"human_version":\s*"([^"]+)"'),
+    ("server.py", r'SERVER_VERSION = "([^"]+)"'),
+    ("build.py", r'VERSION = "([^"]+)"'),
+    ("bridge.sh", r'"serverInfo":\{"name":"anki-plus","version":"([^"]+)"\}'),
+    ("bridge.ps1", r'`"name`":`"anki-plus`",`"version`":`"([^`]+)`"'),
+]
+SEMVER = re.compile(r"\d+\.\d+\.\d+")
+
+EXT_README = """# anki-plus (Claude desktop extension)
+
+Lets Claude read and change your Anki collection: notes, cards, decks, note types, tags, media, scheduling,
+statistics and Anki's own windows. FSRS settings and memory states are read-only. Raw Python / SQL writes are off
+unless you enable them in the add-on's config.
+
+This extension is only the Claude side. It needs the **Claude MCP Server** Anki add-on
+(claude_anki_mcp.ankiaddon). Anki must be open on this computer while you use it; nothing works without it.
+
+If Anki is installed somewhere unusual, set the environment variable ANKI_MCP_ADDON_DIR to the add-on folder.
+"""
+
+
+def read(name: str) -> str:
+    with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def versions() -> dict[str, list[str]]:
+    return {name: re.findall(pattern, read(name)) for name, pattern in VERSION_SPOTS}
+
+
+def set_version(new: str) -> None:
+    for name, pattern in VERSION_SPOTS:
+        text = read(name)
+        text, n = re.subn(pattern, lambda m: m.group(0).replace(m.group(1), new), text)
+        if n != 1:
+            sys.exit(f"{name}: expected one version string, found {n}")
+        with open(os.path.join(ROOT, name), "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+
+
+def check_version(expect: str | None) -> str:
+    found = versions()
+    bad = {k: v for k, v in found.items() if len(v) != 1}
+    if bad:
+        sys.exit(f"Version string missing or repeated in: {bad}")
+    values = {v[0] for v in found.values()}
+    if len(values) != 1:
+        sys.exit(f"Files disagree on the version: { {k: v[0] for k, v in found.items()} }")
+    version = values.pop()
+    if not SEMVER.fullmatch(version):
+        sys.exit(f"Version {version!r} is not X.Y.Z")
+    if expect and version != expect:
+        sys.exit(f"Files say version {version}, but the tag says {expect}. Run "
+                 f"`python scripts/package.py --set-version {expect}` and commit before tagging.")
+    return version
+
+
+def tool_specs() -> list[dict]:
+    """Import tools.py with stand-ins for Anki's modules, just to read the tool list."""
+    stub = types.SimpleNamespace()
+    aqt = types.ModuleType("aqt")
+    aqt.mw, aqt.gui_hooks = None, stub
+    sys.modules.setdefault("aqt", aqt)
+    if importlib.util.find_spec("anki") is None:
+        sys.modules["anki"] = types.ModuleType("anki")
+    pkg = types.ModuleType("claude_anki_mcp")
+    pkg.__path__ = [ROOT]
+    sys.modules["claude_anki_mcp"] = pkg
+    spec = importlib.util.spec_from_file_location("claude_anki_mcp.tools", os.path.join(ROOT, "tools.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.all_specs()
+
+
+def first_sentence(text: str) -> str:
+    end = text.find(". ")
+    return text if end == -1 else text[: end + 1]
+
+
+def manifest(version: str) -> dict:
+    return {
+        "manifest_version": "0.3",
+        "name": "anki-plus",
+        "display_name": "Anki (anki-plus)",
+        "version": version,
+        "description": "Read/write control of your open Anki collection from Claude (FSRS read-only).",
+        "long_description": (
+            "Connects Claude to the Anki desktop app on this computer: search, add and edit notes; reschedule, "
+            "suspend, flag and move cards; manage decks, deck options (FSRS read-only), note types, tags and "
+            "media; and study statistics. FSRS settings and memory states are read-only, and raw Python / SQL "
+            "writes are off unless enabled in the add-on config. Every change is one Anki undo step, and risky "
+            "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires "
+            "the 'Claude MCP Server' Anki add-on (claude_anki_mcp.ankiaddon). Keep Anki open while using it."),
+        "author": {"name": "Tiancheng Zheng"},
+        "icon": "icon.png",
+        "server": {
+            "type": "binary",
+            "entry_point": "bridge.ps1",
+            "mcp_config": {
+                "command": "powershell.exe",
+                "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${__dirname}/bridge.ps1"],
+                "env": {},
+                "platform_overrides": {
+                    "darwin": {"command": "/bin/sh", "args": ["${__dirname}/bridge.sh"]},
+                    "linux": {"command": "/bin/sh", "args": ["${__dirname}/bridge.sh"]},
+                },
+            },
+        },
+        "tools": [{"name": t["name"], "description": first_sentence(t["description"])} for t in tool_specs()],
+        "keywords": ["anki", "flashcards", "spaced repetition", "study"],
+        "compatibility": {"platforms": ["win32", "darwin", "linux"]},
+    }
+
+
+def build(version: str) -> list[str]:
+    os.makedirs(DIST, exist_ok=True)
+    addon = os.path.join(DIST, "claude_anki_mcp.ankiaddon")
+    with zipfile.ZipFile(addon, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in ADDON_FILES:
+            z.write(os.path.join(ROOT, name), name)
+    mcpb = os.path.join(DIST, "anki-plus.mcpb")
+    with zipfile.ZipFile(mcpb, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest(version), indent=2, ensure_ascii=False))
+        z.writestr("README.md", EXT_README)
+        z.write(os.path.join(ROOT, "assets", "icon.png"), "icon.png")
+        for name in ("bridge.ps1", "bridge.sh"):
+            z.write(os.path.join(ROOT, name), name)
+    return [addon, mcpb]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--expect", help="Fail unless every file has this version (e.g. from the git tag).")
+    parser.add_argument("--set-version", help="Write this version into every file before building.")
+    args = parser.parse_args()
+    if args.set_version:
+        if not SEMVER.fullmatch(args.set_version):
+            sys.exit("Use X.Y.Z, e.g. 0.2.0")
+        set_version(args.set_version)
+    version = check_version(args.expect.lstrip("v") if args.expect else None)
+    for path in build(version):
+        print(path)
+
+
+if __name__ == "__main__":
+    main()

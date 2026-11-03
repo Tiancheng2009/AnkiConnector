@@ -1,6 +1,24 @@
 # Claude MCP Server (Anki add-on)
 
-Gives Claude full read/write access to the open Anki collection over MCP. Works on Windows, macOS and Linux.
+Gives Claude read/write access to the open Anki collection over MCP. Works on Windows, macOS and Linux.
+
+## Limits (by design)
+
+- **Anki must be open.** The server runs inside the Anki desktop app and refuses every call unless Anki's main
+  window is open. There is no headless or cloud mode.
+- **This computer only.** It listens on 127.0.0.1, rejects any connection that doesn't come from this computer,
+  and needs the per-computer token.
+- **FSRS is read-only.** Claude can read FSRS parameters, desired retention and card memory states, but the tools
+  refuse to change them (deck options, switching presets, raw card edits). Normal reviews still update memory
+  states, as in Anki itself.
+- **No raw code or SQL by default.** `run_python` and `sql_execute` are off unless you set `enable_raw_access`
+  (see config). `sql_query` is enforced read-only.
+- **Grammar check (off by default).** With `grammar_check` on, Claude can fix misspelled single words in
+  tomorrow's review cards, within strict limits enforced by the add-on (see config). Medical terms get stricter
+  limits. Changes are logged to `user_files/grammar_log.jsonl`.
+- **Restrict edits (off by default).** With `restrict_edits` on, the only editing tools Claude can see or run are
+  the ones you list in `allowed_edit_tools`; reading is unaffected. No tool can change the add-on's config.
+- `store_media` only copies media-type files, never from Anki's own folders, and only downloads public http(s) URLs.
 
 ## Install (Windows or macOS)
 
@@ -29,7 +47,7 @@ The setting is ignored on Windows and Linux.
 
 - `server.py` – MCP over HTTP on `127.0.0.1:8767/mcp` (port in `config.json`), bearer token in `user_files/token.txt`
   (generated per computer, never shipped in the package).
-- `tools.py` – the 62 tools. Writes are merged into one Anki undo step per call; destructive tools back up the
+- `tools.py` – the 64 tools (58 by default: raw access and grammar check add 2 each). Writes are merged into one Anki undo step per call; destructive tools back up the
   collection first (at most every 10 minutes); schema changes refuse to run without `confirm_full_sync=true`.
 - `bridge.ps1` (Windows) / `bridge.sh` (macOS, Linux; needs only `/bin/sh` and `curl`) – the stdio bridge Claude
   launches. The same scripts ship inside `anki-plus.mcpb`; from there they find this add-on in Anki's default
@@ -39,7 +57,7 @@ The setting is ignored on Windows and Linux.
 
 ## Changing it
 
-After editing `tools.py`, restart Anki or hot-reload via the `run_python` tool:
+After editing `tools.py`, restart Anki, or hot-reload from Anki's Debug Console (Ctrl+Shift+;):
 
 ```python
 import importlib, sys
@@ -49,3 +67,17 @@ sys.modules["claude_anki_mcp.server"]._write_tool_cache()
 
 To revoke access: disable the add-on in Tools > Add-ons, or delete `user_files/token.txt` and restart Anki
 (a new token is generated).
+
+## Releases
+
+Each pushed version tag builds `claude_anki_mcp.ankiaddon` and `anki-plus.mcpb` and attaches them to a GitHub
+Release (`.github/workflows/release.yml`). The tests must pass and the tag must match the files' version:
+
+```
+python scripts/package.py --set-version 0.2.0
+git commit -am "Version 0.2.0"
+git tag v0.2.0
+git push origin main v0.2.0
+```
+
+To build locally without Anki: `python scripts/package.py` (output in `dist/`). Tests need `pip install anki`.

@@ -1,0 +1,5 @@
+dist/
+user_files/
+__pycache__/
+*.pyc
+meta.json

@@ -1,0 +1,46 @@
+# Builds the installers and publishes a GitHub Release whenever a version tag is pushed.
+#
+#   python scripts/package.py --set-version 0.2.0
+#   git commit -am "Version 0.2.0"
+#   git tag v0.2.0 && git push origin main v0.2.0
+#
+# The tag must match the version in the files, and every test must pass, or nothing is published.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install the Anki library (for the tests)
+        run: pip install anki==26.9.3
+
+      - name: Run tests
+        run: |
+          python tests/test_safety.py
+          python tests/test_grammar.py
+          python tests/test_restrict.py
+
+      - name: Build .ankiaddon and .mcpb
+        run: python scripts/package.py --expect "${GITHUB_REF_NAME}"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in v0.*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/claude_anki_mcp.ankiaddon dist/anki-plus.mcpb \
+            --title "$GITHUB_REF_NAME" --generate-notes $prerelease
