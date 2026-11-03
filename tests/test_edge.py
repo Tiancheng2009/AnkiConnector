@@ -32,7 +32,7 @@ cfg["enable_raw_access"] = False
 mw.visible = True
 check("missing required argument raises", lambda: raises(lambda: call("count", {})))
 call("add_tags", {"note_ids": [e1.id], "tags": ["undo_me"]})
-check("each write is one named undo step", lambda: (col.undo_status().undo == "Claude: add_tags") or 1/0)
+check("each write is one named undo step", lambda: (col.undo_status().undo == "AI assistant: add_tags") or 1/0)
 call("undo", {})
 check("undo reverts that tool call", lambda: ("undo_me" not in col.get_note(e1.id).tags) or 1/0)
 

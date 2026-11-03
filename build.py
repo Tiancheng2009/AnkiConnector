@@ -1,7 +1,7 @@
 """Build both installers from the live add-on folder. Run inside Anki's Debug Console (Ctrl+Shift+;):
     BUILD_SCRIPT = r"path/to/build.py"; exec(open(BUILD_SCRIPT).read())
 
-- claude_anki_mcp.ankiaddon : the Anki add-on (Tools > Add-ons > Install from file)
+- ai_assistant_connector.ankiaddon : the Anki add-on (Tools > Add-ons > Install from file)
 - anki-plus.mcpb            : the Claude desktop extension (double-click to install in Claude)
 """
 
@@ -19,7 +19,7 @@ SKIP = {"meta.json", "user_files", "__pycache__", "build.py", ".gitignore", "CHA
 
 
 def build_ankiaddon() -> str:
-    path = os.path.join(OUT, "claude_anki_mcp.ankiaddon")
+    path = os.path.join(OUT, "ai_assistant_connector.ankiaddon")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for name in sorted(os.listdir(ADDON)):
             full = os.path.join(ADDON, name)
@@ -59,8 +59,8 @@ Lets Claude read and change your Anki collection: notes, cards, decks, note type
 statistics and Anki's own windows. FSRS settings and memory states are read-only. Raw Python / SQL writes are off
 unless you enable them in the add-on's config.
 
-This extension is only the Claude side. It needs the **Claude MCP Server** Anki add-on
-(claude_anki_mcp.ankiaddon). Anki must be open on this computer while you use it; nothing works without it.
+This extension is only the Claude desktop app side. It needs the **AI Assistant Connector** Anki add-on
+(ai_assistant_connector.ankiaddon). Anki must be open on this computer while you use it; nothing works without it.
 
 If Anki is installed somewhere unusual, set the environment variable ANKI_MCP_ADDON_DIR to the add-on folder.
 """
@@ -81,8 +81,8 @@ def build_mcpb() -> str:
             "suspend, flag and move cards; manage decks, deck options (FSRS read-only), note types, tags and "
             "media; and study statistics. FSRS settings and memory states are read-only, and raw Python / SQL "
             "writes are off unless enabled in the add-on config. Every change is one Anki undo step, and risky "
-            "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires the 'Claude MCP Server' Anki "
-            "add-on (claude_anki_mcp.ankiaddon). Keep Anki open while using it."),
+            "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires the 'AI Assistant Connector' Anki "
+            "add-on (ai_assistant_connector.ankiaddon). Keep Anki open while using it."),
         "author": {"name": "Tiancheng Zheng"},
         "license": "MIT",
         "icon": "icon.png",

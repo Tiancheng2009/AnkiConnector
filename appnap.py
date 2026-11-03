@@ -1,7 +1,7 @@
 """macOS App Nap control for the "macos_power_saving" setting.
 
 With power saving on (the macOS default) the system may nap Anki while it is in the background,
-which makes Claude's requests slow. Turning it off holds an NSProcessInfo activity that keeps
+which makes the assistant's requests slow. Turning it off holds an NSProcessInfo activity that keeps
 Anki responsive but still lets the Mac sleep. It lasts only while Anki runs; nothing is stored.
 """
 
@@ -46,7 +46,7 @@ def apply(power_saving: bool) -> str:
         return "power saving on (macOS may nap Anki in the background)"
     if not _activity:
         reason = _send(send, vp, ctypes.c_char_p)(objc.objc_getClass(b"NSString"), sel(b"stringWithUTF8String:"),
-                                                  b"Answering Claude (MCP) requests")
+                                                  b"Answering AI assistant requests")
         activity = _send(send, vp, ctypes.c_uint64, vp)(info, sel(b"beginActivityWithOptions:reason:"), _OPTIONS, reason)
         _activity = _send(send, vp)(activity, sel(b"retain"))
     return "power saving off (Anki stays responsive in the background)"

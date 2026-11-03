@@ -1,8 +1,8 @@
-"""Claude MCP Server: exposes the open Anki collection to Claude over the Model Context Protocol.
+"""AI Assistant Connector: exposes the open Anki collection to AI assistants (Claude, ChatGPT's Codex) over MCP.
 
 The server listens on 127.0.0.1 only and requires the bearer token stored in
-user_files/token.txt. bridge.ps1 (Windows) or bridge.sh (macOS/Linux) connects Claude
-(stdio) to it; Tools > Connect Claude (MCP) registers the right one with Claude.
+user_files/token.txt. bridge.ps1 (Windows) or bridge.sh (macOS/Linux) connects the AI app
+(stdio) to it; the Tools > Connect ... menu items register it with Claude Code or ChatGPT (Codex).
 """
 
 from aqt import gui_hooks, mw
@@ -15,14 +15,14 @@ def _on_config_changed(config: dict) -> None:
     try:
         server.write_tool_cache()  # enable_raw_access shows or hides run_python / sql_execute
     except Exception as e:  # noqa: BLE001
-        print(f"Claude MCP Server: could not refresh the tool list: {e}")
+        print(f"AI Assistant Connector: could not refresh the tool list: {e}")
 
 
 def _apply_power_saving(config: dict) -> None:
     try:
         appnap.apply(bool(config.get("macos_power_saving", True)))
     except Exception as e:  # noqa: BLE001 - never let this break Anki startup
-        print(f"Claude MCP Server: could not change macOS power saving: {e}")
+        print(f"AI Assistant Connector: could not change macOS power saving: {e}")
 
 
 def _start() -> None:

@@ -1,4 +1,4 @@
-# stdio <-> HTTP bridge: Claude launches this script, which forwards each MCP message
+# stdio <-> HTTP bridge: the AI app launches this script, which forwards each MCP message
 # to the server running inside Anki. When Anki is closed it still answers initialize
 # and tools/list (from the cached tool list) so the connector stays usable.
 # Runs from the Anki add-on folder or from the Claude extension (which finds the add-on itself).
@@ -67,7 +67,7 @@ function Get-OfflineReply($msg, [string]$reason) {
             return "{`"jsonrpc`":`"2.0`",`"id`":$id,`"result`":{`"tools`":$list}}"
         }
         'tools/call' {
-            $text = ConvertTo-JsonString "Could not reach Anki ($reason). Make sure Anki is open with the 'Claude MCP Server' add-on installed and enabled."
+            $text = ConvertTo-JsonString "Could not reach Anki ($reason). Make sure Anki is open with the 'AI Assistant Connector' add-on installed and enabled."
             return "{`"jsonrpc`":`"2.0`",`"id`":$id,`"result`":{`"content`":[{`"type`":`"text`",`"text`":$text}],`"isError`":true}}"
         }
         default {

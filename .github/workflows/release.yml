@@ -96,5 +96,5 @@ jobs:
           fi
           prerelease=""
           case "$tag" in v0.*) prerelease="--prerelease" ;; esac
-          gh release create "$tag" dist/claude_anki_mcp.ankiaddon dist/anki-plus.mcpb \
+          gh release create "$tag" dist/ai_assistant_connector.ankiaddon dist/anki-plus.mcpb \
             --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md $prerelease

@@ -61,7 +61,7 @@ def register(path: str, entry: dict) -> str:
 def connect() -> None:
     if not askUser("Connect Anki to Claude Code now?\n\n(For the Claude desktop app, install the anki-plus.mcpb "
                    "extension instead: double-click it, or drag it into Claude's Settings > Extensions.)",
-                   title="Claude MCP Server"):
+                   title="AI Assistant Connector"):
         return
     lines = []
     for name, path, entry in config_targets():
@@ -70,13 +70,13 @@ def connect() -> None:
         except Exception as e:  # noqa: BLE001 - shown to the user
             status = f"failed: {e}"
         lines.append(f"{name}: {status}")
-    msg = "\n".join(lines) + "\n\nRestart Claude Code to load it. Keep Anki open while using the connector."
+    msg = "\n".join(lines) + "\n\nRestart Claude Code to load it. Keep Anki open while using it."
     if sys.platform == "darwin":
         msg += ("\n\nmacOS power saving: to save battery, macOS puts apps in the background to sleep (App Nap), "
-                "which can make Claude's Anki actions slow while Anki isn't the front window. If that happens, set "
-                "\"macos_power_saving\" to false in Tools > Add-ons > Claude MCP Server > Config. "
+                "which can make the assistant's Anki actions slow while Anki isn't the front window. If that happens, set "
+                "\"macos_power_saving\" to false in Tools > Add-ons > AI Assistant Connector > Config. "
                 "It applies immediately and your Mac can still sleep as usual.")
-    showInfo(msg, title="Claude MCP Server")
+    showInfo(msg, title="AI Assistant Connector")
 
 
 # ---------------------------------------------------------------- ChatGPT (Codex)
@@ -173,7 +173,7 @@ def connect_chatgpt() -> None:
     path = codex_config_path()
     if not askUser("Connect Anki to ChatGPT now?\n\nThis adds Anki to Codex in the ChatGPT desktop app "
                    f"(its settings file: {path}). It works only on this computer, while Anki is open.",
-                   title="Claude MCP Server"):
+                   title="AI Assistant Connector"):
         return
     try:
         status = register_codex(path)
@@ -183,7 +183,7 @@ def connect_chatgpt() -> None:
     if status == "connected" or status == "already connected":
         msg += ("\n\nRestart the ChatGPT desktop app, then use Codex there and ask it about your Anki "
                 "collection. Keep Anki open while you do.")
-    showInfo(msg, title="Claude MCP Server")
+    showInfo(msg, title="AI Assistant Connector")
 
 
 def add_menu() -> None:

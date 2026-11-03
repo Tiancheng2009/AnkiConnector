@@ -1,5 +1,5 @@
 #!/bin/sh
-# stdio <-> HTTP bridge for macOS/Linux (bridge.ps1 is the Windows twin): Claude launches this
+# stdio <-> HTTP bridge for macOS/Linux (bridge.ps1 is the Windows twin): the AI app launches this
 # script, which forwards each MCP message to the server running inside Anki. When Anki is closed
 # it still answers initialize and tools/list (from the cached tool list) so the connector stays usable.
 # Runs from the Anki add-on folder or from the Claude extension (which finds the add-on itself).
@@ -47,7 +47,7 @@ offline_reply() {
             printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":%s}}\n' "$id" "$tools"
             ;;
         tools/call)
-            text=$(json_string "Could not reach Anki ($reason). Make sure Anki is open with the 'Claude MCP Server' add-on installed and enabled.")
+            text=$(json_string "Could not reach Anki ($reason). Make sure Anki is open with the 'AI Assistant Connector' add-on installed and enabled.")
             printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":%s}],"isError":true}}\n' "$id" "$text"
             ;;
         *)

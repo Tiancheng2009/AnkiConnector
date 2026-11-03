@@ -21,7 +21,7 @@ from aqt import gui_hooks, mw
 
 
 class ToolError(Exception):
-    """An error message meant for Claude, shown without a traceback."""
+    """An error message meant for the AI assistant, shown without a traceback."""
 
 
 class Content:
@@ -100,21 +100,21 @@ def edit_allowlist() -> set[str] | None:
 
 def _blocked_reason(t: Tool) -> str | None:
     if t.name in RAW_TOOLS and not raw_access_enabled():
-        return (f"{t.name} is disabled. The user can enable it in Tools > Add-ons > Claude MCP Server > Config "
+        return (f"{t.name} is disabled. The user can enable it in Tools > Add-ons > AI Assistant Connector > Config "
                 "(enable_raw_access). Use the dedicated tools instead.")
     if t.name in GRAMMAR_TOOLS and not grammar_check_enabled():
-        return ("Grammar check is off. The user can turn it on in Tools > Add-ons > Claude MCP Server > Config "
+        return ("Grammar check is off. The user can turn it on in Tools > Add-ons > AI Assistant Connector > Config "
                 "(grammar_check).")
     allowed = edit_allowlist()
     if t.edits and allowed is not None and t.name not in allowed:
         return (f"{t.name} is not one of the editing tools the user allowed (restrict_edits is on). Don't try to "
                 "make this change another way; tell the user, who can add it to allowed_edit_tools in Tools > "
-                "Add-ons > Claude MCP Server > Config.")
+                "Add-ons > AI Assistant Connector > Config.")
     return None
 
 
 def specs() -> list[dict]:
-    """Tools Claude may use right now: hides disabled features and editing tools the user hasn't allowed."""
+    """Tools the assistant may use right now: hides disabled features and editing tools the user hasn't allowed."""
     return [t.spec() for t in TOOLS.values() if _blocked_reason(t) is None]
 
 
@@ -211,7 +211,7 @@ def call(name: str, args: dict) -> Any:
     if not t.writes:
         return t.fn(col, args)
     # Merge everything this call changes into one undo step.
-    pos = col.add_custom_undo_entry(f"Claude: {name}")
+    pos = col.add_custom_undo_entry(f"AI assistant: {name}")
     try:
         return t.fn(col, args)
     finally:
@@ -363,7 +363,7 @@ _py_ns: dict[str, Any] = {}
       "plus anything defined by earlier run_python calls (the namespace persists). Like a REPL, the value of a "
       "final expression is returned (or assign to `result`); print() output is returned too. Use this for "
       "anything no other tool covers (custom reports, scheduling maths, Qt GUI tweaks). Off unless the user enabled "
-      "raw access. Do not use it to change FSRS settings or memory states; those are read-only for Claude.",
+      "raw access. Do not use it to change FSRS settings or memory states; those are read-only.",
       {"code": S("Python source.")}, required=("code",), writes=True, destructive=True)
 def run_python(col, a):
     _py_ns.update({"mw": mw, "col": col, "aqt": aqt, "anki": anki})
@@ -687,7 +687,7 @@ def cards_edit(col, a):
             if not hasattr(card, k):
                 raise ToolError(f"Card has no attribute '{k}'")
             if FSRS_KEY.search(k):
-                raise ToolError(f"FSRS data is read-only for Claude ('{k}').")
+                raise ToolError(f"FSRS data is read-only ('{k}').")
             setattr(card, k, v)
     if hasattr(col, "update_cards"):
         col.update_cards(cards)
@@ -819,7 +819,7 @@ def get_deck_options(col, a):
             "all_presets": [{"id": c["id"], "name": c["name"]} for c in col.decks.all_config()]}
 
 
-# FSRS is read-only for Claude: these preset keys (at any depth) and card attributes can't be written.
+# FSRS is read-only for the assistant: these preset keys (at any depth) and card attributes can't be written.
 FSRS_KEY = re.compile(r"(?i)fsrs|retention|weight|ignorerevlogs|easyday|memory|decay|stability|difficulty")
 
 
@@ -846,7 +846,7 @@ def _fsrs_view(conf: dict) -> dict:
 def update_deck_options(col, a):
     blocked = _fsrs_keys_in(a["changes"])
     if blocked:
-        raise ToolError(f"FSRS settings are read-only for Claude ({', '.join(blocked)}). Change them in Anki's "
+        raise ToolError(f"FSRS settings are read-only ({', '.join(blocked)}). The user can change them in Anki's "
                         "deck options yourself.")
     conf = col.decks.config_dict_for_deck_id(_deck_id(col, a["deck"]))
     _merge(conf, a["changes"])
@@ -864,8 +864,8 @@ def set_deck_preset(col, a):
     target = _fsrs_view(source)
     changed = [col.decks.name(d) for d in dids if _fsrs_view(col.decks.config_dict_for_deck_id(d)) != target]
     if changed:
-        raise ToolError("FSRS settings are read-only for Claude, and this preset has different FSRS settings "
-                        f"from: {', '.join(changed)}. Change the preset in Anki yourself.")
+        raise ToolError("FSRS settings are read-only, and this preset has different FSRS settings "
+                        f"from: {', '.join(changed)}. The user can change the preset in Anki.")
     if conf is None:
         conf_id = col.decks.add_config_returning_id(a["preset"], copy.deepcopy(source))
     else:
@@ -1194,8 +1194,8 @@ def check_media(col, a):
 
 # ================================================================ grammar check (off by default)
 #
-# Claude reads the text of tomorrow's cards and proposes single-word fixes; these rules are enforced here, not
-# left to Claude: one word becomes one word, nothing else in the field changes, HTML/cloze/media/LaTeX/URLs are
+# The assistant reads the text of tomorrow's cards and proposes single-word fixes; these rules are enforced here, not
+# left to the assistant: one word becomes one word, nothing else in the field changes, HTML/cloze/media/LaTeX/URLs are
 # never touched, and the change must look like a typo fix. Medical terms get stricter limits, and any spelling
 # you use in other notes is treated as intentional and left alone.
 

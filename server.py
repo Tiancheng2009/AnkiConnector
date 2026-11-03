@@ -82,7 +82,7 @@ def _load_token() -> str:
 
 
 def write_tool_cache() -> None:
-    # The bridge serves this list when Anki is closed, so Claude still sees the tools (calls still fail).
+    # The bridge serves this list when Anki is closed, so the app still sees the tools (calls still fail).
     with open(os.path.join(user_files(), "tools.json"), "w", encoding="utf-8") as f:
         json.dump(tools.specs(), f, ensure_ascii=False)
 
@@ -126,7 +126,7 @@ def _call_tool(params: dict) -> dict:
         value = on_main(lambda: tools.call(name, args))
     except tools.ToolError as e:
         return {"content": [{"type": "text", "text": str(e)}], "isError": True}
-    except Exception as e:  # noqa: BLE001 - reported to Claude as a tool error
+    except Exception as e:  # noqa: BLE001 - reported to the assistant as a tool error
         text = f"{type(e).__name__}: {e}\n\n{traceback.format_exc(limit=8)}"
         return {"content": [{"type": "text", "text": text}], "isError": True}
     if isinstance(value, tools.Content):
@@ -172,7 +172,7 @@ def handle(msg: Any) -> dict | None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "AnkiClaudeMCP"
+    server_version = "AnkiAIAssistantConnector"
 
     def log_message(self, *args: Any) -> None:
         pass
@@ -232,12 +232,12 @@ def start(config: dict) -> None:
     write_tool_cache()
     port = int(config.get("port", 8767))
     if not 1024 <= port <= 65535:
-        print(f"Claude MCP Server: invalid port {port}; using 8767")
+        print(f"AI Assistant Connector: invalid port {port}; using 8767")
         port = 8767
     try:
         _httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError as e:
-        print(f"Claude MCP Server: could not listen on 127.0.0.1:{port}: {e}")
+        print(f"AI Assistant Connector: could not listen on 127.0.0.1:{port}: {e}")
         return
     _httpd.daemon_threads = True
     threading.Thread(target=_httpd.serve_forever, name="claude-mcp", daemon=True).start()

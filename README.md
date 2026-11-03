@@ -1,6 +1,8 @@
-# Claude MCP Server (Anki add-on)
+# AI Assistant Connector (Anki add-on)
 
-Gives Claude read/write access to the open Anki collection over MCP. Works on Windows, macOS and Linux.
+Lets an AI assistant read and change your open Anki collection, safely and on your own computer. Works with
+**Claude** (desktop app or Claude Code) and **ChatGPT** (Codex in the ChatGPT desktop app), on Windows, macOS and
+Linux. It's one add-on for all of them; you just connect the app you use.
 
 ## Limits (by design)
 
@@ -8,38 +10,39 @@ Gives Claude read/write access to the open Anki collection over MCP. Works on Wi
   window is open. There is no headless or cloud mode.
 - **This computer only.** It listens on 127.0.0.1, rejects any connection that doesn't come from this computer,
   and needs the per-computer token.
-- **FSRS is read-only.** Claude can read FSRS parameters, desired retention and card memory states, but the tools
+- **FSRS is read-only.** The assistant can read FSRS parameters, desired retention and card memory states, but the tools
   refuse to change them (deck options, switching presets, raw card edits). Normal reviews still update memory
   states, as in Anki itself.
 - **No raw code or SQL by default.** `run_python` and `sql_execute` are off unless you set `enable_raw_access`
   (see config). `sql_query` is enforced read-only.
-- **Grammar check (off by default).** With `grammar_check` on, Claude can fix misspelled single words in
+- **Grammar check (off by default).** With `grammar_check` on, the assistant can fix misspelled single words in
   tomorrow's review cards, within strict limits enforced by the add-on (see config). Medical terms get stricter
   limits. Changes are logged to `user_files/grammar_log.jsonl`.
-- **Restrict edits (off by default).** With `restrict_edits` on, the only editing tools Claude can see or run are
+- **Restrict edits (off by default).** With `restrict_edits` on, the only editing tools the assistant can see or run are
   the ones you list in `allowed_edit_tools`; reading is unaffected. No tool can change the add-on's config.
 - `store_media` only copies media-type files, never from Anki's own folders, and only downloads public http(s) URLs.
 
-## Install (Windows or macOS)
+## Install
 
-There are two parts: this Anki add-on, and the Claude side.
+**Step 1, everyone:** in Anki, Tools > Add-ons > Install from file..., pick `ai_assistant_connector.ankiaddon`,
+then restart Anki.
 
-1. **Anki:** Tools > Add-ons > Install from file... and pick `claude_anki_mcp.ankiaddon`. Restart Anki.
-2. **Claude desktop app:** double-click `anki-plus.mcpb` (or drag it into Claude's Settings > Extensions)
-   and click Install.
-3. **Claude Code (optional):** in Anki, Tools > Connect Claude Code (MCP)..., then restart Claude Code.
-4. **ChatGPT (optional):** in Anki, Tools > Connect ChatGPT (Codex)..., then restart the ChatGPT desktop app and
-   use Codex there. This adds Anki to Codex's `config.toml` (backed up once as `config.toml.bak-anki`). Regular
-   ChatGPT chats can't use it, because they only reach servers on the internet, and this add-on stays on your
-   computer.
+**Step 2, the app you use** (you can connect more than one):
 
-Keep Anki open while using the connector.
+- **Claude desktop app:** double-click `anki-plus.mcpb` (or drag it into Claude's Settings > Extensions) and click
+  Install.
+- **Claude Code:** in Anki, Tools > Connect Claude Code (MCP)..., then restart Claude Code.
+- **ChatGPT:** in Anki, Tools > Connect ChatGPT (Codex)..., then restart the ChatGPT desktop app and use Codex there.
+  This adds Anki to Codex's `config.toml` (backed up once as `config.toml.bak-anki`). Regular ChatGPT chats can't
+  use it, because they only reach servers on the internet, and this add-on stays on your computer.
+
+Keep Anki open while you use it.
 
 ## macOS power saving
 
 To save battery, macOS puts apps you aren't looking at to sleep ("App Nap"). While Anki is in the background,
-Claude's Anki actions can then be slow. The `macos_power_saving` setting
-(Tools > Add-ons > Claude MCP Server > Config) controls this:
+the assistant's Anki actions can then be slow. The `macos_power_saving` setting
+(Tools > Add-ons > AI Assistant Connector > Config) controls this:
 
 - `true` (default) – normal macOS behaviour; Anki may nap in the background.
 - `false` – Anki stays responsive in the background. Uses a little more battery; the Mac can still sleep.
@@ -75,7 +78,7 @@ To revoke access: disable the add-on in Tools > Add-ons, or delete `user_files/t
 
 ## Releases
 
-When a new version lands on `main`, GitHub Actions runs the tests, builds `claude_anki_mcp.ankiaddon` and
+When a new version lands on `main`, GitHub Actions runs the tests, builds `ai_assistant_connector.ankiaddon` and
 `anki-plus.mcpb`, and publishes them as the `vX.Y.Z` release (`.github/workflows/release.yml`). Nothing is
 published if a test fails, and a version that already has a release is skipped. The release text comes from that
 version's section in `CHANGELOG.md`, so add one before bumping the version (editing it later updates the text).
