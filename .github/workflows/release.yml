@@ -8,6 +8,9 @@
 # both files and creates the vX.Y.Z tag and release, with notes from CHANGELOG.md. Pushing a vX.Y.Z tag
 # yourself works too (it must match the files). Nothing is published if a test fails. Editing CHANGELOG.md
 # refreshes the notes of the current version's release.
+#
+# A published version is never replaced by a push. To rebuild it from the current main (tests, files, notes and
+# tag), run this workflow by hand with "replace" ticked (Actions > Release > Run workflow).
 name: Release
 
 on:
@@ -16,6 +19,11 @@ on:
     paths: ["manifest.json", "CHANGELOG.md", ".github/workflows/release.yml"]
     tags: ["v*.*.*"]
   workflow_dispatch:
+    inputs:
+      replace:
+        description: "Rebuild the current version's release from this commit (replaces its files and tag)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -41,7 +49,10 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME doesn't match the files' version $version"; exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if gh release view "$tag" >/dev/null 2>&1; then
+          if [ "${{ inputs.replace }}" = true ]; then
+            echo "Rebuilding $tag from $GITHUB_SHA."
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          elif gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; nothing to do."
             echo "new=false" >> "$GITHUB_OUTPUT"
           else
@@ -70,6 +81,7 @@ jobs:
           python tests/test_grammar.py
           python tests/test_restrict.py
           python tests/test_edge.py
+          python tests/test_chatgpt.py
 
       - name: Build .ankiaddon and .mcpb
         if: steps.version.outputs.new == 'true'
@@ -79,6 +91,9 @@ jobs:
         if: steps.version.outputs.new == 'true'
         run: |
           tag="${{ steps.version.outputs.tag }}"
+          if [ "${{ inputs.replace }}" = true ] && gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --cleanup-tag --yes
+          fi
           prerelease=""
           case "$tag" in v0.*) prerelease="--prerelease" ;; esac
           gh release create "$tag" dist/claude_anki_mcp.ankiaddon dist/anki-plus.mcpb \
