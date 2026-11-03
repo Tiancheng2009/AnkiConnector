@@ -70,9 +70,11 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the Anki library (for the tests)
+      - name: Install the Anki library and Anki's GUI (for the tests)
         if: steps.version.outputs.new == 'true'
-        run: pip install anki==26.9.3
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
+          pip install anki==26.9.3 aqt==26.9.3
 
       - name: Run tests
         if: steps.version.outputs.new == 'true'
@@ -83,6 +85,7 @@ jobs:
           python tests/test_edge.py
           python tests/test_chatgpt.py
           python tests/test_connection.py
+          python tests/test_dialog.py
 
       - name: Build .ankiaddon and .mcpb
         if: steps.version.outputs.new == 'true'

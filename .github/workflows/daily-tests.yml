@@ -1,4 +1,4 @@
-# Runs every test suite (safety, grammar, restrict, edge cases, ChatGPT setup, connection) every day at 04:00 US Central time
+# Runs every test suite (safety, grammar, restrict, edge cases, ChatGPT setup, connection, dialog) every day at 04:00 US Central time
 # (America/Chicago), and on demand from the Actions tab.
 #
 # GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
@@ -43,13 +43,15 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the Anki library
-        run: pip install anki==26.9.3
+      - name: Install the Anki library and Anki's GUI (for the dialog test)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
+          pip install anki==26.9.3 aqt==26.9.3
 
       - name: Run tests
         run: |
           status=0
-          for t in safety grammar restrict edge chatgpt connection; do
+          for t in safety grammar restrict edge chatgpt connection dialog; do
             echo "::group::test_$t.py"
             python "tests/test_$t.py" || status=1
             echo "::endgroup::"

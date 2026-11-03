@@ -161,6 +161,18 @@ Keep Anki open while you use it.
 
 You can ignore the "Source code" downloads; GitHub adds them to every release.
 
+## Is it safe?
+
+- **It only works on your computer.** Nothing on the internet can connect to it, and it stops when you close Anki.
+- **You have your own secret key.** Each install makes its own. See it or replace it in **Tools > AI connection
+  details...**. Don't share it.
+- **You can undo its changes.** Each change the assistant makes is one step in **Edit > Undo**, and Anki backs up
+  your cards before big changes.
+- **Your study schedule is protected.** The assistant can read your FSRS settings but can't change them.
+- **Risky powers are off.** Running code and editing the database directly stay off unless you turn them on.
+- **What leaves your computer:** the cards the assistant reads are sent to the AI company (Anthropic or OpenAI) so
+  it can answer you, just like anything you type in a chat.
+
 ## What's new in {version}
 
 {changes}

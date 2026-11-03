@@ -4,6 +4,32 @@ Lets an AI assistant read and change your open Anki collection, safely and on yo
 **Claude** (desktop app or Claude Code) and **ChatGPT** (Codex in the ChatGPT desktop app), on Windows, macOS and
 Linux. It's one add-on for all of them; you just connect the app you use.
 
+## Is it safe?
+
+In short: it only works on your computer, you hold the key, and you can undo its changes.
+
+- **It only works on your computer.** The add-on only accepts connections from the computer it's installed on.
+  Nothing on the internet, and no other device on your Wi-Fi, can connect to it. It runs only while Anki is open.
+- **You have your own secret key.** Each install creates its own random key (a "token"). An app needs it to
+  connect, and the Connect menu items set it up for you. You can see it, copy it, or replace it at any time in
+  **Tools > AI connection details...**. Replacing it locks out anything that had the old one. Treat it like a
+  password and don't share it.
+- **You can undo its changes.** Each change the assistant makes is a single step in **Edit > Undo**, and Anki
+  backs up your collection before big changes such as deleting. The exceptions are syncing with AnkiWeb and the
+  raw database tool (which is off unless you turn it on).
+- **Your study schedule is protected.** The assistant can read your FSRS settings and how well you know each card,
+  but it can't change them. Reviewing cards still updates them, the same as studying in Anki.
+- **Risky powers are off.** Running code and editing the database directly are off unless you turn them on in
+  the add-on's settings. Read-only database searches can't change anything.
+- **You decide what it can change.** Turn on "restrict edits" in the add-on's settings to allow only the kinds of
+  changes you list, for example only grammar fixes.
+- **Syncing is up to you.** It only syncs with AnkiWeb when the sync tool is used; nothing syncs by itself.
+- **What does leave your computer:** when the assistant reads your cards, that text is sent to the AI company
+  you use (Anthropic for Claude, OpenAI for ChatGPT) so it can answer you, just like anything you type in a chat.
+  The add-on itself sends nothing anywhere else.
+
+The technical details are below.
+
 ## Limits (by design)
 
 - **Anki must be open.** The server runs inside the Anki desktop app and refuses every call unless Anki's main
