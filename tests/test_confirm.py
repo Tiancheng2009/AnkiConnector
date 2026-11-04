@@ -1,0 +1,107 @@
+"""Card deletion and note type changes ask the person in Anki first; anything else doesn't. Run from the repo root."""
+exec(open(__file__.replace("test_confirm.py", "test_safety.py")).read().split('print("== raw access")')[0])
+
+def check(label, cond):                     # this file checks plain true/false values
+    global ok, fail
+    ok += bool(cond); fail += not cond
+    print(("PASS " if cond else "FAIL ") + label)
+
+answers, asked = [], []
+def ask(app, title, details, can_undo):
+    asked.append({"app": app, "title": title, "details": details, "undo": can_undo})
+    return answers.pop(0) if answers else False          # nobody answered: Deny
+tools.ask_change = ask
+
+def note(front, deck="Default", nt="Basic"):
+    m = col.models.by_name(nt); x = col.new_note(m); x[list(x.keys())[0]] = front
+    col.add_note(x, col.decks.id(deck)); return x
+bio = [note(f"Mitochondria {i}", "Biology::Cells") for i in range(4)]
+keep = note("Keep me", "Spanish")
+def count(): return col.db.scalar("select count() from notes")
+def call_as(app, name, args):
+    return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}, app)
+def result_text(r): return r["result"]["content"][0]["text"]
+
+print("== deleting notes")
+before = count()
+r = call_as("Claude", "delete_notes", {"note_ids": [n.id for n in bio]})
+check("asks before deleting", len(asked) == 1)
+a = asked[-1]
+check("names the app and says exactly what", a["app"] == "Claude" and a["title"] == "delete 4 notes (4 cards)")
+check("says which deck and shows examples", "Biology::Cells" in a["details"] and "Mitochondria 0" in a["details"])
+check("says it can be undone", a["undo"] is True)
+check("no answer = Deny: nothing deleted, and the AI is told", count() == before and r["result"]["isError"]
+      and "said no in Anki" in result_text(r))
+answers.append(False)
+r = call_as("ChatGPT", "delete_notes", {"query": '"deck:Biology::Cells"'})
+check("Deny: nothing deleted", count() == before and "said no" in result_text(r) and asked[-1]["app"] == "ChatGPT")
+answers.append(True)
+r = call_as("Claude", "delete_notes", {"note_ids": [bio[0].id]})
+check("Allow: deleted", count() == before - 1 and not r["result"]["isError"] and asked[-1]["title"] == "delete 1 note (1 card)")
+n_asked = len(asked)
+r = call_as("Claude", "delete_notes", {"query": "deck:NoSuchDeck"})
+check("nothing matches: nothing to ask about", len(asked) == n_asked)
+
+print("== deleting decks")
+answers.append(False)
+r = call_as("Claude", "delete_decks", {"decks": ["Biology::Cells"]})
+check("asks with the deck and its card count", asked[-1]["title"] == "delete 1 deck and the 3 cards in them"
+      and "Biology::Cells" in asked[-1]["details"])
+check("Deny: deck and cards kept", col.decks.id_for_name("Biology::Cells") and count() == before - 1)
+
+print("== note types")
+answers.append(False)
+r = call_as("Claude", "update_note_type", {"name": "Basic", "css": ".card{color:red}"})
+check("editing a note type asks", asked[-1]["title"] == 'change the note type "Basic"' and "replace its styling" in asked[-1]["details"])
+check("Deny: styling unchanged", "color:red" not in col.models.by_name("Basic")["css"])
+answers.append(True)
+call_as("Claude", "update_note_type", {"name": "Basic", "css": ".card{color:red}"})
+check("Allow: styling changed", "color:red" in col.models.by_name("Basic")["css"])
+n_asked = len(asked)
+r = call_as("Claude", "note_type_fields", {"name": "Basic", "add": ["Extra"]})
+check("full-sync change without the user's OK is refused before asking", len(asked) == n_asked and "full sync" in result_text(r).lower())
+answers.append(False)
+r = call_as("Claude", "note_type_fields", {"name": "Basic", "remove": ["Back"], "confirm_full_sync": True})
+check("removing a field asks, says how many notes lose text and that a full sync follows",
+      "delete field Back" in asked[-1]["details"] and "notes" in asked[-1]["details"] and "upload your whole collection" in asked[-1]["details"])
+check("Deny: field kept", "Back" in [f["name"] for f in col.models.by_name("Basic")["flds"]])
+answers.append(False)
+r = call_as("Claude", "change_note_type", {"note_ids": [keep.id], "new_note_type": "Cloze", "confirm_full_sync": True})
+check("changing a note's type asks, naming both types and emptied fields",
+      asked[-1]["title"] == 'change 1 note from "Basic" to "Cloze"' and "emptied" in asked[-1]["details"])
+answers.append(False)
+r = call_as("Claude", "delete_note_type", {"name": "Basic (and reversed card)", "confirm_full_sync": True})
+check("deleting a note type asks", asked[-1]["title"].startswith('delete the note type "Basic (and reversed card)"'))
+check("Deny: note type kept", col.models.by_name("Basic (and reversed card)") is not None)
+
+print("== everything else doesn't ask")
+n_asked = len(asked)
+for name, args in [("add_tags", {"note_ids": [keep.id], "tags": ["x"]}), ("search_notes", {"query": ""}),
+                   ("update_notes", {"updates": [{"note_id": keep.id, "fields": {"Front": "Kept"}}]}),
+                   ("cards_suspend", {"query": "deck:Spanish"}), ("create_deck", {"name": "New deck"})]:
+    r = call_as("Claude", name, args)
+    check(f"{name} runs without asking", not r["result"]["isError"])
+check("no prompts for those", len(asked) == n_asked)
+
+print("== raw tools (when enabled)")
+cfg["enable_raw_access"] = True
+answers.append(False)
+r = call_as("Claude", "sql_execute", {"sql": "delete from notes"})
+check("direct database edits ask, and say they can't be undone", asked[-1]["undo"] is False and "delete from notes" in asked[-1]["details"])
+check("Deny: database untouched", count() == before - 1)
+answers.append(False)
+r = call_as("Claude", "run_python", {"code": "col.remove_notes(col.find_notes(''))"})
+check("running code asks and shows the code", "remove_notes" in asked[-1]["details"] and count() == before - 1)
+cfg["enable_raw_access"] = False
+
+print("== if Anki can't ask")
+tools.ask_change = None
+r = call_as("Claude", "delete_notes", {"note_ids": [keep.id]})
+check("refused, nothing deleted", r["result"]["isError"] and "couldn't ask" in result_text(r) and count() == before - 1)
+tools.ask_change = ask
+
+print("== the app's name comes from its sign-in")
+check("local connections are named as such", server.handle.__defaults__ == ("An app on this computer",))
+print(f"\n{ok} passed, {fail} failed")
+col.close()
+sys.exit(1 if fail else 0)

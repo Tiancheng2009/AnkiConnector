@@ -26,6 +26,7 @@ def load(name):
     spec = importlib.util.spec_from_file_location(f"claude_anki_mcp.{name}", os.path.join(ADDON, f"{name}.py"))
     m = importlib.util.module_from_spec(spec); sys.modules[spec.name] = m; spec.loader.exec_module(m); return m
 tools = load("tools"); server = load("server")
+tools.ask_change = lambda *a: True   # the person clicks Allow (asking itself is tested in tests/test_confirm.py)
 
 ok = fail = 0
 def check(label, fn, expect_error=None):

@@ -21,6 +21,11 @@ grammar check". The add-on itself enforces the limits, whatever the assistant as
 Each run is one Anki undo step, a backup is taken first, and every change is logged in
 `user_files/grammar_log.jsonl`.
 
+**Always asked first (not a setting):** deleting notes, decks or card types, and changing note types (converting
+notes, editing a note type or its fields, deleting one) always show an Allow/Deny prompt in Anki first, whatever app
+asks. So do `run_python` and `sql_execute` when raw access is on. Deny is the default; no answer in 2 minutes means
+Deny.
+
 **restrict_edits** – `false` (default): every editing tool is available, as before. `true`: The assistant can still read
 everything, but the only editing tools it sees or can run are the ones named in **allowed_edit_tools**. Anything
 else is refused by Anki, however the assistant asks. Applies immediately; restart your AI app to refresh its tool list.

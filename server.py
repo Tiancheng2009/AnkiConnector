@@ -142,11 +142,11 @@ def _default(o: Any) -> Any:
     return str(o)
 
 
-def _call_tool(params: dict) -> dict:
+def _call_tool(params: dict, app: str) -> dict:
     name = params.get("name", "")
     args = params.get("arguments") or {}
     try:
-        value = on_main(lambda: tools.call(name, args))
+        value = on_main(lambda: tools.call(name, args, app=app))
     except tools.ToolError as e:
         return {"content": [{"type": "text", "text": str(e)}], "isError": True}
     except Exception as e:  # noqa: BLE001 - reported to the assistant as a tool error
@@ -164,7 +164,7 @@ def _error(mid: Any, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
 
-def handle(msg: Any) -> dict | None:
+def handle(msg: Any, app: str = "An app on this computer") -> dict | None:
     if not isinstance(msg, dict):
         return _error(None, -32600, "Invalid request")
     mid = msg.get("id")
@@ -186,7 +186,7 @@ def handle(msg: Any) -> dict | None:
         elif method == "tools/list":
             result = {"tools": tools.specs()}
         elif method == "tools/call":
-            result = _call_tool(params)
+            result = _call_tool(params, app)
         else:
             return _error(mid, -32601, f"Method not found: {method}")
     except Exception as e:  # noqa: BLE001

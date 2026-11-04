@@ -209,6 +209,8 @@ You can ignore the "Source code" downloads; GitHub adds them to every release.
 - **Off until you turn it on,** and it only works while Anki is open.
 - **You approve every app in Anki.** Anki shows the app's real web address and warns you if it isn't ChatGPT or
   Claude. Remove an app at any time.
+- **You approve deleting cards and changing note types.** Anki shows exactly what would happen and waits for you
+  to click **Allow**.
 - **You can undo its changes.** Each change is one step in **Edit > Undo**, and Anki backs up your cards before
   big changes.
 - **Your study schedule is protected.** The assistant can read your FSRS settings but can't change them.

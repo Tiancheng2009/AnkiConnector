@@ -193,7 +193,137 @@ def _refresh_gui() -> None:
         mw.update_undo_actions()
 
 
-def call(name: str, args: dict) -> Any:
+# Card deletion and note type changes need the person at the computer to say yes in Anki, whatever app asks and
+# whatever that app's own settings are. Set by the add-on (setup.ask_change); if it's missing, these are refused.
+ASK_FIRST = {"delete_notes", "delete_decks", "delete_note_type", "change_note_type", "update_note_type",
+             "note_type_fields", "run_python", "sql_execute"}
+ask_change: Callable[[str, str, str, bool], bool] | None = None   # (app, title, details, can_undo) -> allowed?
+ASK_TIMEOUT = 120   # seconds; no answer means no
+
+
+def _plain_text(html: str, limit: int = 60) -> str:
+    import html as _html
+    import re as _re
+
+    text = _re.sub(r"\s+", " ", _html.unescape(_re.sub(r"<[^>]+>|\[sound:[^\]]*\]", " ", html))).strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
+
+
+def _deck_names_for(col, cids: list[int], limit: int = 3) -> str:
+    if not cids:
+        return ""
+    counts: dict[str, int] = {}
+    for i in range(0, len(cids), 500):
+        chunk = ",".join(str(int(c)) for c in cids[i:i + 500])
+        for did, n in col.db.all(f"select did, count() from cards where id in ({chunk}) group by did"):
+            name = col.decks.name(did)
+            counts[name] = counts.get(name, 0) + n
+    names = sorted(counts, key=counts.get, reverse=True)
+    return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
+    """(title, details, can be undone) for the prompt, or None if there's nothing to ask about."""
+    if name == "delete_notes":
+        nids = _note_ids(col, a)
+        if not nids:
+            return None
+        cids = [c for i in range(0, len(nids), 500) for c in col.db.list(
+            f"select id from cards where nid in ({','.join(str(int(n)) for n in nids[i:i + 500])})")]
+        examples = []
+        for nid in nids[:3]:
+            with contextlib.suppress(Exception):
+                note = col.get_note(nid)
+                examples.append("• " + (_plain_text(note.fields[0]) or "(empty)"))
+        where = _deck_names_for(col, cids)
+        return (f"delete {_plural(len(nids), 'note')} ({_plural(len(cids), 'card')})",
+                (f"From: {where}\n" if where else "") + ("Including:\n" + "\n".join(examples) if examples else "")
+                + ("\n…" if len(nids) > 3 else ""), True)
+    if name == "delete_decks":
+        names = [col.decks.name(_deck_id(col, d)) for d in a.get("decks") or []]
+        cards = len(col.find_cards(" or ".join(f'"deck:{n}"' for n in names))) if names else 0
+        return (f"delete {_plural(len(names), 'deck')} and the {_plural(cards, 'card')} in them",
+                "Decks (with their subdecks): " + ", ".join(names), True)
+    if name == "delete_note_type":
+        nt = _notetype(col, a["name"])
+        n = col.models.use_count(nt)
+        return (f"delete the note type \"{nt['name']}\" and all {_plural(n, 'note')} that use it",
+                "Your next AnkiWeb sync will need to upload your whole collection.", True)
+    if name == "change_note_type":
+        nids = [int(n) for n in a.get("note_ids") or []]
+        if not nids:
+            return None
+        old = col.get_note(nids[0]).note_type()
+        new = _notetype(col, a["new_note_type"])
+        fmap = a.get("field_map") or {f["name"]: f["name"] for f in old["flds"] if f["name"] in {g["name"] for g in new["flds"]}}
+        dropped = [f["name"] for f in old["flds"] if f["name"] not in fmap]
+        return (f"change {_plural(len(nids), 'note')} from \"{old['name']}\" to \"{new['name']}\"",
+                (f"These fields would be emptied: {', '.join(dropped)}\n" if dropped else "")
+                + "Your next AnkiWeb sync will need to upload your whole collection.", True)
+    if name == "update_note_type":
+        nt = _notetype(col, a["name"])
+        existing = {t["name"] for t in nt["tmpls"]}
+        changes = []
+        if a.get("new_name"):
+            changes.append(f"rename it to \"{a['new_name']}\"")
+        if a.get("css") is not None:
+            changes.append("replace its styling")
+        for t in a.get("templates") or []:
+            tname = t.get("name", "")
+            changes.append(("edit" if tname in existing else "add") + f" the card type \"{tname}\"")
+        removed = a.get("remove_templates") or []
+        if removed:
+            cards = sum(len(col.find_cards(f'"note:{nt["name"]}" "card:{r}"')) for r in removed)
+            changes.append(f"remove the card type(s) {', '.join(removed)}, deleting {_plural(cards, 'card')}")
+        if a.get("sort_field"):
+            changes.append(f"sort by \"{a['sort_field']}\"")
+        if not changes:
+            return None
+        structural = removed or any(t.get("name", "") not in existing for t in a.get("templates") or [])
+        return (f"change the note type \"{nt['name']}\"", "It would: " + "; ".join(changes) + "."
+                + ("\nYour next AnkiWeb sync will need to upload your whole collection." if structural else ""), True)
+    if name == "note_type_fields":
+        nt = _notetype(col, a["name"])
+        n = col.models.use_count(nt)
+        changes = [f"add field {f}" for f in a.get("add") or []]
+        changes += [f"delete field {f} (and its text in {_plural(n, 'note')})" for f in a.get("remove") or []]
+        changes += [f"rename field {k} to {v}" for k, v in (a.get("rename") or {}).items()]
+        changes += [f"move field {k}" for k in (a.get("reposition") or {})]
+        if not changes:
+            return None
+        return (f"change the fields of the note type \"{nt['name']}\"", "It would: " + "; ".join(changes) + "."
+                + "\nYour next AnkiWeb sync will need to upload your whole collection.", True)
+    if name == "run_python":
+        code = str(a.get("code", ""))
+        return ("run code inside Anki", "It can change or delete anything.\n\n" + code[:400]
+                + ("…" if len(code) > 400 else ""), True)
+    if name == "sql_execute":
+        sql = str(a.get("sql", ""))
+        return ("change your collection's database directly", "This can't be undone with Edit > Undo.\n\n"
+                + sql[:400] + ("…" if len(sql) > 400 else ""), False)
+    return None
+
+
+def _confirm(col, name: str, args: dict, app: str) -> None:
+    # The full-sync check comes first, so you're not asked about something that would be refused anyway.
+    if name in ("delete_note_type", "change_note_type", "note_type_fields"):
+        _require_full_sync_ok(args, name)
+    summary = describe_change(col, name, args)
+    if summary is None:
+        return
+    title, details, undoable = summary
+    if ask_change is None:
+        raise ToolError("This change needs the user's OK in Anki, and Anki couldn't ask. Nothing was changed.")
+    if not ask_change(app, title, details, undoable):
+        raise ToolError(f"The user said no in Anki (\"{title}\"). Nothing was changed. Don't try to make this "
+                        "change another way; ask the user what they'd like instead.")
+
+
+def call(name: str, args: dict, app: str = "An AI app") -> Any:
     t = TOOLS.get(name)
     if t is None:
         raise ToolError(f"Unknown tool: {name}")
@@ -206,6 +336,8 @@ def call(name: str, args: dict) -> Any:
     col = mw.col
     if col is None:
         raise ToolError("No Anki profile is open.")
+    if name in ASK_FIRST:
+        _confirm(col, name, args, app)
     if t.destructive:
         _auto_backup(col)
     if not t.writes:

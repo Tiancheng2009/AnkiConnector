@@ -91,6 +91,9 @@ def init() -> None:
     from . import server
 
     remote.handle_mcp = server.handle
+    from . import tools
+
+    tools.ask_change = ask_change
     add_menu()
     start_remote()
 
@@ -140,6 +143,33 @@ def ask_approval(name: str, host: str, known: bool) -> bool:
         mw.taskman.run_on_main(lambda: box_ref.get("box") and box_ref["box"].reject())
         return False
     return answer["allowed"]
+
+
+# ---------------------------------------------------------------- deleting cards / changing note types (shown in Anki)
+
+def change_text(app: str, title: str, details: str, can_undo: bool) -> tuple[str, str]:
+    """(window title, message) for the Allow/Deny prompt before a deletion or note type change."""
+    message = f"{app} wants to {title}.\n\n" + (details + "\n\n" if details else "")
+    message += ("You can undo this afterwards with Edit > Undo." if can_undo else "This can't be undone.")
+    return f"Allow {app} to make this change?", message
+
+
+def ask_change(app: str, title: str, details: str, can_undo: bool) -> bool:
+    """Runs on Anki's main thread (inside the tool call). Deny is the default; no answer in time means Deny."""
+    from aqt.qt import QMessageBox, QTimer
+
+    from . import tools
+
+    heading, message = change_text(app, title, details, can_undo)
+    box = QMessageBox(QMessageBox.Icon.Warning, heading, message, parent=mw)
+    allow = box.addButton("Allow", QMessageBox.ButtonRole.AcceptRole)
+    deny = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(deny)
+    box.setEscapeButton(deny)
+    QTimer.singleShot(int(tools.ASK_TIMEOUT * 1000), box.reject)
+    mw.activateWindow()
+    box.exec()
+    return box.clickedButton() is allow
 
 
 # ---------------------------------------------------------------- the window

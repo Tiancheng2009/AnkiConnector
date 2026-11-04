@@ -43,7 +43,11 @@ pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["c
 def load(name):
     spec = importlib.util.spec_from_file_location(f"claude_anki_mcp.{name}", os.path.join(ROOT, f"{name}.py"))
     m = importlib.util.module_from_spec(spec); sys.modules[spec.name] = m; spec.loader.exec_module(m); return m
-load("tools"); server = load("server"); remote = load("remote")
+tools = load("tools"); server = load("server"); remote = load("remote")
+asked = []
+def _ask_change(app, title, details, can_undo):
+    asked.append((app, title)); return True
+tools.ask_change = _ask_change
 remote.user_files_dir = lambda: tmp
 remote.handle_mcp = server.handle
 answers = []                                   # what the person at Anki clicks, in order

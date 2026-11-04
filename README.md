@@ -72,6 +72,10 @@ In short: you approve every app in Anki, you can undo its changes, and it's off 
   you don't answer. You can remove an app at any time; it loses access immediately.
 - **Your address is private.** It's long and random. If you think someone else has it, click **Get a new address**;
   the old one stops working.
+- **Deleting cards and changing note types need your OK.** Before ChatGPT or Claude deletes notes, decks or card
+  types, or changes a note type, Anki shows exactly what would happen (for example "Claude wants to delete 12 notes
+  from Biology::Cells", with examples) and waits for you to click **Allow**. **Deny** is the default, and no answer
+  within 2 minutes counts as Deny. This happens whatever the chat app's own settings are.
 - **You can undo its changes.** Each change the assistant makes is a single step in **Edit > Undo**, and Anki
   backs up your collection before big changes such as deleting. The exceptions are syncing with AnkiWeb and the
   raw database tool (which is off unless you turn it on).

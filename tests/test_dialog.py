@@ -278,6 +278,32 @@ check("shows each result with what to do", "The internet can reach the relay" in
 check("Copy report copies a plain report without secrets", seen["report"].startswith("AIConnector check") and "secret-token" not in seen["report"])
 check("Check again runs it again", seen["reruns"] == 2)
 
+print("== asking before deleting cards or changing note types")
+tools_mod = sys.modules["claude_anki_mcp.tools"]
+check("the add-on hooks the prompt up at startup", tools_mod.ask_change is setup.ask_change)
+title, text = setup.change_text("Claude", "delete 4 notes (4 cards)", "From: Biology::Cells", True)
+check("prompt names the app and the change, and says it can be undone",
+      title == "Allow Claude to make this change?" and text.startswith("Claude wants to delete 4 notes (4 cards).")
+      and "Biology::Cells" in text and "Edit > Undo" in text)
+check("prompt says when something can't be undone", "can't be undone" in setup.change_text("Claude", "x", "", False)[1])
+def press(label):
+    def go():
+        box = next(w for w in app.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible())
+        seen["change_box"] = (box.windowTitle(), box.defaultButton().text(), box.escapeButton().text())
+        next(b for b in box.buttons() if b.text() == label).click()
+    QTimer.singleShot(50, go)
+press("Allow")
+check("clicking Allow allows", setup.ask_change("Claude", "delete 1 note (1 card)", "", True) is True)
+check("Deny is the default button, and Escape means Deny",
+      seen["change_box"] == ("Allow Claude to make this change?", "Deny", "Deny"))
+press("Deny")
+check("clicking Deny denies", setup.ask_change("Claude", "delete 1 note (1 card)", "", True) is False)
+tools_mod.ASK_TIMEOUT = 0.3
+started = time.time()
+check("no answer in time counts as Deny", setup.ask_change("ChatGPT", "delete 1 deck", "", True) is False
+      and time.time() - started < 5)
+tools_mod.ASK_TIMEOUT = 120
+
 check("no errors inside the window", not slot_errors)
 for e in slot_errors:
     print("   ", e)

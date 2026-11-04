@@ -17,3 +17,5 @@ First testing version.
   any time. Off until you turn it on.
 - **Claude desktop app without the internet:** the anki-plus.mcpb extension.
 - **Check my connection:** one click in the AIConnector menu checks everything and says what to fix.
+- **Asks before deleting cards or changing note types:** Anki shows exactly what would happen and waits for you
+  to click Allow; Deny is the default.

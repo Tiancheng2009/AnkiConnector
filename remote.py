@@ -39,7 +39,7 @@ KNOWN_APPS = {"chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "openai.co
 
 # Set by the add-on at startup (keeps this module testable without Anki).
 ask_approval: Callable[[str, str, bool], bool] | None = None   # (app name, web address, known?) -> allowed?
-handle_mcp: Callable[[Any], Any] | None = None                 # the add-on's MCP handler (server.handle)
+handle_mcp: Callable[..., Any] | None = None                   # the add-on's MCP handler: (msg, app name)
 on_change: Callable[[], None] | None = None                     # called when status or connected apps change
 user_files_dir: Callable[[], str] | None = None
 
@@ -442,16 +442,17 @@ def handle_request(state: dict, item: dict) -> tuple[int, dict, bytes]:
         if method != "POST":
             return 405, {"allow": "POST"}, b""
         challenge = {"www-authenticate": f'Bearer resource_metadata="{root}/.well-known/oauth-protected-resource/u/{install}/mcp"'}
-        if not _valid_access(headers.get("authorization", "")):
+        app = _valid_access(headers.get("authorization", ""))
+        if not app:
             return _json({"error": "unauthorized"}, 401, challenge)
         try:
             msg = json.loads(body or b"null")
         except ValueError:
             return _json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
         if isinstance(msg, list):   # a batch of messages
-            out = [r for r in map(handle_mcp, msg) if r is not None] or None
+            out = [r for r in (handle_mcp(m, app) for m in msg) if r is not None] or None
         else:
-            out = handle_mcp(msg)
+            out = handle_mcp(msg, app)
         if out is None:
             return 202, {}, b""
         return 200, {"content-type": "application/json"}, json.dumps(out, ensure_ascii=False, default=str).encode()
@@ -570,10 +571,12 @@ def _token(headers: dict, body: bytes) -> tuple[int, dict, bytes]:
     return _json(out)
 
 
-def _valid_access(auth: str) -> bool:
+def _valid_access(auth: str) -> str | None:
+    """The approved app's name if this is a valid sign-in, else None."""
     if not auth.startswith("Bearer "):
-        return False
+        return None
     state = load_state()
     grant = state.get("tokens", {}).get(_hash(auth[7:].strip()))
-    return bool(grant and grant["kind"] == "access" and grant["expires"] > _now()
-                and grant["client_id"] in state.get("clients", {}))
+    if grant and grant["kind"] == "access" and grant["expires"] > _now() and grant["client_id"] in state.get("clients", {}):
+        return state["clients"][grant["client_id"]].get("label") or "An app"
+    return None
