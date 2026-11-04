@@ -165,7 +165,7 @@ You can ignore the "Source code" downloads; GitHub adds them to every release.
 
 - **It only works on your computer.** Nothing on the internet can connect to it, and it stops when you close Anki.
 - **You have your own secret key.** Each install makes its own. See it or replace it in **AIConnector > Connection
-  details...**. Don't share it.
+  details...**, under **Advanced**. Don't share it.
 - **You can undo its changes.** Each change the assistant makes is one step in **Edit > Undo**, and Anki backs up
   your cards before big changes.
 - **Your study schedule is protected.** The assistant can read your FSRS settings but can't change them.

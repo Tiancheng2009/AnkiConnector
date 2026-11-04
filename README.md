@@ -12,7 +12,7 @@ In short: it only works on your computer, you hold the key, and you can undo its
   Nothing on the internet, and no other device on your Wi-Fi, can connect to it. It runs only while Anki is open.
 - **You have your own secret key.** Each install creates its own random key (a "token"). An app needs it to
   connect, and the Connect menu items set it up for you. You can see it, copy it, or replace it at any time in
-  **AIConnector > Connection details...**. Replacing it locks out anything that had the old one. Treat it like a
+  **AIConnector > Connection details...**, under **Advanced**. Replacing it locks out anything that had the old one. Treat it like a
   password and don't share it.
 - **You can undo its changes.** Each change the assistant makes is a single step in **Edit > Undo**, and Anki
   backs up your collection before big changes such as deleting. The exceptions are syncing with AnkiWeb and the
@@ -68,8 +68,9 @@ Help.
 ### Connecting by URL (any MCP app)
 
 Apps that connect to an MCP server by URL can use the add-on's server directly. In Anki, open
-**AIConnector > Connection details...** to see your own URL (`http://127.0.0.1:8767/mcp`, or your configured port) and
-token, with ready-to-paste setup for Claude Code, ChatGPT's Codex and other MCP apps. Every install generates its
+**AIConnector > Connection details...** to see your own URL (`http://127.0.0.1:8767/mcp`, or your configured port).
+Click **Advanced (for developers)** for your token and ready-to-paste setup for Claude Code, ChatGPT's Codex and other
+MCP apps. Every install generates its
 own random token; **New token...** replaces it if it ever leaks (apps connected through the Connect menu items or the
 Claude extension keep working; anything set up with the old token must be given the new one). The URL only works on
 this computer while Anki is open. Regular ChatGPT chats can't use it, because they only reach servers on the

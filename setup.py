@@ -206,41 +206,62 @@ def connection_snippets(url: str, token: str) -> dict[str, str]:
 
 
 def show_connection_details() -> None:
-    from aqt.qt import (QApplication, QComboBox, QDialog, QGridLayout, QLabel, QLineEdit, QPlainTextEdit,
-                        QPushButton)
+    from aqt.qt import (QApplication, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                        QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
     from aqt.utils import tooltip
 
     from . import server
 
     dialog = QDialog(mw)
     dialog.setWindowTitle("AIConnector: Connection details")
-    grid = QGridLayout(dialog)
-    intro = QLabel("Your own MCP connection to Anki. Most people don't need this: the Connect items in this "
-                   "AIConnector menu set everything up. Use these details for apps that connect to an MCP server by URL.\n\n"
-                   "Keep the token private: anyone with it can use Anki through this connection on this "
-                   "computer. It only works on this computer, while Anki is open.")
-    intro.setWordWrap(True)
-    grid.addWidget(intro, 0, 0, 1, 3)
+    layout = QVBoxLayout(dialog)
 
     def copy(text: str, what: str) -> None:
         QApplication.clipboard().setText(text)
         tooltip(f"{what} copied", parent=dialog)
 
+    # ---- simple view: what most people need
+    intro = QLabel("This is your Anki's private address for AI apps. It only works on this computer, "
+                   "while Anki is open.")
+    intro.setWordWrap(True)
+    layout.addWidget(intro)
+    url_row = QHBoxLayout()
     url_box = QLineEdit(server.connection_url())
     url_box.setReadOnly(True)
+    url_row.addWidget(url_box)
+    copy_url = QPushButton("Copy")
+    copy_url.clicked.connect(lambda: copy(url_box.text(), "Address"))
+    url_row.addWidget(copy_url)
+    layout.addLayout(url_row)
+    hint = QLabel("To connect Claude or ChatGPT, use <b>Connect Claude Code...</b> or <b>Connect ChatGPT "
+                  "(Codex)...</b> in the AIConnector menu. They set everything up for you.")
+    hint.setWordWrap(True)
+    layout.addWidget(hint)
+
+    # ---- advanced (collapsed): the token and manual setup, for developers
+    toggle = QPushButton("Advanced (for developers) ▸")
+    toggle.setCheckable(True)
+    toggle.setFlat(True)
+    toggle.setStyleSheet("text-align: left; padding: 4px 0;")
+    layout.addWidget(toggle)
+    advanced = QWidget()
+    grid = QGridLayout(advanced)
+    grid.setContentsMargins(0, 0, 0, 0)
+    note = QLabel("Apps you set up by hand also need this secret token. Keep it private: anyone with it can "
+                  "use Anki through this connection on this computer.")
+    note.setWordWrap(True)
+    grid.addWidget(note, 0, 0, 1, 3)
     token_box = QLineEdit(server.current_token())
     token_box.setReadOnly(True)
     token_box.setEchoMode(QLineEdit.EchoMode.Password)
-    rows = (("URL", url_box), ("Token", token_box))
-    for i, (label, box) in enumerate(rows, start=1):
-        grid.addWidget(QLabel(label), i, 0)
-        grid.addWidget(box, i, 1)
-        button = QPushButton("Copy")
-        button.clicked.connect(lambda _=False, b=box, l=label: copy(b.text(), l))
-        grid.addWidget(button, i, 2)
+    grid.addWidget(QLabel("Token"), 1, 0)
+    grid.addWidget(token_box, 1, 1)
+    copy_token = QPushButton("Copy")
+    copy_token.clicked.connect(lambda: copy(token_box.text(), "Token"))
+    grid.addWidget(copy_token, 1, 2)
     show = QPushButton("Show token")
     show.setCheckable(True)
-    grid.addWidget(show, 3, 1)
+    grid.addWidget(show, 2, 1)
 
     app_choice = QComboBox()
     snippet = QPlainTextEdit()
@@ -264,12 +285,13 @@ def show_connection_details() -> None:
 
     show.toggled.connect(on_show)
     app_choice.currentIndexChanged.connect(lambda _: refresh())
-    grid.addWidget(QLabel("Setup for"), 4, 0)
-    grid.addWidget(app_choice, 4, 1)
+    grid.addWidget(QLabel("Setup for"), 3, 0)
+    grid.addWidget(app_choice, 3, 1)
     copy_snippet = QPushButton("Copy")
     copy_snippet.clicked.connect(lambda: copy(setup_text(True), "Setup"))
-    grid.addWidget(copy_snippet, 4, 2)
-    grid.addWidget(snippet, 5, 0, 1, 3)
+    grid.addWidget(copy_snippet, 3, 2)
+    snippet.setMinimumHeight(90)
+    grid.addWidget(snippet, 4, 0, 1, 3)
 
     def new_token() -> None:
         if not askUser("Replace your token?\n\nApps connected with the Connect menu items or the Claude "
@@ -282,12 +304,26 @@ def show_connection_details() -> None:
 
     rotate = QPushButton("New token...")
     rotate.clicked.connect(new_token)
-    grid.addWidget(rotate, 6, 0)
+    grid.addWidget(rotate, 5, 0)
+    advanced.setVisible(False)
+    layout.addWidget(advanced)
+
+    def on_toggle(open_: bool) -> None:
+        advanced.setVisible(open_)
+        toggle.setText("Advanced (for developers) ▾" if open_ else "Advanced (for developers) ▸")
+        dialog.adjustSize()
+
+    toggle.toggled.connect(on_toggle)
+
+    close_row = QHBoxLayout()
+    close_row.addStretch()
     close = QPushButton("Close")
     close.clicked.connect(dialog.accept)
-    grid.addWidget(close, 6, 2)
+    close_row.addWidget(close)
+    layout.addLayout(close_row)
     refresh()
-    dialog.resize(640, 460)
+    dialog.setMinimumWidth(520)
+    dialog.adjustSize()
     dialog.exec()
 
 
