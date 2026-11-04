@@ -212,12 +212,19 @@ def call(name: str, args: dict) -> Any:
         return t.fn(col, args)
     # Merge everything this call changes into one undo step.
     pos = col.add_custom_undo_entry(f"AI assistant: {name}")
+    merged = True
     try:
-        return t.fn(col, args)
+        result = t.fn(col, args)
     finally:
-        with contextlib.suppress(Exception):
+        try:
             col.merge_undo_entries(pos)
+        except Exception:  # noqa: BLE001 - the step was pushed out of Anki's undo queue (too many changes)
+            merged = False
         _refresh_gui()
+    if not merged and isinstance(result, dict):
+        result["undo_warning"] = ("This change was too large to be a single Undo step: Edit > Undo (or the undo "
+                                  "tool) only reverts part of it. Tell the user.")
+    return result
 
 
 # ---------------------------------------------------------------- helpers
@@ -230,7 +237,7 @@ QUEUE = {-3: "buried (manual)", -2: "buried (sibling)", -1: "suspended", 0: "new
 def _card_ids(col, a: dict) -> list[int]:
     if a.get("card_ids"):
         return [int(x) for x in a["card_ids"]]
-    if a.get("query"):
+    if str(a.get("query") or "").strip():
         return list(col.find_cards(a["query"]))
     raise ToolError("Pass card_ids or a non-empty query.")
 
@@ -238,7 +245,7 @@ def _card_ids(col, a: dict) -> list[int]:
 def _note_ids(col, a: dict) -> list[int]:
     if a.get("note_ids"):
         return [int(x) for x in a["note_ids"]]
-    if a.get("query"):
+    if str(a.get("query") or "").strip():
         return list(col.find_notes(a["query"]))
     raise ToolError("Pass note_ids or a non-empty query.")
 
@@ -246,7 +253,13 @@ def _note_ids(col, a: dict) -> list[int]:
 def _deck_id(col, deck: Any, create: bool = False) -> int:
     if deck is None or deck == "":
         raise ToolError("A deck name or id is required.")
-    if isinstance(deck, int) or (isinstance(deck, str) and deck.isdigit()):
+    # A string is a name first (a deck may be called "1" or "2024"); a number, or a digit string no deck is
+    # named, is an id.
+    if not isinstance(deck, int):
+        did = col.decks.id_for_name(str(deck))
+        if did:
+            return did
+    if isinstance(deck, int) or str(deck).isdigit():
         if col.decks.get(int(deck), default=False):
             return int(deck)
     did = col.decks.id_for_name(str(deck))
@@ -258,8 +271,8 @@ def _deck_id(col, deck: Any, create: bool = False) -> int:
 
 
 def _notetype(col, name: Any) -> dict:
-    m = None
-    if isinstance(name, int) or (isinstance(name, str) and name.isdigit()):
+    m = None if isinstance(name, int) else col.models.by_name(str(name))
+    if m is None and (isinstance(name, int) or str(name).isdigit()):
         m = col.models.get(int(name))
     if m is None:
         m = col.models.by_name(str(name))
@@ -333,7 +346,7 @@ def _card_dict(col, card, render: bool = False) -> dict:
 
 
 def _page(ids: list[int], a: dict, default: int = 50) -> list[int]:
-    offset = int(a.get("offset") or 0)
+    offset = max(0, int(a.get("offset") or 0))
     limit = int(a.get("limit") or default)
     return ids[offset: offset + limit] if limit > 0 else ids[offset:]
 
@@ -469,7 +482,8 @@ def search_notes(col, a):
        "render": B("Include rendered question/answer HTML."),
        "limit": I("Max cards (default 50, 0 = all)."), "offset": I("Skip this many results.")})
 def search_cards(col, a):
-    order: Any = f"order by {a['order']}" if a.get("order") else True
+    sort = re.sub(r"(?i)^\s*order\s+by\s+", "", str(a.get("order") or "")).strip()
+    order: Any = sort or True  # Anki adds the "order by" itself
     ids = list(col.find_cards(a.get("query") or "", order=order))
     page = _page(ids, a)
     return {"total": len(ids), "returned": len(page),
@@ -523,7 +537,12 @@ def find_duplicates(col, a):
        "allow_duplicates": B("Add even if the first field duplicates an existing note (default false).")},
       required=("notes",), writes=True)
 def add_notes(col, a):
-    results = []
+    from anki.collection import AddNoteRequest
+
+    # Check every note first, then add them all in one batch: adding one at a time pushes one Anki undo step
+    # per note, and past Anki's undo limit (about 30) the whole call could no longer be undone as one step.
+    results: list[dict] = []
+    requests, slots, seen = [], [], set()
     for spec in a["notes"]:
         try:
             m = _notetype(col, spec.get("note_type") or spec.get("model") or "Basic")
@@ -536,13 +555,21 @@ def add_notes(col, a):
             problem = note.fields_check()
             if problem == 1:
                 raise ToolError("First field is empty")
-            if problem == 2 and not a.get("allow_duplicates"):
-                raise ToolError("Duplicate of an existing note")
-            col.add_note(note, _deck_id(col, spec.get("deck") or "Default", create=True))
-            results.append({"note_id": note.id})
+            key = (m["id"], re.sub(r"<[^>]*>", "", note.fields[0]).strip())
+            if not a.get("allow_duplicates") and (problem == 2 or key in seen):
+                raise ToolError("Duplicate of an existing note" if problem == 2 else
+                                "Duplicate of an earlier note in this call")
+            seen.add(key)
+            requests.append(AddNoteRequest(note=note, deck_id=_deck_id(col, spec.get("deck") or "Default", create=True)))
+            slots.append(len(results))
+            results.append({})
         except Exception as e:  # noqa: BLE001
             results.append({"error": str(e)})
-    return {"added": sum("note_id" in r for r in results), "results": results}
+    if requests:
+        col.add_notes(requests)
+        for i, req in zip(slots, requests):
+            results[i] = {"note_id": req.note.id}
+    return {"added": len(requests), "results": results}
 
 
 @tool("update_notes", "Edit notes. Each update: {note_id, fields: {name: html} (only listed fields change), "
@@ -724,12 +751,16 @@ def get_due_cards(col, a):
 def answer_card(col, a):
     from anki.scheduler.v3 import CardAnswer
 
-    rating = int(a["rating"])
+    try:
+        rating = float(a["rating"])
+    except (TypeError, ValueError):
+        rating = 0
     if rating not in RATING:
         raise ToolError("rating must be 1-4")
+    rating = int(rating)
     card = _card(col, a["card_id"])
     card.start_timer()
-    card.timer_started -= float(a.get("seconds") or 10)
+    card.timer_started -= max(0.0, float(a.get("seconds") if a.get("seconds") is not None else 10))
     states = col._backend.get_scheduling_states(card.id)
     answer = col.sched.build_answer(card=card, states=states, rating=getattr(CardAnswer, RATING[rating]))
     col.sched.answer_card(answer)
@@ -886,6 +917,9 @@ def set_deck_preset(col, a):
       required=("name", "search"), writes=True)
 def filtered_deck(col, a):
     existing = col.decks.id_for_name(a["name"]) or 0
+    if existing and not col.decks.is_filtered(existing):
+        raise ToolError(f"'{a['name']}' is a normal deck, not a filtered deck. Pick another name for the "
+                        "filtered deck.")
     fd = col.sched.get_or_create_filtered_deck(deck_id=existing)
     fd.name = a["name"]
     cfg = fd.config
@@ -1042,7 +1076,9 @@ def list_tags(col, a):
     if a.get("filter"):
         tags = [t for t in tags if fnmatch.fnmatch(t.lower(), a["filter"].lower())]
     if a.get("with_counts"):
-        return [{"tag": t, "notes": len(col.find_notes(f'"tag:{t}"'))} for t in tags]
+        from anki.collection import SearchNode
+
+        return [{"tag": t, "notes": len(col.find_notes(col.build_search_string(SearchNode(tag=t))))} for t in tags]
     return tags
 
 
