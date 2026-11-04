@@ -16,3 +16,4 @@ First testing version.
   custom connector in ChatGPT or Claude (web, desktop or phone). You approve each app in Anki and can remove it at
   any time. Off until you turn it on.
 - **Claude desktop app without the internet:** the anki-plus.mcpb extension.
+- **Check my connection:** one click in the AIConnector menu checks everything and says what to fix.

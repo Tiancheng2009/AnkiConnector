@@ -22,7 +22,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
-ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
+ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
                "manifest.json", "remote.py", "server.py", "setup.py", "tools.py"]
 # Every place the version is written: (file, regex whose group 1 is the version).
 VERSION_SPOTS = [
@@ -153,7 +153,8 @@ Lets **ChatGPT** and **Claude** chats use your Anki cards. You only need **ai_as
 3. **Add it to your chat:** in ChatGPT or Claude, open Settings, add a **custom connector**, and paste the address.
 4. **Approve it:** Anki asks if it may connect. Click **Allow**.
 
-Keep Anki open while you chat. **Claude desktop app, without the internet?** Download **anki-plus.mcpb** instead
+Keep Anki open while you chat. If something doesn't work, click **AIConnector > Check my connection**.
+**Claude desktop app, without the internet?** Download **anki-plus.mcpb** instead
 of steps 2 to 4 and double-click it.
 
 You can ignore the "Source code" downloads; GitHub adds them to every release.

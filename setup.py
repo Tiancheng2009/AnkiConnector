@@ -1,8 +1,10 @@
 """The AIConnector menu in Anki's menu bar (next to Help, like AnkiHub's), for people who aren't developers.
 
-One item, "Connect ChatGPT or Claude...": turn on remote access, copy your own address into ChatGPT or Claude as a
+"Connect ChatGPT or Claude...": turn on remote access, copy your own address into ChatGPT or Claude as a
 custom connector, approve it in Anki, and see or remove connected apps. The Claude desktop app can also use the
 anki-plus.mcpb extension instead, which works without the internet.
+
+"Check my connection": one click, no questions; runs every check (diagnostics.py) and explains what to do.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from typing import Any
 from aqt import mw
 from aqt.qt import QAction, QMenu
 
-from . import remote
+from . import diagnostics, remote
 
 MENU_TITLE = "AIConnector"
 ADDON_KEY = __name__.split(".")[0]
@@ -305,6 +307,116 @@ def _refresh_dialog() -> None:
         _dialog.refresh()
 
 
+# ---------------------------------------------------------------- Check my connection
+
+def _diagnostics_env() -> diagnostics.Env:
+    from . import server
+
+    def restart() -> None:
+        if _client is not None:
+            _client.stop()
+        start_remote()
+
+    return diagnostics.Env(
+        config=_config, collection_open=lambda: mw.col is not None, call_mcp=server.handle, remote=remote,
+        client=lambda: _client, restart_client=restart, http=_http(), local_url=server.connection_url,
+        local_token=server.current_token, version=server.SERVER_VERSION)
+
+
+ICONS = {diagnostics.OK: ("✓", "#2e7d32"), diagnostics.WARN: ("⚠", "#b26a00"), diagnostics.FAIL: ("✗", "#c62828"),
+         diagnostics.SKIP: ("–", "gray")}
+
+
+def show_check_window() -> None:
+    """Runs every check straight away and shows the results; nothing to fill in."""
+    import html as _html
+
+    from aqt.qt import (QApplication, QDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
+                        QWidget)
+    from aqt.utils import tooltip
+
+    dialog = QDialog(mw)
+    dialog.setWindowTitle("AIConnector: Check my connection")
+    layout = QVBoxLayout(dialog)
+    headline = QLabel()
+    headline.setWordWrap(True)
+    headline.setStyleSheet("font-weight: bold; font-size: 14px")
+    layout.addWidget(headline)
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    holder = QWidget()
+    rows = QVBoxLayout(holder)
+    rows.addStretch()
+    scroll.setWidget(holder)
+    layout.addWidget(scroll)
+    buttons = QHBoxLayout()
+    again = QPushButton("Check again")
+    copy = QPushButton("Copy report")
+    close = QPushButton("Close")
+    buttons.addWidget(again)
+    buttons.addWidget(copy)
+    buttons.addStretch()
+    buttons.addWidget(close)
+    layout.addLayout(buttons)
+    close.clicked.connect(dialog.accept)
+    found: list[diagnostics.Check] = []
+    running = {"now": False}
+    from . import server
+
+    def add_row(check: diagnostics.Check) -> None:
+        mark, colour = ICONS[check.status]
+        text = (f"<span style='color:{colour};font-size:15px'>{mark}</span>&nbsp; <b>{_html.escape(check.title)}</b>"
+                f"<br><span>{_html.escape(check.found)}</span>")
+        if check.fix and check.status in (diagnostics.WARN, diagnostics.FAIL):
+            text += f"<br><span style='color:{colour}'>What to do: {_html.escape(check.fix)}</span>"
+        row = QLabel(text)
+        row.setWordWrap(True)
+        rows.insertWidget(rows.count() - 1, row)
+
+    def finished() -> None:
+        running["now"] = False
+        headline.setText(diagnostics.summary(found))
+        again.setEnabled(True)
+        copy.setEnabled(True)
+
+    def run() -> None:
+        if running["now"]:
+            return
+        running["now"] = True
+        found.clear()
+        while rows.count() > 1:
+            old = rows.takeAt(0).widget()
+            if old:
+                old.deleteLater()
+        headline.setText("Checking everything... (this takes a few seconds)")
+        again.setEnabled(False)
+        copy.setEnabled(False)
+
+        def progress(check: diagnostics.Check) -> None:
+            found.append(check)
+            mw.taskman.run_on_main(lambda c=check: add_row(c))
+
+        def work() -> None:
+            try:
+                diagnostics.run_checks(_diagnostics_env(), progress)
+            except Exception as e:  # noqa: BLE001 - the check itself must never crash Anki
+                progress(diagnostics.Check(diagnostics.FAIL, "The check finished", f"The check stopped early "
+                         f"({type(e).__name__}).", "Restart Anki and try again."))
+            mw.taskman.run_on_main(finished)
+
+        threading.Thread(target=work, name="aiconnector-check", daemon=True).start()
+
+    def copy_report() -> None:
+        QApplication.clipboard().setText(diagnostics.report(found, server.SERVER_VERSION))
+        tooltip("Report copied (it contains no passwords or private addresses)", parent=dialog)
+
+    again.clicked.connect(run)
+    copy.clicked.connect(copy_report)
+    dialog.resize(560, 560)
+    run()
+    dialog.exec()
+
+
 # ---------------------------------------------------------------- the menu
 
 def add_menu() -> QMenu:
@@ -313,9 +425,11 @@ def add_menu() -> QMenu:
     if existing is not None:
         return existing
     menu = QMenu(MENU_TITLE, mw)
-    action = QAction("Connect ChatGPT or Claude...", menu)
-    action.triggered.connect(show_connect_window)
-    menu.addAction(action)
+    for label, handler in (("Connect ChatGPT or Claude...", show_connect_window),
+                           ("Check my connection", show_check_window)):
+        action = QAction(label, menu)
+        action.triggered.connect(handler)
+        menu.addAction(action)
     help_menu = getattr(mw.form, "menuHelp", None)
     if help_menu is not None:
         mw.form.menubar.insertMenu(help_menu.menuAction(), menu)

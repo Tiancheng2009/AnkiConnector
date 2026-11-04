@@ -114,7 +114,7 @@ print("== AIConnector menu")
 setup.init()
 menu = mw.form.menuAIConnector
 check("AIConnector has its own menu, between Tools and Help", [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
-check("one plain menu item", [a.text() for a in menu.actions()] == ["Connect ChatGPT or Claude..."])
+check("two plain menu items", [a.text() for a in menu.actions()] == ["Connect ChatGPT or Claude...", "Check my connection"])
 check("nothing for developers in the menu", not any(w in a.text() for a in menu.actions() for w in ("Code", "Codex", "token", "details")))
 setup.add_menu()
 check("adding it twice doesn't duplicate the menu", [a.text() for a in bar.actions()].count("AIConnector") == 1)
@@ -220,6 +220,49 @@ def turn_off(d):
 with_window(turn_off)
 check("setting saved as off, address hidden, status Off", seen["saved"] is False and not seen["shown"] and "Off" in seen["labels"])
 check("background connection stopped", setup._client.status == "off")
+
+print("== Check my connection")
+diag = sys.modules["claude_anki_mcp.diagnostics"]
+calls = {"n": 0}
+def fake_env():
+    calls["n"] += 1
+    class H:
+        def get(self, url, **kw):
+            raise type("ConnectionError", (Exception,), {})("no route")
+        post = get
+    return diag.Env(config=lambda: {"remote_access": True, "relay_url": "https://relay.example"},
+                    collection_open=lambda: True,
+                    call_mcp=lambda m: {"result": {"tools": [{}] * 5}} if m["method"] == "tools/list" else
+                    {"result": {"content": [{"text": '{"cards": 3}'}], "isError": False}},
+                    remote=remote, client=lambda: None, restart_client=lambda: None, http=H(),
+                    local_url=lambda: "http://127.0.0.1:9/mcp", local_token=lambda: "secret-token", version="0.1.0",
+                    sleep=lambda s: None)
+setup._diagnostics_env = fake_env
+def check_view(d):
+    for _ in range(100):
+        pump(0.05)
+        head = d.findChildren(QLabel)[0].text()
+        if not head.startswith("Checking"):
+            break
+    texts = " ".join(l.text() for l in d.findChildren(QLabel))
+    seen.update(title=d.windowTitle(), head=head, texts=texts)
+    buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+    buttons["Copy report"].click(); seen["report"] = QApplication.clipboard().text()
+    buttons["Check again"].click()
+    for _ in range(100):
+        pump(0.05)
+        if not d.findChildren(QLabel)[0].text().startswith("Checking"):
+            break
+    seen["reruns"] = calls["n"]
+QTimer.singleShot(50, lambda: None)
+with_window_check = lambda drv: (QTimer.singleShot(50, lambda: (lambda d: (drv(d), d.accept()))(
+    next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()))), setup.show_check_window())
+with_window_check(check_view)
+check("window title", seen["title"] == "AIConnector: Check my connection")
+check("runs straight away with no input, and finishes", seen["head"].startswith("Found") and calls["n"] >= 1)
+check("shows each result with what to do", "The internet can reach the relay" in seen["texts"] and "What to do:" in seen["texts"])
+check("Copy report copies a plain report without secrets", seen["report"].startswith("AIConnector check") and "secret-token" not in seen["report"])
+check("Check again runs it again", seen["reruns"] == 2)
 
 check("no errors inside the window", not slot_errors)
 for e in slot_errors:

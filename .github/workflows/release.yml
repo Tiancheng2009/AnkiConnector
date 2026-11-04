@@ -85,6 +85,7 @@ jobs:
           python tests/test_edge.py
           python tests/test_connection.py
           python tests/test_dialog.py
+          python tests/test_diagnostics.py
           python tests/test_remote.py
 
       - name: Build .ankiaddon and .mcpb

@@ -214,6 +214,17 @@ try:
                                                       headers=H2).status_code == 200)
     client = second
 
+    print("== Check my connection, for real")
+    diag = load("diagnostics")
+    denv = diag.Env(config=lambda: {"remote_access": True, "relay_url": RELAY}, collection_open=lambda: True,
+                    call_mcp=server.handle, remote=remote, client=lambda: client, restart_client=client.start,
+                    http=http, local_url=lambda: "http://127.0.0.1:9/mcp", local_token=lambda: "x")
+    results = {c.title: c for c in diag.run_checks(denv)}
+    for title in ("Anki is open", "The add-on's tools work", "The internet can reach the relay", "You have an address",
+                  "Anki is connected to the relay", "ChatGPT and Claude can reach Anki", "Sign-in is ready", "Apps are connected"):
+        check(f"check passes against the real relay: {title}", results.get(title) and results[title].status == "ok")
+    check("no problems found", not any(c.status == "fail" for c in results.values()))
+
     print("== turning it off")
     client.stop(); time.sleep(1)
     check("after turning off, the address says Anki is offline right away", http.post(addr, json={}).status_code == 503)

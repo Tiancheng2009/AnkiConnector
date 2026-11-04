@@ -16,6 +16,10 @@ in the browser, or on your phone, as long as Anki is open.
 
 Keep Anki open while you chat. You can see and remove connected apps in the same window.
 
+**Something not working?** Click **AIConnector > Check my connection**. It checks everything by itself (Anki, the
+internet, the relay, your address, the sign-in and your settings) and tells you, in plain words, what's wrong and
+what to do. **Copy report** gives you a summary to send for help; it never includes passwords or your address.
+
 **Claude desktop app, without the internet:** instead of steps 2 to 4, you can double-click `anki-plus.mcpb` (or
 drag it into Claude's Settings > Extensions). It talks to Anki directly on your computer.
 
@@ -109,6 +113,7 @@ The setting is ignored on Windows and Linux.
 - `setup.py` – the AIConnector menu and its "Connect ChatGPT or Claude" window (turn remote access on or off,
   your address, connected apps, and the Allow/Deny prompt).
 - `remote.py` – remote access: the connection to the relay and the OAuth sign-in.
+- `diagnostics.py` – AIConnector > Check my connection: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
 
