@@ -114,11 +114,14 @@ export class Mailbox {
     state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
+  // The add-on's connection: the newest one that's open and has pinged recently. Older or silent ones are closed.
   agent() {
     const now = Date.now();
-    for (const ws of this.state.getWebSockets("agent")) {
-      const last = Math.max(this.state.getWebSocketAutoResponseTimestamp(ws)?.getTime() || 0,
-        ws.deserializeAttachment()?.connectedAt || 0);
+    const open = this.state.getWebSockets("agent").filter((ws) => ws.readyState === WebSocket.READY_STATE_OPEN)
+      .map((ws) => ({ ws, since: ws.deserializeAttachment()?.connectedAt || 0 }))
+      .sort((a, b) => b.since - a.since);
+    for (const { ws, since } of open) {
+      const last = Math.max(this.state.getWebSocketAutoResponseTimestamp(ws)?.getTime() || 0, since);
       if (now - last <= ALIVE_MS) return ws;
       try { ws.close(4001, "no ping"); } catch {}
     }

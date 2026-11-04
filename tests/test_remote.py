@@ -186,7 +186,7 @@ try:
                                    "params": {"name": "count", "arguments": {"query": ""}}}, headers=H2)
     check("requests still work after idling", t_rows.status_code == 200)
     old_ws = client.ws
-    old_ws.sock.close()                         # the network drops
+    old_ws.sock.shutdown(socket.SHUT_RDWR)      # the network drops (wakes the listener, like a real drop)
     for _ in range(150):
         time.sleep(0.1)
         if client.status == "online" and client.ws is not None and client.ws is not old_ws:
