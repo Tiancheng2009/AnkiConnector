@@ -31,15 +31,21 @@ jobs:
           echo "Watching for ${MINUTES} minutes. Try connecting now."
           timeout "$(( ${MINUTES:-8} * 60 ))" npx --yes wrangler@4.157.0 tail aiconnector-relay --format json > tail.jsonl || true
           python3 - <<'PY'
-          import json, re
+          import datetime, json, re
           rows = 0
-          for line in open("tail.jsonl", encoding="utf-8", errors="replace"):
-              line = line.strip()
-              if not line.startswith("{"):
-                  continue
+          text = open("tail.jsonl", encoding="utf-8", errors="replace").read()
+          dec, i, events = json.JSONDecoder(), 0, []
+          while True:                      # wrangler prints each event as indented, multi-line JSON
+              i = text.find("{", i)
+              if i < 0:
+                  break
               try:
-                  e = json.loads(line)
+                  e, i = dec.raw_decode(text, i)
+                  events.append(e)
               except ValueError:
+                  i += 1
+          for e in events:
+              if not isinstance(e, dict) or "event" not in e:
                   continue
               req = (e.get("event") or {}).get("request") or {}
               res = (e.get("event") or {}).get("response") or {}
@@ -47,7 +53,9 @@ jobs:
               url = re.sub(r"[?].*", "?…", url)
               ua = (req.get("headers") or {}).get("user-agent", "")[:70]
               ip = (req.get("headers") or {}).get("cf-connecting-ip", "")
-              print(f"{e.get('eventTimestamp', '')}  {req.get('method', ''):6} {url}  -> {res.get('status', e.get('outcome'))}  [{ua}] {ip}")
+              ts = e.get("eventTimestamp")
+              when = datetime.datetime.fromtimestamp(ts / 1000, datetime.timezone.utc).strftime("%H:%M:%S UTC") if ts else ""
+              print(f"{when}  {req.get('method', ''):6} {url}  -> {res.get('status', e.get('outcome'))}  [{ua}] {ip}")
               for x in e.get("exceptions") or []:
                   print("    exception:", x.get("name"), x.get("message"))
               rows += 1
