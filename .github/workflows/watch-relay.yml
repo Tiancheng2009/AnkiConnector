@@ -1,0 +1,55 @@
+# Shows the live relay's traffic for a few minutes, to find out why an app (e.g. claude.ai) can't connect.
+# Run it from the Actions tab, then try connecting in ChatGPT/Claude while it's running.
+# It shows only the time, method, path (with the private part of each address hidden), status and the app's
+# user agent. Message contents are never shown.
+name: Watch relay traffic
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How many minutes to watch"
+        default: "8"
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Watch (try connecting in ChatGPT or Claude now)
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          echo "Watching for ${MINUTES} minutes. Try connecting now."
+          timeout "$(( ${MINUTES:-8} * 60 ))" npx --yes wrangler@4.157.0 tail aiconnector-relay --format json > tail.jsonl || true
+          python3 - <<'PY'
+          import json, re
+          rows = 0
+          for line in open("tail.jsonl", encoding="utf-8", errors="replace"):
+              line = line.strip()
+              if not line.startswith("{"):
+                  continue
+              try:
+                  e = json.loads(line)
+              except ValueError:
+                  continue
+              req = (e.get("event") or {}).get("request") or {}
+              res = (e.get("event") or {}).get("response") or {}
+              url = re.sub(r"/u/[A-Za-z0-9_-]{20,}", "/u/<id>", req.get("url", ""))
+              url = re.sub(r"[?].*", "?…", url)
+              ua = (req.get("headers") or {}).get("user-agent", "")[:70]
+              ip = (req.get("headers") or {}).get("cf-connecting-ip", "")
+              print(f"{e.get('eventTimestamp', '')}  {req.get('method', ''):6} {url}  -> {res.get('status', e.get('outcome'))}  [{ua}] {ip}")
+              for x in e.get("exceptions") or []:
+                  print("    exception:", x.get("name"), x.get("message"))
+              rows += 1
+          print(f"\n{rows} requests seen.")
+          PY
