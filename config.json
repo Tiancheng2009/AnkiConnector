@@ -6,5 +6,5 @@
     "restrict_edits": false,
     "allowed_edit_tools": ["grammar_fix_words"],
     "remote_access": false,
-    "relay_url": ""
+    "relay_url": "https://aiconnector-relay.tiancheng2009.workers.dev"
 }

@@ -4,14 +4,15 @@
 # Settings > Secrets and variables > Actions:
 #   CLOUDFLARE_API_TOKEN   - a Cloudflare API token from the "Edit Cloudflare Workers" template
 #   CLOUDFLARE_ACCOUNT_ID  - your Cloudflare account ID
-# Then run this workflow from the Actions tab. It also runs whenever relay/ changes on main.
+# Then run this workflow from the Actions tab. It also runs whenever relay/ or the add-on's remote code changes on
+# main, and after deploying it runs the full end-to-end test (tests/test_remote.py) against the live relay.
 name: Deploy relay
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["relay/**"]
+    paths: ["relay/**", "remote.py", "tests/test_remote.py", ".github/workflows/deploy-relay.yml"]
 
 permissions:
   contents: read
@@ -58,3 +59,15 @@ jobs:
             sleep 10
           done
           echo "::warning::Deployed, but $url didn't answer yet (new workers.dev addresses can take a minute)."
+          echo "url=$url" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: End-to-end test against the live relay
+        run: |
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' relay/deploy.log | head -n 1)
+          [ -n "$url" ] || { echo "::warning::No relay address found; skipping the live test."; exit 0; }
+          pip install -q anki==26.9.3 requests
+          RELAY_URL="$url" python tests/test_remote.py
