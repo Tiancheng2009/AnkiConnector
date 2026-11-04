@@ -114,7 +114,8 @@ print("== AIConnector menu")
 setup.init()
 menu = mw.form.menuAIConnector
 check("AIConnector has its own menu, between Tools and Help", [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
-check("two plain menu items", [a.text() for a in menu.actions()] == ["Connect ChatGPT or Claude...", "Check my connection"])
+visible = lambda: [a.text() for a in menu.actions() if a.isVisible()]
+check("before turning on, only Connect is in the menu", visible() == ["Connect ChatGPT or Claude..."])
 check("nothing for developers in the menu", not any(w in a.text() for a in menu.actions() for w in ("Code", "Codex", "token", "details")))
 setup.add_menu()
 check("adding it twice doesn't duplicate the menu", [a.text() for a in bar.actions()].count("AIConnector") == 1)
@@ -148,15 +149,23 @@ def turn_on(d):
     switch.setChecked(True)
     for _ in range(100):
         pump(0.05)
-        if address.isVisibleTo(d) and "On:" in parts(d)[3]:
+        if address.isVisibleTo(d) and "Connected since" in parts(d)[3]:
             break
     seen.update(address=address.text(), shown=address.isVisibleTo(d), labels=parts(d)[3])
+    btn = buttons["Get a new address..."]
+    title = next(l for l in d.findChildren(QLabel) if l.text() == "<b>Your address</b>")
+    seen["new_beside"] = (btn.isVisibleTo(d) and abs(btn.mapTo(d, btn.rect().center()).y() - title.mapTo(d, title.rect().center()).y()) < 12
+                          and btn.mapTo(d, btn.rect().topLeft()).x() > title.mapTo(d, title.rect().topRight()).x())
     buttons["Copy"].click(); seen["clip"] = QApplication.clipboard().text()
     buttons["More help ▸"].click(); pump(); seen["exact"] = parts(d)[3]
 with_window(turn_on)
 check("setting saved as on", config["remote_access"] is True)
+check("after turning on, Check my connection appears in the menu", visible() == ["Connect ChatGPT or Claude...", "Check my connection"])
 check("your own address appears", seen["shown"] and seen["address"] == "https://relay.example/u/install00000000000000001/mcp")
-check("status says it's on", "On: ChatGPT and Claude can reach your Anki" in seen["labels"])
+import re as _re
+check("status says it's connected, with the exact local time",
+      _re.search(r"Connected since \w{3}, \w{3} \d{1,2}, \d{4} at \d{1,2}:\d{2}:\d{2} [AP]M\.", seen["labels"]) is not None)
+check("Get a new address sits on the 'Your address' line", seen["new_beside"])
 check("separate, plain steps for Claude and for ChatGPT", "For Claude:" in seen["labels"] and "For ChatGPT:" in seen["labels"]
       and "Add custom connector" in seen["labels"] and "Allow" in seen["labels"])
 check("extra help starts hidden", "Developer mode" not in seen["labels"])
@@ -201,7 +210,7 @@ def apps_view(d):
     parts(d)[2]["Remove"].click(); pump()
     seen["after"] = parts(d)[3]
 with_window(apps_view)
-check("connected app listed with the date", "ChatGPT" in seen["labels"] and "since" in seen["labels"])
+check("connected app listed with its exact time", "ChatGPT" in seen["labels"] and _re.search(r"since \w{3}, \w{3} \d{1,2}, \d{4} at \d{1,2}:\d{2}:\d{2} [AP]M", seen["labels"]) is not None)
 check("Remove takes it away", "None yet." in seen["after"] and remote.connected_apps() == [])
 
 print("== new address")
@@ -224,6 +233,7 @@ def turn_off(d):
 with_window(turn_off)
 check("setting saved as off, address hidden, status Off", seen["saved"] is False and not seen["shown"] and "Off" in seen["labels"])
 check("background connection stopped", setup._client.status == "off")
+check("after turning off, Check my connection is hidden again", visible() == ["Connect ChatGPT or Claude..."])
 
 print("== Check my connection")
 diag = sys.modules["claude_anki_mcp.diagnostics"]

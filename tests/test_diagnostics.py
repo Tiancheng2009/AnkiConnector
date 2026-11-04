@@ -135,6 +135,14 @@ res = by_title(d.run_checks(env(mcp_fn=broken)))
 check("tools broken: fails with restart advice", res["The add-on's tools work"].status == d.FAIL)
 check("summary points to the first problem", d.summary(list(res.values())).startswith("Found"))
 
+print("== times")
+import re as _re
+check("local time reads like 'Wed, Nov 4, 2026 at 12:31:05 PM'", _re.fullmatch(r"\w{3}, \w{3} \d{1,2}, \d{4} at \d{1,2}:\d{2}:\d{2} [AP]M", d.local_time(1793816465)) is not None)
+c = Client("online"); c.connected_at = 1793816465
+res = by_title(d.run_checks(d.Env(**{**env().__dict__, "client": lambda: c})))
+check("the connection check shows when it connected", res["Anki is connected to the relay"].found.startswith("Connected since ")
+      and d.local_time(1793816465) in res["Anki is connected to the relay"].found)
+
 print("== the report")
 text = d.report(d.run_checks(env(http=FakeHTTP(offline=True))), "0.1.0")
 check("report has the results and fixes", "[FAIL] The internet can reach the relay" in text and "What to do:" in text)

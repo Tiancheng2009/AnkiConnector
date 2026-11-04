@@ -41,6 +41,14 @@ class Env:
     results: list = field(default_factory=list)
 
 
+def local_time(ts: float) -> str:
+    """e.g. "Wed, Nov 4, 2026 at 12:31:05 PM" in the computer's own time zone (works on Windows too)."""
+    import datetime
+
+    dt = datetime.datetime.fromtimestamp(ts)
+    return f"{dt:%a, %b} {dt.day}, {dt.year} at {int(dt.strftime('%I'))}:{dt:%M:%S} {dt:%p}"
+
+
 def _mask(address: str) -> str:
     """Hide the private part of an address in reports: https://relay/u/AbCd…/mcp."""
     if "/u/" not in address:
@@ -143,7 +151,9 @@ def run_checks(env: Env, progress: Callable[[Check], None] | None = None) -> lis
                     break
         client_online = client is not None and client.status == "online"
         if client_online:
-            add(OK, "Anki is connected to the relay", "The connection is up.")
+            since = getattr(client, "connected_at", None)
+            add(OK, "Anki is connected to the relay",
+                f"Connected since {local_time(since)}." if since else "The connection is up.")
         elif client is not None and client.status == "error":
             add(FAIL, "Anki is connected to the relay", client.error or "The relay refused the connection.",
                 "Open AIConnector > Connect ChatGPT or Claude and click Get a new address, then add the new address "

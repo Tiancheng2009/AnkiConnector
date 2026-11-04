@@ -15,6 +15,7 @@ def _on_config_changed(config: dict) -> None:
     _apply_power_saving(config)
     try:
         (setup.start_remote if config.get("remote_access") is True else setup.stop_remote)()
+        setup.update_menu()
     except Exception as e:  # noqa: BLE001
         print(f"AI Assistant Connector: could not update remote access: {e}")
     try:

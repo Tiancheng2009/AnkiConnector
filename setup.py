@@ -9,7 +9,6 @@ anki-plus.mcpb extension instead, which works without the internet.
 
 from __future__ import annotations
 
-import datetime
 import threading
 from typing import Any
 
@@ -77,7 +76,8 @@ def status() -> tuple[str, str]:
     if _client is None or _client.status == "off":
         return "connecting", "Starting..."
     if _client.status == "online":
-        return "online", "On: ChatGPT and Claude can reach your Anki while it's open."
+        since = f" since {diagnostics.local_time(_client.connected_at)}" if _client.connected_at else ""
+        return "online", f"Connected{since}. ChatGPT and Claude can reach your Anki while it's open."
     if _client.status == "error":
         return "error", _client.error
     return "connecting", _client.error or "Connecting..."
@@ -169,7 +169,13 @@ def show_connect_window() -> None:
     on_box = QWidget()
     on_layout = QVBoxLayout(on_box)
     on_layout.setContentsMargins(0, 0, 0, 0)
-    on_layout.addWidget(QLabel("<b>Your address</b>"))
+    title_row = QHBoxLayout()
+    title_row.addWidget(QLabel("<b>Your address</b>"))
+    title_row.addStretch()
+    new_address = QPushButton("Get a new address...")
+    new_address.setToolTip("Stops your current address and gives you a new one. Connected apps are removed.")
+    title_row.addWidget(new_address)
+    on_layout.addLayout(title_row)
     row = QHBoxLayout()
     address_box = QLineEdit()
     address_box.setReadOnly(True)
@@ -177,12 +183,15 @@ def show_connect_window() -> None:
     copy = QPushButton("Copy")
     row.addWidget(copy)
     on_layout.addLayout(row)
-    steps = QLabel("<b>For Claude:</b> Settings &gt; Connectors &gt; Add custom connector. Name it Anki, "
-                   "paste your address, click Add.<br><br>"
-                   "<b>For ChatGPT:</b> Settings &gt; Apps &gt; Create. Name it Anki, paste your address, choose "
-                   "OAuth, click Create. Then turn Anki on from the + menu in your chat.<br><br>"
-                   "<b>Then:</b> when Anki asks, click <b>Allow</b>.")
-    steps.setWordWrap(True)
+    steps = []                           # one label per app, added straight to the window so each wraps properly
+    for text in ("<b>For Claude:</b> Settings &gt; Connectors &gt; Add custom connector. Name it Anki, paste your "
+                 "address, click Add.",
+                 "<b>For ChatGPT:</b> Settings &gt; Apps &gt; Create. Name it Anki, paste your address, choose OAuth, "
+                 "click Create. Then turn Anki on from the + menu in your chat.",
+                 "<b>Then:</b> when Anki asks, click <b>Allow</b>."):
+        line = QLabel(text)
+        line.setWordWrap(True)
+        steps.append(line)
     exact = QPushButton("More help ▸")
     exact.setCheckable(True)
     exact.setFlat(True)
@@ -197,7 +206,8 @@ def show_connect_window() -> None:
     exact.toggled.connect(lambda on: (exact_text.setVisible(on),
                                       exact.setText("More help ▾" if on else "More help ▸"),
                                       dialog.adjustSize()))
-    on_layout.addWidget(steps)
+    for line in steps:
+        on_layout.addWidget(line)
     on_layout.addWidget(exact)
     on_layout.addWidget(exact_text)
     on_layout.addWidget(QLabel("<b>Connected apps</b>"))
@@ -207,10 +217,6 @@ def show_connect_window() -> None:
     privacy.setWordWrap(True)
     privacy.setStyleSheet("color: gray")
     on_layout.addWidget(privacy)
-    new_address = QPushButton("Get a new address...")
-    new_address.setFlat(True)
-    new_address.setStyleSheet("text-align: left; padding: 2px 0; color: gray")
-    on_layout.addWidget(new_address)
     layout.addWidget(on_box)
 
     extension = QLabel("Using the Claude desktop app? You can also install the <b>anki-plus.mcpb</b> extension "
@@ -240,6 +246,7 @@ def show_connect_window() -> None:
         while apps_slot.count():
             old = apps_slot.takeAt(0).widget()
             if old:
+                old.hide()                   # hide at once; deleted on the next event loop pass
                 old.deleteLater()
         holder = QWidget()
         apps_box = QVBoxLayout(holder)
@@ -252,7 +259,7 @@ def show_connect_window() -> None:
             apps_box.addWidget(none)
         for app in apps:
             line = QHBoxLayout()
-            since = datetime.date.fromtimestamp(app["since"]).strftime("%b %d, %Y") if app["since"] else ""
+            since = diagnostics.local_time(app["since"]) if app["since"] else ""
             line.addWidget(QLabel(f"{app['name']}" + (f"  <span style='color:gray'>since {since}</span>" if since else "")))
             line.addStretch()
             remove = QPushButton("Remove")
@@ -261,6 +268,7 @@ def show_connect_window() -> None:
                         title="AIConnector") and remote.remove_app(a["client_id"])))
             line.addWidget(remove)
             apps_box.addLayout(line)
+        holder.show()                    # filled first, then shown, so everything appears at once
         dialog.adjustSize()
 
     def turn_on() -> None:
@@ -275,10 +283,11 @@ def show_connect_window() -> None:
         def work() -> None:
             try:
                 remote.register(url, _http())
-                mw.taskman.run_on_main(lambda: (start_remote(), refresh()))
+                mw.taskman.run_on_main(lambda: (start_remote(), update_menu(), refresh()))
             except Exception as e:  # noqa: BLE001 - shown to the user
                 def failed(err: Exception = e) -> None:
                     _save_config(remote_access=False)
+                    update_menu()
                     refresh()
                     status_label.setText(f"Couldn't turn it on: {err}")
                 mw.taskman.run_on_main(failed)
@@ -291,6 +300,7 @@ def show_connect_window() -> None:
         else:
             _save_config(remote_access=False)
             stop_remote()
+            update_menu()
             refresh()
 
     def copy_address() -> None:
@@ -311,7 +321,7 @@ def show_connect_window() -> None:
     new_address.clicked.connect(get_new_address)
     dialog.refresh = refresh
     refresh()
-    dialog.setMinimumWidth(500)
+    dialog.setFixedWidth(560)            # a fixed width keeps wrapped text from being clipped
     _dialog = dialog
     try:
         dialog.exec()
@@ -404,6 +414,7 @@ def show_check_window() -> None:
         while rows.count() > 1:
             old = rows.takeAt(0).widget()
             if old:
+                old.hide()                   # hide at once; deleted on the next event loop pass
                 old.deleteLater()
         headline.setText("Checking everything... (this takes a few seconds)")
         again.setEnabled(False)
@@ -436,17 +447,29 @@ def show_check_window() -> None:
 
 # ---------------------------------------------------------------- the menu
 
+_check_action: Any = None
+
+
+def update_menu() -> None:
+    """"Check my connection" only makes sense once ChatGPT/Claude access has been turned on."""
+    if _check_action is not None:
+        _check_action.setVisible(remote_on())
+
+
 def add_menu() -> QMenu:
     """Add the AIConnector menu to Anki's menu bar, just before Help (where AnkiHub puts its own)."""
     existing = getattr(mw.form, "menuAIConnector", None)
     if existing is not None:
         return existing
     menu = QMenu(MENU_TITLE, mw)
-    for label, handler in (("Connect ChatGPT or Claude...", show_connect_window),
-                           ("Check my connection", show_check_window)):
-        action = QAction(label, menu)
-        action.triggered.connect(handler)
-        menu.addAction(action)
+    global _check_action
+    connect_action = QAction("Connect ChatGPT or Claude...", menu)
+    connect_action.triggered.connect(show_connect_window)
+    menu.addAction(connect_action)
+    _check_action = QAction("Check my connection", menu)
+    _check_action.triggered.connect(show_check_window)
+    menu.addAction(_check_action)
+    update_menu()
     help_menu = getattr(mw.form, "menuHelp", None)
     if help_menu is not None:
         mw.form.menubar.insertMenu(help_menu.menuAction(), menu)

@@ -297,6 +297,7 @@ class RelayClient:
         self.ws: Any = None
         self.status = "off"          # off | connecting | online | error
         self.error = ""
+        self.connected_at: float | None = None   # when the current connection came up (epoch seconds)
 
     def start(self) -> None:
         if self.thread and self.thread.is_alive():
@@ -313,6 +314,8 @@ class RelayClient:
         self._set("off")
 
     def _set(self, status: str, error: str = "") -> None:
+        if status != "online":
+            self.connected_at = None
         if (status, error) != (self.status, self.error):
             self.status, self.error = status, error
             _changed()
@@ -328,6 +331,7 @@ class RelayClient:
             try:
                 self.ws = self.connect(_ws_url(state), {"Authorization": f"Bearer {state['secret']}",
                                                         "User-Agent": "AIConnector-Anki"})
+                self.connected_at = time.time()
                 self._set("online")
                 delay = 1
                 self._serve(state, self.ws)
