@@ -23,7 +23,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
 ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
-               "manifest.json", "server.py", "setup.py", "tools.py"]
+               "manifest.json", "remote.py", "server.py", "setup.py", "tools.py"]
 # Every place the version is written: (file, regex whose group 1 is the version).
 VERSION_SPOTS = [
     ("manifest.json", r'"human_version":\s*"([^"]+)"'),
@@ -145,33 +145,30 @@ def manifest(version: str) -> dict:
 RELEASE_NOTES = """\
 ## Download
 
-Works with Claude and ChatGPT. Everyone needs the add-on; the second file is only for the Claude desktop app.
+Lets **ChatGPT** and **Claude** chats use your Anki cards. You only need **ai_assistant_connector.ankiaddon**.
 
-**1. Install the add-on:** download **ai_assistant_connector.ankiaddon**. In Anki: **Tools > Add-ons > Install from
-file...**, pick it, then restart Anki.
+1. **Install it:** in Anki, **Tools > Add-ons > Install from file...**, pick it, then restart Anki.
+2. **Turn it on:** in Anki's menu bar, **AIConnector > Connect ChatGPT or Claude...**, and tick the switch. You get
+   your own address.
+3. **Add it to your chat:** in ChatGPT or Claude, open Settings, add a **custom connector**, and paste the address.
+4. **Approve it:** Anki asks if it may connect. Click **Allow**.
 
-**2. Connect your app:**
-
-- **ChatGPT:** in Anki, **AIConnector > Connect ChatGPT (Codex)...**, then restart the ChatGPT desktop app and use Codex.
-- **Claude desktop app:** download **anki-plus.mcpb** and double-click it (or drag it into Claude's **Settings >
-  Extensions**).
-- **Claude Code:** in Anki, **AIConnector > Connect Claude Code...**, then restart Claude Code.
-
-Keep Anki open while you use it.
+Keep Anki open while you chat. **Claude desktop app, without the internet?** Download **anki-plus.mcpb** instead
+of steps 2 to 4 and double-click it.
 
 You can ignore the "Source code" downloads; GitHub adds them to every release.
 
 ## Is it safe?
 
-- **It only works on your computer.** Nothing on the internet can connect to it, and it stops when you close Anki.
-- **You have your own secret key.** Each install makes its own. See it or replace it in **AIConnector > Connection
-  details...**, under **Advanced**. Don't share it.
-- **You can undo its changes.** Each change the assistant makes is one step in **Edit > Undo**, and Anki backs up
-  your cards before big changes.
+- **Off until you turn it on,** and it only works while Anki is open.
+- **You approve every app in Anki.** Anki shows the app's real web address and warns you if it isn't ChatGPT or
+  Claude. Remove an app at any time.
+- **You can undo its changes.** Each change is one step in **Edit > Undo**, and Anki backs up your cards before
+  big changes.
 - **Your study schedule is protected.** The assistant can read your FSRS settings but can't change them.
 - **Risky powers are off.** Running code and editing the database directly stay off unless you turn them on.
-- **What leaves your computer:** the cards the assistant reads are sent to the AI company (Anthropic or OpenAI) so
-  it can answer you, just like anything you type in a chat.
+- **What leaves your computer:** cards the assistant reads go to OpenAI or Anthropic so it can answer you, passing
+  through the AIConnector relay, which doesn't keep them.
 
 ## What's new in {version}
 

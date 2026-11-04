@@ -4,5 +4,7 @@
     "enable_raw_access": false,
     "grammar_check": false,
     "restrict_edits": false,
-    "allowed_edit_tools": ["grammar_fix_words"]
+    "allowed_edit_tools": ["grammar_fix_words"],
+    "remote_access": false,
+    "relay_url": ""
 }

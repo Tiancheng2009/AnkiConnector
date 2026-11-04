@@ -1,19 +1,35 @@
 # AI Assistant Connector (Anki add-on)
 
-Lets an AI assistant read and change your open Anki collection, safely and on your own computer. Works with
-**Claude** (desktop app or Claude Code) and **ChatGPT** (Codex in the ChatGPT desktop app), on Windows, macOS and
-Linux. It's one add-on for all of them; you just connect the app you use.
+Lets **ChatGPT** and **Claude** chats read and change your Anki cards, safely. Ask things like "quiz me on today's
+cards" or "fix the typos in tomorrow's cards". Works on Windows, macOS and Linux, with the chats on your computer,
+in the browser, or on your phone, as long as Anki is open.
+
+## Install
+
+1. **Get the add-on:** in Anki, **Tools > Add-ons > Install from file...**, pick `ai_assistant_connector.ankiaddon`,
+   then restart Anki.
+2. **Turn it on:** in Anki's menu bar, open **AIConnector > Connect ChatGPT or Claude...** and tick
+   **Let my ChatGPT and Claude chats use Anki**. You get your own address.
+3. **Add it to your chat app:** in ChatGPT or Claude, open Settings, add a **custom connector**, and paste your
+   address.
+4. **Approve it in Anki:** Anki asks "Allow ChatGPT to use your Anki?" Click **Allow**.
+
+Keep Anki open while you chat. You can see and remove connected apps in the same window.
+
+**Claude desktop app, without the internet:** instead of steps 2 to 4, you can double-click `anki-plus.mcpb` (or
+drag it into Claude's Settings > Extensions). It talks to Anki directly on your computer.
 
 ## Is it safe?
 
-In short: it only works on your computer, you hold the key, and you can undo its changes.
+In short: you approve every app in Anki, you can undo its changes, and it's off until you turn it on.
 
-- **It only works on your computer.** The add-on only accepts connections from the computer it's installed on.
-  Nothing on the internet, and no other device on your Wi-Fi, can connect to it. It runs only while Anki is open.
-- **You have your own secret key.** Each install creates its own random key (a "token"). An app needs it to
-  connect, and the Connect menu items set it up for you. You can see it, copy it, or replace it at any time in
-  **AIConnector > Connection details...**, under **Advanced**. Replacing it locks out anything that had the old one. Treat it like a
-  password and don't share it.
+- **Off until you turn it on.** Nothing can reach your Anki until you switch it on, and it only works while Anki is
+  open.
+- **You approve every app.** Your address alone isn't enough: each app has to be approved in Anki by you, at your
+  computer. Anki shows the app's real web address, warns you if it isn't ChatGPT or Claude, and assumes "Deny" if
+  you don't answer. You can remove an app at any time; it loses access immediately.
+- **Your address is private.** It's long and random. If you think someone else has it, click **Get a new address**;
+  the old one stops working.
 - **You can undo its changes.** Each change the assistant makes is a single step in **Edit > Undo**, and Anki
   backs up your collection before big changes such as deleting. The exceptions are syncing with AnkiWeb and the
   raw database tool (which is off unless you turn it on).
@@ -23,19 +39,19 @@ In short: it only works on your computer, you hold the key, and you can undo its
   the add-on's settings. Read-only database searches can't change anything.
 - **You decide what it can change.** Turn on "restrict edits" in the add-on's settings to allow only the kinds of
   changes you list, for example only grammar fixes.
-- **Syncing is up to you.** It only syncs with AnkiWeb when the sync tool is used; nothing syncs by itself.
-- **What does leave your computer:** when the assistant reads your cards, that text is sent to the AI company
-  you use (Anthropic for Claude, OpenAI for ChatGPT) so it can answer you, just like anything you type in a chat.
-  The add-on itself sends nothing anywhere else.
+- **What leaves your computer:** what ChatGPT or Claude reads from your cards goes to OpenAI or Anthropic so it can
+  answer you, just like anything you type in a chat. On the way it passes through the AIConnector relay, which
+  doesn't keep it. With the Claude desktop extension, nothing passes through the relay.
 
 The technical details are below.
 
 ## Limits (by design)
 
-- **Anki must be open.** The server runs inside the Anki desktop app and refuses every call unless Anki's main
-  window is open. There is no headless or cloud mode.
-- **This computer only.** It listens on 127.0.0.1, rejects any connection that doesn't come from this computer,
-  and needs the per-computer token.
+- **Anki must be open.** Everything runs inside the Anki desktop app and is refused unless Anki's main window is
+  open. There is no headless mode.
+- **Local server (Claude desktop extension).** Listens on 127.0.0.1 only, rejects connections that don't come from
+  this computer, and needs the per-computer token in `user_files/token.txt`.
+- **Remote access (off by default).** See "How remote access works" below.
 - **FSRS is read-only.** The assistant can read FSRS parameters, desired retention and card memory states, but the tools
   refuse to change them (deck options, switching presets, raw card edits). Normal reviews still update memory
   states, as in Anki itself.
@@ -48,35 +64,22 @@ The technical details are below.
   the ones you list in `allowed_edit_tools`; reading is unaffected. No tool can change the add-on's config.
 - `store_media` only copies media-type files, never from Anki's own folders, and only downloads public http(s) URLs.
 
-## Install
+## How remote access works
 
-**Step 1, everyone:** in Anki, Tools > Add-ons > Install from file..., pick `ai_assistant_connector.ankiaddon`,
-then restart Anki.
+ChatGPT and Claude chats run on OpenAI's and Anthropic's servers, so they can't reach `127.0.0.1` on your computer.
+When remote access is on, the add-on keeps one light connection open to the **AIConnector relay**
+(`relay/`, a small Cloudflare Worker), which gives this install a stable, unguessable address:
+`https://<relay>/u/<id>/mcp`.
 
-**Step 2, the app you use** (you can connect more than one):
-
-- **Claude desktop app:** double-click `anki-plus.mcpb` (or drag it into Claude's Settings > Extensions) and click
-  Install.
-- **Claude Code:** in Anki, AIConnector > Connect Claude Code..., then restart Claude Code. It connects straight to
-  Anki's local address (no helper process). If you start Claude Code before Anki, type `/mcp` in Claude Code and
-  reconnect `anki-plus`.
-- **ChatGPT:** in Anki, AIConnector > Connect ChatGPT (Codex)..., then restart the ChatGPT desktop app and use Codex there.
-  This adds Anki to Codex's `config.toml` (backed up once as `config.toml.bak-anki`). Regular ChatGPT chats can't
-  use it, because they only reach servers on the internet, and this add-on stays on your computer.
-
-Keep Anki open while you use it. Everything AI-related is in the **AIConnector** menu in Anki's menu bar, next to
-Help.
-
-### Connecting by URL (any MCP app)
-
-Apps that connect to an MCP server by URL can use the add-on's server directly. In Anki, open
-**AIConnector > Connection details...** to see your own URL (`http://127.0.0.1:8767/mcp`, or your configured port).
-Click **Advanced (for developers)** for your token and ready-to-paste setup for Claude Code, ChatGPT's Codex and other
-MCP apps. Every install generates its
-own random token; **New token...** replaces it if it ever leaks (apps connected through the Connect menu items or the
-Claude extension keep working; anything set up with the old token must be given the new one). The URL only works on
-this computer while Anki is open. Regular ChatGPT chats can't use it, because they only reach servers on the
-internet.
+- The relay only passes messages along; it keeps no content, and it answers "Anki isn't open" when the add-on
+  isn't connected. Limits: 120 requests a minute per address, 1 MB per message, 10 new addresses an hour per
+  network.
+- Sign-in is OAuth 2.1 with PKCE (S256) and dynamic client registration, and it's served by the **add-on**
+  (`remote.py`), not the relay. Every new app needs approval in Anki (at most 5 prompts per 10 minutes; no answer in
+  2 minutes means Deny). Access tokens last an hour; refresh tokens last 60 days and work once each. Codes, tokens
+  and the relay secret are stored hashed or locally in `user_files/remote.json`.
+- Requests that arrive this way go through the same tools and settings as everything else.
+- Set `relay_url` in `config.json` to your deployed relay before publishing a build; see `relay/README.md`.
 
 ## macOS power saving
 
@@ -96,12 +99,13 @@ The setting is ignored on Windows and Linux.
   (generated per computer, never shipped in the package).
 - `tools.py` – the 64 tools (58 by default: raw access and grammar check add 2 each). Writes are merged into one Anki undo step per call; destructive tools back up the
   collection first (at most every 10 minutes); schema changes refuse to run without `confirm_full_sync=true`.
-- `bridge.ps1` (Windows) / `bridge.sh` (macOS, Linux; needs only `/bin/sh` and `curl`) – the stdio bridge Claude
-  launches. The same scripts ship inside `anki-plus.mcpb`; from there they find this add-on in Anki's default
+- `bridge.ps1` (Windows) / `bridge.sh` (macOS, Linux; needs only `/bin/sh` and `curl`) – the stdio bridge the
+  Claude desktop app launches. The same scripts ship inside `anki-plus.mcpb`; from there they find this add-on in Anki's default
   add-ons folder (override with the `ANKI_MCP_ADDON_DIR` environment variable).
-- `setup.py` – the AIConnector menu (Connection details, and the items that register Claude Code (`~/.claude.json`, as a
-  direct http connection) and ChatGPT's Codex
-  (`~/.codex/config.toml`, or `$CODEX_HOME`); each file is backed up once as `.bak-anki`).
+- `setup.py` – the AIConnector menu and its "Connect ChatGPT or Claude" window (turn remote access on or off,
+  your address, connected apps, and the Allow/Deny prompt).
+- `remote.py` – remote access: the connection to the relay and the OAuth sign-in.
+- `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
 
 ## Changing it
@@ -130,7 +134,8 @@ git commit -am "Version 0.2.0"
 git push origin main
 ```
 
-To build locally without Anki: `python scripts/package.py` (output in `dist/`). Tests need `pip install anki`.
+To build locally without Anki: `python scripts/package.py` (output in `dist/`). Tests need `pip install anki aqt
+requests`; `tests/test_remote.py` also starts the relay with `npx wrangler dev` (needs Node), or uses `$RELAY_URL`.
 
 All test suites (`tests/test_*.py`, including the edge-case and safety checks in `test_edge.py`) also run
 every day at 04:00 US Central time (`.github/workflows/daily-tests.yml`); start a run by hand from the Actions tab.

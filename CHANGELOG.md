@@ -7,12 +7,12 @@ Each version's section becomes the "What's new" part of its GitHub release.
 First testing version.
 
 - **Safer by default:** raw Python and SQL writes are off unless you enable them; read-only SQL can't write.
-- **Works only with Anki open on this computer.** No headless or cloud use.
+- **Works only while Anki is open.** Nothing runs without the Anki desktop app.
 - **FSRS is read-only:** the assistant can read FSRS settings and memory states but not change them.
 - **Grammar check (off by default):** fixes misspelled single words in tomorrow's review cards, with extra care
   for medical terms.
 - **Restrict edits (off by default):** limit the assistant to the editing tools you list.
-- **ChatGPT support:** AIConnector > Connect ChatGPT (Codex)... adds Anki to Codex in the ChatGPT desktop app, point
-  and click. Still local only: it works on this computer while Anki is open.
-- **AIConnector menu:** everything AI is in its own menu in Anki's menu bar. AIConnector > Connection details... shows your own MCP URL and token, with setup to
-  paste into Claude Code, Codex or any MCP app, and a button to replace the token.
+- **ChatGPT and Claude chats:** AIConnector > Connect ChatGPT or Claude... gives you your own address to add as a
+  custom connector in ChatGPT or Claude (web, desktop or phone). You approve each app in Anki and can remove it at
+  any time. Off until you turn it on.
+- **Claude desktop app without the internet:** the anki-plus.mcpb extension.

@@ -44,6 +44,13 @@ you can list:
 Example, grammar fixes and quizzing only: `"restrict_edits": true, "allowed_edit_tools": ["grammar_fix_words",
 "answer_card", "gui_answer"]`.
 
+**remote_access** – `false` (default). Turned on and off in **AIConnector > Connect ChatGPT or Claude...**. When
+`true`, regular ChatGPT and Claude chats can use Anki through your own address on the AIConnector relay, after you
+approve each app in Anki. Only works while Anki is open.
+
+**relay_url** – the AIConnector relay this add-on uses for remote access. Set by whoever publishes the add-on; you
+normally don't change it. Empty means remote access isn't available.
+
 **macos_power_saving** – macOS only; ignored on Windows and Linux.
 
 - `true` (default): normal macOS behaviour. To save power, macOS puts apps you aren't looking at to sleep

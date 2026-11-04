@@ -1,8 +1,9 @@
-"""AI Assistant Connector: exposes the open Anki collection to AI assistants (Claude, ChatGPT's Codex) over MCP.
+"""AI Assistant Connector: lets ChatGPT and Claude chats use the open Anki collection over MCP.
 
-The server listens on 127.0.0.1 only and requires the bearer token stored in
-user_files/token.txt. bridge.ps1 (Windows) or bridge.sh (macOS/Linux) connects the AI app
-(stdio) to it; the AIConnector menu registers it with Claude Code or ChatGPT (Codex).
+- Remote access (off by default; AIConnector > Connect ChatGPT or Claude...): a stable address through the
+  AIConnector relay, with sign-in approved in Anki. See remote.py.
+- Claude desktop app: the anki-plus.mcpb extension runs bridge.ps1 / bridge.sh, which talk to the local server
+  on 127.0.0.1 with the token in user_files/token.txt. No internet involved.
 """
 
 from aqt import gui_hooks, mw
@@ -12,6 +13,10 @@ from . import appnap, server, setup
 
 def _on_config_changed(config: dict) -> None:
     _apply_power_saving(config)
+    try:
+        (setup.start_remote if config.get("remote_access") is True else setup.stop_remote)()
+    except Exception as e:  # noqa: BLE001
+        print(f"AI Assistant Connector: could not update remote access: {e}")
     try:
         server.write_tool_cache()  # enable_raw_access shows or hides run_python / sql_execute
     except Exception as e:  # noqa: BLE001
@@ -28,7 +33,7 @@ def _apply_power_saving(config: dict) -> None:
 def _start() -> None:
     config = mw.addonManager.getConfig(__name__) or {}
     server.start(config)
-    setup.add_menu()
+    setup.init()
     _apply_power_saving(config)
     mw.addonManager.setConfigUpdatedAction(__name__, _on_config_changed)
 

@@ -1,13 +1,14 @@
-"""Real-GUI test of the AIConnector menu and its Connection details... dialog, using Anki's own Qt package (aqt) without a screen.
-Needs `pip install aqt==<Anki version>` (brings PyQt6) and, on Linux, libegl1. Run from the repo root."""
+"""Real-GUI test of the AIConnector menu and its "Connect ChatGPT or Claude" window, using Anki's own Qt package
+(aqt) without a screen. Needs `pip install aqt==<Anki version>` (brings PyQt6) and, on Linux, libegl1.
+Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import importlib.util, sys, tempfile, types
+import importlib.util, sys, tempfile, time, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt  # the real Anki GUI package
-from aqt.qt import (QAction, QApplication, QComboBox, QDialog, QLineEdit, QMainWindow, QMenu, QPlainTextEdit,
-                    QPushButton, QTimer)
+from aqt.qt import (QApplication, QCheckBox, QDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QObject,
+                    QPushButton, QTimer, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
 
@@ -16,19 +17,56 @@ slot_errors = []
 sys.excepthook = lambda kind, err, tb: slot_errors.append(f"{kind.__name__}: {err}")
 
 
-def _timer(delay, func, repeat, *args, **kwargs):  # the part of Anki's main window that tooltip() needs
+class Invoker(QObject):  # what Anki's mw.taskman.run_on_main does: run on the GUI thread, from any thread
+    call = pyqtSignal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.call.connect(lambda f: f())
+
+
+invoker = Invoker()
+config = {"remote_access": False, "relay_url": ""}
+
+
+def _timer(delay, func, repeat, *args, **kwargs):
     t = QTimer(app); t.setSingleShot(not repeat); t.timeout.connect(func); t.start(delay); return t
 
 
-aqt.mw = types.SimpleNamespace(progress=types.SimpleNamespace(timer=_timer))
+mw = QMainWindow()
+bar = mw.menuBar()
+mw.form = types.SimpleNamespace(menubar=bar, menuTools=bar.addMenu("&Tools"), menuHelp=bar.addMenu("&Help"))
+mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config), writeConfig=lambda k, c: config.update(c))
+mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f))
+mw.progress = types.SimpleNamespace(timer=_timer)
+aqt.mw = mw
+
+files = tempfile.mkdtemp()
 pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
 def load(name):
     spec = importlib.util.spec_from_file_location(f"claude_anki_mcp.{name}", os.path.join(ROOT, f"{name}.py"))
     m = importlib.util.module_from_spec(spec); sys.modules[spec.name] = m; spec.loader.exec_module(m); return m
-load("tools"); server = load("server"); setup = load("setup")
-files = tempfile.mkdtemp()
+load("tools"); server = load("server"); remote = load("remote"); setup = load("setup")
 server.user_files = lambda: files
-server._port, server._token = 8767, "first-token-abc123"
+
+
+class FakeRelay:
+    """Stands in for the relay: hands out addresses, and answers check-ins with 'nothing to do'."""
+    def __init__(self):
+        self.n = 0
+    def post(self, url, **kw):
+        if url.endswith("/api/register"):
+            self.n += 1
+            return types.SimpleNamespace(status_code=201, json=lambda: {
+                "id": f"install{self.n:017d}", "secret": "s", "base": f"https://relay.example/u/install{self.n:017d}"})
+        return types.SimpleNamespace(status_code=200, json=lambda: {})
+    def get(self, url, **kw):
+        time.sleep(0.05)
+        return types.SimpleNamespace(status_code=204)
+
+
+fake = FakeRelay()
+setup._http = lambda: fake
 
 ok = fail = 0
 def check(label, cond):
@@ -36,125 +74,138 @@ def check(label, cond):
     ok += bool(cond); fail += not cond
     print(("PASS " if cond else "FAIL ") + label)
 
-def run_dialog(driver):
-    """Open the real dialog; driver(dialog) runs once it is showing, then the dialog is closed."""
-    def go():
-        dialog = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
-        try:
-            driver(dialog)
-        finally:
-            dialog.accept()
-    QTimer.singleShot(50, go)
-    setup.show_connection_details()
+def pump(seconds=0.3):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents(); time.sleep(0.01)
 
-def widgets(dialog):
-    boxes = dialog.findChildren(QLineEdit)
-    buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
-    copies = [b for b in dialog.findChildren(QPushButton) if b.text() == "Copy"]
-    return boxes, buttons, copies, dialog.findChild(QComboBox), dialog.findChild(QPlainTextEdit)
+def with_window(driver):
+    def go():
+        d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+        try:
+            driver(d)
+        finally:
+            d.accept()
+    QTimer.singleShot(50, go)
+    setup.show_connect_window()
+
+def parts(d):
+    labels = " ".join(l.text() for l in d.findChildren(QLabel) if l.isVisibleTo(d))
+    buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+    return d.findChild(QCheckBox), d.findChild(QLineEdit), buttons, labels
 
 print("== AIConnector menu")
-fake_mw = QMainWindow()                       # menu bar laid out like Anki's: ... Tools, Help
-bar = fake_mw.menuBar()
-fake_mw.form = types.SimpleNamespace(menubar=bar, menuTools=bar.addMenu("&Tools"), menuHelp=bar.addMenu("&Help"))
-setup.mw = fake_mw
-menu = setup.add_menu()
-titles = [a.text() for a in bar.actions()]
-check("AIConnector has its own menu, between Tools and Help", titles == ["&Tools", "AIConnector", "&Help"])
-items = [("---" if a.isSeparator() else a.text()) for a in menu.actions()]
-check("menu items in order", items == ["Connection details...", "---", "Connect Claude Code...", "Connect ChatGPT (Codex)..."])
-check("Tools menu no longer has AI items", fake_mw.form.menuTools.actions() == [])
+setup.init()
+menu = mw.form.menuAIConnector
+check("AIConnector has its own menu, between Tools and Help", [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
+check("one plain menu item", [a.text() for a in menu.actions()] == ["Connect ChatGPT or Claude..."])
+check("nothing for developers in the menu", not any(w in a.text() for a in menu.actions() for w in ("Code", "Codex", "token", "details")))
 setup.add_menu()
 check("adding it twice doesn't duplicate the menu", [a.text() for a in bar.actions()].count("AIConnector") == 1)
-opened = {}
-QTimer.singleShot(50, lambda: (opened.update(title=next(w for w in app.topLevelWidgets() if isinstance(w, QDialog)
-                                                         and w.isVisible()).windowTitle()),
-                               next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()).accept()))
-menu.actions()[0].trigger()
-check("Connection details... opens the dialog", opened.get("title") == "AIConnector: Connection details")
-setup.mw = None
 
-print("== the dialog")
+print("== off by default")
 seen = {}
-def basics(d):
-    boxes, buttons, copies, combo, snippet = widgets(d)
-    url, token = boxes
-    seen["title"] = d.windowTitle()
-    adv = next(b for b in d.findChildren(QPushButton) if b.text().startswith("Advanced"))
-    seen["adv_closed"] = not token.isVisibleTo(d) and adv.text().endswith("▸")
-    seen["simple_text"] = " ".join(l.text() for l in d.findChildren(aqt.qt.QLabel) if l.isVisibleTo(d))
-    seen["simple_widgets_ok"] = url.isVisibleTo(d) and copies[0].isVisibleTo(d)
-    adv.click()
-    seen["adv_open"] = token.isVisibleTo(d) and snippet.isVisibleTo(d) and adv.text().endswith("▾")
-    seen["adv_text"] = " ".join(l.text() for l in d.findChildren(aqt.qt.QLabel) if l.isVisibleTo(d))
-    adv.click()
-    seen["adv_reclosed"] = not token.isVisibleTo(d) and adv.text().endswith("▸")
-    seen["url"], seen["url_ro"] = url.text(), url.isReadOnly()
-    seen["token"], seen["hidden"] = token.text(), token.echoMode() == QLineEdit.EchoMode.Password
-    seen["snip_hidden"] = "first-token-abc123" not in snippet.toPlainText()
-    show_button = buttons["Show token"]
-    show_button.click(); seen["shown"] = token.echoMode() == QLineEdit.EchoMode.Normal
-    seen["snip_shown"] = "first-token-abc123" in snippet.toPlainText() and show_button.text() == "Hide token"
-    show_button.click(); seen["rehidden"] = token.echoMode() == QLineEdit.EchoMode.Password
-    seen["snip_rehidden"] = "first-token-abc123" not in snippet.toPlainText() and show_button.text() == "Show token"
-    copies[0].click(); seen["copy_url"] = QApplication.clipboard().text()
-    copies[1].click(); seen["copy_token"] = QApplication.clipboard().text()
-    seen["apps"] = [combo.itemText(i) for i in range(combo.count())]
-    seen["snips"] = {}
-    for i in range(combo.count()):          # what Copy puts on the clipboard for each app
-        combo.setCurrentIndex(i); copies[2].click(); seen["snips"][combo.currentText()] = QApplication.clipboard().text()
-    seen["copy_snip"] = seen["snips"][combo.currentText()]
-    seen["shown_snip"] = snippet.toPlainText()
-    seen["snippet_ro"] = snippet.isReadOnly()
-run_dialog(basics)
-check("window title", seen["title"] == "AIConnector: Connection details")
-check("simple view: plain explanation and the address", "only works on this computer" in seen["simple_text"] and seen["simple_widgets_ok"])
-check("simple view points to the Connect items", "Connect Claude Code" in seen["simple_text"] and "Connect ChatGPT" in seen["simple_text"])
-check("simple view never mentions the token", "token" not in seen["simple_text"].lower())
-check("Advanced starts closed", seen["adv_closed"])
-check("Advanced opens to show the token and setup", seen["adv_open"] and "Keep it private" in seen["adv_text"])
-check("Advanced closes again", seen["adv_reclosed"])
-check("URL shown, read-only", seen["url"] == "http://127.0.0.1:8767/mcp" and seen["url_ro"])
-check("token shown hidden by default", seen["token"] == "first-token-abc123" and seen["hidden"])
-check("Show token reveals it, and hides it again", seen["shown"] and seen["rehidden"])
-check("setup text hides the token too, until Show token", seen["snip_hidden"] and seen["snip_shown"] and seen["snip_rehidden"])
-check("Copy URL", seen["copy_url"] == "http://127.0.0.1:8767/mcp")
-check("Copy token", seen["copy_token"] == "first-token-abc123")
-check("three apps to choose from", seen["apps"] == ["Claude Code", "ChatGPT (Codex)", "Other MCP apps (JSON)"])
-check("Copy setup copies the real URL and token for each app", all("127.0.0.1:8767/mcp" in s and "first-token-abc123" in s for s in seen["snips"].values()))
-check("Copy setup copies the chosen app's text", seen["copy_snip"].startswith("{") and "mcpServers" in seen["copy_snip"])
-check("the shown setup text stays hidden while copying", "first-token-abc123" not in seen["shown_snip"])
-check("setup text is read-only", seen["snippet_ro"])
+def off_view(d):
+    switch, address, buttons, labels = parts(d)
+    seen.update(title=d.windowTitle(), checked=switch.isChecked(), switch_text=switch.text(), labels=labels,
+                address_shown=address.isVisibleTo(d))
+with_window(off_view)
+check("window title", seen["title"] == "AIConnector: Connect ChatGPT or Claude")
+check("switch is off, with a plain label", not seen["checked"] and seen["switch_text"] == "Let my ChatGPT and Claude chats use Anki")
+check("no address shown while off", not seen["address_shown"])
+check("status says Off", "Off" in seen["labels"])
+check("mentions the offline Claude desktop extension", "anki-plus.mcpb" in seen["labels"])
+check("no developer words", not any(w in seen["labels"].lower() for w in ("token", "oauth", "mcp server", "json")))
 
-print("== new token")
-def say(answer):
-    return lambda *a, **k: answer
-setup.askUser = say(False)
-def decline(d):
-    boxes, buttons, *_ = widgets(d)
-    buttons["New token..."].click(); seen["after_no"] = boxes[1].text()
-run_dialog(decline)
-check("saying No keeps the token", seen["after_no"] == "first-token-abc123" and server.current_token() == "first-token-abc123")
-setup.askUser = say(True)
-def accept(d):
-    boxes, buttons, copies, combo, snippet = widgets(d)
-    combo.setCurrentIndex(0)
-    buttons["Show token"].click()
-    buttons["New token..."].click()
-    seen["new_box"], seen["new_snip"] = boxes[1].text(), snippet.toPlainText()
-run_dialog(accept)
-new = server.current_token()
-check("token replaced", new != "first-token-abc123" and seen["new_box"] == new)
-check("setup text updated to the new token", new in seen["new_snip"] and "first-token-abc123" not in seen["new_snip"])
-check("new token saved for the bridge", open(os.path.join(files, "token.txt")).read() == new)
+print("== turning on without a relay")
+def no_relay(d):
+    switch, *_ = parts(d)
+    switch.setChecked(True); pump()
+    seen.update(after=switch.isChecked(), labels=parts(d)[3])
+with_window(no_relay)
+check("explains it isn't available and stays off", not seen["after"] and "isn't available" in seen["labels"] and not config["remote_access"])
 
-print("== closing")
-def close(d):
-    _, buttons, *_ = widgets(d)
-    buttons["Close"].click(); seen["closed"] = not d.isVisible()
-run_dialog(close)
-check("Close button closes the dialog", seen["closed"])
-check("no errors inside the dialog", not slot_errors)
+print("== turning on")
+config["relay_url"] = "https://relay.example"
+def turn_on(d):
+    switch, address, buttons, labels = parts(d)
+    switch.setChecked(True)
+    for _ in range(100):
+        pump(0.05)
+        if address.isVisibleTo(d) and "On:" in parts(d)[3]:
+            break
+    seen.update(address=address.text(), shown=address.isVisibleTo(d), labels=parts(d)[3])
+    buttons["Copy"].click(); seen["clip"] = QApplication.clipboard().text()
+with_window(turn_on)
+check("setting saved as on", config["remote_access"] is True)
+check("your own address appears", seen["shown"] and seen["address"] == "https://relay.example/u/install00000000000000001/mcp")
+check("status says it's on", "On: ChatGPT and Claude can reach your Anki" in seen["labels"])
+check("plain steps to connect", "custom connector" in seen["labels"] and "Allow" in seen["labels"])
+check("privacy note shown", "passes through the AIConnector relay" in seen["labels"])
+check("Copy copies the address", seen["clip"] == seen["address"])
+check("no apps yet", "None yet." in seen["labels"])
+
+print("== approving an app in Anki")
+title, text = setup.approval_text("ChatGPT", "chatgpt.com", True)
+check("known app: plain question naming it", title == "Allow ChatGPT to use your Anki?" and "chatgpt.com" in text)
+title, text = setup.approval_text("Totally ChatGPT", "evil.example", False)
+check("unknown app: clear warning with its real address", "NOT ChatGPT or Claude" in text and "evil.example" in text)
+def click(label):
+    def go():
+        box = next(w for w in app.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible())
+        seen["box"] = (box.windowTitle(), box.defaultButton().text())
+        next(b for b in box.buttons() if b.text() == label).click()
+    QTimer.singleShot(50, go)
+click("Allow")
+check("clicking Allow allows", setup.ask_approval("ChatGPT", "chatgpt.com", True) is True)
+check("Deny is the default button", seen["box"] == ("Allow ChatGPT to use your Anki?", "Deny"))
+click("Deny")
+check("clicking Deny denies", setup.ask_approval("ChatGPT", "chatgpt.com", True) is False)
+remote.APPROVAL_WAIT = 0.2
+saved = mw.taskman.run_on_main
+mw.taskman.run_on_main = lambda f: None        # nobody at the computer: the prompt never gets an answer
+check("no answer in time counts as Deny", setup.ask_approval("ChatGPT", "chatgpt.com", True) is False)
+mw.taskman.run_on_main = saved
+
+print("== connected apps")
+state = remote.load_state()
+state["clients"] = {"c1": {"label": "ChatGPT", "host": "chatgpt.com", "known": True, "redirect_uris": [],
+                           "created": 1, "approved_at": 1793750000}}
+state["tokens"] = {"h": {"client_id": "c1", "kind": "refresh", "expires": int(time.time()) + 3600}}
+remote.save_state(state)
+setup.askUser = None
+import aqt.utils
+aqt.utils.askUser = lambda *a, **k: True
+def apps_view(d):
+    seen["labels"] = parts(d)[3]
+    parts(d)[2]["Remove"].click(); pump()
+    seen["after"] = parts(d)[3]
+with_window(apps_view)
+check("connected app listed with the date", "ChatGPT" in seen["labels"] and "since" in seen["labels"])
+check("Remove takes it away", "None yet." in seen["after"] and remote.connected_apps() == [])
+
+print("== new address")
+def new_address(d):
+    before = parts(d)[1].text()
+    parts(d)[2]["Get a new address..."].click()
+    for _ in range(100):
+        pump(0.05)
+        if parts(d)[1].text() not in ("", before):
+            break
+    seen.update(before=before, after=parts(d)[1].text())
+with_window(new_address)
+check("gets a different address", seen["after"].endswith("/mcp") and seen["after"] != seen["before"])
+
+print("== turning off")
+def turn_off(d):
+    switch, address, buttons, labels = parts(d)
+    switch.setChecked(False); pump()
+    seen.update(saved=config["remote_access"], shown=address.isVisibleTo(d), labels=parts(d)[3])
+with_window(turn_off)
+check("setting saved as off, address hidden, status Off", seen["saved"] is False and not seen["shown"] and "Off" in seen["labels"])
+check("background connection stopped", setup._client.status == "off")
+
+check("no errors inside the window", not slot_errors)
 for e in slot_errors:
     print("   ", e)
 print(f"\n{ok} passed, {fail} failed")

@@ -1,0 +1,19 @@
+# Deploy:  cd relay && npx wrangler@4 deploy   (needs a free Cloudflare account; see relay/README.md)
+name = "aiconnector-relay"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[durable_objects.bindings]]
+name = "LIMITS"
+class_name = "Limits"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mailbox", "Limits"]
+
+[observability]
+enabled = false   # don't keep request logs

@@ -74,7 +74,7 @@ jobs:
         if: steps.version.outputs.new == 'true'
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
-          pip install anki==26.9.3 aqt==26.9.3
+          pip install anki==26.9.3 aqt==26.9.3 requests
 
       - name: Run tests
         if: steps.version.outputs.new == 'true'
@@ -83,9 +83,9 @@ jobs:
           python tests/test_grammar.py
           python tests/test_restrict.py
           python tests/test_edge.py
-          python tests/test_chatgpt.py
           python tests/test_connection.py
           python tests/test_dialog.py
+          python tests/test_remote.py
 
       - name: Build .ankiaddon and .mcpb
         if: steps.version.outputs.new == 'true'
