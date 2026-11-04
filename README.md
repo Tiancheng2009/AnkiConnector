@@ -6,22 +6,60 @@ in the browser, or on your phone, as long as Anki is open.
 
 ## Install
 
-1. **Get the add-on:** in Anki, **Tools > Add-ons > Install from file...**, pick `ai_assistant_connector.ankiaddon`,
-   then restart Anki.
-2. **Turn it on:** in Anki's menu bar, open **AIConnector > Connect ChatGPT or Claude...** and tick
-   **Let my ChatGPT and Claude chats use Anki**. You get your own address.
-3. **Add it to your chat app:** in ChatGPT or Claude, open Settings, add a **custom connector**, and paste your
+#### First, in Anki
+
+1. **Install:** **Tools > Add-ons > Install from file...**, pick **ai_assistant_connector.ankiaddon** (from the
+   latest release), then restart Anki.
+2. **Turn on:** **AIConnector > Connect ChatGPT or Claude...**, tick the switch, and click **Copy** to copy your
    address.
-4. **Approve it in Anki:** Anki asks "Allow ChatGPT to use your Anki?" Click **Allow**.
 
-Keep Anki open while you chat. You can see and remove connected apps in the same window.
+#### Then, for Claude
 
-**Something not working?** Click **AIConnector > Check my connection**. It checks everything by itself (Anki, the
-internet, the relay, your address, the sign-in and your settings) and tells you, in plain words, what's wrong and
-what to do. **Copy report** gives you a summary to send for help; it never includes passwords or your address.
+1. In Claude, open **Settings > Connectors** and click **Add custom connector**.
+2. Name it `Anki`, paste your address, and click **Add**.
+3. When Anki asks, click **Allow**.
 
-**Claude desktop app, without the internet:** instead of steps 2 to 4, you can double-click `anki-plus.mcpb` (or
-drag it into Claude's Settings > Extensions). It talks to Anki directly on your computer.
+<details>
+<summary>More about Claude</summary>
+
+- Works on the Claude website, desktop app and phone app.
+- If Claude doesn't open a sign-in page by itself, click **Connect** next to Anki in **Settings > Connectors**.
+- If Claude doesn't use Anki in a chat, turn it on from the **+** menu in that chat.
+- Using the Claude desktop app and want it to work without the internet? Skip "Turn on" and the steps above:
+  download **anki-plus.mcpb** and double-click it.
+</details>
+
+#### Or, for ChatGPT
+
+1. In ChatGPT, open **Settings > Apps** and click **Create**.
+2. Name it `Anki`, paste your address, choose **OAuth**, and click **Create**.
+3. When Anki asks, click **Allow**.
+4. In your chat, click **+** and turn on **Anki**.
+
+<details>
+<summary>More about ChatGPT</summary>
+
+- Needs a paid ChatGPT plan.
+- Don't see **Create**? Open **Settings > Apps > Advanced settings** and turn on **Developer mode**, then try again.
+  In some versions **Apps** is called **Connectors**.
+- ChatGPT shows a warning about custom connectors; accept it to continue.
+- Turn Anki on from the **+** menu in each new chat where you want it.
+</details>
+
+#### Good to know
+
+Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my connection**.
+
+<details>
+<summary>More details</summary>
+
+- **Menus look different?** ChatGPT and Claude rename their menus from time to time. Look for "connector" or
+  "custom MCP server".
+- **Work or school account?** An admin may have to allow custom connectors.
+- **Check my connection** checks everything by itself and says what to do. **Copy report** gives a summary to send
+  for help (no passwords included).
+- **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
+</details>
 
 ## Is it safe?
 

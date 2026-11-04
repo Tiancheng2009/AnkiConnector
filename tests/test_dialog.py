@@ -152,11 +152,15 @@ def turn_on(d):
             break
     seen.update(address=address.text(), shown=address.isVisibleTo(d), labels=parts(d)[3])
     buttons["Copy"].click(); seen["clip"] = QApplication.clipboard().text()
+    buttons["More help ▸"].click(); pump(); seen["exact"] = parts(d)[3]
 with_window(turn_on)
 check("setting saved as on", config["remote_access"] is True)
 check("your own address appears", seen["shown"] and seen["address"] == "https://relay.example/u/install00000000000000001/mcp")
 check("status says it's on", "On: ChatGPT and Claude can reach your Anki" in seen["labels"])
-check("plain steps to connect", "custom connector" in seen["labels"] and "Allow" in seen["labels"])
+check("separate, plain steps for Claude and for ChatGPT", "For Claude:" in seen["labels"] and "For ChatGPT:" in seen["labels"]
+      and "Add custom connector" in seen["labels"] and "Allow" in seen["labels"])
+check("extra help starts hidden", "Developer mode" not in seen["labels"])
+check("More help reveals the extra details for each app", "Developer mode" in seen["exact"] and "click Connect" in seen["exact"])
 check("privacy note shown", "passes through the AIConnector relay" in seen["labels"])
 check("Copy copies the address", seen["clip"] == seen["address"])
 check("no apps yet", "None yet." in seen["labels"])

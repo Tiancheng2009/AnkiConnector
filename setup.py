@@ -177,12 +177,29 @@ def show_connect_window() -> None:
     copy = QPushButton("Copy")
     row.addWidget(copy)
     on_layout.addLayout(row)
-    steps = QLabel("<b>To connect:</b><ol style='margin-left:-20px'>"
-                   "<li>In ChatGPT or Claude, open Settings and add a <b>custom connector</b>.</li>"
-                   "<li>Paste your address.</li>"
-                   "<li>Anki will ask you to <b>Allow</b> it. Click Allow.</li></ol>")
+    steps = QLabel("<b>For Claude:</b> Settings &gt; Connectors &gt; Add custom connector. Name it Anki, "
+                   "paste your address, click Add.<br><br>"
+                   "<b>For ChatGPT:</b> Settings &gt; Apps &gt; Create. Name it Anki, paste your address, choose "
+                   "OAuth, click Create. Then turn Anki on from the + menu in your chat.<br><br>"
+                   "<b>Then:</b> when Anki asks, click <b>Allow</b>.")
     steps.setWordWrap(True)
+    exact = QPushButton("More help ▸")
+    exact.setCheckable(True)
+    exact.setFlat(True)
+    exact.setStyleSheet("text-align: left; padding: 2px 0")
+    exact_text = QLabel("<b>Claude:</b> if no sign-in page opens, click Connect next to Anki in Settings &gt; "
+                        "Connectors. Works on the website, desktop and phone apps.<br><br>"
+                        "<b>ChatGPT:</b> needs a paid plan. Don't see Create? Turn on Developer mode under Settings "
+                        "&gt; Apps &gt; Advanced settings. In some versions Apps is called Connectors.<br><br>"
+                        "Menus look different? Look for \"connector\" or \"custom MCP server\".")
+    exact_text.setWordWrap(True)
+    exact_text.setVisible(False)
+    exact.toggled.connect(lambda on: (exact_text.setVisible(on),
+                                      exact.setText("More help ▾" if on else "More help ▸"),
+                                      dialog.adjustSize()))
     on_layout.addWidget(steps)
+    on_layout.addWidget(exact)
+    on_layout.addWidget(exact_text)
     on_layout.addWidget(QLabel("<b>Connected apps</b>"))
     apps_slot = QVBoxLayout()           # holds one widget listing the apps; rebuilt on every refresh
     on_layout.addLayout(apps_slot)
