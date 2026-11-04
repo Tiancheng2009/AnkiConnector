@@ -1,10 +1,10 @@
-"""Tools menu items that register the bridge with an AI app, point and click, on any OS.
+"""The AIConnector menu in Anki's menu bar (next to Help, like AnkiHub's): point-and-click AI setup on any OS.
 
-- Connect Claude Code (MCP)...: adds anki-plus to ~/.claude.json.
+- Connection details...: shows this computer's own MCP URL and token, with ready-to-paste setup for apps
+  that connect to an MCP server by URL, and a button to replace the token.
+- Connect Claude Code...: adds anki-plus to ~/.claude.json.
 - Connect ChatGPT (Codex)...: adds anki-plus to Codex's config.toml, which Codex in the ChatGPT desktop app
   reads. Like everything else here, it only works on this computer while Anki is open.
-- AI connection details...: shows this computer's own MCP URL and token, with ready-to-paste setup for apps
-  that connect to an MCP server by URL, and a button to replace the token.
 
 The Claude desktop app is connected by installing the anki-plus.mcpb extension instead.
 """
@@ -18,7 +18,7 @@ import shutil
 import sys
 
 from aqt import mw
-from aqt.qt import QAction
+from aqt.qt import QAction, QMenu
 from aqt.utils import askUser, showInfo
 
 SERVER_KEY = "anki-plus"
@@ -213,10 +213,10 @@ def show_connection_details() -> None:
     from . import server
 
     dialog = QDialog(mw)
-    dialog.setWindowTitle("AI connection details")
+    dialog.setWindowTitle("AIConnector: Connection details")
     grid = QGridLayout(dialog)
-    intro = QLabel("Your own MCP connection to Anki. Most people don't need this: the Connect menu items set "
-                   "everything up. Use these details for apps that connect to an MCP server by URL.\n\n"
+    intro = QLabel("Your own MCP connection to Anki. Most people don't need this: the Connect items in this "
+                   "AIConnector menu set everything up. Use these details for apps that connect to an MCP server by URL.\n\n"
                    "Keep the token private: anyone with it can use Anki through this connection on this "
                    "computer. It only works on this computer, while Anki is open.")
     intro.setWordWrap(True)
@@ -240,32 +240,41 @@ def show_connection_details() -> None:
         grid.addWidget(button, i, 2)
     show = QPushButton("Show token")
     show.setCheckable(True)
-    show.toggled.connect(lambda on: token_box.setEchoMode(
-        QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
     grid.addWidget(show, 3, 1)
 
     app_choice = QComboBox()
     snippet = QPlainTextEdit()
     snippet.setReadOnly(True)
 
-    def refresh() -> None:
-        texts = connection_snippets(server.connection_url(), server.current_token())
+    def setup_text(reveal: bool) -> str:
+        token = server.current_token()
+        texts = connection_snippets(server.connection_url(), token if reveal else "•" * 12)
         if app_choice.count() == 0:
             app_choice.addItems(list(texts))
-        snippet.setPlainText(texts[app_choice.currentText()])
+        return texts[app_choice.currentText()]
 
+    def refresh() -> None:
+        # The token stays hidden here too until "Show token" is on; Copy always copies the real text.
+        snippet.setPlainText(setup_text(show.isChecked()))
+
+    def on_show(on: bool) -> None:
+        token_box.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
+        show.setText("Hide token" if on else "Show token")
+        refresh()
+
+    show.toggled.connect(on_show)
     app_choice.currentIndexChanged.connect(lambda _: refresh())
     grid.addWidget(QLabel("Setup for"), 4, 0)
     grid.addWidget(app_choice, 4, 1)
     copy_snippet = QPushButton("Copy")
-    copy_snippet.clicked.connect(lambda: copy(snippet.toPlainText(), "Setup"))
+    copy_snippet.clicked.connect(lambda: copy(setup_text(True), "Setup"))
     grid.addWidget(copy_snippet, 4, 2)
     grid.addWidget(snippet, 5, 0, 1, 3)
 
     def new_token() -> None:
         if not askUser("Replace your token?\n\nApps connected with the Connect menu items or the Claude "
                        "extension keep working. Apps you set up with the old token must be given the new one.",
-                       parent=dialog, title="AI connection details"):
+                       parent=dialog, title="AIConnector"):
             return
         token_box.setText(server.rotate_token())
         refresh()
@@ -282,9 +291,27 @@ def show_connection_details() -> None:
     dialog.exec()
 
 
-def add_menu() -> None:
-    for label, handler in (("Connect Claude Code (MCP)...", connect), ("Connect ChatGPT (Codex)...", connect_chatgpt),
-                           ("AI connection details...", show_connection_details)):
-        action = QAction(label, mw)
-        action.triggered.connect(handler)
-        mw.form.menuTools.addAction(action)
+MENU_TITLE = "AIConnector"
+
+
+def add_menu() -> QMenu:
+    """Add the AIConnector menu to Anki's menu bar, just before Help (where AnkiHub puts its own)."""
+    existing = getattr(mw.form, "menuAIConnector", None)
+    if existing is not None:
+        return existing
+    menu = QMenu(MENU_TITLE, mw)
+    for item in (("Connection details...", show_connection_details), None,
+                 ("Connect Claude Code...", connect), ("Connect ChatGPT (Codex)...", connect_chatgpt)):
+        if item is None:
+            menu.addSeparator()
+            continue
+        action = QAction(item[0], menu)
+        action.triggered.connect(item[1])
+        menu.addAction(action)
+    help_menu = getattr(mw.form, "menuHelp", None)
+    if help_menu is not None:
+        mw.form.menubar.insertMenu(help_menu.menuAction(), menu)
+    else:
+        mw.form.menubar.addMenu(menu)
+    mw.form.menuAIConnector = menu
+    return menu

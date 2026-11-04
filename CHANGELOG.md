@@ -12,7 +12,7 @@ First testing version.
 - **Grammar check (off by default):** fixes misspelled single words in tomorrow's review cards, with extra care
   for medical terms.
 - **Restrict edits (off by default):** limit the assistant to the editing tools you list.
-- **ChatGPT support:** Tools > Connect ChatGPT (Codex)... adds Anki to Codex in the ChatGPT desktop app, point
+- **ChatGPT support:** AIConnector > Connect ChatGPT (Codex)... adds Anki to Codex in the ChatGPT desktop app, point
   and click. Still local only: it works on this computer while Anki is open.
-- **AI connection details:** Tools > AI connection details... shows your own MCP URL and token, with setup to
+- **AIConnector menu:** everything AI is in its own menu in Anki's menu bar. AIConnector > Connection details... shows your own MCP URL and token, with setup to
   paste into Claude Code, Codex or any MCP app, and a button to replace the token.

@@ -22,7 +22,7 @@ mw.addonManager = types.SimpleNamespace(getConfig=lambda k: {"port": PORT})
 mw.pm = types.SimpleNamespace(base=tmp, backupFolder=lambda: tmp)
 mw.taskman = types.SimpleNamespace(run_on_main=lambda f: f())
 aqt = types.ModuleType("aqt"); aqt.mw = mw; aqt.gui_hooks = types.SimpleNamespace(operation_did_execute=lambda *a: None)
-qt = types.ModuleType("aqt.qt"); qt.QAction = None
+qt = types.ModuleType("aqt.qt"); qt.QAction = qt.QMenu = None
 ut = types.ModuleType("aqt.utils"); ut.askUser = ut.showInfo = None
 sys.modules.update({"aqt": aqt, "aqt.qt": qt, "aqt.utils": ut})
 pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg

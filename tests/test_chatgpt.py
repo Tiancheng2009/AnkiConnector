@@ -3,7 +3,7 @@ import importlib.util, os, sys, tempfile, tomllib, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 aqt = types.ModuleType("aqt"); aqt.mw = None
-qt = types.ModuleType("aqt.qt"); qt.QAction = None
+qt = types.ModuleType("aqt.qt"); qt.QAction = qt.QMenu = None
 ut = types.ModuleType("aqt.utils"); ut.askUser = ut.showInfo = None
 sys.modules.update({"aqt": aqt, "aqt.qt": qt, "aqt.utils": ut})
 spec = importlib.util.spec_from_file_location("anki_setup", os.path.join(ROOT, "setup.py"))

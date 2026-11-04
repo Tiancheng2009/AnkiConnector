@@ -2,7 +2,7 @@
 
 The server listens on 127.0.0.1 only and requires the bearer token stored in
 user_files/token.txt. bridge.ps1 (Windows) or bridge.sh (macOS/Linux) connects the AI app
-(stdio) to it; the Tools > Connect ... menu items register it with Claude Code or ChatGPT (Codex).
+(stdio) to it; the AIConnector menu registers it with Claude Code or ChatGPT (Codex).
 """
 
 from aqt import gui_hooks, mw

@@ -1,4 +1,4 @@
-"""Real-GUI test of Tools > AI connection details..., using Anki's own Qt package (aqt) without a screen.
+"""Real-GUI test of the AIConnector menu and its Connection details... dialog, using Anki's own Qt package (aqt) without a screen.
 Needs `pip install aqt==<Anki version>` (brings PyQt6) and, on Linux, libegl1. Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -53,13 +53,25 @@ def widgets(dialog):
     copies = [b for b in dialog.findChildren(QPushButton) if b.text() == "Copy"]
     return boxes, buttons, copies, dialog.findChild(QComboBox), dialog.findChild(QPlainTextEdit)
 
-print("== menu")
-fake_mw = QMainWindow(); fake_mw.form = types.SimpleNamespace(menuTools=QMenu("Tools", fake_mw))
+print("== AIConnector menu")
+fake_mw = QMainWindow()                       # menu bar laid out like Anki's: ... Tools, Help
+bar = fake_mw.menuBar()
+fake_mw.form = types.SimpleNamespace(menubar=bar, menuTools=bar.addMenu("&Tools"), menuHelp=bar.addMenu("&Help"))
 setup.mw = fake_mw
+menu = setup.add_menu()
+titles = [a.text() for a in bar.actions()]
+check("AIConnector has its own menu, between Tools and Help", titles == ["&Tools", "AIConnector", "&Help"])
+items = [("---" if a.isSeparator() else a.text()) for a in menu.actions()]
+check("menu items in order", items == ["Connection details...", "---", "Connect Claude Code...", "Connect ChatGPT (Codex)..."])
+check("Tools menu no longer has AI items", fake_mw.form.menuTools.actions() == [])
 setup.add_menu()
-labels = [a.text() for a in fake_mw.form.menuTools.actions()]
-check("Tools menu has all three items", labels == ["Connect Claude Code (MCP)...", "Connect ChatGPT (Codex)...",
-                                                    "AI connection details..."])
+check("adding it twice doesn't duplicate the menu", [a.text() for a in bar.actions()].count("AIConnector") == 1)
+opened = {}
+QTimer.singleShot(50, lambda: (opened.update(title=next(w for w in app.topLevelWidgets() if isinstance(w, QDialog)
+                                                         and w.isVisible()).windowTitle()),
+                               next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()).accept()))
+menu.actions()[0].trigger()
+check("Connection details... opens the dialog", opened.get("title") == "AIConnector: Connection details")
 setup.mw = None
 
 print("== the dialog")
@@ -71,27 +83,34 @@ def basics(d):
     seen["intro"] = " ".join(l.text() for l in d.findChildren(aqt.qt.QLabel))
     seen["url"], seen["url_ro"] = url.text(), url.isReadOnly()
     seen["token"], seen["hidden"] = token.text(), token.echoMode() == QLineEdit.EchoMode.Password
-    buttons["Show token"].click(); seen["shown"] = token.echoMode() == QLineEdit.EchoMode.Normal
-    buttons["Show token"].click(); seen["rehidden"] = token.echoMode() == QLineEdit.EchoMode.Password
+    seen["snip_hidden"] = "first-token-abc123" not in snippet.toPlainText()
+    show_button = buttons["Show token"]
+    show_button.click(); seen["shown"] = token.echoMode() == QLineEdit.EchoMode.Normal
+    seen["snip_shown"] = "first-token-abc123" in snippet.toPlainText() and show_button.text() == "Hide token"
+    show_button.click(); seen["rehidden"] = token.echoMode() == QLineEdit.EchoMode.Password
+    seen["snip_rehidden"] = "first-token-abc123" not in snippet.toPlainText() and show_button.text() == "Show token"
     copies[0].click(); seen["copy_url"] = QApplication.clipboard().text()
     copies[1].click(); seen["copy_token"] = QApplication.clipboard().text()
     seen["apps"] = [combo.itemText(i) for i in range(combo.count())]
     seen["snips"] = {}
-    for i in range(combo.count()):
-        combo.setCurrentIndex(i); seen["snips"][combo.currentText()] = snippet.toPlainText()
-    copies[2].click(); seen["copy_snip"] = QApplication.clipboard().text()
+    for i in range(combo.count()):          # what Copy puts on the clipboard for each app
+        combo.setCurrentIndex(i); copies[2].click(); seen["snips"][combo.currentText()] = QApplication.clipboard().text()
+    seen["copy_snip"] = seen["snips"][combo.currentText()]
+    seen["shown_snip"] = snippet.toPlainText()
     seen["snippet_ro"] = snippet.isReadOnly()
 run_dialog(basics)
-check("window title", seen["title"] == "AI connection details")
+check("window title", seen["title"] == "AIConnector: Connection details")
 check("plain-language explanation shown", "Keep the token private" in seen["intro"] and "only works on this computer" in seen["intro"])
 check("URL shown, read-only", seen["url"] == "http://127.0.0.1:8767/mcp" and seen["url_ro"])
 check("token shown hidden by default", seen["token"] == "first-token-abc123" and seen["hidden"])
 check("Show token reveals it, and hides it again", seen["shown"] and seen["rehidden"])
+check("setup text hides the token too, until Show token", seen["snip_hidden"] and seen["snip_shown"] and seen["snip_rehidden"])
 check("Copy URL", seen["copy_url"] == "http://127.0.0.1:8767/mcp")
 check("Copy token", seen["copy_token"] == "first-token-abc123")
 check("three apps to choose from", seen["apps"] == ["Claude Code", "ChatGPT (Codex)", "Other MCP apps (JSON)"])
-check("each app's setup has URL and token", all("127.0.0.1:8767/mcp" in s and "first-token-abc123" in s for s in seen["snips"].values()))
-check("Copy setup copies the shown app's text", seen["copy_snip"] == seen["snips"]["Other MCP apps (JSON)"])
+check("Copy setup copies the real URL and token for each app", all("127.0.0.1:8767/mcp" in s and "first-token-abc123" in s for s in seen["snips"].values()))
+check("Copy setup copies the chosen app's text", seen["copy_snip"].startswith("{") and "mcpServers" in seen["copy_snip"])
+check("the shown setup text stays hidden while copying", "first-token-abc123" not in seen["shown_snip"])
 check("setup text is read-only", seen["snippet_ro"])
 
 print("== new token")
@@ -107,6 +126,7 @@ setup.askUser = say(True)
 def accept(d):
     boxes, buttons, copies, combo, snippet = widgets(d)
     combo.setCurrentIndex(0)
+    buttons["Show token"].click()
     buttons["New token..."].click()
     seen["new_box"], seen["new_snip"] = boxes[1].text(), snippet.toPlainText()
 run_dialog(accept)

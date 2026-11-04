@@ -152,10 +152,10 @@ file...**, pick it, then restart Anki.
 
 **2. Connect your app:**
 
-- **ChatGPT:** in Anki, **Tools > Connect ChatGPT (Codex)...**, then restart the ChatGPT desktop app and use Codex.
+- **ChatGPT:** in Anki, **AIConnector > Connect ChatGPT (Codex)...**, then restart the ChatGPT desktop app and use Codex.
 - **Claude desktop app:** download **anki-plus.mcpb** and double-click it (or drag it into Claude's **Settings >
   Extensions**).
-- **Claude Code:** in Anki, **Tools > Connect Claude Code (MCP)...**, then restart Claude Code.
+- **Claude Code:** in Anki, **AIConnector > Connect Claude Code...**, then restart Claude Code.
 
 Keep Anki open while you use it.
 
@@ -164,7 +164,7 @@ You can ignore the "Source code" downloads; GitHub adds them to every release.
 ## Is it safe?
 
 - **It only works on your computer.** Nothing on the internet can connect to it, and it stops when you close Anki.
-- **You have your own secret key.** Each install makes its own. See it or replace it in **Tools > AI connection
+- **You have your own secret key.** Each install makes its own. See it or replace it in **AIConnector > Connection
   details...**. Don't share it.
 - **You can undo its changes.** Each change the assistant makes is one step in **Edit > Undo**, and Anki backs up
   your cards before big changes.
