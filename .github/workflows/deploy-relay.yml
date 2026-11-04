@@ -1,0 +1,60 @@
+# Deploys the AIConnector relay (relay/) to Cloudflare Workers.
+#
+# One-time setup (see relay/README.md): add two repository secrets under
+# Settings > Secrets and variables > Actions:
+#   CLOUDFLARE_API_TOKEN   - a Cloudflare API token from the "Edit Cloudflare Workers" template
+#   CLOUDFLARE_ACCOUNT_ID  - your Cloudflare account ID
+# Then run this workflow from the Actions tab. It also runs whenever relay/ changes on main.
+name: Deploy relay
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["relay/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-relay
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the Cloudflare secrets are set
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$ACCOUNT" ]; then
+            echo "::error::Add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets first (see relay/README.md)."
+            exit 1
+          fi
+
+      - name: Deploy to Cloudflare
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npx --yes wrangler@4.157.0 deploy 2>&1 | tee deploy.log
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -n 1)
+          echo "Relay address: ${url:-(see the log above)}"
+          echo "### Relay address" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`${url:-see the deploy log}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the relay answers
+        run: |
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' relay/deploy.log | head -n 1)
+          [ -n "$url" ] || exit 0
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "$url/" | grep -q "AIConnector relay"; then echo "Relay is up at $url"; exit 0; fi
+            sleep 10
+          done
+          echo "::warning::Deployed, but $url didn't answer yet (new workers.dev addresses can take a minute)."

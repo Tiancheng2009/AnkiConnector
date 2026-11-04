@@ -3,20 +3,26 @@
 A small Cloudflare Worker that gives each Anki install a stable public address, so regular ChatGPT and Claude
 chats can reach it. It only passes messages along: sign-in, approvals and every Anki action happen in the add-on.
 
-## Deploy (once, about 10 minutes)
+## Deploy (once, about 10 minutes, all in the browser)
 
-1. Create a free Cloudflare account at https://dash.cloudflare.com/sign-up.
-2. Install Node.js (https://nodejs.org), then in this folder run:
+GitHub deploys the relay for you (`.github/workflows/deploy-relay.yml`), so you don't need to install anything.
 
-   ```
-   npx wrangler@4 login
-   npx wrangler@4 deploy
-   ```
-
-   The last line printed is your relay's address, for example
+1. **Cloudflare:** sign in at https://dash.cloudflare.com and open **Workers & Pages** once, so Cloudflare sets up
+   your free `workers.dev` address.
+2. **Make an API token:** click your profile icon > **My Profile** > **API Tokens** > **Create Token**, choose the
+   **Edit Cloudflare Workers** template, pick your account, then **Continue to summary** > **Create Token**. Copy
+   the token (Cloudflare shows it only once).
+3. **Find your Account ID:** on the **Workers & Pages** page it's shown on the right ("Account ID"). Copy it.
+4. **Give both to GitHub:** in this repository, **Settings > Secrets and variables > Actions > New repository
+   secret**. Add `CLOUDFLARE_API_TOKEN` (the token) and `CLOUDFLARE_ACCOUNT_ID` (the ID). GitHub keeps them hidden.
+5. **Deploy:** **Actions > Deploy relay > Run workflow**. The run's summary shows your relay's address, for example
    `https://aiconnector-relay.<your-subdomain>.workers.dev`.
-3. Put that address in the add-on's `config.json` as `"relay_url"` and publish a new version. Every install then
-   uses your relay.
+6. Put that address in the add-on's `config.json` as `"relay_url"` and publish a new version.
+
+After that, any change to `relay/` on `main` redeploys automatically.
+
+**From your own computer instead:** install Node.js (https://nodejs.org), then in this folder run
+`npx wrangler@4 login` and `npx wrangler@4 deploy`.
 
 The free plan includes Workers and the Durable Objects this uses (100,000 requests a day at the time of writing;
 check Cloudflare's pricing page). Request logs are off (`[observability] enabled = false` in `wrangler.toml`).
