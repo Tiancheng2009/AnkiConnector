@@ -57,7 +57,9 @@ then restart Anki.
 
 - **Claude desktop app:** double-click `anki-plus.mcpb` (or drag it into Claude's Settings > Extensions) and click
   Install.
-- **Claude Code:** in Anki, AIConnector > Connect Claude Code..., then restart Claude Code.
+- **Claude Code:** in Anki, AIConnector > Connect Claude Code..., then restart Claude Code. It connects straight to
+  Anki's local address (no helper process). If you start Claude Code before Anki, type `/mcp` in Claude Code and
+  reconnect `anki-plus`.
 - **ChatGPT:** in Anki, AIConnector > Connect ChatGPT (Codex)..., then restart the ChatGPT desktop app and use Codex there.
   This adds Anki to Codex's `config.toml` (backed up once as `config.toml.bak-anki`). Regular ChatGPT chats can't
   use it, because they only reach servers on the internet, and this add-on stays on your computer.
@@ -97,7 +99,8 @@ The setting is ignored on Windows and Linux.
 - `bridge.ps1` (Windows) / `bridge.sh` (macOS, Linux; needs only `/bin/sh` and `curl`) – the stdio bridge Claude
   launches. The same scripts ship inside `anki-plus.mcpb`; from there they find this add-on in Anki's default
   add-ons folder (override with the `ANKI_MCP_ADDON_DIR` environment variable).
-- `setup.py` – the AIConnector menu (Connection details, and the items that register Claude Code (`~/.claude.json`) and ChatGPT's Codex
+- `setup.py` – the AIConnector menu (Connection details, and the items that register Claude Code (`~/.claude.json`, as a
+  direct http connection) and ChatGPT's Codex
   (`~/.codex/config.toml`, or `$CODEX_HOME`); each file is backed up once as `.bak-anki`).
 - `appnap.py` – applies the macOS power saving setting.
 

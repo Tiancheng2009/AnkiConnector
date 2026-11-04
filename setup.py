@@ -2,7 +2,8 @@
 
 - Connection details...: shows this computer's own MCP URL and token, with ready-to-paste setup for apps
   that connect to an MCP server by URL, and a button to replace the token.
-- Connect Claude Code...: adds anki-plus to ~/.claude.json.
+- Connect Claude Code...: adds anki-plus to ~/.claude.json as a direct http connection (URL + token), with no
+  bridge process in between. "New token..." rewrites it, so it keeps working.
 - Connect ChatGPT (Codex)...: adds anki-plus to Codex's config.toml, which Codex in the ChatGPT desktop app
   reads. Like everything else here, it only works on this computer while Anki is open.
 
@@ -33,9 +34,32 @@ def bridge_command() -> dict:
     return {"command": "/bin/sh", "args": [os.path.join(ADDON_DIR, "bridge.sh")]}
 
 
+def claude_code_entry() -> dict:
+    """Claude Code talks straight to the add-on's local http server (no bridge process per message)."""
+    from . import server
+
+    return {"type": "http", "url": server.connection_url(),
+            "headers": {"Authorization": f"Bearer {server.current_token()}"}}
+
+
 def config_targets() -> list[tuple[str, str, dict]]:
     home = os.path.expanduser("~")
-    return [("Claude Code", os.path.join(home, ".claude.json"), {"type": "stdio", **bridge_command()})]
+    return [("Claude Code", os.path.join(home, ".claude.json"), claude_code_entry())]
+
+
+def update_direct_connections() -> list[str]:
+    """After a new token (or port), rewrite Claude Code's entry if it's one of our direct connections."""
+    updated = []
+    for name, path, entry in config_targets():
+        try:
+            with open(path, encoding="utf-8") as f:
+                current = json.load(f).get("mcpServers", {}).get(SERVER_KEY)
+        except (OSError, ValueError):
+            continue
+        if isinstance(current, dict) and current.get("type") == "http" and current != entry:
+            register(path, entry)
+            updated.append(name)
+    return updated
 
 
 def register(path: str, entry: dict) -> str:
@@ -72,7 +96,8 @@ def connect() -> None:
         except Exception as e:  # noqa: BLE001 - shown to the user
             status = f"failed: {e}"
         lines.append(f"{name}: {status}")
-    msg = "\n".join(lines) + "\n\nRestart Claude Code to load it. Keep Anki open while using it."
+    msg = "\n".join(lines) + "\n\nRestart Claude Code to load it. Keep Anki open while using it. If you start Claude Code " \
+          "before Anki, type /mcp in Claude Code and reconnect anki-plus."
     if sys.platform == "darwin":
         msg += ("\n\nmacOS power saving: to save battery, macOS puts apps in the background to sleep (App Nap), "
                 "which can make the assistant's Anki actions slow while Anki isn't the front window. If that happens, set "
@@ -295,10 +320,11 @@ def show_connection_details() -> None:
 
     def new_token() -> None:
         if not askUser("Replace your token?\n\nApps connected with the Connect menu items or the Claude "
-                       "extension keep working. Apps you set up with the old token must be given the new one.",
+                       "extension keep working (Claude Code's connection is updated for you). Apps you set up with the old token must be given the new one.",
                        parent=dialog, title="AIConnector"):
             return
         token_box.setText(server.rotate_token())
+        update_direct_connections()
         refresh()
         tooltip("New token created; the old one no longer works", parent=dialog)
 

@@ -80,5 +80,30 @@ check("old token refused at once", post(token)[0] == 401)
 check("new token works", post(new)[0] == 200)
 check("bridge keeps working without changes", "tools" in bridge('{"jsonrpc":"2.0","id":8,"method":"tools/list"}')["result"])
 check("tokens are unique per rotation", len({server.rotate_token() for _ in range(5)}) == 5)
+
+print("== Connect Claude Code (direct http)")
+home = os.path.join(tmp, "home"); os.makedirs(home)
+os.environ["HOME"] = home; os.environ["USERPROFILE"] = home
+claude_json = os.path.join(home, ".claude.json")
+json.dump({"numStartups": 3, "mcpServers": {"other": {"type": "stdio", "command": "x"},
+                                            "anki-plus": {"type": "stdio", "command": "/bin/sh", "args": ["old/bridge.sh"]}}},
+          open(claude_json, "w"))
+name, path, entry = setup.config_targets()[0]
+check("Claude Code entry is direct http with this install's URL and token",
+      entry == {"type": "http", "url": server.connection_url(), "headers": {"Authorization": f"Bearer {server.current_token()}"}})
+check("connect replaces the old bridge entry", setup.register(path, entry) == "connected")
+data = json.load(open(claude_json))
+check("other settings and servers untouched", data["numStartups"] == 3 and data["mcpServers"]["other"]["command"] == "x")
+check("entry written", data["mcpServers"]["anki-plus"] == entry)
+check("written entry works against the server", post(entry["headers"]["Authorization"].split()[1])[0] == 200)
+old = server.current_token(); server.rotate_token()
+check("new token: Claude Code entry updated", setup.update_direct_connections() == ["Claude Code"])
+new_entry = json.load(open(claude_json))["mcpServers"]["anki-plus"]
+check("updated entry has the new token and works", server.current_token() in new_entry["headers"]["Authorization"]
+      and post(server.current_token())[0] == 200 and post(old)[0] == 401)
+check("nothing to update when already current", setup.update_direct_connections() == [])
+json.dump({"mcpServers": {"anki-plus": {"type": "stdio", "command": "/bin/sh"}}}, open(claude_json, "w"))
+check("a bridge (stdio) entry is left alone on token change", setup.update_direct_connections() == []
+      and json.load(open(claude_json))["mcpServers"]["anki-plus"]["type"] == "stdio")
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)
