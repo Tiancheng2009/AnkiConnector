@@ -67,10 +67,14 @@ The technical details are below.
 ## How remote access works
 
 ChatGPT and Claude chats run on OpenAI's and Anthropic's servers, so they can't reach `127.0.0.1` on your computer.
-When remote access is on, the add-on keeps one light connection open to the **AIConnector relay**
+When remote access is on, the add-on keeps one WebSocket open to the **AIConnector relay**
 (`relay/`, a small Cloudflare Worker), which gives this install a stable, unguessable address:
 `https://<relay>/u/<id>/mcp`.
 
+- The connection costs almost nothing while idle: the relay uses Cloudflare's WebSocket hibernation (no charge
+  for waiting), and the add-on's once-a-minute "ping" is answered by Cloudflare without waking the relay. Each
+  request from ChatGPT or Claude costs about one relay request. The add-on reconnects by itself after network
+  drops; if a second copy of Anki connects with the same address, the first one stops instead of fighting.
 - The relay only passes messages along; it keeps no content, and it answers "Anki isn't open" when the add-on
   isn't connected. Limits: 120 requests a minute per address, 1 MB per message, 10 new addresses an hour per
   network.

@@ -6,12 +6,14 @@
 //
 //   Public (ChatGPT / Claude):  https://<relay>/u/<id>/...  and  /.well-known/<kind>/u/<id>/...
 //   Anki add-on:                POST /api/register  ->  {id, secret}
-//                               GET  /u/<id>/agent/next          (long poll for the next request)
-//                               POST /u/<id>/agent/reply/<rid>   (answer it)
+//                               GET  /u/<id>/agent/connect  (WebSocket; requests go down it, answers come back)
+//
+// Cost: the add-on's connection uses Durable Object WebSocket hibernation, so an idle connection isn't billed for
+// waiting. The add-on's once-a-minute "ping" is answered by Cloudflare itself (auto-response) without waking the
+// object, and tells the relay the connection is alive. Each request from ChatGPT/Claude costs about one request.
 
 const ID_RE = "[A-Za-z0-9_-]{22,64}";
-const POLL_WAIT_MS = 25_000;          // how long the add-on's long poll waits for work
-const ONLINE_MS = 60_000;             // Anki counts as open if it polled this recently
+const ALIVE_MS = 150_000;             // Anki counts as open if its connection pinged this recently (it pings every 60 s)
 const ANSWER_TIMEOUT_MS = 330_000;    // matches the add-on's own limit for slow Anki operations
 const MAX_BODY = 1_000_000;           // bytes, each way
 const PUBLIC_PER_MINUTE = 120;        // requests per install per minute from the internet
@@ -102,15 +104,25 @@ export default {
   },
 };
 
-// One per install: holds requests from ChatGPT/Claude until the Anki add-on collects and answers them.
+// One per install: passes requests from ChatGPT/Claude down the add-on's WebSocket and waits for the answers.
 export class Mailbox {
   constructor(state) {
     this.state = state;
-    this.queue = [];        // requests waiting for the add-on
-    this.waiters = [];      // add-on long polls waiting for a request
-    this.pending = new Map(); // rid -> resolve(response from the add-on)
-    this.lastSeen = 0;
-    this.recent = [];       // public request times, for rate limiting
+    this.pending = new Map(); // rid -> resolve(answer from the add-on); only while a request is in flight
+    this.recent = [];         // public request times, for rate limiting
+    // Answered by Cloudflare without waking this object (not billed as duration).
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  agent() {
+    const now = Date.now();
+    for (const ws of this.state.getWebSockets("agent")) {
+      const last = Math.max(this.state.getWebSocketAutoResponseTimestamp(ws)?.getTime() || 0,
+        ws.deserializeAttachment()?.connectedAt || 0);
+      if (now - last <= ALIVE_MS) return ws;
+      try { ws.close(4001, "no ping"); } catch {}
+    }
+    return null;
   }
 
   async fetch(request) {
@@ -128,47 +140,46 @@ export class Mailbox {
       const auth = request.headers.get("authorization") || "";
       const given = auth.startsWith("Bearer ") ? await sha256(auth.slice(7)) : "";
       if (!timingSafeEqual(given, secretHash)) return json({ error: "unauthorized" }, 401);
-      this.lastSeen = Date.now();
-      if (inner === "/agent/next" && request.method === "GET") {
-        const wait = Number(new URL(request.url).searchParams.get("wait") ?? POLL_WAIT_MS);
-        return this.nextForAgent(Math.max(0, Math.min(Number.isFinite(wait) ? wait : POLL_WAIT_MS, POLL_WAIT_MS)));
+      if (inner !== "/agent/connect") return json({ error: "not found" }, 404);
+      if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
+        return json({ error: "expected a WebSocket" }, 426);
       }
-      const r = inner.match(/^\/agent\/reply\/([A-Za-z0-9_-]+)$/);
-      if (r && request.method === "POST") return this.replyFromAgent(r[1], request);
-      return json({ error: "not found" }, 404);
+      for (const old of this.state.getWebSockets("agent")) {   // one Anki per address: the newest wins
+        try { old.close(4000, "replaced by a newer connection"); } catch {}
+      }
+      const [client, server] = Object.values(new WebSocketPair());
+      this.state.acceptWebSocket(server, ["agent"]);            // hibernation API
+      server.serializeAttachment({ connectedAt: Date.now() });
+      return new Response(null, { status: 101, webSocket: client });
     }
     return this.fromPublic(inner, request);
   }
 
-  nextForAgent(waitMs) {
-    if (this.queue.length) return json(this.queue.shift());
-    if (waitMs === 0) return new Response(null, { status: 204 });
-    return new Promise((resolve) => {
-      const waiter = { resolve };
-      waiter.timer = setTimeout(() => {
-        this.waiters = this.waiters.filter((w) => w !== waiter);
-        resolve(new Response(null, { status: 204 }));
-      }, waitMs);
-      this.waiters.push(waiter);
-    });
+  // An answer from the add-on.
+  async webSocketMessage(ws, message) {
+    let reply;
+    try {
+      reply = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message));
+    } catch { return; }
+    const resolve = reply && this.pending.get(reply.rid);
+    if (!resolve) return;
+    this.pending.delete(reply.rid);
+    resolve(reply);
   }
 
-  async replyFromAgent(rid, request) {
-    const resolve = this.pending.get(rid);
-    if (!resolve) return json({ error: "no such request (it may have timed out)" }, 410);
-    const text = await request.text();
-    if (text.length > MAX_BODY * 1.4) return json({ error: "reply too large" }, 413);
-    this.pending.delete(rid);
-    resolve(JSON.parse(text));
-    return json({ ok: true });
+  async webSocketClose(ws, code, reason) {
+    try { ws.close(code === 1005 ? 1000 : code, reason); } catch {}
   }
+
+  async webSocketError() {}
 
   async fromPublic(inner, request) {
     const now = Date.now();
     this.recent = this.recent.filter((t) => now - t < 60_000);
     if (this.recent.length >= PUBLIC_PER_MINUTE) return json({ error: "too many requests" }, 429, { "retry-after": "30" });
     this.recent.push(now);
-    if (now - this.lastSeen > ONLINE_MS) {
+    const ws = this.agent();
+    if (!ws) {
       return json({ error: "anki_offline", message: "Anki isn't open on the owner's computer right now. Open Anki and try again." }, 503);
     }
     const body = await request.arrayBuffer();
@@ -180,10 +191,13 @@ export class Mailbox {
       if (v !== null) headers[h] = v;
     }
     const rid = randomId(12);
-    const item = { rid, method: request.method, path: inner, query: url.search.slice(1), headers, body: toB64(body) };
     const answer = new Promise((resolve) => this.pending.set(rid, resolve));
-    const waiter = this.waiters.shift();
-    if (waiter) { clearTimeout(waiter.timer); waiter.resolve(json(item)); } else this.queue.push(item);
+    try {
+      ws.send(JSON.stringify({ rid, method: request.method, path: inner, query: url.search.slice(1), headers, body: toB64(body) }));
+    } catch {
+      this.pending.delete(rid);
+      return json({ error: "anki_offline", message: "Anki isn't open on the owner's computer right now. Open Anki and try again." }, 503);
+    }
 
     let timer;
     const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), ANSWER_TIMEOUT_MS); });
@@ -191,9 +205,9 @@ export class Mailbox {
     clearTimeout(timer);
     if (!reply) {
       this.pending.delete(rid);
-      this.queue = this.queue.filter((q) => q.rid !== rid);
       return json({ error: "timeout", message: "Anki didn't answer in time." }, 504);
     }
+    if ((reply.body || "").length > MAX_BODY * 1.4) return json({ error: "answer too large" }, 502);
     const out = new Headers();
     for (const [k, v] of Object.entries(reply.headers || {})) {
       if (FORWARD_RESPONSE_HEADERS.includes(k.toLowerCase())) out.set(k, v);

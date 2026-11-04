@@ -25,7 +25,10 @@ After that, any change to `relay/` on `main` redeploys automatically.
 `npx wrangler@4 login` and `npx wrangler@4 deploy`.
 
 The free plan includes Workers and the Durable Objects this uses (100,000 requests a day at the time of writing;
-check Cloudflare's pricing page). Request logs are off (`[observability] enabled = false` in `wrangler.toml`).
+check Cloudflare's pricing page). An idle connection costs almost nothing: the add-on's connection hibernates
+(no charge for waiting) and its once-a-minute ping is answered by Cloudflare without waking the relay (billed at
+1/20th of a request). Each tool call from ChatGPT or Claude costs about one request, so the free plan covers
+roughly 90,000 tool calls a day. Beyond that, Cloudflare's $5/month Workers Paid plan includes millions. Request logs are off (`[observability] enabled = false` in `wrangler.toml`).
 
 ## Your responsibilities as the operator
 

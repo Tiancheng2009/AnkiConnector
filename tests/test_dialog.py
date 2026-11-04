@@ -51,7 +51,7 @@ server.user_files = lambda: files
 
 
 class FakeRelay:
-    """Stands in for the relay: hands out addresses, and answers check-ins with 'nothing to do'."""
+    """Stands in for the relay's sign-up: hands out addresses."""
     def __init__(self):
         self.n = 0
     def post(self, url, **kw):
@@ -65,8 +65,24 @@ class FakeRelay:
         return types.SimpleNamespace(status_code=204)
 
 
+class FakeSocket:
+    """Stands in for the WebSocket to the relay: connects, then sits idle until closed."""
+    def __init__(self, url, headers):
+        self.closed = False
+    def recv(self, timeout):
+        time.sleep(min(timeout or 0.05, 0.05))
+        if self.closed:
+            raise remote.Closed("closed")
+        return None
+    def send_text(self, text):
+        pass
+    def close(self):
+        self.closed = True
+
+
 fake = FakeRelay()
 setup._http = lambda: fake
+remote.RelayClient.connect = FakeSocket
 
 ok = fail = 0
 def check(label, cond):

@@ -70,8 +70,13 @@ try:
     check("got a unique address", addr == f"{RELAY}/u/{state['id']}/mcp" and len(state["id"]) >= 22)
     check("registering again keeps the same address", remote.register(RELAY, http)["id"] == state["id"])
     check("Anki closed: the address says so", http.post(addr, json={}).status_code == 503)
+    up = {"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
     check("agent with the wrong secret is refused",
-          http.get(f"{RELAY}/u/{state['id']}/agent/next", headers={"Authorization": "Bearer nope"}).status_code == 401)
+          http.get(f"{RELAY}/u/{state['id']}/agent/connect", headers={**up, "Authorization": "Bearer nope"}).status_code == 401)
+    check("agent must use a WebSocket", http.get(f"{RELAY}/u/{state['id']}/agent/connect",
+          headers={"Authorization": f"Bearer {state['secret']}"}).status_code == 426)
+    check("the old long-poll endpoint is gone", http.get(f"{RELAY}/u/{state['id']}/agent/next",
+          headers={"Authorization": f"Bearer {state['secret']}"}).status_code == 404)
     client = remote.RelayClient(http); client.start()
     for _ in range(50):
         if client.status == "online": break
@@ -151,7 +156,16 @@ try:
                                                         headers={"Authorization": f"Bearer {access2}"}).status_code == 401)
     check("connected apps is empty", remote.connected_apps() == [])
 
+    reg3 = http.post(asm["registration_endpoint"], json={"client_name": "Claude", "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"]}).json()
+    v3 = secrets.token_urlsafe(48)
+    code3 = parse_qs(urlparse(authorize(v3, True, client_id=reg3["client_id"], redirect="https://claude.ai/api/mcp/auth_callback").headers["location"]).query)["code"][0]
+    t3 = tok({"grant_type": "authorization_code", "code": code3, "client_id": reg3["client_id"],
+              "redirect_uri": "https://claude.ai/api/mcp/auth_callback", "code_verifier": v3})
+    check("Claude signs in the same way", t3.status_code == 200 and prompts[-1] == ("Claude", "claude.ai", True))
+    H2 = {"Authorization": f"Bearer {t3.json()['access_token']}"}
+
     print("== spam protection")
+    remote._prompt_times.clear()                # start the 10-minute window fresh for this section
     reg2 = http.post(asm["registration_endpoint"], json={"client_name": "Totally ChatGPT", "redirect_uris": ["https://evil.example/cb"]}).json()
     authorize(verifier, False, client_id=reg2["client_id"], redirect="https://evil.example/cb")
     check("an unknown app is shown by its real web address, not its claimed name", prompts[-1] == ("Totally ChatGPT", "evil.example", False))
@@ -163,12 +177,46 @@ try:
     check("mismatched return address refused without a pop-up",
           authorize(verifier, True, redirect="https://evil.example/steal").status_code == 400 and len(prompts) == n_before)
 
+    print("== the sleeping connection")
+    remote.PING_EVERY = 1                       # ping every second for this test (normally once a minute)
+    time.sleep(3.5)
+    check("pings are answered: still online", client.status == "online")
+    remote.PING_EVERY = 60
+    t_rows = http.post(addr, json={"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                   "params": {"name": "count", "arguments": {"query": ""}}}, headers=H2)
+    check("requests still work after idling", t_rows.status_code == 200)
+    old_ws = client.ws
+    old_ws.sock.close()                         # the network drops
+    for _ in range(150):
+        time.sleep(0.1)
+        if client.status == "online" and client.ws is not None and client.ws is not old_ws:
+            break
+    time.sleep(0.5)
+    check("reconnects by itself after the network drops", client.status == "online"
+          and http.post(addr, json={"jsonrpc": "2.0", "id": 10, "method": "tools/list"}, headers=H2).status_code == 200)
+    big = http.post(addr, json={"jsonrpc": "2.0", "id": 11, "method": "tools/list", "params": {"pad": "x" * 200_000}}, headers=H2)
+    check("large messages pass through", big.status_code == 200)
+    many = []
+    def one(i):
+        many.append(http.post(addr, json={"jsonrpc": "2.0", "id": 100 + i, "method": "tools/call",
+                                          "params": {"name": "count", "arguments": {"query": ""}}}, headers=H2).status_code)
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(8)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    check("several requests at once all answered", many == [200] * 8)
+    second = remote.RelayClient(http); second.start()
+    for _ in range(100):
+        time.sleep(0.1)
+        if client.status == "error" and second.status == "online":
+            break
+    check("a second Anki on the same address takes over; the first stops instead of fighting",
+          client.status == "error" and "Another copy of Anki" in client.error and second.status == "online")
+    check("and requests reach the new one", http.post(addr, json={"jsonrpc": "2.0", "id": 12, "method": "tools/list"},
+                                                      headers=H2).status_code == 200)
+    client = second
+
     print("== turning it off")
-    client.stop(); time.sleep(0.5)
-    deadline = time.time() + 90
-    while time.time() < deadline and http.post(addr, json={}).status_code != 503:
-        time.sleep(5)
-    check("after turning off, the address says Anki is offline", http.post(addr, json={}).status_code == 503)
+    client.stop(); time.sleep(1)
+    check("after turning off, the address says Anki is offline right away", http.post(addr, json={}).status_code == 503)
 finally:
     if relay_proc:
         relay_proc.terminate()

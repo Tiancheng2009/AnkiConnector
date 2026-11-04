@@ -1,7 +1,8 @@
 """Remote access: lets regular ChatGPT and Claude chats use Anki through the AIConnector relay.
 
-Off by default (config "remote_access"). When on, the add-on keeps one light long-poll open to the relay, which
-gives this install a stable, unguessable https address. ChatGPT and Claude add that address as a custom
+Off by default (config "remote_access"). When on, the add-on keeps one WebSocket open to the relay, which gives
+this install a stable, unguessable https address. The relay side hibernates while idle, so an idle connection
+costs (almost) nothing; a "ping" once a minute keeps it alive. ChatGPT and Claude add that address as a custom
 connector and sign in with OAuth. The sign-in server lives here, in the add-on: every new app must be approved
 in Anki by the person at the computer, and the relay only passes messages along.
 
@@ -17,6 +18,9 @@ import html
 import json
 import os
 import secrets
+import socket
+import ssl
+import struct
 import threading
 import time
 from typing import Any, Callable
@@ -28,7 +32,8 @@ CODE_TTL = 300                    # seconds an approval code lasts
 APPROVAL_WAIT = 120               # seconds the browser waits for the person to click Allow/Deny
 MAX_CLIENTS = 20                  # registered apps kept (oldest unapproved dropped first)
 PROMPTS_PER_10_MIN = 5            # approval pop-ups allowed in 10 minutes (stops spam)
-POLL_TIMEOUT = 40                 # seconds; the relay answers a long poll within 25
+PING_EVERY = 60                   # seconds between keep-alive pings (answered by the relay without waking it)
+PONG_WAIT = 30                    # seconds to wait for "pong" before treating the connection as dead
 KNOWN_APPS = {"chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "openai.com": "ChatGPT",
               "claude.ai": "Claude", "claude.com": "Claude"}
 
@@ -139,15 +144,157 @@ def register(relay_url: str, http: Any) -> dict:
     return state
 
 
+# ---------------------------------------------------------------- a small WebSocket client (stdlib only)
+
+class Closed(Exception):
+    pass
+
+
+class WebSocket:
+    """Just enough of RFC 6455 for one client connection: text frames, ping/pong, close."""
+
+    GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+    def __init__(self, url: str, headers: dict, timeout: float = 20) -> None:
+        u = urlparse(url)
+        secure = u.scheme in ("wss", "https")
+        port = u.port or (443 if secure else 80)
+        raw = socket.create_connection((u.hostname, port), timeout=timeout)
+        if secure:
+            ctx = ssl.create_default_context()
+            try:
+                import certifi  # bundled with Anki (via requests); some systems lack root certificates
+
+                ctx.load_verify_locations(certifi.where())
+            except Exception:  # noqa: BLE001
+                pass
+            raw = ctx.wrap_socket(raw, server_hostname=u.hostname)
+        self.sock = raw
+        self.send_lock = threading.Lock()
+        self.buf = b""
+        key = base64.b64encode(os.urandom(16)).decode()
+        path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+        lines = [f"GET {path} HTTP/1.1", f"Host: {u.netloc}", "Upgrade: websocket", "Connection: Upgrade",
+                 f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13"]
+        lines += [f"{k}: {v}" for k, v in headers.items()]
+        self.sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        head = self._read_until(b"\r\n\r\n", limit=16384).decode("latin-1")
+        status = int(head.split(" ", 2)[1]) if head.startswith("HTTP/") else 0
+        if status != 101:
+            self.sock.close()
+            raise PermissionError(status) if status in (401, 403, 404) else ConnectionError(f"HTTP {status}")
+        accept = next((l.split(":", 1)[1].strip() for l in head.split("\r\n") if l.lower().startswith("sec-websocket-accept:")), "")
+        if accept != base64.b64encode(hashlib.sha1((key + self.GUID).encode()).digest()).decode():
+            self.sock.close()
+            raise ConnectionError("bad WebSocket handshake")
+
+    def _read_until(self, marker: bytes, limit: int) -> bytes:
+        while marker not in self.buf:
+            if len(self.buf) > limit:
+                raise ConnectionError("response too long")
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise Closed("connection closed")
+            self.buf += chunk
+        head, self.buf = self.buf.split(marker, 1)
+        return head
+
+    def _read(self, n: int) -> bytes:
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise Closed("connection closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _send_frame(self, opcode: int, payload: bytes) -> None:
+        header = bytes([0x80 | opcode])
+        n = len(payload)
+        if n < 126:
+            header += bytes([0x80 | n])
+        elif n < 65536:
+            header += bytes([0x80 | 126]) + struct.pack("!H", n)
+        else:
+            header += bytes([0x80 | 127]) + struct.pack("!Q", n)
+        mask = os.urandom(4)  # clients must mask every frame
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload)) if n < 4096 else _mask_fast(payload, mask)
+        with self.send_lock:
+            self.sock.sendall(header + mask + masked)
+
+    def send_text(self, text: str) -> None:
+        self._send_frame(0x1, text.encode("utf-8"))
+
+    def recv(self, timeout: float | None) -> str | None:
+        """Next text message, or None if nothing arrived within timeout. Raises Closed when the connection ends."""
+        self.sock.settimeout(timeout)
+        message, opcode0 = b"", None
+        while True:
+            try:
+                b1, b2 = self._read(2)
+            except socket.timeout:
+                if message:
+                    raise ConnectionError("timed out mid-message")
+                return None
+            self.sock.settimeout(30)   # the rest of a started frame must come promptly
+            fin, opcode, n = b1 & 0x80, b1 & 0x0F, b2 & 0x7F
+            if n == 126:
+                n = struct.unpack("!H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", self._read(8))[0]
+            if b2 & 0x80:
+                raise ConnectionError("server frames must not be masked")
+            if n > 64 * 1024 * 1024:
+                raise ConnectionError("message too large")
+            payload = self._read(n)
+            if opcode == 0x8:
+                try:
+                    self._send_frame(0x8, payload[:2])
+                except OSError:
+                    pass
+                raise Closed(f"closed by the relay ({payload[2:].decode('utf-8', 'replace')})")
+            if opcode == 0x9:
+                self._send_frame(0xA, payload)
+            elif opcode in (0x1, 0x2, 0x0):
+                opcode0 = opcode if opcode else opcode0
+                message += payload
+                if fin:
+                    return message.decode("utf-8", "replace")
+            self.sock.settimeout(timeout)
+
+    def close(self) -> None:
+        try:
+            self._send_frame(0x8, struct.pack("!H", 1000))
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def _mask_fast(payload: bytes, mask: bytes) -> bytes:
+    n = len(payload)
+    key = int.from_bytes((mask * (n // 4 + 1))[:n], "big")
+    return (int.from_bytes(payload, "big") ^ key).to_bytes(n, "big")
+
+
+def _ws_url(state: dict) -> str:
+    base = state["relay"].replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+    return f"{base}/u/{state['id']}/agent/connect"
+
+
 # ---------------------------------------------------------------- the background connection
 
 class RelayClient:
-    """Keeps one long poll open to the relay and answers each request on its own thread."""
+    """Keeps one WebSocket open to the relay and answers each request on its own thread."""
 
-    def __init__(self, http: Any) -> None:
-        self.http = http
+    connect = WebSocket   # replaceable in tests
+
+    def __init__(self, http: Any = None) -> None:
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
+        self.ws: Any = None
         self.status = "off"          # off | connecting | online | error
         self.error = ""
 
@@ -160,6 +307,9 @@ class RelayClient:
 
     def stop(self) -> None:
         self.stop_event.set()
+        ws, self.ws = self.ws, None
+        if ws is not None:
+            ws.close()
         self._set("off")
 
     def _set(self, status: str, error: str = "") -> None:
@@ -169,7 +319,6 @@ class RelayClient:
 
     def _run(self) -> None:
         delay = 1
-        first = True                  # the first check-in returns at once, so "online" shows straight away
         self._set("connecting")
         while not self.stop_event.is_set():
             state = load_state()
@@ -177,33 +326,63 @@ class RelayClient:
                 self._set("error", "No address yet.")
                 return
             try:
-                r = self.http.get(f"{state['relay']}/u/{state['id']}/agent/next" + ("?wait=0" if first else ""),
-                                  headers={"Authorization": f"Bearer {state['secret']}"}, timeout=POLL_TIMEOUT)
-                if r.status_code == 401 or r.status_code == 404:
-                    self._set("error", "The relay no longer knows this address. Get a new address.")
-                    return
-                if r.status_code not in (200, 204):
-                    raise RuntimeError(f"HTTP {r.status_code}")
+                self.ws = self.connect(_ws_url(state), {"Authorization": f"Bearer {state['secret']}",
+                                                        "User-Agent": "AIConnector-Anki"})
                 self._set("online")
-                delay, first = 1, False
-                if r.status_code == 200:
-                    item = r.json()
-                    threading.Thread(target=self._answer, args=(state, item), daemon=True).start()
+                delay = 1
+                self._serve(state, self.ws)
+            except PermissionError:
+                self._set("error", "The relay no longer knows this address. Get a new address.")
+                return
+            except Closed as e:
+                if "replaced" in str(e):   # another Anki connected with this address; don't fight over it
+                    self._set("error", "Another copy of Anki is using this address, so this one stopped.")
+                    return
+                if self.stop_event.is_set():
+                    break
+                self._set("connecting", "Lost the connection to the relay; reconnecting.")
             except Exception as e:  # noqa: BLE001 - network trouble: wait and retry
+                if self.stop_event.is_set():
+                    break
                 self._set("connecting", f"Can't reach the relay ({type(e).__name__}); retrying.")
-                self.stop_event.wait(delay)
-                delay = min(delay * 2, 60)
+            finally:
+                ws, self.ws = self.ws, None
+                if ws is not None:
+                    ws.close()
+            self.stop_event.wait(delay)
+            delay = min(delay * 2, 60)
 
-    def _answer(self, state: dict, item: dict) -> None:
+    def _serve(self, state: dict, ws: Any) -> None:
+        last_ping, waiting_since = time.time(), None
+        while not self.stop_event.is_set():
+            now = time.time()
+            if waiting_since is not None and now - waiting_since > PONG_WAIT:
+                raise ConnectionError("no pong")
+            if waiting_since is None and now - last_ping >= PING_EVERY:
+                ws.send_text("ping")
+                last_ping, waiting_since = now, now
+            text = ws.recv(timeout=max(0.5, min(PING_EVERY - (now - last_ping), 5)))
+            if text is None:
+                continue
+            if text == "pong":
+                waiting_since = None
+                continue
+            try:
+                item = json.loads(text)
+            except ValueError:
+                continue
+            threading.Thread(target=self._answer, args=(state, ws, item), daemon=True).start()
+
+    def _answer(self, state: dict, ws: Any, item: dict) -> None:
         try:
             status, headers, body = handle_request(state, item)
         except Exception as e:  # noqa: BLE001
             status, headers, body = 500, {"content-type": "application/json"}, json.dumps(
                 {"error": "server_error", "error_description": type(e).__name__}).encode()
-        reply = {"status": status, "headers": headers, "body": base64.b64encode(body).decode()}
+        reply = {"rid": item.get("rid"), "status": status, "headers": headers,
+                 "body": base64.b64encode(body).decode()}
         try:
-            self.http.post(f"{state['relay']}/u/{state['id']}/agent/reply/{item['rid']}",
-                           headers={"Authorization": f"Bearer {state['secret']}"}, json=reply, timeout=30)
+            ws.send_text(json.dumps(reply))
         except Exception:  # noqa: BLE001 - the relay will time the request out
             pass
 
