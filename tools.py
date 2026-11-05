@@ -601,7 +601,8 @@ def search_notes(col, a):
        "render": B("Include rendered question/answer HTML."),
        "limit": I("Max cards (default 50, 0 = all)."), "offset": I("Skip this many results.")})
 def search_cards(col, a):
-    order: Any = f"order by {a['order']}" if a.get("order") else True
+    # Anki adds the "order by" itself; accept it from callers too rather than doubling it.
+    order: Any = re.sub(r"(?is)^\s*order\s+by\s+", "", a["order"]) if a.get("order") else True
     ids = list(col.find_cards(a.get("query") or "", order=order))
     page = _page(ids, a)
     return {"total": len(ids), "returned": len(page),

@@ -136,6 +136,12 @@ check("search_notes limit 0 returns all", lambda: call("search_notes", {"query":
 check("invalid search syntax raises", lambda: raises(lambda: call("search_notes", {"query": 'deck:"unterminated'})))
 raises(lambda: call("search_cards", {"query": "", "order": "c.id; drop table notes"}))
 check("order-by injection can't drop tables", lambda: (col.db.scalar("select count() from notes") > 0) or 1/0)
+sc_order = lambda o: [c["note_id"] for c in call("search_cards", {"query": f"nid:{e1.id},{e2.id}", "order": o, "limit": 0})["cards"]]
+by_sfld = sorted([e1.id, e2.id], key=lambda nid: col.get_note(nid).fields[0])
+check("search_cards order 'n.sfld' sorts by sort field", lambda: sc_order("n.sfld") == by_sfld or 1/0)
+check("search_cards order 'n.sfld desc' reverses it", lambda: sc_order("n.sfld desc") == by_sfld[::-1] or 1/0)
+check("search_cards order 'c.ivl desc' (documented example) works", lambda: len(sc_order("c.ivl desc")) == 2 or 1/0)
+check("search_cards order with a leading 'order by' works", lambda: sc_order("ORDER BY n.sfld desc") == by_sfld[::-1] or 1/0)
 
 print("== schema changes need confirm_full_sync=true exactly")
 for val in (None, "yes", 1, "true"):
