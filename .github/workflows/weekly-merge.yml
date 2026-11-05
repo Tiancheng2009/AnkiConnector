@@ -1,0 +1,137 @@
+# Every Sunday at 13:23 New York time (America/New_York), and on demand from the Actions tab, merges the daily
+# claude/weird-workflows-YYYY-MM-DD fix branches into main, oldest first.
+#
+# Each branch is merged on its own and every test suite (tests/test_*.py) is run after the merge. A branch is skipped
+# if it conflicts with main, if it makes any suite fail that passed on main before the merge (a new suite must pass),
+# or if it changes files under .github/workflows/ (the built-in token is not allowed to push those). main is pushed
+# only if at least one branch merged, and never force-pushed. Branches are never deleted. The run summary lists every
+# branch and what happened to it, and the run fails if any branch was skipped, so GitHub sends a notification.
+#
+# GitHub schedules are UTC only: 13:23 New York is 17:23 UTC in daylight saving time (EDT) and 18:23 UTC in standard
+# time (EST). Both are scheduled; the "when" job lets only the one that is 13:23 in New York that day go ahead.
+name: Weekly merge
+
+on:
+  schedule:
+    - cron: "23 17 * * 0"  # 13:23 EDT, Sunday
+    - cron: "23 18 * * 0"  # 13:23 EST, Sunday
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weekly-merge
+  cancel-in-progress: false
+
+jobs:
+  when:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          offset=$(TZ=America/New_York date +%z)   # -0400 in EDT, -0500 in EST
+          case "$SCHEDULE|$offset" in
+            "|"*|"23 17 * * 0|-0400"|"23 18 * * 0|-0500") run=true ;;
+            *) run=false; echo "Not 13:23 in New York today (UTC offset $offset); the other schedule runs instead." ;;
+          esac
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  merge:
+    needs: when
+    if: needs.when.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install the Anki library and Anki's GUI (for the dialog test)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
+          pip install anki==26.9.3 aqt==26.9.3 requests
+
+      - name: Merge the fix branches
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          logs="$RUNNER_TEMP/test-logs"; mkdir -p "$logs"
+
+          # Prints the names of the test files that fail, space separated.
+          failing() {
+            local failed="" f n
+            for f in tests/test_*.py; do
+              n=$(basename "$f" .py)
+              if ! python "$f" > "$logs/$n.log" 2>&1; then failed="$failed $n"; fi
+            done
+            echo "$failed"
+          }
+
+          summary="$GITHUB_STEP_SUMMARY"
+          echo "## Weekly merge" >> "$summary"
+
+          branches=$(git branch -r --no-merged origin/main --list 'origin/claude/weird-workflows-*' \
+                     | sed 's#^ *origin/##' | sort)
+          if [ -z "$branches" ]; then
+            echo "Nothing to merge." | tee -a "$summary"
+            exit 0
+          fi
+
+          echo "::group::Baseline tests on main"
+          baseline=$(failing)
+          echo "Failing on main before merging:${baseline:- none}"
+          echo "::endgroup::"
+          echo "Failing on main before merging:${baseline:- none}" >> "$summary"
+          echo >> "$summary"
+          echo "| Branch | Result |" >> "$summary"
+          echo "|---|---|" >> "$summary"
+
+          merged=0; skipped=0
+          for b in $branches; do
+            echo "::group::$b"
+            result=""
+            changed=$(git diff --name-only HEAD...origin/"$b")
+            if grep -q '^\.github/workflows/' <<< "$changed"; then
+              result="skipped: changes .github/workflows/, which the Actions token cannot push; merge it by hand"
+            elif ! git merge --no-ff "origin/$b" -m "Merge $b: weekly weird-workflow fixes"; then
+              git merge --abort
+              result="skipped: merge conflict with main"
+            else
+              now=$(failing)
+              new=""
+              for n in $now; do
+                case " $baseline " in *" $n "*) ;; *) new="$new $n" ;; esac
+              done
+              if [ -n "$new" ]; then
+                for n in $new; do echo "--- $n.py"; tail -n 40 "$logs/$n.log"; done
+                git reset --hard HEAD~1
+                result="skipped: tests fail after merging:$new"
+              else
+                result="merged ($(git rev-parse --short HEAD))"
+              fi
+            fi
+            echo "$b: $result"
+            echo "::endgroup::"
+            echo "| \`$b\` | $result |" >> "$summary"
+            case "$result" in merged*) merged=$((merged + 1)) ;; *) skipped=$((skipped + 1)) ;; esac
+          done
+
+          if [ "$merged" -gt 0 ]; then
+            git push origin HEAD:main
+            echo >> "$summary"
+            echo "Pushed main at $(git rev-parse --short HEAD)." >> "$summary"
+          fi
+          echo "$merged merged, $skipped skipped."
+          if [ "$skipped" -gt 0 ]; then
+            echo "::error::$skipped branch(es) were skipped; see the run summary."
+            exit 1
+          fi
