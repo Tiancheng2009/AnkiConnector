@@ -1175,7 +1175,9 @@ def list_tags(col, a):
     if a.get("filter"):
         tags = [t for t in tags if fnmatch.fnmatch(t.lower(), a["filter"].lower())]
     if a.get("with_counts"):
-        return [{"tag": t, "notes": len(col.find_notes(f'"tag:{t}"'))} for t in tags]
+        # Escape the tag's own _ * \ and " so they are matched literally, not as search wildcards or syntax.
+        esc = lambda t: re.sub(r'([\\"_*])', r"\\\1", t)  # noqa: E731
+        return [{"tag": t, "notes": len(col.find_notes(f'"tag:{esc(t)}"'))} for t in tags]
     return tags
 
 

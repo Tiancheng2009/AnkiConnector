@@ -182,6 +182,11 @@ call("rename_tag", {"old": "edge", "new": "edgy"})
 check("rename_tag renames everywhere", lambda: ("edgy" in col.get_note(e1.id).tags and "edge" not in col.tags.all()) or 1/0)
 check("list_tags glob is case-insensitive", lambda: call("list_tags", {"filter": "EDG*"}) == ["edgy"] or 1/0)
 check("list_tags with counts", lambda: call("list_tags", {"filter": "edgy", "with_counts": True})[0]["notes"] >= 1 or 1/0)
+for t in ("lit_x", "litax", "lit*y", "litbby", "lit\\z", 'lit"q'):
+    mk("tag literal " + t, tags=[t])
+lit_counts = lambda: {d["tag"]: d["notes"] for d in call("list_tags", {"filter": "lit*", "with_counts": True})}
+check("list_tags counts treat _ * \\ \" in tag names literally",
+      lambda: lit_counts() == {"lit_x": 1, "litax": 1, "lit*y": 1, "litbby": 1, "lit\\z": 1, 'lit"q': 1} or 1/0)
 check("clear_unused_tags runs", lambda: call("clear_unused_tags", {}))
 
 print("== media")
