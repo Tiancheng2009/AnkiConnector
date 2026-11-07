@@ -2,7 +2,7 @@
 
 Uses the relay at $RELAY_URL, or starts one with `npx wrangler dev` (needs Node). Run from the repo root
 (needs `pip install anki requests`)."""
-import base64, hashlib, importlib.util, json, os, secrets, socket, subprocess, sys, tempfile, threading, time, types
+import base64, hashlib, importlib.util, json, os, re, secrets, socket, subprocess, sys, tempfile, threading, time, types
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
@@ -12,7 +12,13 @@ http = requests.Session(); http.trust_env = False          # talk to the local r
 
 relay_proc = None
 RELAY = os.environ.get("RELAY_URL")
-if not RELAY:
+if RELAY:
+    # Right after `wrangler deploy` Cloudflare is still rolling out the new version, which can restart the relay's
+    # mailboxes and drop the add-on's connection mid-test. Let the rollout settle before testing the live relay.
+    settle = float(os.environ.get("RELAY_SETTLE_SECONDS", "60"))
+    print(f"Waiting {settle:g}s for the deployed relay to settle..."); sys.stdout.flush()
+    time.sleep(settle)
+else:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
     relay_proc = subprocess.Popen(["npx", "--yes", "wrangler@4.157.0", "dev", "--port", str(port), "--ip", "127.0.0.1"],
@@ -56,11 +62,31 @@ def ask(name, host, known):
     prompts.append((name, host, known)); return answers.pop(0) if answers else False
 remote.ask_approval = ask
 
+# The last few relay answers, so a failure shows what the relay actually said. Public CI logs: only the status,
+# content type and the error/message of a JSON body are shown, never tokens, secrets or codes.
+recent = []
+def _remember(r, *a, **k):
+    recent.append(r); del recent[:-3]
+http.hooks["response"].append(_remember)
+def describe(r):
+    try:
+        body = r.json()
+        shown = {k: body[k] for k in ("error", "message") if isinstance(body, dict) and k in body}
+        text = f"json keys={sorted(body) if isinstance(body, dict) else type(body).__name__} {shown}"
+    except ValueError:
+        text = "body=" + repr(r.text[:120]) if "html" not in r.headers.get("content-type", "") else "html page"
+    return f"{r.request.method} {re.sub(r"/u/[^/]+", "/u/<id>", urlparse(r.url).path)[:60]} -> {r.status_code} {r.headers.get('content-type', '')} {text}"
+def show_recent():
+    for r in recent:
+        print("    relay said: " + describe(r))
+
 ok = fail = 0
 def check(label, cond):
     global ok, fail
     ok += bool(cond); fail += not cond
     print(("PASS " if cond else "FAIL ") + label)
+    if not cond:
+        show_recent()
 
 try:
     print("== relay basics")
@@ -232,6 +258,9 @@ try:
     print("== turning it off")
     client.stop(); time.sleep(1)
     check("after turning off, the address says Anki is offline right away", http.post(addr, json={}).status_code == 503)
+except Exception:
+    print("Crashed; the last answers from the relay were:"); show_recent(); sys.stdout.flush()
+    raise
 finally:
     if relay_proc:
         relay_proc.terminate()
