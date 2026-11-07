@@ -1409,6 +1409,8 @@ def grammar_fix_words(col, a):
     applied, refused, notes = [], [], {}
     for fix in a["fixes"]:
         nid, field = fix.get("note_id"), fix.get("field")
+        with contextlib.suppress(TypeError, ValueError):
+            nid = int(nid)  # ids can arrive as strings, as every other tool accepts
         word, new = str(fix.get("word") or ""), str(fix.get("replacement") or "")
         medical = fix.get("medical") is True
         user_ok = fix.get("user_confirmed") is True
