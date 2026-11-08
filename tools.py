@@ -517,15 +517,20 @@ def sql_query(col, a):
     sql = a["sql"].strip().rstrip(";").strip()
     if not re.match(r"(?is)^(select|with)\b", sql) or ";" in sql:
         raise ToolError("sql_query takes one SELECT statement.")
-    # The prefix check alone is not enough ("WITH x AS (...) DELETE ..." is valid SQLite); query_only makes
-    # SQLite itself refuse any write.
-    col.db.execute("pragma query_only = on")
-    try:
-        if col.db.scalar("pragma query_only") != 1:
-            raise ToolError("Could not make the database read-only; refusing to run the query.")
+    if re.match(r"(?is)^select\b", sql):
+        # A single SELECT statement can't write. Run it as is: any other statement (even a pragma) makes Anki's
+        # backend clear the undo history, which would wipe the user's Edit > Undo.
         rows = col.db.all(sql, *(a.get("args") or []))
-    finally:
-        col.db.execute("pragma query_only = off")
+    else:
+        # "WITH x AS (...) DELETE ..." is valid SQLite, so the prefix check alone is not enough; query_only makes
+        # SQLite itself refuse any write. (Anki clears the undo history for any non-SELECT statement anyway.)
+        col.db.execute("pragma query_only = on")
+        try:
+            if col.db.scalar("pragma query_only") != 1:
+                raise ToolError("Could not make the database read-only; refusing to run the query.")
+            rows = col.db.all(sql, *(a.get("args") or []))
+        finally:
+            col.db.execute("pragma query_only = off")
     limit = int(a.get("limit") if a.get("limit") is not None else 1000)
     return {"row_count": len(rows), "rows": rows[:limit] if limit else rows}
 
