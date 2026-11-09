@@ -1,0 +1,79 @@
+# Bug-finding strategies for the daily weird-workflow runs
+
+A running list of the ways of checking the MCP tools that have found real bugs, or are being tried. Each daily run
+reads this file, uses these strategies in its checks, and updates it (see "How to update this file" at the end).
+
+What we learned so far: how weird a workflow is does not predict whether it finds a bug (the first four bugs came from
+workflows scored 1, 3, 5 and 5 🌀). What matters is the check: one or two tools called on tidy data found nothing in
+36 of 40 workflows.
+
+## Proven strategies (each has found at least one real bug)
+
+### S1. Read between write and undo
+Make a write, call a read-only tool, then confirm the write can still be undone and nothing else changed (undo status,
+note/card `mod` times, the collection's modified flag).
+- How to apply: for every read-only tool a workflow uses, sandwich it between a write and `undo`.
+- Found: `sql_query` silently erased Anki's undo history (a `pragma` around every query). Serious. Workflow
+  "Cemetery Tour", 2026-11-08, fix `9ee77cb`.
+- Near miss: "Undo Tightrope" (2026-11-05) chained writes then undid them, but had no read in between, so it passed.
+
+### S2. Awkward but legal names
+Use deck, tag, field, note type and media names containing `_ * \ " ::`, spaces, leading/trailing spaces and emoji,
+especially anywhere a name is put into an Anki search.
+- How to apply: give the test collection at least one awkward name for every kind of name the workflow touches.
+- Found: `list_tags` with counts treated `_`/`*` as wildcards (wrong counts) and crashed on `\` or `"`. Moderate.
+  Workflow "Tag Compost Heap", 2026-11-06, fix `60fdf70`.
+
+### S3. Documented examples, word for word
+Run every example given in the descriptions of the tools a workflow uses, exactly as written.
+- How to apply: grep the tool's description in `tools.py` for examples (`e.g.`, quoted values) and run each once.
+- Found: `search_cards` `order` failed for every value, including its own examples ("order by" was sent twice).
+  Moderate. Workflow "Leech Obituary Column", 2026-11-05, fix `8b24fd8`.
+
+### S4. Inputs in other apps' shapes
+Send ids as strings, booleans as `"true"`/`"false"`, numbers as strings, empty lists, and leave optional fields out;
+expect the same handling as sibling tools.
+- How to apply: for each id or flag argument, repeat one call with the alternative shape and compare with a sibling tool.
+- Found: `grammar_fix_words` refused a string note id with the wrong reason ("no card due tomorrow"). Minor.
+  Workflow "Typo Hunt Night", 2026-11-07, fix `1b1d6d9`.
+
+## Candidate strategies (being tried; not yet proven)
+
+Move a candidate to "Proven" when it finds a real bug. Record each day it was tried, even when it found nothing.
+
+### C1. Boundary values
+`limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
+as a query; empty `fields`/`tags`/`card_ids` lists.
+- Tried: (none yet)
+
+### C2. Cards in unusual states
+Pass suspended, buried, learning, filtered-deck and new cards (and notes whose cards are in a filtered deck) to tools
+that assume an ordinary review card: `cards_move`, `cards_set_due`, `answer_card`, `cards_forget`, `change_note_type`.
+- Tried: (none yet)
+
+### C3. Repeat and reverse
+Call a write twice in a row (idempotence: the second call should change nothing or say so), and call its opposite
+(bury/unbury, suspend/unsuspend, rename back, add/remove tags) to check you end exactly where you started.
+- Tried: (none yet)
+
+### C4. Description versus behaviour
+Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
+("default 50"), "created if missing", "children are renamed too", "one undo step", "refused unless ...".
+- Tried: (none yet)
+
+## Ruling out false alarms (check before calling anything a bug)
+
+- Call `anki.lang.set_lang("en")` in the harness: real Anki always sets a language (`find_duplicates` "crashed" without it).
+- Use realistic card states: a leech needs a review card that lapses, not a new card.
+- When testing `undo`, make sure the last undo step is the one under test, not a setup call.
+- An error that comes from Anki itself with a clear message (e.g. a filtered deck with no matching cards) is not a bug.
+
+## How to update this file (each daily run)
+
+1. For every strategy you used today, add a line under its "Tried:" or "Found:" list:
+   `- YYYY-MM-DD: <workflow name> -> found <short description, fix SHA> | nothing`.
+2. If a candidate found a real bug, move it to "Proven" with an S number and its "Found" line.
+3. Add at least one new candidate (next C number) that you thought of today and actually tried, with what it checks,
+   how to apply it, and its first "Tried" line. Do not add a candidate you didn't try.
+4. Add any new false alarm and how you ruled it out.
+5. Keep entries short; don't rewrite earlier entries except to move a candidate to "Proven".
