@@ -763,7 +763,11 @@ def cards_move(col, a):
       writes=True)
 def cards_suspend(col, a):
     cids = _card_ids(col, a)
-    (col.sched.unsuspend_cards if a.get("suspend") is False else col.sched.suspend_cards)(cids)
+    if a.get("suspend") is False:
+        # Only touch suspended cards: Anki's unsuspend would also release buried cards.
+        col.sched.unsuspend_cards([c for c in cids if col.get_card(c).queue == -1])
+    else:
+        col.sched.suspend_cards(cids)
     return {"cards": len(cids), "suspended": a.get("suspend") is not False}
 
 
@@ -771,7 +775,8 @@ def cards_suspend(col, a):
 def cards_bury(col, a):
     cids = _card_ids(col, a)
     if a.get("bury") is False:
-        col.sched.unbury_cards(cids)
+        # Only touch buried cards: Anki's unbury would also release suspended cards.
+        col.sched.unbury_cards([c for c in cids if col.get_card(c).queue in (-2, -3)])
     else:
         col.sched.bury_cards(cids, manual=True)
     return {"cards": len(cids), "buried": a.get("bury") is not False}
