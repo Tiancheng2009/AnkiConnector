@@ -80,6 +80,33 @@ def show_recent():
     for r in recent:
         print("    relay said: " + describe(r))
 
+# Live relay only: after a deploy, Cloudflare restarts the relay's mailboxes to load the new code, at a moment the
+# fixed wait above can't predict. That drops the add-on's connection and the add-on reconnects within seconds, as it
+# does for real users. A request landing in that gap gets 503 anki_offline from the relay itself, without reaching
+# the add-on, so sending it again can't repeat anything. Wait for the reconnect and resend, a few times at most;
+# more restarts than that is a real problem and fails. Local runs (wrangler dev) never restart, so they stay strict.
+MAX_RESTARTS = 3
+restarts = 0
+watching = False                               # on while the add-on is supposed to be connected
+def _offline(r):
+    try: return r.status_code == 503 and r.json().get("error") == "anki_offline"
+    except ValueError: return False
+_send = http.request
+def _request(method, url, **kw):
+    global restarts
+    r = _send(method, url, **kw)
+    if relay_proc or not watching or not _offline(r) or restarts >= MAX_RESTARTS:
+        return r
+    restarts += 1
+    print(f"NOTE relay restarted and dropped the add-on's connection ({restarts} of {MAX_RESTARTS} allowed); "
+          "waiting for the reconnect"); sys.stdout.flush()
+    for _ in range(30):
+        time.sleep(1)
+        r = _send(method, url, **kw)
+        if not _offline(r): break
+    return r
+http.request = _request
+
 ok = fail = 0
 def check(label, cond):
     global ok, fail
@@ -112,6 +139,7 @@ try:
         if client.status == "online": break
         time.sleep(0.1)
     check("background connection is online", client.status == "online")
+    watching = True
 
     print("== ChatGPT-style sign-in")
     r = http.post(addr, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
@@ -256,6 +284,7 @@ try:
     check("no problems found", not any(c.status == "fail" for c in results.values()))
 
     print("== turning it off")
+    watching = False                            # from here on, offline is the expected answer
     client.stop(); time.sleep(1)
     check("after turning off, the address says Anki is offline right away", http.post(addr, json={}).status_code == 503)
 except Exception:
