@@ -57,6 +57,10 @@ check("semicolon inside a literal refused (conservative)", lambda: q("select ';'
 check("WITH ... INSERT refused by SQLite", lambda: q("with x as (select 1) insert into tags values ('t', 0, 0, 0)"), "ReadOnly")
 check("WITH ... UPDATE refused by SQLite", lambda: q("with x as (select 1) update notes set flds = 'x'"), "ReadOnly")
 check("query_only switched off after a query", lambda: (col.db.scalar("pragma query_only") == 0) or 1/0)
+call("add_tags", {"note_ids": [e1.id], "tags": ["undo_survives_sql"]})
+q("select count() from notes")
+check("sql_query SELECT keeps Anki's undo history", lambda: (col.undo_status().undo == "AI assistant: add_tags") or 1/0)
+call("undo", {})
 raises(lambda: q("select * from no_such_table"))
 check("query_only switched off after a failing query", lambda: (col.db.scalar("pragma query_only") == 0) or 1/0)
 check("placeholders work", lambda: q("select ? + ?", args=[2, 3])["rows"] == [[5]] or 1/0)
@@ -136,6 +140,12 @@ check("search_notes limit 0 returns all", lambda: call("search_notes", {"query":
 check("invalid search syntax raises", lambda: raises(lambda: call("search_notes", {"query": 'deck:"unterminated'})))
 raises(lambda: call("search_cards", {"query": "", "order": "c.id; drop table notes"}))
 check("order-by injection can't drop tables", lambda: (col.db.scalar("select count() from notes") > 0) or 1/0)
+sc_order = lambda o: [c["note_id"] for c in call("search_cards", {"query": f"nid:{e1.id},{e2.id}", "order": o, "limit": 0})["cards"]]
+by_sfld = sorted([e1.id, e2.id], key=lambda nid: col.get_note(nid).fields[0])
+check("search_cards order 'n.sfld' sorts by sort field", lambda: sc_order("n.sfld") == by_sfld or 1/0)
+check("search_cards order 'n.sfld desc' reverses it", lambda: sc_order("n.sfld desc") == by_sfld[::-1] or 1/0)
+check("search_cards order 'c.ivl desc' (documented example) works", lambda: len(sc_order("c.ivl desc")) == 2 or 1/0)
+check("search_cards order with a leading 'order by' works", lambda: sc_order("ORDER BY n.sfld desc") == by_sfld[::-1] or 1/0)
 
 print("== schema changes need confirm_full_sync=true exactly")
 for val in (None, "yes", 1, "true"):
@@ -176,6 +186,11 @@ call("rename_tag", {"old": "edge", "new": "edgy"})
 check("rename_tag renames everywhere", lambda: ("edgy" in col.get_note(e1.id).tags and "edge" not in col.tags.all()) or 1/0)
 check("list_tags glob is case-insensitive", lambda: call("list_tags", {"filter": "EDG*"}) == ["edgy"] or 1/0)
 check("list_tags with counts", lambda: call("list_tags", {"filter": "edgy", "with_counts": True})[0]["notes"] >= 1 or 1/0)
+for t in ("lit_x", "litax", "lit*y", "litbby", "lit\\z", 'lit"q'):
+    mk("tag literal " + t, tags=[t])
+lit_counts = lambda: {d["tag"]: d["notes"] for d in call("list_tags", {"filter": "lit*", "with_counts": True})}
+check("list_tags counts treat _ * \\ \" in tag names literally",
+      lambda: lit_counts() == {"lit_x": 1, "litax": 1, "lit*y": 1, "litbby": 1, "lit\\z": 1, 'lit"q': 1} or 1/0)
 check("clear_unused_tags runs", lambda: call("clear_unused_tags", {}))
 
 print("== media")

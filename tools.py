@@ -517,15 +517,20 @@ def sql_query(col, a):
     sql = a["sql"].strip().rstrip(";").strip()
     if not re.match(r"(?is)^(select|with)\b", sql) or ";" in sql:
         raise ToolError("sql_query takes one SELECT statement.")
-    # The prefix check alone is not enough ("WITH x AS (...) DELETE ..." is valid SQLite); query_only makes
-    # SQLite itself refuse any write.
-    col.db.execute("pragma query_only = on")
-    try:
-        if col.db.scalar("pragma query_only") != 1:
-            raise ToolError("Could not make the database read-only; refusing to run the query.")
+    if re.match(r"(?is)^select\b", sql):
+        # A single SELECT statement can't write. Run it as is: any other statement (even a pragma) makes Anki's
+        # backend clear the undo history, which would wipe the user's Edit > Undo.
         rows = col.db.all(sql, *(a.get("args") or []))
-    finally:
-        col.db.execute("pragma query_only = off")
+    else:
+        # "WITH x AS (...) DELETE ..." is valid SQLite, so the prefix check alone is not enough; query_only makes
+        # SQLite itself refuse any write. (Anki clears the undo history for any non-SELECT statement anyway.)
+        col.db.execute("pragma query_only = on")
+        try:
+            if col.db.scalar("pragma query_only") != 1:
+                raise ToolError("Could not make the database read-only; refusing to run the query.")
+            rows = col.db.all(sql, *(a.get("args") or []))
+        finally:
+            col.db.execute("pragma query_only = off")
     limit = int(a.get("limit") if a.get("limit") is not None else 1000)
     return {"row_count": len(rows), "rows": rows[:limit] if limit else rows}
 
@@ -601,7 +606,8 @@ def search_notes(col, a):
        "render": B("Include rendered question/answer HTML."),
        "limit": I("Max cards (default 50, 0 = all)."), "offset": I("Skip this many results.")})
 def search_cards(col, a):
-    order: Any = f"order by {a['order']}" if a.get("order") else True
+    # Anki adds the "order by" itself; accept it from callers too rather than doubling it.
+    order: Any = re.sub(r"(?is)^\s*order\s+by\s+", "", a["order"]) if a.get("order") else True
     ids = list(col.find_cards(a.get("query") or "", order=order))
     page = _page(ids, a)
     return {"total": len(ids), "returned": len(page),
@@ -1174,7 +1180,9 @@ def list_tags(col, a):
     if a.get("filter"):
         tags = [t for t in tags if fnmatch.fnmatch(t.lower(), a["filter"].lower())]
     if a.get("with_counts"):
-        return [{"tag": t, "notes": len(col.find_notes(f'"tag:{t}"'))} for t in tags]
+        # Escape the tag's own _ * \ and " so they are matched literally, not as search wildcards or syntax.
+        esc = lambda t: re.sub(r'([\\"_*])', r"\\\1", t)  # noqa: E731
+        return [{"tag": t, "notes": len(col.find_notes(f'"tag:{esc(t)}"'))} for t in tags]
     return tags
 
 
@@ -1406,6 +1414,8 @@ def grammar_fix_words(col, a):
     applied, refused, notes = [], [], {}
     for fix in a["fixes"]:
         nid, field = fix.get("note_id"), fix.get("field")
+        with contextlib.suppress(TypeError, ValueError):
+            nid = int(nid)  # ids can arrive as strings, as every other tool accepts
         word, new = str(fix.get("word") or ""), str(fix.get("replacement") or "")
         medical = fix.get("medical") is True
         user_ok = fix.get("user_confirmed") is True
