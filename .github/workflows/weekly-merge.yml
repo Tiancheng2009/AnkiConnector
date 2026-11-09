@@ -1,5 +1,8 @@
-# Every Sunday at 13:23 New York time (America/New_York), and on demand from the Actions tab, merges the daily
-# claude/weird-workflows-YYYY-MM-DD fix branches into main, oldest first.
+# Every Sunday at 13:23 New York time (America/New_York), and on demand from the Actions tab, merges the
+# claude/weird-workflows-daily branch (where the daily "Weird workflow fixes" run pushes its fixes) into main.
+#
+# Only that exact branch is merged. Other claude/weird-workflows-* branches (such as the one-off
+# claude/weird-workflows-2026-11-05) are ignored: they duplicate the daily branch's report files and would conflict.
 #
 # Each branch is merged on its own and every test suite (tests/test_*.py) is run after the merge. A branch is skipped
 # if it conflicts with main, if it makes any suite fail that passed on main before the merge (a new suite must pass),
@@ -79,7 +82,7 @@ jobs:
           summary="$GITHUB_STEP_SUMMARY"
           echo "## Weekly merge" >> "$summary"
 
-          branches=$(git branch -r --no-merged origin/main --list 'origin/claude/weird-workflows-*' \
+          branches=$(git branch -r --no-merged origin/main --list 'origin/claude/weird-workflows-daily' \
                      | sed 's#^ *origin/##' | sort)
           if [ -z "$branches" ]; then
             echo "Nothing to merge." | tee -a "$summary"
