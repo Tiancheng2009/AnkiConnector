@@ -16,6 +16,7 @@ note/card `mod` times, the collection's modified flag).
 - Found: `sql_query` silently erased Anki's undo history (a `pragma` around every query). Serious. Workflow
   "Cemetery Tour", 2026-11-08, fix `9ee77cb`.
 - Near miss: "Undo Tightrope" (2026-11-05) chained writes then undid them, but had no read in between, so it passed.
+  - 2026-11-09: Revlog Echo Chamber -> nothing (all 18 read tools leave undo and mod times alone).
 
 ### S2. Awkward but legal names
 Use deck, tag, field, note type and media names containing `_ * \ " ::`, spaces, leading/trailing spaces and emoji,
@@ -23,12 +24,14 @@ especially anywhere a name is put into an Anki search.
 - How to apply: give the test collection at least one awkward name for every kind of name the workflow touches.
 - Found: `list_tags` with counts treated `_`/`*` as wildcards (wrong counts) and crashed on `\` or `"`. Moderate.
   Workflow "Tag Compost Heap", 2026-11-06, fix `60fdf70`.
+  - 2026-11-09: Glob Lantern, Deck Rename Boomerang, Backslash Cabaret -> nothing.
 
 ### S3. Documented examples, word for word
 Run every example given in the descriptions of the tools a workflow uses, exactly as written.
 - How to apply: grep the tool's description in `tools.py` for examples (`e.g.`, quoted values) and run each once.
 - Found: `search_cards` `order` failed for every value, including its own examples ("order by" was sent twice).
   Moderate. Workflow "Leech Obituary Column", 2026-11-05, fix `8b24fd8`.
+  - 2026-11-09: Glob Lantern, Prophecy Reader -> nothing.
 
 ### S4. Inputs in other apps' shapes
 Send ids as strings, booleans as `"true"`/`"false"`, numbers as strings, empty lists, and leave optional fields out;
@@ -36,28 +39,31 @@ expect the same handling as sibling tools.
 - How to apply: for each id or flag argument, repeat one call with the alternative shape and compare with a sibling tool.
 - Found: `grammar_fix_words` refused a string note id with the wrong reason ("no card due tomorrow"). Minor.
   Workflow "Typo Hunt Night", 2026-11-07, fix `1b1d6d9`.
+  - 2026-11-09: String-Typed Sorting Hat -> nothing (see false alarms).
+
+### S5. Boundary values
+`limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
+as a query; empty `fields`/`tags`/`card_ids` lists.
+- Found / tried:
+  - 2026-11-09: Revlog Echo Chamber, String-Typed Sorting Hat -> found `search_notes`/`search_cards` limit 0 returned 50, not all as documented, fix `4c456ec`.
+
+
+### S6. Repeat and reverse
+Call a write twice in a row (idempotence: the second call should change nothing or say so), and call its opposite
+(bury/unbury, suspend/unsuspend, rename back, add/remove tags) to check you end exactly where you started.
+- Found / tried:
+  - 2026-11-09: Pendulum Suspender, Tag Ping-Pong, Deck Rename Boomerang -> found `cards_bury` bury=false unsuspended suspended cards and `cards_suspend` suspend=false unburied buried ones, fix `971e1c9`.
+
 
 ## Candidate strategies (being tried; not yet proven)
 
 Move a candidate to "Proven" when it finds a real bug. Record each day it was tried, even when it found nothing.
-
-### C1. Boundary values
-`limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
-as a query; empty `fields`/`tags`/`card_ids` lists.
-- Tried:
-  - 2026-11-09: Revlog Echo Chamber, String-Typed Sorting Hat -> found `search_notes`/`search_cards` limit 0 returned 50, not all as documented, fix `4c456ec`.
 
 ### C2. Cards in unusual states
 Pass suspended, buried, learning, filtered-deck and new cards (and notes whose cards are in a filtered deck) to tools
 that assume an ordinary review card: `cards_move`, `cards_set_due`, `answer_card`, `cards_forget`, `change_note_type`.
 - Tried:
   - 2026-11-09: Learning-Step Séance, Filtered Deck Haunting -> nothing (answering a suspended card unsuspends it: Anki's own behaviour).
-
-### C3. Repeat and reverse
-Call a write twice in a row (idempotence: the second call should change nothing or say so), and call its opposite
-(bury/unbury, suspend/unsuspend, rename back, add/remove tags) to check you end exactly where you started.
-- Tried:
-  - 2026-11-09: Pendulum Suspender, Tag Ping-Pong, Deck Rename Boomerang -> found `cards_bury` bury=false unsuspended suspended cards and `cards_suspend` suspend=false unburied buried ones, fix `971e1c9`.
 
 ### C4. Description versus behaviour
 Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
