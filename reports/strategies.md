@@ -44,22 +44,32 @@ Move a candidate to "Proven" when it finds a real bug. Record each day it was tr
 ### C1. Boundary values
 `limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
 as a query; empty `fields`/`tags`/`card_ids` lists.
-- Tried: (none yet)
+- Tried:
+  - 2026-11-09: Revlog Echo Chamber, String-Typed Sorting Hat -> found `search_notes`/`search_cards` limit 0 returned 50, not all as documented, fix `4c456ec`.
 
 ### C2. Cards in unusual states
 Pass suspended, buried, learning, filtered-deck and new cards (and notes whose cards are in a filtered deck) to tools
 that assume an ordinary review card: `cards_move`, `cards_set_due`, `answer_card`, `cards_forget`, `change_note_type`.
-- Tried: (none yet)
+- Tried:
+  - 2026-11-09: Learning-Step Séance, Filtered Deck Haunting -> nothing (answering a suspended card unsuspends it: Anki's own behaviour).
 
 ### C3. Repeat and reverse
 Call a write twice in a row (idempotence: the second call should change nothing or say so), and call its opposite
 (bury/unbury, suspend/unsuspend, rename back, add/remove tags) to check you end exactly where you started.
-- Tried: (none yet)
+- Tried:
+  - 2026-11-09: Pendulum Suspender, Tag Ping-Pong, Deck Rename Boomerang -> found `cards_bury` bury=false unsuspended suspended cards and `cards_suspend` suspend=false unburied buried ones, fix `971e1c9`.
 
 ### C4. Description versus behaviour
 Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
 ("default 50"), "created if missing", "children are renamed too", "one undo step", "refused unless ...".
-- Tried: (none yet)
+- Tried:
+  - 2026-11-09: Filtered Deck Haunting -> nothing.
+
+### C5. Sibling-state side effects
+After every write tool, compare a snapshot of *other* card attributes (queue, due, flag, odid) for the cards you did not mean to change, and for the changed cards, every attribute except the one the tool names.
+- How to apply: snapshot `get_cards` before and after; diff.
+- Tried:
+  - 2026-11-09: Pendulum Suspender -> found the unbury/unsuspend cross-effect (same bug as C3 above, `971e1c9`).
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -67,6 +77,10 @@ Read a tool's description and check each promise in it on purpose: return fields
 - Use realistic card states: a leech needs a review card that lapses, not a new card.
 - When testing `undo`, make sure the last undo step is the one under test, not a setup call.
 - An error that comes from Anki itself with a clear message (e.g. a filtered deck with no matching cards) is not a bug.
+
+- Passing a string where the schema says boolean/integer (`suspend: "false"`) is a client error, not a tool bug (the schema is typed).
+- Glob filters (`list_decks`, `list_tags`, `list_media`) treat `[...]` as a character class: that is standard glob behaviour.
+- Anki strips `"` and `:` from field/note type names itself; filtered deck order 8 (relative overdueness) fails inside Anki's own API.
 
 ## How to update this file (each daily run)
 
