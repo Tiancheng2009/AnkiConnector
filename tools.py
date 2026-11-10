@@ -465,7 +465,7 @@ def _card_dict(col, card, render: bool = False) -> dict:
 
 
 def _page(ids: list[int], a: dict, default: int = 50) -> list[int]:
-    offset = int(a.get("offset") or 0)
+    offset = max(int(a.get("offset") or 0), 0)
     limit = default if a.get("limit") is None else int(a["limit"])
     return ids[offset: offset + limit] if limit > 0 else ids[offset:]
 

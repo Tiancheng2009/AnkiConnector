@@ -152,6 +152,7 @@ bulk = [mk(f"bulk {i}", tags=["bulk"]) for i in range(55)]
 check("search_notes limit 0 returns all (documented)", lambda: call("search_notes", {"query": "tag:bulk", "limit": 0})["returned"] == 55 or 1/0)
 check("search_cards limit 0 returns all (documented)", lambda: call("search_cards", {"query": "tag:bulk", "limit": 0})["returned"] == 55 or 1/0)
 check("search_notes default limit is 50", lambda: call("search_notes", {"query": "tag:bulk"})["returned"] == 50 or 1/0)
+check("negative offset counts as 0 (search_cards)", lambda: call("search_cards", {"query": "tag:bulk", "offset": -1, "limit": 0})["returned"] == 55 or 1/0)
 bc = bulk[0].cards()[0].id
 call("cards_suspend", {"card_ids": [bc]})
 call("cards_bury", {"card_ids": [bc], "bury": False})
