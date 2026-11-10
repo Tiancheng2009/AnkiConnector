@@ -25,6 +25,7 @@ especially anywhere a name is put into an Anki search.
 - Found: `list_tags` with counts treated `_`/`*` as wildcards (wrong counts) and crashed on `\` or `"`. Moderate.
   Workflow "Tag Compost Heap", 2026-11-06, fix `60fdf70`.
   - 2026-11-09: Glob Lantern, Deck Rename Boomerang, Backslash Cabaret -> nothing.
+  - 2026-11-10: Tag Emoji Quarantine, Deck Name Postcards, Field-Name Poetry Slam -> nothing (Anki splits tags on spaces itself).
 
 ### S3. Documented examples, word for word
 Run every example given in the descriptions of the tools a workflow uses, exactly as written.
@@ -40,12 +41,14 @@ expect the same handling as sibling tools.
 - Found: `grammar_fix_words` refused a string note id with the wrong reason ("no card due tomorrow"). Minor.
   Workflow "Typo Hunt Night", 2026-11-07, fix `1b1d6d9`.
   - 2026-11-09: String-Typed Sorting Hat -> nothing (see false alarms).
+  - 2026-11-10: Stringly Typed Telegram -> nothing (string ids/flag/rating all accepted).
 
 ### S5. Boundary values
 `limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
 as a query; empty `fields`/`tags`/`card_ids` lists.
 - Found / tried:
   - 2026-11-09: Revlog Echo Chamber, String-Typed Sorting Hat -> found `search_notes`/`search_cards` limit 0 returned 50, not all as documented, fix `4c456ec`.
+  - 2026-11-10: Deck Name Postcards, Boundary Bakery -> found negative `offset` in search_notes/search_cards counted from the end, fix `b1b9e20`. (`get_due_cards` limit 0 gives 10: left, ambiguous.)
 
 
 ### S6. Repeat and reverse
@@ -53,6 +56,7 @@ Call a write twice in a row (idempotence: the second call should change nothing 
 (bury/unbury, suspend/unsuspend, rename back, add/remove tags) to check you end exactly where you started.
 - Found / tried:
   - 2026-11-09: Pendulum Suspender, Tag Ping-Pong, Deck Rename Boomerang -> found `cards_bury` bury=false unsuspended suspended cards and `cards_suspend` suspend=false unburied buried ones, fix `971e1c9`.
+  - 2026-11-10: Rename Boomerang Mk II, Snapshot Detective -> nothing.
 
 
 ## Candidate strategies (being tried; not yet proven)
@@ -64,18 +68,27 @@ Pass suspended, buried, learning, filtered-deck and new cards (and notes whose c
 that assume an ordinary review card: `cards_move`, `cards_set_due`, `answer_card`, `cards_forget`, `change_note_type`.
 - Tried:
   - 2026-11-09: Learning-Step Séance, Filtered Deck Haunting -> nothing (answering a suspended card unsuspends it: Anki's own behaviour).
+  - 2026-11-10: Filtered Deck Sleepover, Boundary Bakery, Learning Limbo -> nothing (all tools pull cards out of the filtered deck sensibly).
 
 ### C4. Description versus behaviour
 Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
 ("default 50"), "created if missing", "children are renamed too", "one undo step", "refused unless ...".
 - Tried:
   - 2026-11-09: Filtered Deck Haunting -> nothing.
+  - 2026-11-10: Promise Audit, Rename Boomerang Mk II, Field-Name Poetry Slam -> found `delete_media` reported `trashed` for files that did not exist, fix `4e2d7c8`.
 
 ### C5. Sibling-state side effects
 After every write tool, compare a snapshot of *other* card attributes (queue, due, flag, odid) for the cards you did not mean to change, and for the changed cards, every attribute except the one the tool names.
 - How to apply: snapshot `get_cards` before and after; diff.
 - Tried:
   - 2026-11-09: Pendulum Suspender -> found the unbury/unsuspend cross-effect (same bug as C3 above, `971e1c9`).
+  - 2026-11-10: Tag Emoji Quarantine, Snapshot Detective -> nothing.
+
+### C6. Count versus reality
+Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `deleted_notes`) with what actually changed, using inputs that match nothing, duplicates and nonexistent names.
+- How to apply: call the tool with one real and one bogus target; the count must equal the real ones.
+- Tried:
+  - 2026-11-10: Promise Audit -> found `delete_media` counted a missing file as trashed, fix `4e2d7c8` (promote to Proven next run if kept).
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -86,6 +99,9 @@ After every write tool, compare a snapshot of *other* card attributes (queue, du
 
 - Passing a string where the schema says boolean/integer (`suspend: "false"`) is a client error, not a tool bug (the schema is typed).
 - Glob filters (`list_decks`, `list_tags`, `list_media`) treat `[...]` as a character class: that is standard glob behaviour.
+- `find_replace` counts a case-insensitive `f`->`F` replace on already-`F` text as changed: Anki's own count.
+- Anki's tags cannot contain spaces (it splits them); `rename_tag` to a name with a space is refused by Anki.
+- `cards_set_due` with a numeric `days` fails: schema says string (client error).
 - Anki strips `"` and `:` from field/note type names itself; filtered deck order 8 (relative overdueness) fails inside Anki's own API.
 
 ## How to update this file (each daily run)
