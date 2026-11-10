@@ -1326,8 +1326,10 @@ def get_media(col, a):
 @tool("delete_media", "Move media files to Anki's media trash.", {"filenames": STRS("File names.")},
       required=("filenames",), destructive=True)
 def delete_media(col, a):
-    col.media.trash_files(a["filenames"])
-    return {"trashed": len(a["filenames"])}
+    folder = col.media.dir()
+    existing = [f for f in a["filenames"] if os.path.isfile(os.path.join(folder, f))]
+    col.media.trash_files(existing)
+    return {"trashed": len(existing), "not_found": [f for f in a["filenames"] if f not in existing]}
 
 
 @tool("check_media", "Run Anki's Check Media: lists files no note uses and files notes reference but are missing. "

@@ -153,6 +153,10 @@ check("search_notes limit 0 returns all (documented)", lambda: call("search_note
 check("search_cards limit 0 returns all (documented)", lambda: call("search_cards", {"query": "tag:bulk", "limit": 0})["returned"] == 55 or 1/0)
 check("search_notes default limit is 50", lambda: call("search_notes", {"query": "tag:bulk"})["returned"] == 50 or 1/0)
 check("negative offset counts as 0 (search_cards)", lambda: call("search_cards", {"query": "tag:bulk", "offset": -1, "limit": 0})["returned"] == 55 or 1/0)
+check("negative offset counts as 0 (search_notes)", lambda: call("search_notes", {"query": "tag:bulk", "offset": -3, "limit": 2})["returned"] == 2 or 1/0)
+_m = call("store_media", {"filename": "real.txt", "data_base64": "aGk="})["filename"]
+_r = call("delete_media", {"filenames": [_m, "never-existed.txt"]})
+check("delete_media counts only files that existed", lambda: _r["trashed"] == 1 and _r["not_found"] == ["never-existed.txt"] or 1/0)
 bc = bulk[0].cards()[0].id
 call("cards_suspend", {"card_ids": [bc]})
 call("cards_bury", {"card_ids": [bc], "bury": False})
