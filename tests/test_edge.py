@@ -158,6 +158,11 @@ check("negative offset counts as 0 (search_notes)", lambda: call("search_notes",
 _m = call("store_media", {"filename": "real.txt", "data_base64": "aGk="})["filename"]
 _r = call("delete_media", {"filenames": [_m, "never-existed.txt"]})
 check("delete_media counts only files that existed", lambda: _r["trashed"] == 1 and _r["not_found"] == ["never-existed.txt"] or 1/0)
+_m = call("store_media", {"filename": "twice.txt", "data_base64": "aGk="})["filename"]
+open(os.path.join(tmp, "profile", "outside.txt"), "w").write("x")
+_r = call("delete_media", {"filenames": [_m, _m, "../outside.txt"]})
+check("delete_media counts a file named twice once, and a ../ path as not found", lambda: _r["trashed"] == 1 and _r["not_found"] == ["../outside.txt"] or 1/0)
+check("file outside the media folder untouched", lambda: os.path.exists(os.path.join(tmp, "profile", "outside.txt")) or 1/0)
 bc = bulk[0].cards()[0].id
 call("cards_suspend", {"card_ids": [bc]})
 call("cards_bury", {"card_ids": [bc], "bury": False})

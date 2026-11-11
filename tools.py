@@ -1342,9 +1342,17 @@ def get_media(col, a):
       required=("filenames",), destructive=True)
 def delete_media(col, a):
     folder = col.media.dir()
-    existing = [f for f in a["filenames"] if os.path.isfile(os.path.join(folder, f))]
+    existing, not_found = [], []
+    for f in a["filenames"]:
+        name = os.path.normpath(f)
+        # Only files directly in the media folder (Anki ignores names like "../x"), each counted once.
+        if os.path.dirname(name) == "" and os.path.isfile(os.path.join(folder, name)):
+            if name not in existing:
+                existing.append(name)
+        else:
+            not_found.append(f)
     col.media.trash_files(existing)
-    return {"trashed": len(existing), "not_found": [f for f in a["filenames"] if f not in existing]}
+    return {"trashed": len(existing), "not_found": not_found}
 
 
 @tool("check_media", "Run Anki's Check Media: lists files no note uses and files notes reference but are missing. "
