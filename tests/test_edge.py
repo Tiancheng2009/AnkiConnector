@@ -163,6 +163,11 @@ open(os.path.join(tmp, "profile", "outside.txt"), "w").write("x")
 _r = call("delete_media", {"filenames": [_m, _m, "../outside.txt"]})
 check("delete_media counts a file named twice once, and a ../ path as not found", lambda: _r["trashed"] == 1 and _r["not_found"] == ["../outside.txt"] or 1/0)
 check("file outside the media folder untouched", lambda: os.path.exists(os.path.join(tmp, "profile", "outside.txt")) or 1/0)
+import unicodedata
+_nfd = unicodedata.normalize("NFD", "café.txt")
+call("store_media", {"filename": _nfd, "data_base64": "aGk="})
+check("get_media finds a file by the decomposed (NFD) name it was stored with", lambda: call("get_media", {"filename": _nfd})["data_base64"] == "aGk=" or 1/0)
+check("delete_media trashes it by that name too", lambda: call("delete_media", {"filenames": [_nfd]})["trashed"] == 1 or 1/0)
 bc = bulk[0].cards()[0].id
 call("cards_suspend", {"card_ids": [bc]})
 call("cards_bury", {"card_ids": [bc], "bury": False})

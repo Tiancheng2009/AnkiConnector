@@ -13,6 +13,7 @@ import mimetypes
 import os
 import re
 import time
+import unicodedata
 from typing import Any, Callable
 
 import anki
@@ -1327,7 +1328,8 @@ def store_media(col, a):
 @tool("get_media", "Read a media file. Images are returned as images; other files as base64.",
       {"filename": S("File name in the media folder.")}, required=("filename",))
 def get_media(col, a):
-    path = os.path.join(col.media.dir(), os.path.basename(a["filename"]))
+    # Anki stores media names in NFC (store_media turns a decomposed "é" into one character), so look them up that way.
+    path = os.path.join(col.media.dir(), os.path.basename(unicodedata.normalize("NFC", a["filename"])))
     if not os.path.exists(path):
         raise ToolError(f"No media file {a['filename']}")
     with open(path, "rb") as f:
@@ -1344,7 +1346,7 @@ def delete_media(col, a):
     folder = col.media.dir()
     existing, not_found = [], []
     for f in a["filenames"]:
-        name = os.path.normpath(f)
+        name = os.path.normpath(unicodedata.normalize("NFC", f))
         # Only files directly in the media folder (Anki ignores names like "../x"), each counted once.
         if os.path.dirname(name) == "" and os.path.isfile(os.path.join(folder, name)):
             if name not in existing:
