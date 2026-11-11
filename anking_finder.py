@@ -1,0 +1,370 @@
+"""AIConnector > Find matching AnKing cards...: pick one of your own decks (not an AnKing one), optionally tick the
+body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the AnKing notes that
+best fit each of your cards, and which AnKing systems fit the deck as a whole.
+
+Read-only: it reads your deck's notes and looks up the matched AnKing notes; it never changes anything. Matching
+runs offline on the bundled index (no network). "Show in Browser" opens the matched AnKing notes in Anki's Browser.
+
+The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
+"""
+
+from __future__ import annotations
+
+import collections
+import os
+import re
+import threading
+from typing import Any, Callable
+
+BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anking_bundle")
+INDEX_FILE = os.path.join(BUNDLE_DIR, "anking_index.bin.gz")
+MIN_SCORE = 0.35   # the bundle's own (untuned) default for "this AnKing note fits"
+TOP_K = 3          # AnKing notes kept per card of yours
+TEXT_FIELDS = ("text", "front", "question")  # preferred field names, else the first two fields
+
+_index: Any = None
+_index_lock = threading.Lock()
+
+
+# ---------------------------------------------------------------- pure helpers (no Anki needed)
+
+def is_anking_deck(name: str) -> bool:
+    """True for AnKing's own decks and their subdecks (any part of the deck path mentions AnKing)."""
+    return any("anking" in part.lower() for part in name.split("::"))
+
+
+def deck_choices(names: list[str]) -> list[str]:
+    """The decks to offer: every deck that isn't an AnKing deck, sorted like Anki's deck list."""
+    return sorted((n for n in names if not is_anking_deck(n)), key=lambda n: n.lower().split("::"))
+
+
+def note_text(fields: list[tuple[str, str]]) -> str:
+    """The text to match for one of your notes: its Text/Front field if it has one (plus Back, which holds the
+    answer of a basic card), else its first two fields."""
+    names = [n.lower() for n, _ in fields]
+    for want in TEXT_FIELDS:
+        if want in names:
+            i = names.index(want)
+            parts = [fields[i][1]]
+            if want != "text" and "back" in names:
+                parts.append(fields[names.index("back")][1])
+            return " ".join(p for p in parts if p)
+    return " ".join(v for _, v in fields[:2] if v)
+
+
+def plain(html: str, limit: int = 160) -> str:
+    """Short plain-text version of a field for the results table."""
+    text = re.sub(r"<[^>]+>", " ", html or "")
+    text = re.sub(r"\{\{c\d+::(.*?)(::[^}]*)?\}\}", r"\1", text, flags=re.S)
+    text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def load_index() -> Any:
+    """The AnKing index, loaded once (~0.4 s, ~70 MB)."""
+    global _index
+    with _index_lock:
+        if _index is None:
+            from .anking_bundle import anking_match
+
+            _index = anking_match.AnKingIndex.load(INDEX_FILE)
+        return _index
+
+
+def find_matches(texts: list[str], systems: list[str] | None,
+                 progress: Callable[[int, int], None] | None = None) -> dict:
+    """Run the matcher. systems = the ticked hints (None/[] = work them out per card).
+    Returns {"results": per card, "selection": AnKingIndex.select(...), "best_systems": [(system, n_cards)]}."""
+    idx = load_index()
+    results = idx.match_cards(texts, systems=systems or None, top_k=5, progress=progress)
+    selection = idx.select(results, min_score=MIN_SCORE, top_k=TOP_K)
+    return {"results": results, "selection": selection, "best_systems": best_systems(results, selection)}
+
+
+def best_systems(results: list[dict], selection: dict) -> list[tuple[str, int]]:
+    """Which AnKing systems fit the deck best: the system of each matched card's best AnKing note, counted."""
+    count: collections.Counter = collections.Counter()
+    for i, picks in enumerate(selection["per_card"]):
+        if picks:
+            count[results[i]["matches"][0]["system"]] += 1
+    return count.most_common()
+
+
+def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int) -> str:
+    """The headline above the results table."""
+    if n_cards == 0:
+        return "That deck has no cards to match."
+    if not best:
+        return (f"None of your {n_cards} cards has a close AnKing Step 1 match. Try ticking the systems the deck "
+                "covers, or pick another deck.")
+    top = ", ".join(f"{s} ({n} card{'s' if n != 1 else ''})" for s, n in best[:3])
+    lines = [f"Best fitting AnKing systems: {top}.",
+             f"{n_cards - n_unmatched} of your {n_cards} cards matched {n_notes} AnKing note{'s' if n_notes != 1 else ''}"
+             + (f"; {n_unmatched} had no close match." if n_unmatched else ".")]
+    if n_present < n_notes:
+        lines.append(f"{n_notes - n_present} of those notes aren't in your collection (is AnKing Step 1 v12 installed?).")
+    return "\n".join(lines)
+
+
+def results_tsv(rows: list[tuple[str, str, str, str]]) -> str:
+    """Tab-separated copy of the results table, with a header row."""
+    clean = lambda s: str(s).replace("\t", " ").replace("\n", " ")  # noqa: E731
+    lines = ["Your card\tBest AnKing match\tScore\tSystem"]
+    lines += ["\t".join(clean(c) for c in row) for row in rows]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- the window (needs Anki)
+
+def _deck_note_ids(col: Any, deck: str) -> list[int]:
+    from anki.collection import SearchNode
+
+    return list(col.find_notes(col.build_search_string(SearchNode(deck=deck))))
+
+
+def _note_texts(col: Any, nids: list[int]) -> list[str]:
+    out = []
+    for nid in nids:
+        note = col.get_note(nid)
+        out.append(note_text(list(note.items())))
+    return out
+
+
+def _anking_lookup(col: Any, nids: list[int]) -> dict[int, str]:
+    """{note id: first field} for the matched AnKing notes that are in this collection."""
+    found: dict[int, str] = {}
+    for start in range(0, len(nids), 500):
+        chunk = nids[start:start + 500]
+        rows = col.db.all(f"select id, flds from notes where id in ({','.join(str(int(n)) for n in chunk)})")
+        for nid, flds in rows:
+            found[int(nid)] = flds.split("\x1f", 1)[0]
+    return found
+
+
+def show_window() -> None:
+    from aqt import mw
+    from aqt.qt import (QAbstractItemView, QApplication, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
+                        QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
+                        QTableWidgetItem, QVBoxLayout, QWidget)
+    from aqt.utils import showWarning, tooltip
+
+    if mw.col is None:
+        showWarning("Open a profile first.")
+        return
+    decks = deck_choices([d.name for d in mw.col.decks.all_names_and_ids()])
+    if not decks:
+        showWarning("You have no decks besides AnKing ones to match.")
+        return
+
+    dialog = QDialog(mw)
+    dialog.setWindowTitle("AIConnector: Find matching AnKing cards")
+    layout = QVBoxLayout(dialog)
+
+    intro = QLabel("Pick one of your own decks. Each of its cards is compared with AnKing Step 1 v12 to find the "
+                   "AnKing cards that fit it best. Nothing is changed.")
+    intro.setWordWrap(True)
+    layout.addWidget(intro)
+
+    deck_row = QHBoxLayout()
+    deck_row.addWidget(QLabel("Your deck:"))
+    deck_box = QComboBox()
+    deck_box.addItems(decks)
+    deck_box.setMinimumWidth(320)
+    deck_row.addWidget(deck_box, 1)
+    deck_count = QLabel()
+    deck_row.addWidget(deck_count)
+    layout.addLayout(deck_row)
+
+    splitter = QSplitter(Qt.Orientation.Horizontal)
+    hints_panel = QWidget()
+    hints_layout = QVBoxLayout(hints_panel)
+    hints_layout.setContentsMargins(0, 0, 0, 0)
+    hints_label = QLabel("<b>Hints (optional)</b><br>Tick the systems your deck covers. "
+                         "Leave all unticked to work it out for each card.")
+    hints_label.setWordWrap(True)
+    hints_layout.addWidget(hints_label)
+    hints = QListWidget()
+    hints.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+    hints_layout.addWidget(hints, 1)
+    clear_hints = QPushButton("Untick all")
+    hints_layout.addWidget(clear_hints)
+    splitter.addWidget(hints_panel)
+
+    results_panel = QWidget()
+    results_layout = QVBoxLayout(results_panel)
+    results_layout.setContentsMargins(0, 0, 0, 0)
+    headline = QLabel("Click Find matches to start.")
+    headline.setWordWrap(True)
+    headline.setStyleSheet("font-weight: bold")
+    results_layout.addWidget(headline)
+    table = QTableWidget(0, 4)
+    table.setHorizontalHeaderLabels(["Your card", "Best AnKing match", "Score", "System"])
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setWordWrap(True)
+    header = table.horizontalHeader()
+    header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+    header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+    header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+    results_layout.addWidget(table, 1)
+    splitter.addWidget(results_panel)
+    splitter.setStretchFactor(1, 1)
+    splitter.setSizes([220, 640])
+    layout.addWidget(splitter, 1)
+
+    progress_bar = QProgressBar()
+    progress_bar.hide()
+    layout.addWidget(progress_bar)
+
+    buttons = QHBoxLayout()
+    find = QPushButton("Find matches")
+    find.setDefault(True)
+    browse = QPushButton("Show in Browser")
+    copy = QPushButton("Copy results")
+    close = QPushButton("Close")
+    browse.setEnabled(False)
+    copy.setEnabled(False)
+    buttons.addWidget(find)
+    buttons.addWidget(browse)
+    buttons.addWidget(copy)
+    buttons.addStretch()
+    buttons.addWidget(close)
+    layout.addLayout(buttons)
+    close.clicked.connect(dialog.reject)
+
+    state: dict[str, Any] = {"running": False, "rows": [], "present": []}
+
+    def fill_hints(systems: list[tuple[str, int]]) -> None:
+        hints.clear()
+        for name, count in systems:
+            item = QListWidgetItem(f"{name}  ({count:,} cards)")
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            hints.addItem(item)
+
+    def ticked() -> list[str]:
+        return [hints.item(i).data(Qt.ItemDataRole.UserRole) for i in range(hints.count())
+                if hints.item(i).checkState() == Qt.CheckState.Checked]
+
+    def untick_all() -> None:
+        for i in range(hints.count()):
+            hints.item(i).setCheckState(Qt.CheckState.Unchecked)
+
+    def deck_changed() -> None:
+        if mw.col is None:
+            return
+        n = len(_deck_note_ids(mw.col, deck_box.currentText()))
+        deck_count.setText(f"{n:,} note{'s' if n != 1 else ''}")
+
+    def set_busy(busy: bool) -> None:
+        state["running"] = busy
+        find.setEnabled(not busy)
+        deck_box.setEnabled(not busy)
+        hints.setEnabled(not busy)
+        clear_hints.setEnabled(not busy)
+        progress_bar.setVisible(busy)
+
+    def show_results(nids: list[int], texts: list[str], found: dict) -> None:
+        results, selection = found["results"], found["selection"]
+        lookup = _anking_lookup(mw.col, selection["note_ids"]) if mw.col is not None else {}
+        rows = []
+        for i, picks in enumerate(selection["per_card"]):
+            mine = plain(texts[i])
+            if picks:
+                best = results[i]["matches"][0]
+                anking = plain(lookup[best["note_id"]]) if best["note_id"] in lookup else \
+                    f"AnKing note {best['note_id']} (not in your collection)"
+                rows.append((mine, anking, f"{best['score']:.2f}", best["system"]))
+            else:
+                rows.append((mine, "No close match", "", ""))
+        state["rows"] = rows
+        state["present"] = [n for n in selection["note_ids"] if n in lookup]
+        table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                item = QTableWidgetItem(value)
+                if c < 2:
+                    item.setToolTip(value)
+                table.setItem(r, c, item)
+        table.resizeRowsToContents()
+        headline.setText(summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
+                                      len(selection["note_ids"]), len(state["present"])))
+        browse.setEnabled(bool(state["present"]))
+        copy.setEnabled(bool(rows))
+
+    def run() -> None:
+        if state["running"] or mw.col is None:
+            return
+        deck = deck_box.currentText()
+        nids = _deck_note_ids(mw.col, deck)
+        texts = _note_texts(mw.col, nids)
+        systems = ticked()
+        table.setRowCount(0)
+        browse.setEnabled(False)
+        copy.setEnabled(False)
+        if not texts:
+            headline.setText(summary_text([], 0, 0, 0, 0))
+            return
+        headline.setText(f"Matching {len(texts):,} cards from {deck}...")
+        progress_bar.setRange(0, len(texts))
+        progress_bar.setValue(0)
+        set_busy(True)
+
+        def progress(done: int, total: int) -> None:
+            if done == total or done % 25 == 0:
+                mw.taskman.run_on_main(lambda d=done: progress_bar.setValue(d))
+
+        def work() -> None:
+            try:
+                found = find_matches(texts, systems, progress)
+            except Exception as e:  # noqa: BLE001 - never crash Anki
+                err = e
+                mw.taskman.run_on_main(lambda: (set_busy(False), headline.setText(
+                    f"Matching stopped: {type(err).__name__}: {err}")))
+                return
+            mw.taskman.run_on_main(lambda: (set_busy(False), show_results(nids, texts, found)))
+
+        threading.Thread(target=work, name="aiconnector-anking", daemon=True).start()
+
+    def show_in_browser() -> None:
+        import aqt
+
+        if state["present"]:
+            aqt.dialogs.open("Browser", mw, search=("nid:" + ",".join(str(n) for n in state["present"]),))
+
+    def copy_results() -> None:
+        QApplication.clipboard().setText(results_tsv(state["rows"]))
+        tooltip("Results copied", parent=dialog)
+
+    deck_box.currentIndexChanged.connect(lambda _i: deck_changed())
+    clear_hints.clicked.connect(untick_all)
+    find.clicked.connect(run)
+    browse.clicked.connect(show_in_browser)
+    copy.clicked.connect(copy_results)
+
+    # The list of systems comes from the index; load it in the background so the window opens at once.
+    hints.addItem("Loading...")
+    hints.setEnabled(False)
+    find.setEnabled(False)
+
+    def load() -> None:
+        try:
+            systems = load_index().list_systems()
+        except Exception as e:  # noqa: BLE001
+            err = e
+            mw.taskman.run_on_main(lambda: headline.setText(f"Couldn't load the AnKing index: {err}"))
+            return
+
+        def ready() -> None:
+            fill_hints(systems)
+            hints.setEnabled(True)
+            find.setEnabled(True)
+
+        mw.taskman.run_on_main(ready)
+
+    threading.Thread(target=load, name="aiconnector-anking-load", daemon=True).start()
+    deck_changed()
+    dialog.resize(940, 620)
+    dialog.exec()

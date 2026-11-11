@@ -61,6 +61,21 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
 </details>
 
+## Find matching AnKing cards
+
+**AIConnector > Find matching AnKing cards...** compares one of your own decks with **AnKing Step 1 v12**:
+
+1. Pick your deck (AnKing's own decks aren't listed).
+2. Optionally tick the systems it covers (Cardio, Renal, ...) in the **Hints** list. Leave them all unticked and
+   each card is routed to its likely systems by itself.
+3. Click **Find matches**. You get the AnKing systems that fit the deck best and, for each of your cards, the
+   closest AnKing card with a score. **Show in Browser** opens the matched AnKing cards; **Copy results** copies
+   the table.
+
+It only reads; nothing is changed. It runs offline on the bundled index in `anking_bundle/` (from the
+AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
+is an untuned default.
+
 ## Is it safe?
 
 In short: you approve every app in Anki, you can undo its changes, and it's off until you turn it on.
@@ -158,6 +173,9 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Check my connection: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_bundle/` holds the vendored AnKing Step 1
+  v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
+  `addon_bundle/` over it.
 
 ## Changing it
 
