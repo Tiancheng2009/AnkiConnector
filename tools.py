@@ -946,7 +946,9 @@ def list_decks(col, a):
 @tool("create_deck", "Create a deck (use '::' for subdecks). Returns its id; existing decks are left as they are.",
       {"name": S("Deck name, e.g. 'Languages::Spanish'.")}, required=("name",), writes=True)
 def create_deck(col, a):
-    return {"deck_id": col.decks.id(a["name"], create=True), "name": a["name"]}
+    did = col.decks.id(a["name"], create=True)
+    # Anki matches names case-insensitively and cleans them up ("A::::B" -> "A::blank::B"); report the real name.
+    return {"deck_id": did, "name": col.decks.name(did)}
 
 
 @tool("rename_deck", "Rename or move a deck (use '::' to nest it under another deck).",

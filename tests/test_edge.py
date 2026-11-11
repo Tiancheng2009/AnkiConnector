@@ -113,6 +113,7 @@ check("get_due_cards restores the current deck", lambda: (col.decks.get_current_
 raises(lambda: call("get_due_cards", {"deck": "Ghost"}))
 check("current deck unchanged after unknown deck", lambda: (col.decks.get_current_id() == cur) or 1/0)
 check("create_deck is idempotent", lambda: call("create_deck", {"name": "A::B"})["deck_id"] == call("create_deck", {"name": "A::B"})["deck_id"] or 1/0)
+check("create_deck on a case twin reports the existing deck's real name", lambda: call("create_deck", {"name": "a::b"})["name"] == "A::B" or 1/0)
 check("list_decks glob filter is case-insensitive", lambda: [d["name"] for d in call("list_decks", {"filter": "a::*"})] == ["A::B"] or 1/0)
 
 print("== notes")
