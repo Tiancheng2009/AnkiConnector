@@ -1043,6 +1043,9 @@ def set_deck_preset(col, a):
       required=("name", "search"), writes=True)
 def filtered_deck(col, a):
     existing = col.decks.id_for_name(a["name"]) or 0
+    if existing and not col.decks.is_filtered(existing):
+        raise ToolError(f"\"{col.decks.name(existing)}\" is a normal deck (deck names ignore case), not a filtered "
+                        "deck. Pick another name for the filtered deck.")
     fd = col.sched.get_or_create_filtered_deck(deck_id=existing)
     fd.name = a["name"]
     cfg = fd.config
