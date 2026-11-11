@@ -208,8 +208,16 @@ git push origin main
 To build locally without Anki: `python scripts/package.py` (output in `dist/`). Tests need `pip install anki aqt
 requests`; `tests/test_remote.py` also starts the relay with `npx wrangler dev` (needs Node), or uses `$RELAY_URL`.
 
-All test suites (`tests/test_*.py`, including the edge-case and safety checks in `test_edge.py`) also run
-every day at 04:00 US Central time (`.github/workflows/daily-tests.yml`); start a run by hand from the Actions tab.
+All test suites (`tests/test_*.py`, including the edge-case and safety checks in `test_edge.py` and the AnKing
+finder's `test_anking.py` and `test_anking_isolation.py`) also run every day at 04:00 US Central time
+(`.github/workflows/daily-tests.yml`); every file in `tests/` is picked up automatically. Start a run by hand from
+the Actions tab.
+
+The "Find matching AnKing cards" feature is developed on its own branch, `matchAnKingDeck`, so a change that breaks
+something stays off `main`. Every other Sunday at 15:37 New York time `.github/workflows/biweekly-merge-anking.yml`
+merges it into `main`, but only if every test suite still passes after the merge (the run fails, and main is left
+alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
+request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary).
 
 ## License
 
