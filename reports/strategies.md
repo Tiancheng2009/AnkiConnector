@@ -33,6 +33,7 @@ Run every example given in the descriptions of the tools a workflow uses, exactl
 - Found: `search_cards` `order` failed for every value, including its own examples ("order by" was sent twice).
   Moderate. Workflow "Leech Obituary Column", 2026-11-05, fix `8b24fd8`.
   - 2026-11-09: Glob Lantern, Prophecy Reader -> nothing.
+  - 2026-11-11: Description Karaoke, Field Name Whisper -> nothing.
 
 ### S4. Inputs in other apps' shapes
 Send ids as strings, booleans as `"true"`/`"false"`, numbers as strings, empty lists, and leave optional fields out;
@@ -42,6 +43,7 @@ expect the same handling as sibling tools.
   Workflow "Typo Hunt Night", 2026-11-07, fix `1b1d6d9`.
   - 2026-11-09: String-Typed Sorting Hat -> nothing (see false alarms).
   - 2026-11-10: Stringly Typed Telegram -> nothing (string ids/flag/rating all accepted).
+  - 2026-11-11: Shouting Deck Census -> nothing (string deck ids accepted everywhere tried).
 
 ### S5. Boundary values
 `limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
@@ -49,6 +51,7 @@ as a query; empty `fields`/`tags`/`card_ids` lists.
 - Found / tried:
   - 2026-11-09: Revlog Echo Chamber, String-Typed Sorting Hat -> found `search_notes`/`search_cards` limit 0 returned 50, not all as documented, fix `4c456ec`.
   - 2026-11-10: Deck Name Postcards, Boundary Bakery -> found negative `offset` in search_notes/search_cards counted from the end, fix `b1b9e20`. (`get_due_cards` limit 0 gives 10: left, ambiguous.)
+  - 2026-11-11: Reposition Zero Gravity -> nothing (`cards_reposition` start -1 is refused by Anki).
 
 
 ### S6. Repeat and reverse
@@ -57,6 +60,33 @@ Call a write twice in a row (idempotence: the second call should change nothing 
 - Found / tried:
   - 2026-11-09: Pendulum Suspender, Tag Ping-Pong, Deck Rename Boomerang -> found `cards_bury` bury=false unsuspended suspended cards and `cards_suspend` suspend=false unburied buried ones, fix `971e1c9`.
   - 2026-11-10: Rename Boomerang Mk II, Snapshot Detective -> nothing.
+  - 2026-11-11: Note Type Photocopier -> found `create_note_type` with a taken name returned the requested name, not Anki's "Twin-67fd3", fix `9affb6d`. Tag Case Flip-Flop, Preset Echo -> nothing.
+
+### S7. Description versus behaviour (was C4)
+Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
+("default 50"), "created if missing", "children are renamed too", "one undo step", "refused unless ...".
+- Found / tried:
+  - 2026-11-09: Filtered Deck Haunting -> nothing.
+  - 2026-11-10: Promise Audit, Rename Boomerang Mk II, Field-Name Poetry Slam -> found `delete_media` reported `trashed` for files that did not exist, fix `4e2d7c8`.
+  - 2026-11-11: Fine-Print Inspector -> found `change_note_type` with notes of two note types mapped the Cloze note's fields by position into Basic's (description: "all must share one note type"), fix `da6e70e`. Serious.
+  - 2026-11-11: Media Escape Room -> found `delete_media` counted a name given twice as 2 and "../x" as trashed (nothing moved), fix `fdab920`.
+
+### S8. Count versus reality (was C6)
+Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `deleted_notes`) with what actually changed, using inputs that match nothing, duplicates and nonexistent names.
+- How to apply: call the tool with one real and one bogus target; the count must equal the real ones.
+- Found / tried:
+  - 2026-11-10: Promise Audit -> found `delete_media` counted a missing file as trashed, fix `4e2d7c8`.
+  - 2026-11-11: (applied inside Media Escape Room) -> same family: duplicate and `../` names counted, fix `fdab920`.
+
+### S9. Look-alike names (new 2026-11-11)
+Pass a name that Anki treats as the same as an existing one but Python doesn't: other case ("spanish" for "Spanish"),
+decomposed Unicode (NFD "café"), stray spaces, `A::::B`, and path-shaped names (`../x`, `./x`, `sub/x`). Then check
+the name each tool reports back and whether it found the same object Anki would.
+- How to apply: for every name a workflow passes, add one look-alike twin and compare the result with `list_*`.
+- Found:
+  - 2026-11-11: Shouting Deck Census -> found `create_deck` echoed the requested name ("spanish", "A::::B") instead of the real deck's, fix `7a43a5b`.
+  - 2026-11-11: Filtered Doppelgänger -> found `filtered_deck` "bio" with a normal deck "Bio" failed with a bare "not filtered", fix `d1de479`.
+  - 2026-11-11: Preset Echo (NFD twin applied to media names too) -> found `get_media`/`delete_media` could not find a file by the NFD name `store_media` was given, fix `5dc8b50`. Field Name Whisper -> nothing.
 
 
 ## Candidate strategies (being tried; not yet proven)
@@ -70,25 +100,13 @@ that assume an ordinary review card: `cards_move`, `cards_set_due`, `answer_card
   - 2026-11-09: Learning-Step Séance, Filtered Deck Haunting -> nothing (answering a suspended card unsuspends it: Anki's own behaviour).
   - 2026-11-10: Filtered Deck Sleepover, Boundary Bakery, Learning Limbo -> nothing (all tools pull cards out of the filtered deck sensibly).
 
-### C4. Description versus behaviour
-Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
-("default 50"), "created if missing", "children are renamed too", "one undo step", "refused unless ...".
-- Tried:
-  - 2026-11-09: Filtered Deck Haunting -> nothing.
-  - 2026-11-10: Promise Audit, Rename Boomerang Mk II, Field-Name Poetry Slam -> found `delete_media` reported `trashed` for files that did not exist, fix `4e2d7c8`.
-
 ### C5. Sibling-state side effects
 After every write tool, compare a snapshot of *other* card attributes (queue, due, flag, odid) for the cards you did not mean to change, and for the changed cards, every attribute except the one the tool names.
 - How to apply: snapshot `get_cards` before and after; diff.
 - Tried:
   - 2026-11-09: Pendulum Suspender -> found the unbury/unsuspend cross-effect (same bug as C3 above, `971e1c9`).
   - 2026-11-10: Tag Emoji Quarantine, Snapshot Detective -> nothing.
-
-### C6. Count versus reality
-Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `deleted_notes`) with what actually changed, using inputs that match nothing, duplicates and nonexistent names.
-- How to apply: call the tool with one real and one bogus target; the count must equal the real ones.
-- Tried:
-  - 2026-11-10: Promise Audit -> found `delete_media` counted a missing file as trashed, fix `4e2d7c8` (promote to Proven next run if kept).
+  - 2026-11-11: Reposition Zero Gravity, Filtered Doppelgänger -> nothing.
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -103,6 +121,8 @@ Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `d
 - Anki's tags cannot contain spaces (it splits them); `rename_tag` to a name with a space is refused by Anki.
 - `cards_set_due` with a numeric `days` fails: schema says string (client error).
 - Anki strips `"` and `:` from field/note type names itself; filtered deck order 8 (relative overdueness) fails inside Anki's own API.
+- `set_deck_preset` "default" makes a new preset beside "Default": Anki allows preset names that differ only in case (left, ambiguous).
+- `remove_tags`/`rename_tag` ignore tag case and `find_duplicates` doesn't treat "cell" and "cell " as equal: Anki's own rules.
 
 ## How to update this file (each daily run)
 
