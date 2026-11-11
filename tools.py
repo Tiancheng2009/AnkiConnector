@@ -1104,7 +1104,9 @@ def create_note_type(col, a):
     if a.get("css"):
         m["css"] = a["css"]
     out = mm.add_dict(m)
-    return {"id": getattr(out, "id", None), "name": a["name"]}
+    nid = getattr(out, "id", None)
+    # Anki adds a suffix when the name is taken (e.g. "Twin-67fd3"); report the name it really got.
+    return {"id": nid, "name": mm.get(nid)["name"] if nid else a["name"]}
 
 
 @tool("update_note_type", "Change a note type: rename it, set CSS, edit/add/rename/remove card templates, set the "
