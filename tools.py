@@ -19,6 +19,8 @@ import anki
 import aqt
 from aqt import gui_hooks, mw
 
+from . import transfer
+
 
 class ToolError(Exception):
     """An error message meant for the AI assistant, shown without a traceback."""
@@ -196,7 +198,7 @@ def _refresh_gui() -> None:
 # Card deletion and note type changes need the person at the computer to say yes in Anki, whatever app asks and
 # whatever that app's own settings are. Set by the add-on (setup.ask_change); if it's missing, these are refused.
 ASK_FIRST = {"delete_notes", "delete_decks", "delete_note_type", "change_note_type", "update_note_type",
-             "note_type_fields", "run_python", "sql_execute"}
+             "note_type_fields", "run_python", "sql_execute", "transfer_history"}
 ask_change: Callable[[str, str, str, bool], bool] | None = None   # (app, title, details, can_undo) -> allowed?
 ASK_TIMEOUT = 120   # seconds; no answer means no
 
@@ -301,6 +303,25 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
         code = str(a.get("code", ""))
         return ("run code inside Anki", "It can change or delete anything.\n\n" + code[:400]
                 + ("…" if len(code) > 400 else ""), True)
+    if name == "transfer_history":
+        if a.get("dry_run"):
+            return None
+        try:
+            steps = transfer.plan(col, a)
+        except transfer.TransferError as e:
+            raise ToolError(str(e)) from e
+        examples = []
+        for st in steps[:3]:
+            with contextlib.suppress(Exception):
+                examples.append(f"• {_plain_text(st['source'].note().fields[0], 40) or '(empty)'} → "
+                                f"{_plain_text(st['target'].note().fields[0], 40) or '(empty)'} "
+                                f"({_plural(len(st['rows']), 'review')})")
+        then = "\nThe original cards will be suspended." if a.get("source_after") == "suspend" else ""
+        return (f"copy the review history and schedule of {_plural(len(steps), 'card')} onto "
+                f"{_plural(len(steps), 'new card')}",
+                "\n".join(examples) + ("\n…" if len(steps) > 3 else "") + then
+                + "\nThis can't be undone with Edit > Undo (Anki's undo list is cleared). A backup is made first.",
+                False)
     if name == "sql_execute":
         sql = str(a.get("sql", ""))
         return ("change your collection's database directly", "This can't be undone with Edit > Undo.\n\n"
@@ -833,6 +854,38 @@ def cards_edit(col, a):
         for card in cards:
             col.update_card(card)
     return {"edited": len(cards)}
+
+
+@tool("transfer_history", "Copy a card's review history and schedule onto a new card, keeping FSRS consistent: "
+      "each review is copied as a new review-log entry at the same time, the target gets the source's due date, "
+      "interval, ease, reps, lapses and learning steps, and its FSRS memory is what Anki's FSRS computes from "
+      "that history with the target's deck preset (no FSRS value is chosen by you). The target must be a new card "
+      "with no history; neither card may be in a filtered deck. All pairs succeed or none do. Syncs normally. "
+      "Asks the user in Anki first, makes a backup, and can't be undone with Edit > Undo, so call with "
+      "dry_run=true first and show the user the plan.",
+      {"pairs": {"type": "array", "description": "[{from_card, to_card}] card ids; each card at most once.",
+                 "items": {"type": "object", "properties": {"from_card": I("Card id with the history."),
+                                                            "to_card": I("New card that receives it.")},
+                           "required": ["from_card", "to_card"]}},
+       "source_after": S("'keep' (default) or 'suspend' the source cards afterwards.", enum=["keep", "suspend"]),
+       "dry_run": B("Only check the pairs and show what would happen.")},
+      required=("pairs",), writes=True)
+def transfer_history(col, a):
+    try:
+        steps = transfer.plan(col, a)
+        if a.get("dry_run"):
+            return {"dry_run": True, "pairs": transfer.summary(col, steps)}
+        source_after = a.get("source_after") or "keep"
+        if source_after not in ("keep", "suspend"):
+            raise ToolError("source_after must be 'keep' or 'suspend'.")
+        try:
+            col.create_backup(backup_folder=mw.pm.backupFolder(), force=True, wait_for_completion=True)
+        except Exception as e:  # noqa: BLE001
+            raise ToolError(f"Couldn't make a backup first ({e}), so nothing was changed.") from e
+        return {"transferred": transfer.apply(col, steps, source_after),
+                "note": "Anki's Edit > Undo list was cleared by this change; a backup was made just before it."}
+    except transfer.TransferError as e:
+        raise ToolError(str(e)) from e
 
 
 # ================================================================ studying

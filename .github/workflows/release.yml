@@ -89,6 +89,7 @@ jobs:
           python tests/test_anking_isolation.py
           python tests/test_diagnostics.py
           python tests/test_confirm.py
+          python tests/test_transfer.py
           python tests/test_remote.py
 
       - name: Build .ankiaddon and .mcpb

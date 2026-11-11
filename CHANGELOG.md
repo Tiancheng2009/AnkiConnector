@@ -4,6 +4,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Move a card's review history to another card** (`transfer_history`): copies the reviews, the schedule and
+  matching FSRS memory onto a new card, syncs normally, asks in Anki first, backs up first, and puts everything
+  back if anything fails.
 - **Find matching AnKing cards:** AIConnector > Find matching AnKing cards... picks one of your own decks, lets you
   tick the systems it covers as hints, and finds the AnKing Step 1 v12 cards that fit each card best, plus the
   AnKing systems that fit the deck. Matches always resolve into your AnKing deck ("AnKing Step Deck",

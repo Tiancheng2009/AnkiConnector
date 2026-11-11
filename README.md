@@ -78,6 +78,30 @@ menus, the config, the add-on's other tools and other add-ons' modules are untou
 AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
 is an untuned default.
 
+## Move a card's review history to another card
+
+Ask the assistant to "move the history of this card to that new card" (tool `transfer_history`). This is for
+moving progress from an old card to its replacement, for example from your own card to the matching AnKing card.
+
+- **History:** each review is copied to the new card at the same time (so FSRS sees the same days), in the same order,
+  including manual reschedules and "forget" entries.
+- **Schedule:** the new card gets the old card's due date, interval, ease, reps, lapses and learning steps. It keeps
+  its own deck, flag and suspended state. The old card is left as it was, or suspended if you ask.
+- **FSRS:** the new card's memory (stability, difficulty) is what Anki's own FSRS computes from that history with
+  the new card's deck preset, the same as Anki would compute later. The assistant never picks FSRS values.
+- **Sync:** the copied history and schedule reach your other devices with a normal sync; no full sync is needed.
+- **Safety:** Anki asks you first, makes a backup, and checks the result; if anything fails, everything is put back.
+  Only a new card with no history can receive history, so running it twice can't duplicate anything. Neither card
+  may be in a filtered deck.
+- **Undo:** Edit > Undo can't take this back, and Anki's undo list is cleared, because Anki has no undoable way to
+  add history. Restore the backup instead.
+
+Why other add-ons that do this go wrong: they either move the history (change the card id on the old reviews),
+which other devices never receive, so the history stays on the old card there; or they copy it with ids that can
+collide, change day, or be duplicated on a second run; and they leave FSRS memory that doesn't match the new
+history. They also clear Anki's undo list without saying so. `tests/test_transfer.py` checks all of this, including
+a real sync to a second device.
+
 ## Is it safe?
 
 In short: you approve every app in Anki, you can undo its changes, and it's off until you turn it on.
@@ -97,7 +121,8 @@ In short: you approve every app in Anki, you can undo its changes, and it's off 
   backs up your collection before big changes such as deleting. The exceptions are syncing with AnkiWeb and the
   raw database tool (which is off unless you turn it on).
 - **Your study schedule is protected.** The assistant can read your FSRS settings and how well you know each card,
-  but it can't change them. Reviewing cards still updates them, the same as studying in Anki.
+  but it can't change them. Reviewing cards still updates them, the same as studying in Anki. Moving a card's
+  history to a new card sets the new card's memory to what Anki's FSRS computes from that history.
 - **Risky powers are off.** Running code and editing the database directly are off unless you turn them on in
   the add-on's settings. Read-only database searches can't change anything.
 - **You decide what it can change.** Turn on "restrict edits" in the add-on's settings to allow only the kinds of
@@ -117,7 +142,8 @@ The technical details are below.
 - **Remote access (off by default).** See "How remote access works" below.
 - **FSRS is read-only.** The assistant can read FSRS parameters, desired retention and card memory states, but the tools
   refuse to change them (deck options, switching presets, raw card edits). Normal reviews still update memory
-  states, as in Anki itself.
+  states, as in Anki itself, and `transfer_history` gives the receiving card the memory state Anki's FSRS computes
+  from the history it receives.
 - **No raw code or SQL by default.** `run_python` and `sql_execute` are off unless you set `enable_raw_access`
   (see config). `sql_query` is enforced read-only.
 - **Grammar check (off by default).** With `grammar_check` on, the assistant can fix misspelled single words in

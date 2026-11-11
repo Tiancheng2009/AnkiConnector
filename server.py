@@ -27,7 +27,8 @@ Read/write access to the user's open Anki collection (runs inside the Anki deskt
 (e.g. "deck:Spanish tag:verbs is:due"), so bulk edits need one call.
 - Every write is one undo step in Anki (Edit > Undo, or the `undo` tool).
 - Destructive tools take an automatic collection backup first (at most every 10 minutes).
-- FSRS settings and card memory states are read-only: read them, but never change them.
+- FSRS settings and card memory states are read-only: read them, but never change them. To move a card's \
+history and schedule to a new card, use `transfer_history` (dry_run first), never SQL or cards_edit.
 - Change, add or delete only what the user asked for. `sync` contacts AnkiWeb; nothing else does.
 - Schema changes (note type fields, adding/removing templates, changing or deleting note types) force a \
 one-way full sync with AnkiWeb. Warn the user and get their OK before any of these; the dedicated tools \
