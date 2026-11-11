@@ -61,6 +61,23 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
 </details>
 
+## Find matching AnKing cards
+
+**AIConnector > Find matching AnKing cards...** compares one of your own decks with **AnKing Step 1 v12**:
+
+1. Pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as
+   (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
+2. Optionally tick the systems it covers (Cardio, Renal, ...) in the **Hints** list. Leave them all unticked and
+   each card is routed to its likely systems by itself.
+3. Click **Find matches**. You get the AnKing systems that fit the deck best and, for each of your cards, the
+   closest AnKing card with a score. **Show in Browser** opens the matched AnKing cards; **Copy results** copies
+   the table.
+
+It only reads; nothing is changed (`tests/test_anking_isolation.py` checks that the collection, Anki's hooks and
+menus, the config, the add-on's other tools and other add-ons' modules are untouched). It runs offline on the bundled index in `anking_bundle/` (from the
+AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
+is an untuned default.
+
 ## Is it safe?
 
 In short: you approve every app in Anki, you can undo its changes, and it's off until you turn it on.
@@ -158,6 +175,9 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Check my connection: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_bundle/` holds the vendored AnKing Step 1
+  v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
+  `addon_bundle/` over it.
 
 ## Changing it
 
@@ -188,8 +208,16 @@ git push origin main
 To build locally without Anki: `python scripts/package.py` (output in `dist/`). Tests need `pip install anki aqt
 requests`; `tests/test_remote.py` also starts the relay with `npx wrangler dev` (needs Node), or uses `$RELAY_URL`.
 
-All test suites (`tests/test_*.py`, including the edge-case and safety checks in `test_edge.py`) also run
-every day at 04:00 US Central time (`.github/workflows/daily-tests.yml`); start a run by hand from the Actions tab.
+All test suites (`tests/test_*.py`, including the edge-case and safety checks in `test_edge.py` and the AnKing
+finder's `test_anking.py` and `test_anking_isolation.py`) also run every day at 04:00 US Central time
+(`.github/workflows/daily-tests.yml`); every file in `tests/` is picked up automatically. Start a run by hand from
+the Actions tab.
+
+The "Find matching AnKing cards" feature is developed on its own branch, `matchAnKingDeck`, so a change that breaks
+something stays off `main`. Every other Sunday at 15:37 New York time `.github/workflows/biweekly-merge-anking.yml`
+merges it into `main`, but only if every test suite still passes after the merge (the run fails, and main is left
+alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
+request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary).
 
 ## License
 
