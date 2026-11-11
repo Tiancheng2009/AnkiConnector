@@ -13,7 +13,10 @@ from aqt.qt import (QApplication, QComboBox, QDialog, QLabel, QListWidget, QMain
 
 app = QApplication.instance() or QApplication(["test"])
 slot_errors = []
-sys.excepthook = lambda kind, err, tb: slot_errors.append(f"{kind.__name__}: {err}")
+import traceback
+def _hook(kind, err, tb):  # errors inside Qt slots are swallowed by Qt; record them, and show them
+    slot_errors.append(f"{kind.__name__}: {err}"); traceback.print_exception(kind, err, tb)
+sys.excepthook = _hook
 
 ok = fail = 0
 def check(label, cond):
@@ -26,9 +29,12 @@ spec = importlib.util.spec_from_file_location("claude_anki_mcp.anking_finder", o
 af = importlib.util.module_from_spec(spec); sys.modules[spec.name] = af; spec.loader.exec_module(af)
 
 print("== helpers")
-check("AnKing decks and their subdecks are left out",
-      af.deck_choices(["AnKing Step 1", "AnKing::Cardio", "My::anking stuff", "Pharm", "Default", "bio::Cells"])
-      == ["bio::Cells", "Default", "Pharm"])
+names = ["AnKing Step Deck", "AnKing Step Deck::Cardio", "ankingmed", "AnKing::Renal", "My AnKing notes",
+         "Pharm::AnKing extras", "Default", "bio::Cells"]
+check("the AnKing deck (any of its download names, any case) and its subdecks are left out of the picker",
+      af.deck_choices(names) == ["bio::Cells", "Default", "My AnKing notes", "Pharm::AnKing extras"])
+check("the AnKing deck is found under each download name", af.anking_decks(names) == ["AnKing Step Deck", "ankingmed"])
+check("no AnKing deck: nothing to match to", af.anking_decks(["Default", "My AnKing notes"]) == [])
 check("cloze note: matches its Text field", af.note_text([("Text", "{{c1::Digoxin}} x"), ("Extra", "e")]) == "{{c1::Digoxin}} x")
 check("basic note: Front plus Back", af.note_text([("Front", "Q?"), ("Back", "A")]) == "Q? A")
 check("other note types: first two fields", af.note_text([("Term", "t"), ("Def", "d"), ("X", "x")]) == "t d")
@@ -60,13 +66,19 @@ basic, cloze = col.models.by_name("Basic"), col.models.by_name("Cloze")
 mine = col.decks.id("My Step 1 deck")
 for text in cards:
     n = col.new_note(cloze); n["Text"] = text; col.add_note(n, mine)
-ak = col.decks.id("AnKing Step 1 v12::Cardio")
+ak = col.decks.id("AnKing Step Deck::Renal")
 # One AnKing note with the id the matcher returns for the nephrotic card, so the Browser button has something to open.
 nephro_best = found["results"][1]["matches"][0]["note_id"]
 n = col.new_note(cloze); n["Text"] = "{{c1::Minimal change disease}} is the top cause of nephrotic syndrome in kids"
 col.add_note(n, ak)
 col.db.execute("update notes set id=? where id=?", nephro_best, n.id)
 col.db.execute("update cards set nid=? where nid=?", nephro_best, n.id)
+# The digoxin card's best match exists in the collection, but in another deck: it must not count as a match.
+digoxin_best = found["results"][0]["matches"][0]["note_id"]
+other = col.decks.id("Someone else's copy")
+n = col.new_note(cloze); n["Text"] = "{{c1::Digoxin}} copy outside the AnKing deck"; col.add_note(n, other)
+col.db.execute("update notes set id=? where id=?", digoxin_best, n.id)
+col.db.execute("update cards set nid=? where nid=?", digoxin_best, n.id)
 
 
 class Invoker(QObject):
@@ -96,6 +108,7 @@ def drive():
         buttons = {b.text(): b for b in d.findChildren(QPushButton)}
         seen["title"] = d.windowTitle()
         seen["decks"] = [box.itemText(i) for i in range(box.count())]
+        seen["target"] = " ".join(l.text() for l in d.findChildren(QLabel))
         pump(lambda: buttons["Find matches"].isEnabled())
         seen["hints"] = [hints.item(i).data(Qt.ItemDataRole.UserRole) for i in range(hints.count())]
         seen["checkable"] = all(hints.item(i).flags() & Qt.ItemFlag.ItemIsUserCheckable for i in range(hints.count()))
@@ -124,20 +137,39 @@ QTimer.singleShot(50, drive)
 af.show_window()
 
 check("window title", seen.get("title") == "AIConnector: Find matching AnKing cards")
-check("deck list leaves out AnKing decks", "My Step 1 deck" in seen["decks"] and not any("AnKing" in x for x in seen["decks"]))
+check("deck list leaves out the AnKing deck", "My Step 1 deck" in seen["decks"] and not any("AnKing" in x for x in seen["decks"]))
+check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing Step Deck</b>" in seen["target"])
 check("hint list: the 14 systems, each tickable", len(seen["hints"]) == 14 and "Cardio" in seen["hints"] and seen["checkable"])
 check("shows how many notes the deck has", seen["count"])
 check("one row per card of the deck", len(seen["rows"]) == 4)
 check("the nonsense card says no close match", any(r[1] == "No close match" for r in seen["rows"]))
-check("the matched AnKing note's text is shown when it's in the collection",
+check("the matched AnKing note's text is shown when it's in the AnKing deck",
       any(r[1].startswith("Minimal change disease is the top cause") for r in seen["rows"]))
-check("other matches say they aren't in the collection", any("not in your collection" in r[1] for r in seen["rows"]))
+check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing note {digoxin_best} (not in your AnKing deck)"
+      for r in seen["rows"]) and not any(r[1].startswith("Digoxin copy") for r in seen["rows"]))
 check("headline names the best fitting systems", "Best fitting AnKing systems: Cardio (1 card), Renal (1 card)" in seen["headline"]
       and "3 of your 4 cards matched" in seen["headline"])
-check("Show in Browser opens the matched AnKing note", seen["browse"] and opened == [("Browser", {"search": (f"nid:{nephro_best}",)})])
+check("Show in Browser opens the matched AnKing note", seen["browse"] and len(opened) == 1 and opened[0][0] == "Browser"
+      and list(col.find_notes(opened[0][1]["search"][0])) == [nephro_best])
 check("Copy results gives a table", seen["clip"].startswith("Your card\tBest AnKing match") and len(seen["clip"].splitlines()) == 5)
 check("with Cardio ticked, matches come only from Cardio", seen["hinted_systems"] <= {"Cardio", "Unassigned"} and seen["hinted_systems"])
-check("the collection was not changed by matching", col.note_count() == 5)
+check("the collection was not changed by matching", col.note_count() == 6)
+print("== no AnKing deck downloaded")
+col.decks.remove([col.decks.id_for_name("AnKing Step Deck")])
+def drive_none():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    try:
+        hints = d.findChild(QListWidget)
+        pump(lambda: hints.isEnabled())
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        seen["none_find"] = buttons["Find matches"].isEnabled()
+        seen["none_text"] = " ".join(l.text() for l in d.findChildren(QLabel))
+    finally:
+        d.accept()
+QTimer.singleShot(50, drive_none)
+af.show_window()
+check("without an AnKing deck, Find matches stays off and says why",
+      seen["none_find"] is False and "No AnKing deck found" in seen["none_text"])
 check("no errors inside the window", not slot_errors)
 for e in slot_errors:
     print("   ", e)

@@ -1,6 +1,6 @@
-"""AIConnector > Find matching AnKing cards...: pick one of your own decks (not an AnKing one), optionally tick the
-body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the AnKing notes that
-best fit each of your cards, and which AnKing systems fit the deck as a whole.
+"""AIConnector > Find matching AnKing cards...: pick one of your own decks (not the AnKing deck), optionally tick the
+body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
+(always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
 Read-only: it reads your deck's notes and looks up the matched AnKing notes; it never changes anything. Matching
 runs offline on the bundled index (no network). "Show in Browser" opens the matched AnKing notes in Anki's Browser.
@@ -18,6 +18,8 @@ from typing import Any, Callable
 
 BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anking_bundle")
 INDEX_FILE = os.path.join(BUNDLE_DIR, "anking_index.bin.gz")
+# The AnKing deck is always downloaded under one of these top-level names; matches always resolve into it.
+ANKING_DECK_NAMES = ("AnKing Step Deck", "AnKingMed", "AnKing")
 MIN_SCORE = 0.35   # the bundle's own (untuned) default for "this AnKing note fits"
 TOP_K = 3          # AnKing notes kept per card of yours
 TEXT_FIELDS = ("text", "front", "question")  # preferred field names, else the first two fields
@@ -29,8 +31,14 @@ _index_lock = threading.Lock()
 # ---------------------------------------------------------------- pure helpers (no Anki needed)
 
 def is_anking_deck(name: str) -> bool:
-    """True for AnKing's own decks and their subdecks (any part of the deck path mentions AnKing)."""
-    return any("anking" in part.lower() for part in name.split("::"))
+    """True for the AnKing deck (any of ANKING_DECK_NAMES, any letter case) and its subdecks."""
+    top = name.split("::", 1)[0].strip().casefold()
+    return top in {n.casefold() for n in ANKING_DECK_NAMES}
+
+
+def anking_decks(names: list[str]) -> list[str]:
+    """The AnKing deck(s) present in the collection: the top-level decks named like ANKING_DECK_NAMES."""
+    return sorted(n for n in names if "::" not in n and is_anking_deck(n))
 
 
 def deck_choices(names: list[str]) -> list[str]:
@@ -66,10 +74,28 @@ def load_index() -> Any:
     global _index
     with _index_lock:
         if _index is None:
-            from .anking_bundle import anking_match
-
-            _index = anking_match.AnKingIndex.load(INDEX_FILE)
+            _index = _import_matcher().AnKingIndex.load(INDEX_FILE)
         return _index
+
+
+def _import_matcher() -> Any:
+    """Import the vendored anking_match without leaving traces other add-ons could trip over: it puts its folder
+    on sys.path and imports `cardbreakdown` as a top-level module; both are scoped to this package instead."""
+    import importlib
+    import sys
+
+    existing = sys.modules.get("cardbreakdown")
+    path_before = list(sys.path)
+    cb = importlib.import_module(f"{__package__}.anking_bundle.cardbreakdown")
+    sys.modules["cardbreakdown"] = cb
+    try:
+        return importlib.import_module(f"{__package__}.anking_bundle.anking_match")
+    finally:
+        if existing is not None:
+            sys.modules["cardbreakdown"] = existing
+        else:
+            sys.modules.pop("cardbreakdown", None)
+        sys.path[:] = path_before
 
 
 def find_matches(texts: list[str], systems: list[str] | None,
@@ -103,7 +129,7 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
              f"{n_cards - n_unmatched} of your {n_cards} cards matched {n_notes} AnKing note{'s' if n_notes != 1 else ''}"
              + (f"; {n_unmatched} had no close match." if n_unmatched else ".")]
     if n_present < n_notes:
-        lines.append(f"{n_notes - n_present} of those notes aren't in your collection (is AnKing Step 1 v12 installed?).")
+        lines.append(f"{n_notes - n_present} of those notes aren't in your AnKing deck.")
     return "\n".join(lines)
 
 
@@ -131,15 +157,38 @@ def _note_texts(col: Any, nids: list[int]) -> list[str]:
     return out
 
 
-def _anking_lookup(col: Any, nids: list[int]) -> dict[int, str]:
-    """{note id: first field} for the matched AnKing notes that are in this collection."""
+def _anking_deck_ids(col: Any, decks: list[str]) -> list[int]:
+    """Ids of the AnKing deck(s) and all their subdecks."""
+    ids: set[int] = set()
+    for name in decks:
+        did = col.decks.id_for_name(name)
+        if did:
+            ids.add(int(did))
+            ids.update(int(child) for _, child in col.decks.children(did))
+    return sorted(ids)
+
+
+def _anking_lookup(col: Any, nids: list[int], deck_ids: list[int]) -> dict[int, str]:
+    """{note id: first field} for the matched AnKing notes that have a card in the AnKing deck."""
     found: dict[int, str] = {}
+    if not deck_ids:
+        return found
+    dids = ",".join(str(d) for d in deck_ids)
     for start in range(0, len(nids), 500):
-        chunk = nids[start:start + 500]
-        rows = col.db.all(f"select id, flds from notes where id in ({','.join(str(int(n)) for n in chunk)})")
+        chunk = ",".join(str(int(n)) for n in nids[start:start + 500])
+        rows = col.db.all(f"select id, flds from notes where id in ({chunk}) and id in "
+                          f"(select nid from cards where did in ({dids}) or odid in ({dids}))")
         for nid, flds in rows:
             found[int(nid)] = flds.split("\x1f", 1)[0]
     return found
+
+
+def browser_search(col: Any, decks: list[str], nids: list[int]) -> str:
+    """Browser search for the matched notes, inside the AnKing deck only."""
+    from anki.collection import SearchNode
+
+    deck_part = col.group_searches(*(SearchNode(deck=d) for d in decks), joiner="OR")
+    return col.build_search_string(deck_part, SearchNode(nids=SearchNode.IdList(ids=list(nids))))
 
 
 def show_window() -> None:
@@ -152,7 +201,9 @@ def show_window() -> None:
     if mw.col is None:
         showWarning("Open a profile first.")
         return
-    decks = deck_choices([d.name for d in mw.col.decks.all_names_and_ids()])
+    all_names = [d.name for d in mw.col.decks.all_names_and_ids()]
+    decks = deck_choices(all_names)
+    anking = anking_decks(all_names)
     if not decks:
         showWarning("You have no decks besides AnKing ones to match.")
         return
@@ -175,6 +226,11 @@ def show_window() -> None:
     deck_count = QLabel()
     deck_row.addWidget(deck_count)
     layout.addLayout(deck_row)
+    target = QLabel(f"Matching to: <b>{' + '.join(anking)}</b>" if anking else
+                    "<span style='color:#c62828'>No AnKing deck found (looked for "
+                    + ", ".join(ANKING_DECK_NAMES) + "). Download AnKing first.</span>")
+    target.setWordWrap(True)
+    layout.addWidget(target)
 
     splitter = QSplitter(Qt.Orientation.Horizontal)
     hints_panel = QWidget()
@@ -268,15 +324,16 @@ def show_window() -> None:
 
     def show_results(nids: list[int], texts: list[str], found: dict) -> None:
         results, selection = found["results"], found["selection"]
-        lookup = _anking_lookup(mw.col, selection["note_ids"]) if mw.col is not None else {}
+        lookup = _anking_lookup(mw.col, selection["note_ids"], _anking_deck_ids(mw.col, anking)) \
+            if mw.col is not None else {}
         rows = []
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
             if picks:
                 best = results[i]["matches"][0]
-                anking = plain(lookup[best["note_id"]]) if best["note_id"] in lookup else \
-                    f"AnKing note {best['note_id']} (not in your collection)"
-                rows.append((mine, anking, f"{best['score']:.2f}", best["system"]))
+                match_text = plain(lookup[best["note_id"]]) if best["note_id"] in lookup else \
+                    f"AnKing note {best['note_id']} (not in your AnKing deck)"
+                rows.append((mine, match_text, f"{best['score']:.2f}", best["system"]))
             else:
                 rows.append((mine, "No close match", "", ""))
         state["rows"] = rows
@@ -332,7 +389,7 @@ def show_window() -> None:
         import aqt
 
         if state["present"]:
-            aqt.dialogs.open("Browser", mw, search=("nid:" + ",".join(str(n) for n in state["present"]),))
+            aqt.dialogs.open("Browser", mw, search=(browser_search(mw.col, anking, state["present"]),))
 
     def copy_results() -> None:
         QApplication.clipboard().setText(results_tsv(state["rows"]))
@@ -360,7 +417,7 @@ def show_window() -> None:
         def ready() -> None:
             fill_hints(systems)
             hints.setEnabled(True)
-            find.setEnabled(True)
+            find.setEnabled(bool(anking))
 
         mw.taskman.run_on_main(ready)
 

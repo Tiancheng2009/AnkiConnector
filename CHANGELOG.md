@@ -6,7 +6,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 - **Find matching AnKing cards:** AIConnector > Find matching AnKing cards... picks one of your own decks, lets you
   tick the systems it covers as hints, and finds the AnKing Step 1 v12 cards that fit each card best, plus the
-  AnKing systems that fit the deck. Read-only and offline.
+  AnKing systems that fit the deck. Matches always resolve into your AnKing deck ("AnKing Step Deck",
+  "AnKingMed" or "AnKing"). Read-only and offline.
 
 ## 0.1.0
 
