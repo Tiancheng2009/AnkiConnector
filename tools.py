@@ -257,6 +257,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
         nids = [int(n) for n in a.get("note_ids") or []]
         if not nids:
             return None
+        _require_one_note_type(col, nids)
         old = col.get_note(nids[0]).note_type()
         new = _notetype(col, a["new_note_type"])
         fmap = a.get("field_map") or {f["name"]: f["name"] for f in old["flds"] if f["name"] in {g["name"] for g in new["flds"]}}
@@ -475,6 +476,15 @@ def _require_full_sync_ok(a: dict, what: str) -> None:
     if a.get("confirm_full_sync") is not True:
         raise ToolError(f"Not done: {what} forces a one-way full sync with AnkiWeb. Explain this to the user "
                         "and ask first; if they agree, call again with confirm_full_sync=true.")
+
+
+def _require_one_note_type(col, nids: list[int]) -> None:
+    """change_note_type maps fields from the first note's type; a note of another type would be mapped wrongly."""
+    mids = set(col.db.list(f"select distinct mid from notes where id in ({','.join(str(int(n)) for n in nids)})"))
+    if len(mids) > 1:
+        names = sorted(col.models.get(m)["name"] for m in mids)
+        raise ToolError(f"These notes use different note types ({', '.join(names)}). Convert one note type at a "
+                        "time. Nothing was changed.")
 
 
 def _merge(base: dict, changes: dict) -> None:
@@ -733,6 +743,7 @@ def find_replace(col, a):
 def change_note_type(col, a):
     _require_full_sync_ok(a, "changing the note type of notes")
     nids = [int(n) for n in a["note_ids"]]
+    _require_one_note_type(col, nids)
     old = col.get_note(nids[0]).note_type()
     new = _notetype(col, a["new_note_type"])
     fmap = a.get("field_map") or {}
