@@ -5,6 +5,9 @@ custom connector, approve it in Anki, and see or remove connected apps. The Clau
 anki-plus.mcpb extension instead, which works without the internet.
 
 "Check my connection": one click, no questions; runs every check (diagnostics.py) and explains what to do.
+
+"Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
+(anking_finder.py).
 """
 
 from __future__ import annotations
@@ -480,6 +483,12 @@ def show_check_window() -> None:
 _check_action: Any = None
 
 
+def _show_anking_window() -> None:
+    from . import anking_finder
+
+    anking_finder.show_window()
+
+
 def update_menu() -> None:
     """"Check my connection" only makes sense once ChatGPT/Claude access has been turned on."""
     if _check_action is not None:
@@ -499,6 +508,10 @@ def add_menu() -> QMenu:
     _check_action = QAction("Check my connection", menu)
     _check_action.triggered.connect(show_check_window)
     menu.addAction(_check_action)
+    menu.addSeparator()
+    anking_action = QAction("Find matching AnKing cards...", menu)
+    anking_action.triggered.connect(_show_anking_window)
+    menu.addAction(anking_action)
     update_menu()
     help_menu = getattr(mw.form, "menuHelp", None)
     if help_menu is not None:

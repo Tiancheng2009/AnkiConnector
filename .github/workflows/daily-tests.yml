@@ -1,4 +1,5 @@
-# Runs every test suite (safety, grammar, restrict, edge cases, connection, dialog, remote access + relay) every day at 04:00 US Central time
+# Runs every test suite in tests/ (safety, grammar, restrict, edge cases, connection, dialog, AnKing finder + its
+# isolation checks, diagnostics, confirm, remote access + relay) every day at 04:00 US Central time
 # (America/Chicago), and on demand from the Actions tab.
 #
 # GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
@@ -43,7 +44,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the Anki library and Anki's GUI (for the dialog test)
+      - name: Install the Anki library and Anki's GUI (for the dialog and AnKing finder tests)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
           pip install anki==26.9.3 aqt==26.9.3 requests
@@ -51,9 +52,17 @@ jobs:
       - name: Run tests
         run: |
           status=0
-          for t in safety grammar restrict edge connection dialog diagnostics confirm remote; do
-            echo "::group::test_$t.py"
-            python "tests/test_$t.py" || status=1
+          # Every suite in tests/, so a new test file is part of the daily run without editing this list.
+          ran=""
+          for f in tests/test_*.py; do
+            echo "::group::$f"
+            python "$f" || { status=1; echo "::error file=$f::$f failed"; }
             echo "::endgroup::"
+            ran="$ran $(basename "$f" .py)"
+          done
+          echo "Ran:$ran"
+          # The AnKing finder suites must always be part of the daily run.
+          for must in test_anking test_anking_isolation; do
+            case " $ran " in *" $must "*) ;; *) echo "::error::$must.py did not run"; status=1 ;; esac
           done
           exit $status

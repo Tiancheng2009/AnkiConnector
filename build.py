@@ -25,6 +25,10 @@ def build_ankiaddon() -> str:
             full = os.path.join(ADDON, name)
             if name not in SKIP and os.path.isfile(full) and not name.endswith((".bak", ".tmp")):
                 z.write(full, name)
+        bundle = os.path.join(ADDON, "anking_bundle")  # the AnKing matcher used by anking_finder.py
+        for name in sorted(os.listdir(bundle)):
+            if os.path.isfile(os.path.join(bundle, name)) and name.endswith((".py", ".gz")):
+                z.write(os.path.join(bundle, name), f"anking_bundle/{name}")
     return path
 
 

@@ -114,8 +114,8 @@ print("== AIConnector menu")
 setup.init()
 menu = mw.form.menuAIConnector
 check("AIConnector has its own menu, between Tools and Help", [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
-visible = lambda: [a.text() for a in menu.actions() if a.isVisible()]
-check("before turning on, only Connect is in the menu", visible() == ["Connect ChatGPT or Claude..."])
+visible = lambda: [a.text() for a in menu.actions() if a.isVisible() and not a.isSeparator()]
+check("before turning on, only Connect and the AnKing finder are in the menu", visible() == ["Connect ChatGPT or Claude...", "Find matching AnKing cards..."])
 check("nothing for developers in the menu", not any(w in a.text() for a in menu.actions() for w in ("Code", "Codex", "token", "details")))
 setup.add_menu()
 check("adding it twice doesn't duplicate the menu", [a.text() for a in bar.actions()].count("AIConnector") == 1)
@@ -160,7 +160,7 @@ def turn_on(d):
     buttons["More help ▸"].click(); pump(); seen["exact"] = parts(d)[3]
 with_window(turn_on)
 check("setting saved as on", config["remote_access"] is True)
-check("after turning on, Check my connection appears in the menu", visible() == ["Connect ChatGPT or Claude...", "Check my connection"])
+check("after turning on, Check my connection appears in the menu", visible() == ["Connect ChatGPT or Claude...", "Check my connection", "Find matching AnKing cards..."])
 check("your own address appears", seen["shown"] and seen["address"] == "https://relay.example/u/install00000000000000001/mcp")
 import re as _re
 check("status says it's connected, with the exact local time",
@@ -233,7 +233,7 @@ def turn_off(d):
 with_window(turn_off)
 check("setting saved as off, address hidden, status Off", seen["saved"] is False and not seen["shown"] and "Off" in seen["labels"])
 check("background connection stopped", setup._client.status == "off")
-check("after turning off, Check my connection is hidden again", visible() == ["Connect ChatGPT or Claude..."])
+check("after turning off, Check my connection is hidden again", visible() == ["Connect ChatGPT or Claude...", "Find matching AnKing cards..."])
 
 print("== Check my connection")
 diag = sys.modules["claude_anki_mcp.diagnostics"]
