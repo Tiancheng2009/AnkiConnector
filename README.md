@@ -95,8 +95,11 @@ start reviewing, tick that box in the settings.
 
 Good to know:
 
-- Only the **front** of the card is sent: what you see before showing the answer. Sound and hidden hints are left
-  out. Image occlusion cards aren't supported.
+- Only what you can **see** on the **front** of the card is sent: it's read from the review screen itself, so text
+  or images a shared deck hides (with styling or scripts) never reach the AI. Sound is left out. Image occlusion
+  cards aren't supported.
+- If you've already typed something in the chat box, Search card adds nothing (so your draft isn't sent along).
+- The card only goes into your own chats with the AI: never someone else's custom GPT, Gem or shared chat.
 - Your clipboard is put back the way it was afterwards.
 - Google sometimes refuses to sign in inside apps. If Gemini won't let you sign in, try ChatGPT or Claude.
 - **When a chat site changes its page:** a check runs every day (`.github/workflows/watch-sidebar-sites.yml`). If
@@ -118,12 +121,20 @@ never to this add-on:
   cookie, kept in a separate browser profile apart from Anki's own pages (where card templates run their own
   scripts). It's stored in `user_files/sidebar_browser`, a folder only your computer account can open. To sign
   out, sign out in the panel or delete that folder.
-- **Pages in the panel can't** read your clipboard, paste by script, use your camera, microphone or location,
-  show notifications, or download files. The add-on's own paste puts your clipboard back afterwards.
+- **Pages in the panel can't** read your clipboard, paste by script, open pop-ups without a click, use your camera,
+  microphone or location, show notifications, or download files. A sign-in pop-up only appears once it has
+  reached a real sign-in page. The add-on's own paste puts your clipboard back afterwards, whatever happens.
+- **Only you press Search card:** a card's own scripts can't press it, and frames embedded in the chat page can't
+  take the card, its images or the Enter press.
 - **The daily site check never signs in:** no account, cookie or password is ever stored on GitHub. To check a site
   signed in, run `scripts/watch_sidebar_sites.py --profile <folder>` on your own computer (it refuses to run that
-  way on a server). The job that visits the websites can't change the repository, and the selectors it proposes
-  are checked and reviewed in a pull request before anyone gets them.
+  way on a server). The job that visits the websites can't change the repository, runs its code where the
+  websites' scripts can't interfere, and the selectors it proposes are checked and reviewed in a pull request
+  before anyone gets them. A bad update can always be taken back by fixing `main`.
+
+`tests/test_sidebar_attacks.py` and `tests/test_site_check.py` try these attacks (hidden text, hidden images, a card
+pressing the button, focus-stealing frames, fake pop-ups, poisoned selectors, a site faking the check...) and pass
+only if they fail.
 
 As with any app, other add-ons you install and anything else running as you on your computer can read your files,
 including that folder. Only install add-ons you trust.

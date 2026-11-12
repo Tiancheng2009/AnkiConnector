@@ -56,9 +56,24 @@ def _host(url: str) -> str:
     return (parts.hostname or "").lower() if parts.scheme == "https" and not parts.username else ""
 
 
+# The user's own chats on each site. Not other people's custom GPTs (/g/g-...), Gems (/gem/...), shared chats
+# (/share/...) or published artifacts (/public/...): those can be set up by anyone, so the card is never put there.
+CHAT_PATHS: dict[str, re.Pattern] = {
+    "chatgpt": re.compile(r"^/(c/[\w-]+|g/g-p-[\w-]+(/(c/[\w-]+|project))?)?/?$"),
+    "claude": re.compile(r"^/(new|chat/[\w-]+|project/[\w-]+)?/?$"),
+    "gemini": re.compile(r"^/app(/[\w-]+)?/?$"),
+}
+
+
 def is_chat_page(url: str, key: str) -> bool:
-    """An https page of the chosen AI's own chat site."""
-    return _host(url) in CHAT_HOSTS.get(key, set())
+    """An https page of the chosen AI's own site where the user chats with it themselves."""
+    if _host(url) not in CHAT_HOSTS.get(key, set()):
+        return False
+    try:
+        path = urlsplit(url).path or "/"
+    except ValueError:
+        return False
+    return bool(CHAT_PATHS[key].match(path))
 
 
 def allowed_in_panel(url: str, key: str) -> bool:
@@ -75,6 +90,7 @@ def host_of(url: str) -> str:
     return _host(url)
 
 MAX_SELECTORS = 20
+MAX_VERSION = 1_000_000  # versions go up by one per fix; anything huge is a mistake or an attack
 MAX_SELECTOR_LEN = 300
 
 
@@ -89,8 +105,9 @@ def _selectors(value: Any, what: str) -> list[str]:
 
 def validate(data: Any) -> dict:
     """The parts of a sites file the add-on uses, checked. Raises ValueError if anything is off."""
-    if not isinstance(data, dict) or not isinstance(data.get("version"), int) or data["version"] < 1:
-        raise ValueError("needs a whole-number version of 1 or more")
+    if (not isinstance(data, dict) or not isinstance(data.get("version"), int) or isinstance(data["version"], bool)
+            or not 1 <= data["version"] <= MAX_VERSION):
+        raise ValueError(f"needs a whole-number version from 1 to {MAX_VERSION}")
     sites = data.get("sites")
     if not isinstance(sites, dict) or set(sites) != set(SITES):
         raise ValueError(f"needs exactly these sites: {', '.join(sorted(SITES))}")
@@ -127,7 +144,7 @@ def load(cache_path: str | None = None) -> dict:
 
 
 def fetch_latest(cache_path: str, timeout: float = 8.0) -> bool:
-    """Download the newest selectors from the repository into cache_path. True if a newer valid file was saved.
+    """Download the selectors on the repository's main branch into cache_path. True if a changed valid file was saved.
     Runs in the background; any failure just keeps the current selectors."""
     import urllib.request
 
@@ -139,8 +156,14 @@ def fetch_latest(cache_path: str, timeout: float = 8.0) -> bool:
         latest = validate(data)
     except Exception:  # noqa: BLE001 - offline, private repo, bad file: keep what we have
         return False
-    if latest["version"] <= load(cache_path)["version"]:
-        return False
+    # main is the authority: whatever it holds replaces the cached copy, even one with a higher version (so a bad
+    # update can always be taken back by fixing main).
+    try:
+        with open(cache_path, encoding="utf-8") as f:
+            if json.load(f) == data:
+                return False
+    except (OSError, ValueError):
+        pass
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
     tmp = cache_path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

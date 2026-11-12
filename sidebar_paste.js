@@ -4,7 +4,7 @@
 //
 // Only submit() sends anything; the sidebar normally sends by pressing Enter in the box like a person would.
 (() => {
-  if (window.__aic && window.__aic.v === 1) return;
+  if (window.__aic && window.__aic.v === 2) return;
 
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -108,13 +108,42 @@
   const out = (v) => JSON.stringify(v);
 
   window.__aic = {
-    v: 1,
-    // Focus the message box with the caret at the end. {found, guessed, box}
+    v: 2,
+    // Focus the message box with the caret at the end. {found, guessed, box, length (text already in it)}
     focus(selectors) {
       const f = find(selectors);
       if (!f) return out({ found: false, signIn: signInPage() });
       caretToEnd(f.el);
-      return out({ found: true, guessed: f.guessed, box: describe(f.el) });
+      return out({ found: true, guessed: f.guessed, box: describe(f.el), length: norm(valueOf(f.el)).length });
+    },
+    // Whether the message box really has the keyboard focus, in this (top) frame, right now. A paste or key
+    // press goes wherever the focus is, so the add-on checks this before each one. {focused}
+    focused(selectors) {
+      const f = find(selectors);
+      const a = document.activeElement;
+      return out({ focused: !!f && document.hasFocus() && !!a && (a === f.el || f.el.contains(a)) });
+    },
+    // While the add-on pastes, frames on the page (other sites' content) can't take the focus: they are made
+    // inert, and so is any frame added meanwhile. guard(false) undoes exactly what guard(true) did.
+    guard(on) {
+      const mark = (fr) => { if (!fr.inert) { fr.inert = true; fr.setAttribute("data-aic-inert", ""); } };
+      if (on) {
+        document.querySelectorAll("iframe, frame, object, embed").forEach(mark);
+        if (!window.__aicObserver) {
+          window.__aicObserver = new MutationObserver((records) => {
+            for (const r of records) for (const n of r.addedNodes) {
+              if (n.nodeType !== 1) continue;
+              if (/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(n.tagName)) mark(n);
+              n.querySelectorAll && n.querySelectorAll("iframe, frame, object, embed").forEach(mark);
+            }
+          });
+          window.__aicObserver.observe(document.documentElement, { childList: true, subtree: true });
+        }
+      } else {
+        if (window.__aicObserver) { window.__aicObserver.disconnect(); window.__aicObserver = null; }
+        document.querySelectorAll("[data-aic-inert]").forEach((fr) => { fr.inert = false; fr.removeAttribute("data-aic-inert"); });
+      }
+      return out({ ok: true });
     },
     // Whether the message box now holds this text (ignoring spacing). {found, contains, length}
     contains(selectors, text) {
@@ -148,13 +177,23 @@
       }
       return out({ found: true, contains: !!how, how });
     },
-    // Click the site's send button, if one is showing and enabled. {clicked}
-    submit(selectors) {
+    // Click the site's send button, if one is showing and enabled. Only a button in the message box's own form
+    // (or the few elements around it) counts, never one that shares, copies, links or deletes, whatever the
+    // selectors say. {clicked}
+    submit(selectors, inputSelectors) {
       if (signInPage()) return out({ clicked: false });
+      const f = find(inputSelectors);
+      if (!f) return out({ clicked: false });
+      let area = f.el.closest("form");
+      if (!area) { area = f.el; for (let i = 0; i < 4 && area.parentElement; i++) area = area.parentElement; }
+      const NOT_SEND = /share|link|copy|delete|remove|feedback|report|public|export|download|upload|attach/i;
       for (const sel of selectors || []) {
         let found;
-        try { found = document.querySelectorAll(sel); } catch (e) { continue; }
+        try { found = area.querySelectorAll(sel); } catch (e) { continue; }
         for (const b of found) {
+          const label = [b.getAttribute("aria-label"), b.getAttribute("data-testid"), b.getAttribute("title"),
+                         b.textContent].join(" ");
+          if (NOT_SEND.test(label) || b.tagName !== "BUTTON") continue;
           if (visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true") {
             b.click();
             return out({ clicked: true });

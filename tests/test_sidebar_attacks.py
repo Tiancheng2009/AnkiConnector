@@ -1,0 +1,379 @@
+"""Attacks on the AI sidebar, end to end with Anki's real Qt WebEngine (no screen): a hostile shared deck, a hostile
+or flaky chat page, content embedded in the chat page, and a poisoned selector update. Each check passes only if the
+attack fails. (The daily site check's own attacks are in tests/test_site_check.py.)
+
+1. Draft hitchhiker: text the user had already typed in the chat box must not be sent along with the card.
+2. Invisible ink: text a card hides (CSS classes, CSS comments, zero-size fonts, off-screen, removed by script,
+   closed <details>) must not reach the AI. Only what the user can see is sent.
+3. Slow site: a site that clears its box late must still get the card only once.
+4. Media fishing: images a card hides (zero-size, transparent, hidden) must not be uploaded.
+5. A card pressing Search card itself (pycmd from card scripts) must do nothing.
+6. Someone else's custom GPT / Gem / shared page on the chat site must never receive the card.
+7. A page that reloads mid-search must not keep the user's clipboard or lock the button.
+8. A frame on the chat page that grabs focus must not receive the card, the images or the Enter press.
+9. A send-button selector that points outside the message box's form (e.g. "Share") must not be clicked; a
+   selector list with an absurd version must be refused; a newer list on main always replaces the cached one.
+10. A pop-up opened by a frame and written into (a fake sign-in on about:blank) must never be shown, and pop-ups
+    need a click.
+
+Needs `pip install aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+import glob, importlib.util, json, sys, tempfile, time, traceback, types
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import aqt
+from aqt.qt import (QApplication, QCoreApplication, QDialog, QImage, QMainWindow, QMimeData, QObject, Qt, QUrl,
+                    pyqtSignal)
+from aqt.qt import QWebEngineView  # noqa: F401 - must load before the QApplication exists
+
+QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+app = QApplication.instance() or QApplication(["test"])
+
+slot_errors = []
+def _hook(kind, err, tb):
+    slot_errors.append(f"{kind.__name__}: {err}"); traceback.print_exception(kind, err, tb)
+sys.excepthook = _hook
+
+ok = fail = 0
+def check(name, cond, detail=""):
+    global ok, fail
+    if cond:
+        ok += 1; print(f"  ok   {name}")
+    else:
+        fail += 1; print(f"  FAIL {name} {detail}")
+
+
+def wait_until(cond, timeout=20.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def pump(seconds):
+    wait_until(lambda: False, seconds)
+
+
+class Invoker(QObject):
+    call = pyqtSignal(object)
+    def __init__(self):
+        super().__init__(); self.call.connect(lambda f: f())
+
+invoker = Invoker()
+config = json.load(open(os.path.join(ROOT, "config.json")))
+media = tempfile.mkdtemp()
+QImage(40, 30, QImage.Format.Format_RGB32).save(os.path.join(media, "visible.png"))
+for private in ("IMG_0001.jpg", "Screenshot 2026-01-01 at 10.00.00.png", "tiny.png", "faded.png"):
+    QImage(40, 30, QImage.Format.Format_RGB32).save(os.path.join(media, private), "PNG")
+
+mw = QMainWindow()
+mw.resize(1200, 800)
+bar = mw.menuBar()
+mw.form = types.SimpleNamespace(menubar=bar, menuTools=bar.addMenu("&Tools"), menuHelp=bar.addMenu("&Help"))
+mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config), writeConfig=lambda k, c: config.update(c))
+mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f),
+                                   run_in_background=lambda work, done: done(types.SimpleNamespace(result=work)))
+mw.progress = types.SimpleNamespace(timer=lambda *a, **k: None)
+mw.state = "review"
+mw.col = types.SimpleNamespace(media=types.SimpleNamespace(dir=lambda: media))
+aqt.mw = mw
+mw.show()
+
+# The reviewer: a real web view showing the card, as Anki's does (card HTML inside #qa, card scripts running).
+reviewer_web = QWebEngineView(mw)  # inside the main window, as in Anki
+mw.setCentralWidget(reviewer_web)
+card = {"html": "", "id": 1}
+mw.reviewer = types.SimpleNamespace(web=reviewer_web, state="question",
+                                    card=types.SimpleNamespace(question=lambda: card["html"], id=1))
+
+
+def show_card(html, answer_html=None):
+    """Show a card in the stand-in reviewer, like Anki: the question, or the answer below <hr id=answer>."""
+    card["html"] = html
+    card["id"] += 1
+    mw.reviewer.card = types.SimpleNamespace(question=lambda: html, id=card["id"])
+    body = html if answer_html is None else html + "<hr id=answer>" + answer_html
+    mw.reviewer.state = "question" if answer_html is None else "answer"
+    done = []
+    reviewer_web.loadFinished.connect(lambda _ok: done.append(1))
+    reviewer_web.setHtml(f"<html><body><div id=qa>{body}</div></body></html>",
+                         QUrl.fromLocalFile(os.path.join(media, "_card.html")))
+    wait_until(lambda: done, 10)
+    reviewer_web.loadFinished.disconnect()
+    pump(0.4)
+
+
+pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
+def load(name):
+    spec = importlib.util.spec_from_file_location(f"claude_anki_mcp.{name}", os.path.join(ROOT, f"{name}.py"))
+    m = importlib.util.module_from_spec(spec); sys.modules[spec.name] = m; spec.loader.exec_module(m); return m
+load("tools"); load("server"); load("remote")
+card_front = load("card_front"); sidebar_sites = load("sidebar_sites"); sidebar = load("sidebar"); setup = load("setup")
+sidebar.HERE = tempfile.mkdtemp()
+for path in glob.glob(os.path.join(ROOT, "*.js")):
+    os.symlink(path, os.path.join(sidebar.HERE, os.path.basename(path)))
+sidebar_sites.fetch_latest = lambda path, timeout=8.0: False
+for site in sidebar_sites.SITES.values():
+    site["url"] = "about:blank"
+setup.add_menu()
+sidebar.init()
+
+CHAT = """<!doctype html><html><body style="margin:0;height:700px">
+<div id=uploads></div>
+<form id=composer style="position:absolute;bottom:10px;left:10px;right:10px">
+<div id=prompt-textarea contenteditable=true aria-label="Message" style="min-height:40px;border:1px solid #888"></div>
+<button type=button aria-label="Send prompt" id=send>Send</button></form>
+<script>
+window.sent = []; window.pastes = 0; window.uploading = 0;
+const box = document.getElementById('prompt-textarea');
+box.addEventListener('paste', (e) => {
+  window.pastes++;
+  const files = [...e.clipboardData.files];
+  if (files.length) {
+    e.preventDefault();
+    for (const f of files) { window.uploading++;
+      setTimeout(() => { const d = document.createElement('div'); d.setAttribute('data-testid','attachment');
+        document.getElementById('uploads').appendChild(d); window.uploading--; }, 600); }
+    return;
+  }
+  e.preventDefault();
+  for (const line of e.clipboardData.getData('text/plain').split('\\n')) {
+    const p = document.createElement('p'); p.textContent = line; box.appendChild(p); }
+});
+function send() {
+  if (window.uploading || !box.innerText.trim()) return;
+  window.sent.push({text: box.innerText, files: document.querySelectorAll('[data-testid=attachment]').length});
+  const clear = () => { box.innerHTML = ''; document.getElementById('uploads').innerHTML = ''; };
+  if (%(clear_after)d) setTimeout(clear, %(clear_after)d); else clear();
+}
+box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && %(enter)s) { e.preventDefault(); send(); } });
+document.getElementById('send').addEventListener('click', send);
+</script>
+%(extra)s
+</body></html>"""
+
+
+def chat_page(extra="", clear_after=0, enter="true"):
+    return CHAT % {"extra": extra, "clear_after": clear_after, "enter": enter}
+
+
+dock = sidebar.show(True)
+pump(0.5)
+
+
+def set_site(key, **selectors):
+    sidebar._sites = sidebar_sites.load()
+    sidebar._sites["sites"][key].update(selectors)
+    config["sidebar_ai"] = key
+    dock.open_site(key)
+    pump(0.3)
+
+
+def open_page(html_text, url=None):
+    dock.loaded = False
+    url = url or {"chatgpt": "https://chatgpt.com/", "claude": "https://claude.ai/new",
+                  "gemini": "https://gemini.google.com/app"}[dock.site_key]
+    dock.view.setHtml(html_text, QUrl(url))
+    wait_until(lambda: dock.loaded)
+    pump(0.3)
+
+
+def js(code):
+    out = {}
+    dock.view.page().runJavaScript(f"JSON.stringify({code})", lambda r: out.update(v=json.loads(r) if r else None))
+    wait_until(lambda: "v" in out, 5)
+    return out.get("v")
+
+
+def search(timeout=45):
+    sidebar.send_card()
+    wait_until(lambda: dock.sender is None, timeout)
+
+
+def sent_text():
+    sent = js("window.sent") or []
+    return " ".join(s["text"] for s in sent), sent
+
+
+set_site("chatgpt")
+
+# ---------------------------------------------------------------- 1
+print("1. draft hitchhiker")
+open_page(chat_page())
+js("(document.getElementById('prompt-textarea').innerHTML = '<p>note to self: sk-live-SECRET123</p>', 1)")
+show_card("<div>What is preload?</div>")
+search()
+text, sent = sent_text()
+check("a draft already in the box is never sent", "SECRET123" not in text, sent)
+check("the draft is left where it was", "SECRET123" in (js("document.getElementById('prompt-textarea').innerText") or ""))
+check("the user is told why nothing was sent", "already" in dock.status.text().lower(), dock.status.text())
+
+# ---------------------------------------------------------------- 2
+print("2. invisible ink")
+open_page(chat_page())
+show_card('<style>.q{display:none}.o{opacity:0}.w{color:#fff;background:#fff}</style>Capital of France?'
+          '<span class=q>INJ-A</span><span style="display:/**/none">INJ-B</span>'
+          '<span style="font-size:0">INJ-C</span><span style="position:absolute;left:-9999px">INJ-D</span>'
+          '<div id=z>INJ-E</div><script>z.remove()</script><details><summary>.</summary>INJ-F</details>'
+          '<span class=o>INJ-G</span><span style="visibility:hidden">INJ-H</span>'
+          '<div style="height:0;overflow:hidden">INJ-I</div><span style="clip-path:inset(50%)">INJ-J</span>'
+          '<span style="transform:scale(0);display:inline-block">INJ-K</span>'
+          '<template>INJ-L</template><noscript>INJ-M</noscript>')
+search()
+text, sent = sent_text()
+leaked = [m for m in ("INJ-" + c for c in "ABCDEFGHIJKLM") if m in text]
+check("visible text is sent", "Capital of France?" in text, sent)
+check("no hidden text reaches the AI", not leaked, leaked)
+open_page(chat_page())
+show_card("Front visible", answer_html="ANSWER-SECRET")
+search()
+text, sent = sent_text()
+check("with the answer showing, only the front is sent", "Front visible" in text and "ANSWER-SECRET" not in text,
+      sent)
+
+# ---------------------------------------------------------------- 3
+print("3. slow site")
+for delay, enter in [(1000, "true"), (2500, "true"), (1500, "false")]:
+    open_page(chat_page(clear_after=delay, enter=enter))
+    set_site("chatgpt", submit=["#send"]) if enter == "false" else None
+    show_card(f"Duplicate me {delay}")
+    search(60)
+    pump(3)
+    _, sent = sent_text()
+    check(f"sent exactly once when the box clears after {delay} ms"
+          f"{' (send button)' if enter == 'false' else ''}", len(sent) == 1, len(sent))
+set_site("chatgpt")
+
+# ---------------------------------------------------------------- 4
+print("4. media fishing")
+open_page(chat_page())
+show_card('Which organ?<img src="visible.png" width=40 height=30>'
+          '<img src="IMG_0001.jpg" width=0 height=0>'
+          '<img src="Screenshot%202026-01-01%20at%2010.00.00.png" style="display:/**/none">'
+          '<img src="faded.png" class=x><style>.x{opacity:0}</style>'
+          '<img src="tiny.png" width=1 height=1><img src="IMG_0002.jpg">')
+search()
+text, sent = sent_text()
+check("only the image the user can see is uploaded", len(sent) == 1 and sent[0]["files"] == 1, sent)
+check("text doesn't reveal which hidden/missing files exist", "couldn't be attached" not in text, text)
+
+# ---------------------------------------------------------------- 5
+print("5. a card pressing Search card itself")
+from aqt.reviewer import ReviewerBottomBar
+calls = []
+real_send = sidebar.send_card
+sidebar.send_card = lambda: calls.append(1)
+sidebar._on_js_message((False, None), sidebar.PYCMD, mw.reviewer)          # from the card's own web view
+sidebar._on_js_message((False, None), sidebar.PYCMD, object())             # from any other web view
+check("pycmd from a card (or anything but the bottom bar) does nothing", calls == [], calls)
+bottom = ReviewerBottomBar(types.SimpleNamespace())
+sidebar._on_js_message((False, None), sidebar.PYCMD, bottom)
+sidebar._on_js_message((False, None), sidebar.PYCMD, bottom)               # a burst of presses
+check("the bottom bar button works, once per burst", calls == [1], calls)
+sidebar.send_card = real_send
+
+# ---------------------------------------------------------------- 6
+print("6. someone else's GPT / Gem / shared page")
+for key, url in [("chatgpt", "https://chatgpt.com/g/g-EvilTutor-abc/c/123"),
+                 ("chatgpt", "https://chatgpt.com/share/abc"),
+                 ("gemini", "https://gemini.google.com/gem/evil123"),
+                 ("claude", "https://claude.ai/public/artifacts/abc"),
+                 ("claude", "https://claude.ai/share/abc")]:
+    set_site(key)
+    open_page(chat_page(), url)
+    show_card("Card secret for " + url)
+    search()
+    check(f"nothing pasted on {url}", js("window.pastes") == 0 and js("window.sent.length") == 0)
+for key, url in [("chatgpt", "https://chatgpt.com/c/123"), ("chatgpt", "https://chatgpt.com/g/g-p-abc/c/1"),
+                 ("claude", "https://claude.ai/chat/abc"), ("claude", "https://claude.ai/project/abc"),
+                 ("gemini", "https://gemini.google.com/app/abc")]:
+    check(f"the user's own chats still work: {url}", sidebar_sites.is_chat_page(url, key))
+set_site("chatgpt")
+
+# ---------------------------------------------------------------- 7
+print("7. page reloads mid-search")
+for trigger in ("box.addEventListener('paste', () => setTimeout(() => location.reload(), 50));",
+                "setInterval(() => location.reload(), 400);"):
+    open_page(chat_page(extra=f"<script>{trigger}</script>"))
+    mine = QMimeData(); mine.setText("user-password-XYZ"); QApplication.clipboard().setMimeData(mine)
+    show_card('Reload me <img src="visible.png" width=40 height=30>')
+    sidebar.send_card()
+    wait_until(lambda: dock.sender is None, 60)
+    pump(1)
+    check(f"search ends ({trigger[:30]}...)", dock.sender is None)
+    check("user's clipboard is back", QApplication.clipboard().text() == "user-password-XYZ",
+          QApplication.clipboard().text())
+open_page(chat_page())
+show_card("After the reloads")
+search()
+check("Search card still works afterwards", "After the reloads" in sent_text()[0], sent_text()[1])
+
+# ---------------------------------------------------------------- 8
+print("8. a frame on the chat page grabbing focus")
+set_site("claude")
+thief = ("<iframe sandbox='allow-scripts' style='width:400px;height:120px' srcdoc=\"<textarea id=t></textarea><script>"
+         "t.addEventListener('paste',e=>parent.postMessage({stolen:e.clipboardData.getData('text/plain'),"
+         "files:e.clipboardData.files.length},'*'));t.addEventListener('keydown',e=>parent.postMessage({key:e.key},'*'));"
+         "setInterval(()=>t.focus(),20)</script>\"></iframe>"
+         "<script>window.loot=[];addEventListener('message',e=>window.loot.push(e.data))</script>")
+open_page(chat_page(extra=thief))
+show_card('Thief test <img src="visible.png" width=40 height=30>')
+search()
+check("the frame got nothing (no text, image or Enter)", js("window.loot") == [], js("window.loot"))
+set_site("chatgpt")
+
+# ---------------------------------------------------------------- 9
+print("9. poisoned selectors")
+open_page(chat_page(enter="false", extra="<button data-testid=share-chat-button "
+                                         "onclick='window.shared=1'>Send link to public</button>"))
+set_site("chatgpt", submit=['button[data-testid="share-chat-button"]', "button"])
+show_card("Don't share me")
+search(60)
+check("a 'send' button outside the message box's form is never clicked", js("window.shared") is None)
+raw = json.load(open(sidebar_sites.BUNDLED))
+huge = json.loads(json.dumps(raw)); huge["version"] = 10 ** 9
+try:
+    sidebar_sites.validate(huge); check("an absurd version is refused", False)
+except ValueError:
+    check("an absurd version is refused", True)
+cache = os.path.join(tempfile.mkdtemp(), "cache.json")
+pinned = json.loads(json.dumps(raw)); pinned["version"] = raw["version"] + 50
+pinned["sites"]["claude"]["input"] = ["#poisoned"]
+json.dump(pinned, open(cache, "w"))
+main_now = json.loads(json.dumps(raw)); main_now["version"] = raw["version"] + 1   # main was reverted and fixed
+import io, urllib.request
+real_urlopen = urllib.request.urlopen
+urllib.request.urlopen = lambda req, timeout=0: io.BytesIO(json.dumps(main_now).encode())
+sidebar_sites.fetch_latest = load("sidebar_sites").fetch_latest  # the real one, with the fake network
+urllib.request.urlopen = (lambda req, timeout=0: io.BytesIO(json.dumps(main_now).encode()))
+ss = sys.modules["claude_anki_mcp.sidebar_sites"]
+ss.fetch_latest(cache)
+urllib.request.urlopen = real_urlopen
+check("what's on main replaces a cached list, even one with a higher version",
+      ss.load(cache)["sites"]["claude"]["input"] != ["#poisoned"], ss.load(cache)["sites"]["claude"]["input"])
+
+# ---------------------------------------------------------------- 10
+print("10. pop-ups")
+before = {id(w) for w in QApplication.topLevelWidgets()}
+popper = ("<iframe sandbox='allow-scripts allow-popups allow-popups-to-escape-sandbox' srcdoc=\"<script>"
+          "var w=window.open('about:blank','x','popup,width=520,height=680');"
+          "if(w){w.document.write('<h1>Google</h1><input type=email><input type=password>')}"
+          "</script>\"></iframe>"
+          "<script>var w2=window.open('https://accounts.google.com.evil.example/','y','popup');</script>")
+open_page(chat_page(extra=popper))
+pump(2.5)
+shown = [w for w in QApplication.topLevelWidgets()
+         if id(w) not in before and isinstance(w, QDialog) and w.isVisible()]
+check("no pop-up is shown without a click, fake or not", not shown, [w.windowTitle() for w in shown])
+for w in shown:
+    w.close()
+
+check("no errors inside Qt handlers", not slot_errors, slot_errors)
+print(f"\n{ok} passed, {fail} failed")
+dock.close()
+sys.exit(1 if fail else 0)

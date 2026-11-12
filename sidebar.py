@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Any, Callable
 
 from aqt import gui_hooks, mw
@@ -36,7 +37,11 @@ PYCMD = "aiconnector:search_card"
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
 IMAGE_DELAY_MS = 900   # images take longer: the site reads and uploads them
 FIND_TRIES = 16        # a just-opened page needs a few seconds before its chat box exists
-SEND_TRIES = 20        # Enter is retried about once a second while images upload
+SEND_POLL_MS = 300     # how often to look whether the card has gone out
+SEND_WAIT_MS = 5000    # how long the box may keep the card after Enter before pressing again (slow sites, uploads)
+MAX_ENTERS = 6
+TIME_LIMIT_MS = 60000  # a search never runs longer than this, whatever the page does
+PRESS_GAP_S = 2.0      # presses of the button closer together than this count as one
 
 _dock: Any = None
 _sites: dict | None = None
@@ -132,6 +137,7 @@ def _lock_down(page: Any) -> None:
 
     settings = page.settings()
     for attr, on in [("JavascriptCanAccessClipboard", False), ("JavascriptCanPaste", False),
+                     ("JavascriptCanOpenWindows", False),  # pop-ups only from a real click
                      ("PluginsEnabled", False), ("LocalContentCanAccessRemoteUrls", False),
                      ("LocalContentCanAccessFileUrls", False), ("ScreenCaptureEnabled", False),
                      ("AllowRunningInsecureContent", False), ("AllowGeolocationOnInsecureOrigins", False)]:
@@ -174,14 +180,17 @@ def _page_class() -> type:
         def __init__(self, profile: Any, parent: Any, site_key: Callable[[], str]) -> None:
             super().__init__(profile, parent)
             self.site_key = site_key
+            self.navigated = False
             _lock_down(self)
 
         def acceptNavigationRequest(self, url: Any, kind: Any, is_main_frame: bool) -> bool:
             if not is_main_frame:
                 return True  # frames inside an allowed page (e.g. a bot check); they can't change the address
-            if url.scheme() == "about" or (url.scheme() == "data" and
-                                           kind == QWebEnginePage.NavigationType.NavigationTypeTyped):
-                return True  # blank pages and setHtml(), never from a link
+            first, self.navigated = not self.navigated, True
+            if url.scheme() == "about" and first:
+                return True  # a fresh page starts blank; never later (a blank page can be written into by others)
+            if url.scheme() == "data" and kind == QWebEnginePage.NavigationType.NavigationTypeTyped:
+                return True  # setHtml(), never from a link
             if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
                 return True
             _open_outside(url)
@@ -192,7 +201,9 @@ def _page_class() -> type:
             if kind in tabs:
                 return ExternalLink(self.profile(), self)
             # Sign-in pop-ups (Google, Apple, Microsoft) stay inside, so the session lands in this profile. They
-            # follow the same rules, and show their address with a lock.
+            # follow the same rules, and show their address with a lock. The window only appears once it has
+            # reached an allowed sign-in page: a pop-up that stays blank (which its opener could write a fake
+            # sign-in into) or goes anywhere else is never shown, and is thrown away.
             popup = QDialog(mw)
             popup.setWindowTitle("Sign in")
             popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -204,10 +215,19 @@ def _page_class() -> type:
             view = QWebEngineView(popup)
             page = Page(self.profile(), view, self.site_key)
             view.setPage(page)
-            view.urlChanged.connect(lambda url: _show_address(address, url.toString(), self.site_key(), True))
-            page.windowCloseRequested.connect(popup.close)
             layout.addWidget(view)
-            popup.show()
+
+            def url_changed(url: Any) -> None:
+                if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
+                    _show_address(address, url.toString(), self.site_key(), True)
+                    if not popup.isVisible():
+                        popup.show()
+                elif popup.isVisible():
+                    popup.close()
+
+            view.urlChanged.connect(url_changed)
+            page.windowCloseRequested.connect(popup.close)
+            QTimer.singleShot(30000, lambda: None if popup.isVisible() else popup.close())
             return page
 
     return Page
@@ -256,7 +276,7 @@ class SidebarDock(QDockWidget):
         self.site_key = ""
         self.view.setPage(_page_class()(self.profile, self.view, lambda: self.site_key))
         self.loaded = False
-        self.sender: _Sender | None = None
+        self.sender: Any = None  # the search in progress (or a note that the card is being read)
         self.view.loadStarted.connect(lambda: setattr(self, "loaded", False))
         self.view.loadFinished.connect(lambda _ok: setattr(self, "loaded", True))
         self.view.urlChanged.connect(lambda url: _show_address(self.address, url.toString(), self.site_key))
@@ -317,8 +337,16 @@ def _copy_mime(source: QMimeData | None) -> QMimeData:
 
 
 class _Sender:
-    """One press of "Search card": wait for the page, focus the box, paste the text, check it, paste each image,
-    press Enter until the box empties (images may still be uploading), and put the user's clipboard back."""
+    """One press of "Search card". Each step checks the page before acting:
+
+    - only on the AI's own chat page (never a sign-in page, someone else's GPT/Gem, or any other page);
+    - only into an empty box (a draft the user typed is never sent along);
+    - frames on the page are made inert while it works, and the box must have the focus right before every paste
+      and every Enter, so nothing goes anywhere else;
+    - Enter is pressed again only once the box has kept the card for a while (images still uploading), so a slow
+      site doesn't get it twice;
+    - whatever happens (the page reloads, a step never answers), it gives up after TIME_LIMIT_MS, and the user's
+      clipboard is always put back."""
 
     def __init__(self, dock: SidebarDock, text: str, images: list[str]) -> None:
         self.dock, self.text, self.images = dock, text, list(images)
@@ -328,26 +356,47 @@ class _Sender:
         self.saved: QMimeData | None = None
         self.skipped = 0
         self.tries = 0
+        self.enters = 0
         self.guessed = False
+        self.over = False
+        self.guarded = False
 
     def start(self) -> None:
         self.dock.say("Searching...")
+        self.dock.view.loadStarted.connect(self._page_left)
+        QTimer.singleShot(TIME_LIMIT_MS, lambda: self._finish(
+            "That took too long, so nothing more was done. Press Search card to try again.", error=True))
         self._find()
+
+    def _js(self, call: str, then: Callable[[dict], None]) -> None:
+        self.dock.run_js(call, lambda r: None if self.over else then(r))
+
+    def _later(self, ms: int, then: Callable[[], None]) -> None:
+        QTimer.singleShot(ms, lambda: None if self.over else then())
+
+    def _page_left(self) -> None:
+        if self.saved is not None or self.guarded:  # the page changed while the card was going in
+            self._finish("The page changed while the card was going in. Press Search card to try again.",
+                         error=True)
 
     def _find(self) -> None:
         self.dock.view.setFocus()
         if not self.dock.loaded:
             return self._retry_find()
-        self.dock.run_js(f"window.__aic.focus({self.args})", self._focused)
+        if not self.dock.on_chat_page():
+            if sidebar_sites.host_of(self.dock.view.url().toString()) in sidebar_sites.CHAT_HOSTS[self.dock.site_key]:
+                return self._finish(f"This page isn't one of your own {self.site['name']} chats (it may be someone "
+                                    "else's GPT, Gem or shared page), so the card wasn't put here. Start a new "
+                                    "chat, then press Search card again.", error=True)
+        self._js(f"window.__aic.focus({self.args})", self._focused)
 
     def _retry_find(self) -> None:
         self.tries += 1
         if self.tries < FIND_TRIES:
-            QTimer.singleShot(750, self._find)
+            self._later(750, self._find)
             return
-        name = self.site["name"]
-        self._finish(f"Couldn't find {name}'s message box. If you aren't signed in, sign in here, then press "
-                     "Search card again.", error=True)
+        self._finish(f"Couldn't find {self.site['name']}'s message box. If you aren't signed in, sign in here, then "
+                     "press Search card again.", error=True)
 
     def _focused(self, r: dict) -> None:
         if not r.get("found") and r.get("signIn") and self.dock.loaded:
@@ -355,28 +404,52 @@ class _Sender:
                                 error=True)
         if not r.get("found"):
             return self._retry_find()
+        if r.get("length"):
+            return self._finish(f"{self.site['name']}'s message box already has text in it, so nothing was added "
+                                "(it would have been sent too). Send or clear it, then press Search card again.",
+                                error=True)
         self.guessed = bool(r.get("guessed"))
-        self.saved = _copy_mime(self.clipboard.mimeData())
-        self._paste(lambda m: m.setText(self.text))
-        QTimer.singleShot(PASTE_DELAY_MS, self._check_text)
+        self._js("window.__aic.guard(true)", lambda _r: self._guarded())
 
-    def _paste(self, fill: Callable[[QMimeData], None]) -> None:
-        from aqt.qt import QWebEnginePage
+    def _guarded(self) -> None:
+        self.guarded = True
+        self.saved = _copy_mime(self.clipboard.mimeData())
+        self._paste(lambda m: m.setText(self.text), lambda: self._later(PASTE_DELAY_MS, self._check_text))
+
+    def _when_focused(self, then: Callable[[], None]) -> None:
+        """Run `then` only if the message box has the keyboard focus right now (refocusing it once if not)."""
+        def check(r: dict, again: bool) -> None:
+            if r.get("focused"):
+                return then()
+            if not again:
+                return self._finish("Something else on the page took the focus, so the card wasn't sent. Press "
+                                    "Search card to try again.", error=True)
+            self._js(f"window.__aic.focus({self.args})",
+                     lambda _r: self._js(f"window.__aic.focused({self.args})", lambda r2: check(r2, False)))
 
         if not self.dock.on_chat_page():
-            return  # the page moved on (e.g. to a sign-in page): nothing of ours goes there
-        data = QMimeData()
-        fill(data)
-        self.clipboard.setMimeData(data)
+            return self._finish("The page changed while the card was going in.", error=True)
         self.dock.view.setFocus()
-        self.dock.view.page().triggerAction(QWebEnginePage.WebAction.Paste)
+        self._js(f"window.__aic.focused({self.args})", lambda r: check(r, True))
+
+    def _paste(self, fill: Callable[[QMimeData], None], then: Callable[[], None]) -> None:
+        from aqt.qt import QWebEnginePage
+
+        def go() -> None:
+            data = QMimeData()
+            fill(data)
+            self.clipboard.setMimeData(data)
+            self.dock.view.page().triggerAction(QWebEnginePage.WebAction.Paste)
+            then()
+
+        self._when_focused(go)
 
     def _snippet(self) -> str:
         first = next((line for line in self.text.splitlines() if line.strip()), self.text)
         return first.strip()[:60]
 
     def _contains(self, then: Callable[[dict], None]) -> None:
-        self.dock.run_js(f"window.__aic.contains({self.args}, {json.dumps(self._snippet())})", then)
+        self._js(f"window.__aic.contains({self.args}, {json.dumps(self._snippet())})", then)
 
     def _check_text(self) -> None:
         self._contains(self._text_checked)
@@ -384,8 +457,8 @@ class _Sender:
     def _text_checked(self, r: dict) -> None:
         if r.get("contains"):
             return self._next_image()
-        # The paste didn't land in the box: put the text in directly instead.
-        self.dock.run_js(f"window.__aic.insertText({self.args}, {json.dumps(self.text)})", self._typed)
+        # The paste didn't land in the box: put the text in directly (straight into the box, focus or not).
+        self._js(f"window.__aic.insertText({self.args}, {json.dumps(self.text)})", self._typed)
 
     def _typed(self, r: dict) -> None:
         if not r.get("contains"):
@@ -399,36 +472,36 @@ class _Sender:
             if image.isNull():
                 self.skipped += 1
                 continue
-            self._paste(lambda m, img=image: m.setImageData(img))
-            QTimer.singleShot(IMAGE_DELAY_MS, self._next_image)
+            self._paste(lambda m, img=image: m.setImageData(img), lambda: self._later(IMAGE_DELAY_MS, self._next_image))
             return
         self._restore_clipboard()
-        self.tries = 0
-        self._send()
+        self._enter()
 
-    def _send(self) -> None:
-        self.tries += 1
-        # Put the caret back in the box first, in case the user clicked somewhere meanwhile.
-        self.dock.run_js(f"window.__aic.focus({self.args})", self._enter)
+    def _enter(self) -> None:
+        def press() -> None:
+            self.enters += 1
+            self.dock.press_enter()
+            self.waited = 0
+            self._later(SEND_POLL_MS, lambda: self._contains(self._sent_checked))
 
-    def _enter(self, _r: dict) -> None:
-        self.dock.view.setFocus()
-        self.dock.press_enter()
-        QTimer.singleShot(900, lambda: self._contains(self._sent_checked))
+        self._when_focused(press)
 
     def _sent_checked(self, r: dict) -> None:
         if r.get("found") and not r.get("contains"):
             note = f" ({self.skipped} image(s) couldn't be read.)" if self.skipped else ""
             return self._finish(note.strip())
-        if self.tries >= SEND_TRIES:
+        self.waited += SEND_POLL_MS
+        if self.waited < SEND_WAIT_MS:  # slow sites clear the box late: wait before pressing again
+            return self._later(SEND_POLL_MS, lambda: self._contains(self._sent_checked))
+        if self.enters >= MAX_ENTERS:
             return self._finish("The card is in the chat box but couldn't be sent. Press Enter in the box.",
                                 error=True)
-        if self.tries % 4 == 3:  # Enter isn't doing it: try the site's send button
-            self.dock.run_js(f"window.__aic.submit({json.dumps(self.site['submit'])})",
-                             lambda _r: QTimer.singleShot(900, lambda: self._contains(self._sent_checked)))
-            self.tries += 1
-            return
-        QTimer.singleShot(300, self._send)
+        if self.enters == 2:  # Enter isn't doing it: try the send button in the box's own form, once
+            self.enters += 1
+            self.waited = 0
+            return self._js(f"window.__aic.submit({json.dumps(self.site['submit'])}, {self.args})",
+                            lambda _r: self._later(SEND_POLL_MS, lambda: self._contains(self._sent_checked)))
+        self._enter()
 
     def _restore_clipboard(self) -> None:
         if self.saved is not None:
@@ -437,32 +510,101 @@ class _Sender:
             QTimer.singleShot(PASTE_DELAY_MS, lambda: self.clipboard.setMimeData(saved))
 
     def _finish(self, message: str, error: bool = False) -> None:
+        if self.over:
+            return
+        self.over = True
         self._restore_clipboard()
+        try:
+            self.dock.view.loadStarted.disconnect(self._page_left)
+        except (TypeError, RuntimeError):
+            pass
+        if self.guarded:
+            self.dock.run_js("window.__aic.guard(false)", lambda _r: None)
         if self.guessed and not error:
             print("AI Assistant Connector: sidebar used a guessed message box; the site may have changed.")
         self.dock.say(message, error)
         self.dock.sender = None
 
 
-def current_front() -> tuple[str, list[str]] | None:
+# ---------------------------------------------------------------- the front of the card, as the user sees it
+
+_front_cache: dict[int, dict] = {}
+
+
+def _card_visible_js() -> str:
+    with open(os.path.join(HERE, "card_visible.js"), encoding="utf-8") as f:
+        return f.read()
+
+
+def _read_reviewer(done: Callable[[dict | None], None]) -> None:
+    """What the reviewer shows right now (card_visible.js), run in its own JavaScript world so card scripts
+    can't interfere."""
+    from aqt.qt import QWebEngineScript
+
+    web = getattr(mw.reviewer, "web", None)
+    if web is None:
+        return done(None)
+
+    def parse(result: Any) -> None:
+        try:
+            done(json.loads(result) if isinstance(result, str) else None)
+        except ValueError:
+            done(None)
+
+    web.page().runJavaScript(_card_visible_js(), QWebEngineScript.ScriptWorldId.ApplicationWorld, parse)
+
+
+def _remember_front(card: Any) -> None:
+    """Keep what the front looked like, for cards whose answer side doesn't repeat the front."""
+    if _dock is None:
+        return
+    card_id = getattr(card, "id", None)
+
+    def capture() -> None:
+        if getattr(mw.reviewer, "state", "") == "question" and getattr(mw.reviewer.card, "id", None) == card_id:
+            _read_reviewer(lambda r: r and _front_cache.update({card_id: r}))
+
+    _front_cache.clear()
+    QTimer.singleShot(700, capture)
+
+
+def read_front(done: Callable[[tuple[str, list[str]] | None, str], None]) -> None:
+    """(text, image files) of the front of the card being studied, only what the user can see; or None and why."""
     card = getattr(getattr(mw, "reviewer", None), "card", None)
     if mw.state != "review" or card is None:
-        return None
-    return card_front.extract(card.question(), mw.col.media.dir())
+        return done(None, "Start reviewing a deck, then press Search card to bring the card you're on into the chat.")
+    answer_showing = getattr(mw.reviewer, "state", "") == "answer"
+
+    def got(r: dict | None) -> None:
+        if r is not None and answer_showing and not r.get("frontShown"):
+            r = _front_cache.get(card.id)  # the answer side doesn't repeat the front: use what it looked like
+        if r is None:
+            return done(None, "Couldn't read this card. Press Search card while the question is showing.")
+        done(card_front.resolve(r.get("text", ""), r.get("images", []), mw.col.media.dir()), "")
+
+    _read_reviewer(got)
+
+
+_last_press = 0.0
 
 
 def send_card() -> None:
     dock = show(True)
     if dock.sender is not None:
         return
-    front = current_front()
-    if front is None:
-        dock.say("Start reviewing a deck, then press Search card to bring the card you're on into the chat.", True)
-        return
-    text, images = front
-    prompt = str(_config().get("sidebar_prompt", DEFAULT_PROMPT))
-    dock.sender = _Sender(dock, card_front.message(prompt, text, len(images)), images)
-    dock.sender.start()
+    dock.sender = "reading the card"  # busy from the press on: a second press while reading does nothing
+
+    def go(front: tuple[str, list[str]] | None, why: str) -> None:
+        dock.sender = None
+        if front is None:
+            dock.say(why, True)
+            return
+        text, images = front
+        prompt = str(_config().get("sidebar_prompt", DEFAULT_PROMPT))
+        dock.sender = _Sender(dock, card_front.message(prompt, text, len(images)), images)
+        dock.sender.start()
+
+    read_front(go)
 
 
 # ---------------------------------------------------------------- showing it
@@ -603,14 +745,22 @@ def _bottom_bar_button(web_content: Any, context: Any) -> None:
         web_content.body += BUTTON_JS % {"title": json.dumps(title), "cmd": json.dumps(PYCMD)}
 
 
-def _on_js_message(handled: tuple[bool, Any], message: str, _context: Any) -> tuple[bool, Any]:
-    if message == PYCMD:
+def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tuple[bool, Any]:
+    """Only the Search card button in the reviewer's bottom bar may start a search. A card's own scripts can call
+    pycmd() too, but from the reviewer itself, so they can't press it."""
+    if message != PYCMD:
+        return handled
+    from aqt.reviewer import ReviewerBottomBar
+
+    global _last_press
+    if isinstance(context, ReviewerBottomBar) and time.monotonic() - _last_press >= PRESS_GAP_S:
+        _last_press = time.monotonic()
         send_card()
-        return True, None
-    return handled
+    return True, None
 
 
 def init() -> None:
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.webview_will_set_content.append(_bottom_bar_button)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)
+    gui_hooks.reviewer_did_show_question.append(_remember_front)

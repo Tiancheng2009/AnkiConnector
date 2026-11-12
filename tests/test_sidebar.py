@@ -69,8 +69,25 @@ mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f),
                                    run_in_background=lambda work, done: done(types.SimpleNamespace(result=work)))
 mw.progress = types.SimpleNamespace(timer=lambda *a, **k: None)
 mw.state = "deckBrowser"
-question = {"html": ""}
-mw.reviewer = types.SimpleNamespace(card=types.SimpleNamespace(question=lambda: question["html"]))
+mw.state = "review"
+# The reviewer: a real web view inside the main window showing the card, as Anki's does.
+from aqt.qt import QWebEngineView as _View
+reviewer_web = _View(mw)
+mw.setCentralWidget(reviewer_web)
+mw.reviewer = types.SimpleNamespace(web=reviewer_web, state="question", card=types.SimpleNamespace(id=0))
+
+
+def show_card(html):
+    """Show a card's front in the stand-in reviewer, like Anki (inside #qa, from the media folder)."""
+    mw.reviewer.card = types.SimpleNamespace(id=mw.reviewer.card.id + 1)
+    mw.reviewer.state = "question"
+    done = []
+    reviewer_web.loadFinished.connect(lambda _ok: done.append(1))
+    reviewer_web.setHtml(f"<html><body><div id=qa>{html}</div></body></html>",
+                         QUrl.fromLocalFile(os.path.join(media, "_card.html")))
+    wait_until(lambda: done, 10)
+    reviewer_web.loadFinished.disconnect()
+    pump(0.4)
 mw.col = types.SimpleNamespace(media=types.SimpleNamespace(dir=lambda: media))
 aqt.mw = mw
 mw.show()
@@ -82,7 +99,7 @@ def load(name):
 load("tools"); load("server"); load("remote")
 card_front = load("card_front"); sidebar_sites = load("sidebar_sites"); sidebar = load("sidebar"); setup = load("setup")
 sidebar.HERE = tempfile.mkdtemp()  # user_files (browser profile, cached site list) go here, not into the repo
-for name in ("sidebar_paste.js",):
+for name in ("sidebar_paste.js", "card_visible.js"):
     os.symlink(os.path.join(ROOT, name), os.path.join(sidebar.HERE, name))
 fetched = []
 sidebar_sites.fetch_latest = lambda path, timeout=8.0: fetched.append(path) or False  # no network in tests
@@ -98,17 +115,22 @@ html = ("<style>.card{color:red}</style><script>var x=1;</script><div class=card
         "<img src='second.jpg?x=1'><img src=\"https://example.com/web.png\"><img src=\"../../etc/passwd\">"
         "[anki:play:q:0]<a class=hint href=#>Show Hint</a><div class=hint style=\"display: none\">secret hint</div>"
         "<span class=cloze>[...]</span> stops backflow<input id=typeans></div>")
-text, files = card_front.extract(html, media)
-check("text kept, styles/scripts/sound/hint left out",
+show_card(html)
+front = {}
+sidebar.read_front(lambda f, why: front.update(f=f, why=why))
+wait_until(lambda: front, 10)
+text, files = front["f"] or ("", [])
+check("text kept, styles/scripts/sound/hidden hint left out",
       text.startswith("What does the mitral valve do?") and "color:red" not in text and "var x" not in text
-      and "anki:play" not in text and "secret hint" not in text and "Show Hint" not in text, repr(text))
+      and "anki:play" not in text and "secret hint" not in text, repr(text))
 check("cloze shows as [...]", "[...] stops backflow" in text, repr(text))
 check("local images attached, in order, escaped names decoded",
       [os.path.basename(f) for f in files] == ["heart diagram.png", "second.jpg"], files)
 check("images numbered to match the attached files", "[image 1]" in text and "[image 2]" in text
       and "[image 3]" not in text, repr(text))
-check("web images named by address, not fetched", "[image: https://example.com/web.png]" in text, repr(text))
 check("nothing outside the media folder", all(os.path.dirname(f) == os.path.realpath(media) for f in files))
+check("files outside the media folder, or not files, are never attached",
+      card_front.resolve("[image 1] [image 2]", ["../../etc/passwd", "https://x/y.png"], media) == ("[image] [image]", []))
 check("message puts the prompt first", card_front.message("Explain:", "Q", 0) == "Explain:\n\nQ")
 check("image-only card still has text", "image" in card_front.message("", "", 1))
 
@@ -236,7 +258,8 @@ pump(0.5)
 def open_page(html_text, url=None):
     """Show a stand-in page as if it were at url (default: the chosen AI's chat page)."""
     dock.loaded = False
-    url = url or "https://" + sorted(sidebar_sites.CHAT_HOSTS[dock.site_key])[0] + "/"
+    url = url or {"chatgpt": "https://chatgpt.com/", "claude": "https://claude.ai/new",
+                  "gemini": "https://gemini.google.com/app"}[dock.site_key]
     dock.view.setHtml(html_text, QUrl(url))
     wait_until(lambda: dock.loaded)
     pump(0.3)
@@ -271,7 +294,7 @@ check("nothing pasted", js("window.pastes") == 0)
 
 print("search card: text card, ChatGPT-like box")
 mw.state = "review"
-question["html"] = "<div>What is the <b>Frank-Starling</b> law?</div>"
+show_card("<div>What is the <b>Frank-Starling</b> law?</div>")
 user_clip = QMimeData(); user_clip.setText("the user's own clipboard")
 QApplication.clipboard().setMimeData(user_clip)
 search()
@@ -287,7 +310,7 @@ check("user's clipboard put back", QApplication.clipboard().text() == "the user'
 
 print("search card: images wait for upload")
 open_page(chat_page())
-question["html"] = 'Name this: <img src="heart%20diagram.png"><img src="second.jpg">'
+show_card('Name this: <img src="heart%20diagram.png"><img src="second.jpg">')
 search()
 sent = js("window.sent")
 check("text and both images sent together after uploads finished",
@@ -295,7 +318,7 @@ check("text and both images sent together after uploads finished",
 
 print("search card: page that leaves the paste to the browser")
 open_page(chat_page(handle_paste="false"))
-question["html"] = "Plain box question"
+show_card("Plain box question")
 search()
 sent = js("window.sent")
 check("native paste lands and is sent", len(sent) == 1 and "Plain box question" in sent[0]["text"], sent)
@@ -303,7 +326,7 @@ check("native paste lands and is sent", len(sent) == 1 and "Plain box question" 
 print("search card: Enter doesn't send, the send button does")
 set_site("chatgpt", submit=["#send"])
 open_page(chat_page(enter="false"))
-question["html"] = "Button-only site"
+show_card("Button-only site")
 search(60)
 sent = js("window.sent")
 check("falls back to the site's send button", len(sent) == 1 and "Button-only site" in sent[0]["text"], sent)
@@ -311,7 +334,7 @@ check("falls back to the site's send button", len(sent) == 1 and "Button-only si
 print("search card: site changed, old selectors don't match")
 set_site("claude", input=["#prompt-textarea", "div.old-class[contenteditable=true]"])
 open_page(chat_page(boxid="nothing-here").replace("id=prompt-textarea", "id=brand-new-box"))
-question["html"] = "Renamed box question"
+show_card("Renamed box question")
 search()
 sent = js("window.sent")
 check("the likely message box is found anyway and the card sent",
@@ -363,9 +386,17 @@ dock.view.page().runJavaScript("location.href = 'https://claude-login.example/ph
 wait_until(lambda: opened, 5); pump(0.5)
 check("look-alike page opened outside, not in the panel",
       opened == ["https://claude-login.example/phish"] and dock.on_chat_page(), (opened, dock.view.url().toString()))
-dock.view.page().runJavaScript("window.open('https://example.com/article', '_blank')")
-wait_until(lambda: len(opened) > 1, 5)
-check("links that open a new tab go to the user's browser", opened[-1:] == ["https://example.com/article"], opened)
+dock.view.page().runJavaScript("window.open('https://example.com/popup-no-click', '_blank')")
+pump(1.0)
+check("a page can't open windows without a click", "https://example.com/popup-no-click" not in opened, opened)
+open_page(chat_page() + "<a id=lnk target=_blank href='https://example.com/article' "
+          "style='position:absolute;top:20px;left:20px;font-size:30px'>article</a>")
+from PyQt6.QtTest import QTest
+from aqt.qt import QPoint
+QTest.mouseClick(dock.view.focusProxy(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(40, 35))
+wait_until(lambda: "https://example.com/article" in opened, 5)
+check("links the user clicks that open a new tab go to the user's browser",
+      opened[-1:] == ["https://example.com/article"] and dock.on_chat_page(), opened)
 
 print("signing in: the real address is shown while signing in, hidden on the chat")
 open_page("<html><body><form><input type=email><input type=password></form></body></html>",

@@ -62,18 +62,39 @@ PASTE_KEY = "Meta+V" if sys.platform == "darwin" else "Control+V"
 def paste(page, text: str | None = None, image: bytes | None = None) -> None:
     """Put text or a PNG on the clipboard through the browser, then press the real paste key, like a person."""
     if text is not None:
-        page.evaluate("t => navigator.clipboard.writeText(t)", text)
+        isolated(page, f"navigator.clipboard.writeText({json.dumps(text)}).then(() => 1)")
     else:
-        page.evaluate("""async (bytes) => {
-            const blob = new Blob([new Uint8Array(bytes)], {type: "image/png"});
-            await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]);
-        }""", list(image or b""))
+        isolated(page, f"""(async (bytes) => {{
+            const blob = new Blob([new Uint8Array(bytes)], {{type: "image/png"}});
+            await navigator.clipboard.write([new ClipboardItem({{"image/png": blob}})]);
+            return 1;
+        }})({json.dumps(list(image or b""))})""")
     time.sleep(0.3)
     page.keyboard.press(PASTE_KEY)
 
 
+def isolated(page, expression: str):
+    """Evaluate in a JavaScript world of our own, like the add-on does: the page's scripts can't see or replace
+    our code there (e.g. by defining window.__aic first to grade its own homework)."""
+    cdp = page.context.new_cdp_session(page)
+    try:
+        frame = cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+        ctx = cdp.send("Page.createIsolatedWorld", {"frameId": frame, "worldName": "aiconnector-check"})
+        r = cdp.send("Runtime.evaluate", {"expression": expression, "contextId": ctx["executionContextId"],
+                                          "returnByValue": True, "awaitPromise": True})
+    finally:
+        cdp.detach()
+    if r.get("exceptionDetails"):
+        raise RuntimeError(r["exceptionDetails"].get("text", "script error"))
+    return r["result"].get("value")
+
+
 def aic(page, call: str):
-    return json.loads(page.evaluate(PASTE_JS + "\n" + call))
+    return json.loads(isolated(page, PASTE_JS + "\n" + call))
+
+
+def find_new(page, mode: str, inputs: list[str]):
+    return isolated(page, f"({FIND_NEW_JS})({json.dumps([mode, inputs])})")
 
 
 # Finds elements that appeared after a paste near the message box (an attachment), or a send button near it,
@@ -104,9 +125,17 @@ FIND_NEW_JS = """
     return null;
   }
   if (mode === "send") {
-    for (const b of area.querySelectorAll("button")) {
-      const label = (b.getAttribute("aria-label") || b.getAttribute("data-testid") || b.textContent || "").toLowerCase();
-      if (/send|submit/.test(label)) return sel(b);
+    // Only a button in the message box's own form (or the few elements around it), labelled as sending, and
+    // never one that shares, copies, links or deletes: the add-on applies the same rule before clicking.
+    let form = box.closest("form");
+    if (!form) { form = box; for (let i = 0; i < 4 && form.parentElement; i++) form = form.parentElement; }
+    const NOT_SEND = /share|link|copy|delete|remove|feedback|report|public|export|download|upload|attach/i;
+    for (const b of form.querySelectorAll("button")) {
+      const label = [b.getAttribute("aria-label"), b.getAttribute("data-testid"), b.getAttribute("title"),
+                     b.textContent].join(" ");
+      if (NOT_SEND.test(label)) continue;
+      if (/^\\s*(send|submit)\\b/i.test(b.getAttribute("aria-label") || b.getAttribute("data-testid") || b.textContent || "")
+          || b.type === "submit") return sel(b);
     }
     return null;
   }
@@ -169,11 +198,11 @@ def check_site(context, key: str, site: dict, out_dir: str, signed_in: bool) -> 
             result["notes"].append("Text could not be put into the message box at all.")
 
         # 3. the send button (not clicked)
-        clicked_check = page.evaluate(
-            "(sels) => sels.some((s) => { try { return [...document.querySelectorAll(s)].some((b) => "
-            "b.getBoundingClientRect().width > 0); } catch (e) { return false; } })", site["submit"])
+        clicked_check = isolated(page, "(sels => sels.some((s) => { try { return [...document.querySelectorAll(s)]"
+                                 ".some((b) => b.getBoundingClientRect().width > 0); } catch (e) { return false; } }))"
+                                 f"({json.dumps(site['submit'])})")
         if not clicked_check:
-            guess = page.evaluate(FIND_NEW_JS, ["send", inputs])
+            guess = find_new(page, "send", inputs)
             if guess:
                 result["fix"]["submit"] = [guess] + [s for s in site["submit"] if s != guess][:19]
                 result["status"] = "fixed" if result["status"] == "ok" else result["status"]
@@ -184,7 +213,7 @@ def check_site(context, key: str, site: dict, out_dir: str, signed_in: bool) -> 
         # 4. an image, by a real paste (only meaningful signed in: signed-out pages often refuse uploads)
         if result["signed_in"]:
             before = aic(page, f"window.__aic.attachments({json.dumps(site['attachments'])})")["count"]
-            page.evaluate(FIND_NEW_JS, ["mark", inputs])
+            find_new(page, "mark", inputs)
             aic(page, f"window.__aic.focus({json.dumps(inputs)})")
             paste(page, image=png())
             after = before
@@ -196,7 +225,7 @@ def check_site(context, key: str, site: dict, out_dir: str, signed_in: bool) -> 
             if after > before:
                 result["notes"].append("Image paste works.")
             else:
-                guess = page.evaluate(FIND_NEW_JS, ["new", inputs])
+                guess = find_new(page, "new", inputs)
                 if guess:
                     result["fix"]["attachments"] = [guess] + [s for s in site["attachments"] if s != guess][:19]
                     result["status"] = "fixed" if result["status"] == "ok" else result["status"]
