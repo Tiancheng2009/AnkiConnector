@@ -268,6 +268,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
                 + "Your next AnkiWeb sync will need to upload your whole collection.", True)
     if name == "update_note_type":
         nt = _notetype(col, a["name"])
+        _require_templates_to_rename(nt, a.get("templates") or [])
         existing = {t["name"] for t in nt["tmpls"]}
         changes = []
         if a.get("new_name"):
@@ -497,6 +498,16 @@ def _require_one_note_type(col, nids: list[int]) -> None:
         names = sorted(col.models.get(m)["name"] for m in mids)
         raise ToolError(f"These notes use different note types ({', '.join(names)}). Convert one note type at a "
                         "time. Nothing was changed.")
+
+
+def _require_templates_to_rename(m: dict, templates: list) -> None:
+    """A template entry with new_name renames a template; it must not quietly add a blank one (as a repeated
+    rename, whose old name is already gone, would)."""
+    names = {t["name"] for t in m["tmpls"]}
+    for t in templates:
+        if t.get("new_name") and t.get("name") not in names:
+            raise ToolError(f"No template named {t.get('name')} to rename (has {', '.join(sorted(names))}). "
+                            "Nothing was changed.")
 
 
 def _merge(base: dict, changes: dict) -> None:
@@ -1141,6 +1152,7 @@ def create_note_type(col, a):
 def update_note_type(col, a):
     mm = col.models
     m = _notetype(col, a["name"])
+    _require_templates_to_rename(m, a.get("templates") or [])
     existing = {t["name"] for t in m["tmpls"]}
     if a.get("remove_templates") or any(t["name"] not in existing for t in a.get("templates") or []):
         _require_full_sync_ok(a, "adding or removing card templates")

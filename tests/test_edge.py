@@ -214,6 +214,11 @@ check("field not added", lambda: ("X" not in col.models.field_names(col.models.b
 check("adding a template unconfirmed refused", lambda: call("update_note_type", {"name": "Basic", "templates": [{"name": "New", "front": "{{Back}}", "back": "x"}]}), "full sync")
 check("removing a template unconfirmed refused", lambda: call("update_note_type", {"name": "Basic", "remove_templates": ["Card 1"]}), "full sync")
 check("CSS edit needs no confirmation", lambda: call("update_note_type", {"name": "Basic", "css": ".card{color:red}"}))
+_ren = lambda front: {"name": "Basic", "templates": [{"name": "Card 1", "new_name": "Front Side", "front": front}], "confirm_full_sync": True}
+check("template rename works", lambda: call("update_note_type", _ren("{{Front}}"))["templates"] == ["Front Side"] or 1/0)
+check("repeating the rename is refused, not turned into a new template", lambda: call("update_note_type", _ren("{{Front}} {{Back}}")), "No template named Card 1")
+check("still one template after the repeated rename", lambda: [t["name"] for t in col.models.by_name("Basic")["tmpls"]] == ["Front Side"] or 1/0)
+call("update_note_type", {"name": "Basic", "templates": [{"name": "Front Side", "new_name": "Card 1"}]})
 check("delete unknown note type -> not found", lambda: call("delete_note_type", {"name": "Ghost", "confirm_full_sync": True}), "Note type not found")
 check("remove unknown field -> clear error", lambda: call("note_type_fields", {"name": "Basic", "remove": ["Ghost"], "confirm_full_sync": True}), "No field named")
 check("create_note_type works", lambda: call("create_note_type", {"name": "EdgeNT", "fields": ["Q", "A"], "templates": [{"name": "C1", "front": "{{Q}}", "back": "{{A}}"}]}))
