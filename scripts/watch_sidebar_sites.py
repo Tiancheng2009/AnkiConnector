@@ -284,6 +284,20 @@ def report_md(results: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def chromium(p, persistent_folder: str | None = None, **options):
+    """Playwright's own Chromium; if it couldn't be installed on this system, the machine's Google Chrome instead
+    (GitHub's runners have it). Returns (browser or None, context-or-None)."""
+    for extra in ({}, {"channel": "chrome"}):
+        try:
+            if persistent_folder:
+                return None, p.chromium.launch_persistent_context(persistent_folder, **options, **extra)
+            return p.chromium.launch(**options, **extra), None
+        except Exception as e:  # noqa: BLE001 - try the next browser, then give up
+            if extra:
+                raise
+            print(f"Playwright's Chromium didn't start ({type(e).__name__}); trying Google Chrome.", flush=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="report")
@@ -303,11 +317,9 @@ def main() -> int:
         if args.profile:
             folder = os.path.abspath(os.path.expanduser(args.profile))
             os.makedirs(folder, mode=0o700, exist_ok=True)
-            context = p.chromium.launch_persistent_context(folder, viewport={"width": 1280, "height": 900},
-                                                           locale="en-US", **launch)
-            browser = None
+            browser, context = chromium(p, folder, viewport={"width": 1280, "height": 900}, locale="en-US", **launch)
         else:
-            browser = p.chromium.launch(**launch)
+            browser, _ = chromium(p, **launch)
             context = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US")
         for key in [k.strip() for k in args.sites.split(",") if k.strip()]:
             print(f"Checking {key}...", flush=True)

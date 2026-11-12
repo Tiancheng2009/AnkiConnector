@@ -50,7 +50,10 @@ site = dict(sites["chatgpt"], submit=["#no-such-button"])
 out = tempfile.mkdtemp()
 exe = os.environ.get("PLAYWRIGHT_CHROMIUM") or ("/opt/pw-browsers/chromium" if os.path.exists("/opt/pw-browsers/chromium") else None)
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True, executable_path=exe, args=["--no-sandbox"])
+    if exe:
+        browser = p.chromium.launch(headless=True, executable_path=exe, args=["--no-sandbox"])
+    else:
+        browser, _ = w.chromium(p, headless=True, args=["--no-sandbox"])  # Playwright's Chromium, else Chrome
     context = browser.new_context()
     context.route("https://chatgpt.com/**", lambda route: route.fulfill(status=200, content_type="text/html", body=CHEATER))
     result = w.check_site(context, "chatgpt", site, out, signed_in=False)

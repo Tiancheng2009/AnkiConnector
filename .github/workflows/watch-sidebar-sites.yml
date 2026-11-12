@@ -51,8 +51,8 @@ jobs:
 
       - name: Install Chromium and xvfb
         run: |
-          pip install playwright==1.55.0
-          python -m playwright install --with-deps chromium
+          pip install playwright==1.64.0  # 1.64+ supports Ubuntu 26.04 (ubuntu-latest)
+          python -m playwright install --with-deps chromium || echo "::warning::Playwright's Chromium didn't install; the check uses the runner's Google Chrome."
           sudo apt-get install -y -q xvfb
 
       - name: Check the sites (signed out)
