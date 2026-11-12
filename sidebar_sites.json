@@ -1,11 +1,12 @@
 {
-    "version": 1,
+    "version": 2,
     "updated": "2026-11-12",
     "sites": {
         "chatgpt": {
             "name": "ChatGPT",
             "url": "https://chatgpt.com/",
             "input": [
+                "#mobile-composer-prompt",
                 "#prompt-textarea",
                 "div.ProseMirror[contenteditable=\"true\"]",
                 "textarea[name=\"prompt-textarea\"]"
