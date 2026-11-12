@@ -226,6 +226,7 @@ check("still one template after the repeated rename", lambda: [t["name"] for t i
 call("update_note_type", {"name": "Basic", "templates": [{"name": "Front Side", "new_name": "Card 1"}]})
 check("template name in other case edits that template without confirmation", lambda: call("update_note_type", {"name": "Basic", "templates": [{"name": "card 1", "back": "{{FrontSide}}<hr id=answer>{{Back}}!"}]})["templates"] == ["Card 1"] or 1/0)
 check("the edit reached Card 1", lambda: col.models.by_name("Basic")["tmpls"][0]["afmt"].endswith("{{Back}}!") or 1/0)
+check("unknown sort_field: clear error", lambda: call("update_note_type", {"name": "Basic", "sort_field": "back"}), "No field named back")
 check("delete unknown note type -> not found", lambda: call("delete_note_type", {"name": "Ghost", "confirm_full_sync": True}), "Note type not found")
 check("remove unknown field -> clear error", lambda: call("note_type_fields", {"name": "Basic", "remove": ["Ghost"], "confirm_full_sync": True}), "No field named")
 check("create_note_type works", lambda: call("create_note_type", {"name": "EdgeNT", "fields": ["Q", "A"], "templates": [{"name": "C1", "front": "{{Q}}", "back": "{{A}}"}]}))

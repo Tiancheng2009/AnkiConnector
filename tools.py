@@ -1189,7 +1189,10 @@ def update_note_type(col, a):
             raise ToolError(f"No template named {name}")
         mm.remove_template(m, tmpl)
     if a.get("sort_field"):
-        mm.set_sort_index(m, [f["name"] for f in m["flds"]].index(a["sort_field"]))
+        names = [f["name"] for f in m["flds"]]
+        if a["sort_field"] not in names:
+            raise ToolError(f"No field named {a['sort_field']} (has {', '.join(names)}). Nothing was changed.")
+        mm.set_sort_index(m, names.index(a["sort_field"]))
     mm.update_dict(m)
     return _nt_summary(col, mm.get(m["id"]))
 
