@@ -12,5 +12,5 @@
     "sidebar_ai": "chatgpt",
     "sidebar_prompt": "Help me understand this Anki flashcard:",
     "sidebar_show_when_reviewing": false,
-    "sidebar_shortcut": "Ctrl+Shift+S"
+    "sidebar_shortcut": "Ctrl+Shift+K"
 }

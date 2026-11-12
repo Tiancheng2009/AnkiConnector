@@ -1,24 +1,25 @@
-"""Daily check that the AI sidebar still works on the real ChatGPT, Claude and Gemini pages, and a fix when it doesn't.
+"""Checks that the AI sidebar still works on the real ChatGPT, Claude and Gemini pages, and finds a fix when it doesn't.
 
-For each site it opens the page in Chromium (headed, under xvfb), runs the add-on's own sidebar_paste.js, and does
-what "Search card" does, except that it never sends anything:
+For each site it opens the page in Chromium (headed; under xvfb on Linux servers), runs the add-on's own
+sidebar_paste.js, and does what "Search card" does, except that it never sends anything:
 
 1. finds the message box with the selectors in sidebar_sites.json;
-2. pastes text with a real Ctrl+V from the system clipboard (xclip), and checks it landed;
-3. pastes a small image the same way, and checks the page shows an attachment (signed-in checks only);
+2. pastes text with a real Ctrl+V (Cmd+V on macOS), and checks it landed;
+3. pastes a small image the same way, and checks the page shows an attachment (signed-in runs only);
 4. checks the site's send button can be found (Enter is what the add-on presses first).
 
 When a selector no longer matches but the box, attachment or send button can still be found another way, it writes
-new selectors into sidebar_sites.json (with --write-fixes) and bumps its version; the workflow then opens a pull
-request. Once merged, every installed add-on picks the new selectors up (sidebar_sites.fetch_latest).
+new selectors (with --write-fixes) and bumps the version. The daily workflow turns that into a pull request; once
+merged, installed add-ons pick it up (sidebar_sites.fetch_latest).
 
-Being signed in: Claude needs it, and ChatGPT and Gemini show more (image uploads) when signed in. Put a site's
-cookies, exported as JSON (e.g. with the Cookie-Editor browser extension), in the repository secret
-SIDEBAR_COOKIES_CHATGPT, SIDEBAR_COOKIES_CLAUDE or SIDEBAR_COOKIES_GEMINI. Use a spare account: anyone who can
-change this repository's workflows can use those cookies. Without them, the check covers what a signed-out visitor
-sees, and says what it couldn't check.
+No account is ever signed in on GitHub, and no cookies or passwords are ever stored there. The daily workflow checks
+what a signed-out visitor sees (ChatGPT and Gemini show their chat box signed out; Claude doesn't, so it shows as
+"couldn't check"). To check signed in, run it on your own computer with your own browser profile, which never
+leaves it; sign in by hand in the window that opens the first time:
 
-    xvfb-run -a python scripts/watch_sidebar_sites.py --out report [--write-fixes] [--sites claude,gemini]
+    python scripts/watch_sidebar_sites.py --profile ~/.aiconnector-site-check --out report [--sites claude]
+
+--profile is refused on CI servers.
 
 Writes report/report.json, report/report.md and a screenshot of each message box area (never the whole page, so no
 chat history ends up in the report).
@@ -31,7 +32,6 @@ import datetime
 import json
 import os
 import struct
-import subprocess
 import sys
 import time
 import zlib
@@ -56,27 +56,20 @@ def png(width: int = 48, height: int = 32) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
-def clipboard(data: bytes, mime: str) -> None:
-    """Put data on the X clipboard, as copying in any app would. xclip keeps serving it in the background."""
-    subprocess.run(["xclip", "-selection", "clipboard", "-t", mime, "-i"], input=data, check=True, timeout=10)
+PASTE_KEY = "Meta+V" if sys.platform == "darwin" else "Control+V"
+
+
+def paste(page, text: str | None = None, image: bytes | None = None) -> None:
+    """Put text or a PNG on the clipboard through the browser, then press the real paste key, like a person."""
+    if text is not None:
+        page.evaluate("t => navigator.clipboard.writeText(t)", text)
+    else:
+        page.evaluate("""async (bytes) => {
+            const blob = new Blob([new Uint8Array(bytes)], {type: "image/png"});
+            await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]);
+        }""", list(image or b""))
     time.sleep(0.3)
-
-
-def cookies_for(key: str) -> list[dict]:
-    raw = os.environ.get(f"SIDEBAR_COOKIES_{key.upper()}", "").strip()
-    if not raw:
-        return []
-    out = []
-    for c in json.loads(raw):
-        same = str(c.get("sameSite", "Lax")).lower()
-        cookie = {"name": c["name"], "value": c["value"], "domain": c["domain"], "path": c.get("path", "/"),
-                  "secure": bool(c.get("secure", True)), "httpOnly": bool(c.get("httpOnly", False)),
-                  "sameSite": {"strict": "Strict", "none": "None", "no_restriction": "None"}.get(same, "Lax")}
-        expires = c.get("expirationDate", c.get("expires"))
-        if isinstance(expires, (int, float)) and expires > 0:
-            cookie["expires"] = float(expires)
-        out.append(cookie)
-    return out
+    page.keyboard.press(PASTE_KEY)
 
 
 def aic(page, call: str):
@@ -121,20 +114,20 @@ FIND_NEW_JS = """
 """
 
 
-def check_site(browser, key: str, site: dict, out_dir: str) -> dict:
+def check_site(context, key: str, site: dict, out_dir: str, signed_in: bool) -> dict:
     name = site["name"]
-    result: dict = {"site": key, "name": name, "signed_in": False, "status": "ok", "notes": [], "fix": {}}
-    cookies = cookies_for(key)
-    context = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US")
-    if cookies:
-        context.add_cookies(cookies)
-        result["signed_in"] = True
+    result: dict = {"site": key, "name": name, "signed_in": signed_in, "status": "ok", "notes": [], "fix": {}}
     page = context.new_page()
     try:
         page.goto(site["url"], wait_until="domcontentloaded", timeout=60_000)
+        origin = "https://" + sidebar_sites.host_of(page.url) if sidebar_sites.host_of(page.url) else None
+        if origin:
+            context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
         found = None
         for _ in range(30):  # the chat apps take a few seconds to draw their box
             time.sleep(1)
+            if not sidebar_sites.is_chat_page(page.url, key):
+                continue  # like the add-on: never run anything on a sign-in or other page
             found = aic(page, f"window.__aic.focus({json.dumps(site['input'])})")
             if found.get("found") and not found.get("guessed"):
                 break
@@ -144,8 +137,8 @@ def check_site(browser, key: str, site: dict, out_dir: str) -> dict:
             blocked = any(b in title or b in body for b in BLOCKED)
             result["status"] = "unchecked"
             result["notes"].append("The site showed a bot check, so nothing could be checked." if blocked else
-                                   f"No message box on the page (signed out?). Add SIDEBAR_COOKIES_{key.upper()} "
-                                   "to check it signed in.")
+                                   "No message box (this site needs signing in). Check it signed in on your own "
+                                   "computer: scripts/watch_sidebar_sites.py --profile <folder>.")
             page.screenshot(path=os.path.join(out_dir, f"{key}.png"), clip={"x": 0, "y": 0, "width": 1280,
                                                                              "height": 300})
             return result
@@ -165,8 +158,7 @@ def check_site(browser, key: str, site: dict, out_dir: str) -> dict:
 
         # 2. text, by a real paste
         aic(page, f"window.__aic.focus({json.dumps(inputs)})")
-        clipboard(TEST_TEXT.encode(), "text/plain")
-        page.keyboard.press("Control+V")
+        paste(page, text=TEST_TEXT)
         time.sleep(1)
         if aic(page, f"window.__aic.contains({json.dumps(inputs)}, {json.dumps(TEST_TEXT)})").get("contains"):
             result["notes"].append("Text paste works.")
@@ -194,8 +186,7 @@ def check_site(browser, key: str, site: dict, out_dir: str) -> dict:
             before = aic(page, f"window.__aic.attachments({json.dumps(site['attachments'])})")["count"]
             page.evaluate(FIND_NEW_JS, ["mark", inputs])
             aic(page, f"window.__aic.focus({json.dumps(inputs)})")
-            clipboard(png(), "image/png")
-            page.keyboard.press("Control+V")
+            paste(page, image=png())
             after = before
             for _ in range(15):
                 time.sleep(1)
@@ -226,13 +217,13 @@ def check_site(browser, key: str, site: dict, out_dir: str) -> dict:
                                 clip={"x": 0, "y": y, "width": 1280, "height": min(400, 900 - y)})
         except Exception:  # noqa: BLE001 - the picture is only a help
             pass
-        page.keyboard.press("Control+A")
+        page.keyboard.press("Meta+A" if sys.platform == "darwin" else "Control+A")
         page.keyboard.press("Delete")
     except Exception as e:  # noqa: BLE001
         result["status"] = "unchecked"
         result["notes"].append(f"The check itself failed: {type(e).__name__}: {str(e)[:300]}")
     finally:
-        context.close()
+        page.close()
     return result
 
 
@@ -269,19 +260,33 @@ def main() -> int:
     ap.add_argument("--out", default="report")
     ap.add_argument("--sites", default=",".join(sidebar_sites.SITES))
     ap.add_argument("--write-fixes", action="store_true")
+    ap.add_argument("--profile", help="your own browser profile folder, for checking signed in (your computer only)")
     args = ap.parse_args()
+    if args.profile and (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
+        sys.exit("--profile is for your own computer only: never sign in to an account on a CI server.")
     os.makedirs(args.out, exist_ok=True)
     sites = sidebar_sites.load()["sites"]
     from playwright.sync_api import sync_playwright
 
     results = []
+    launch = {"headless": False, "args": ["--disable-blink-features=AutomationControlled"]}
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=False, args=["--disable-blink-features=AutomationControlled"])
+        if args.profile:
+            folder = os.path.abspath(os.path.expanduser(args.profile))
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            context = p.chromium.launch_persistent_context(folder, viewport={"width": 1280, "height": 900},
+                                                           locale="en-US", **launch)
+            browser = None
+        else:
+            browser = p.chromium.launch(**launch)
+            context = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US")
         for key in [k.strip() for k in args.sites.split(",") if k.strip()]:
             print(f"Checking {key}...", flush=True)
-            results.append(check_site(browser, key, sites[key], args.out))
+            results.append(check_site(context, key, sites[key], args.out, signed_in=bool(args.profile)))
             print(f"  {results[-1]['status']}: {' '.join(results[-1]['notes'])}", flush=True)
-        browser.close()
+        context.close()
+        if browser:
+            browser.close()
     changed = write_fixes(results) if args.write_fixes else False
     with open(os.path.join(args.out, "report.json"), "w", encoding="utf-8") as f:
         json.dump({"results": results, "fixes_written": changed}, f, indent=2)

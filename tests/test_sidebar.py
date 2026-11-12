@@ -152,7 +152,7 @@ check("menu has the sidebar, Search card and settings",
       labels[-3:] == ["AI sidebar", "Search card in AI sidebar", "AI sidebar settings..."], labels)
 check("startup didn't open the sidebar or load a web page", sidebar._dock is None)
 send_action = next(a for a in mw.form.menuAIConnector.actions() if a.text() == "Search card in AI sidebar")
-check("Search card has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+S")
+check("Search card has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+K")
 
 
 # ---------------------------------------------------------------- the Search card button in the bottom bar
@@ -233,9 +233,11 @@ dock = sidebar.show(True)
 pump(0.5)
 
 
-def open_page(html_text):
+def open_page(html_text, url=None):
+    """Show a stand-in page as if it were at url (default: the chosen AI's chat page)."""
     dock.loaded = False
-    dock.view.setHtml(html_text, QUrl("https://chat.example/"))
+    url = url or "https://" + sorted(sidebar_sites.CHAT_HOSTS[dock.site_key])[0] + "/"
+    dock.view.setHtml(html_text, QUrl(url))
     wait_until(lambda: dock.loaded)
     pump(0.3)
 
@@ -256,13 +258,13 @@ def set_site(key, **selectors):
     sidebar._sites = sidebar_sites.load()
     sidebar._sites["sites"][key].update(selectors)
     config["sidebar_ai"] = key
-    dock.site_key = key
+    dock.open_site(key)
 
 
 print("search card: not reviewing")
 mw.state = "deckBrowser"
-open_page(chat_page())
 set_site("chatgpt")
+open_page(chat_page())
 search()
 check("asks to start reviewing first", "Start reviewing" in dock.status.text(), dock.status.text())
 check("nothing pasted", js("window.pastes") == 0)
@@ -299,16 +301,16 @@ sent = js("window.sent")
 check("native paste lands and is sent", len(sent) == 1 and "Plain box question" in sent[0]["text"], sent)
 
 print("search card: Enter doesn't send, the send button does")
-open_page(chat_page(enter="false"))
 set_site("chatgpt", submit=["#send"])
+open_page(chat_page(enter="false"))
 question["html"] = "Button-only site"
 search(60)
 sent = js("window.sent")
 check("falls back to the site's send button", len(sent) == 1 and "Button-only site" in sent[0]["text"], sent)
 
 print("search card: site changed, old selectors don't match")
-open_page(chat_page(boxid="nothing-here").replace("id=prompt-textarea", "id=brand-new-box"))
 set_site("claude", input=["#prompt-textarea", "div.old-class[contenteditable=true]"])
+open_page(chat_page(boxid="nothing-here").replace("id=prompt-textarea", "id=brand-new-box"))
 question["html"] = "Renamed box question"
 search()
 sent = js("window.sent")
@@ -321,12 +323,116 @@ check("the site check can suggest a selector for it",
       (picked.get("guess") or {}).get("suggested") == "#brand-new-box", picked)
 
 print("search card: not signed in (no chat box)")
-open_page("<html><body><h1>Log in</h1><a href=#>Continue with Google</a></body></html>")
 set_site("gemini")
+open_page("<html><body><h1>Welcome</h1></body></html>")
 sidebar.FIND_TRIES = 3
 search()
 check("explains to sign in", "sign in" in dock.status.text().lower() and "Gemini" in dock.status.text(),
       dock.status.text())
+
+
+# ---------------------------------------------------------------- signing in safely
+
+print("signing in: only the AI and its official sign-in pages, ever")
+allowed = sidebar_sites.allowed_in_panel
+for url, key, want in [
+        ("https://chatgpt.com/c/123", "chatgpt", True), ("https://auth.openai.com/log-in", "chatgpt", True),
+        ("https://accounts.google.com/signin", "chatgpt", True), ("https://appleid.apple.com/auth", "claude", True),
+        ("https://claude.ai/login", "claude", True), ("https://accounts.google.de/x", "gemini", True),
+        ("https://gemini.google.com/app", "gemini", True),
+        ("http://accounts.google.com/signin", "gemini", False),          # not https
+        ("https://sites.google.com/view/fake-login", "gemini", False),   # anyone can publish here
+        ("https://docs.google.com/forms/d/x", "gemini", False),
+        ("https://accounts.google.com.evil.example/", "gemini", False),  # look-alike
+        ("https://claude.ai.evil.example/login", "claude", False),
+        ("https://user:pw@claude.ai/", "claude", False),
+        ("https://login.live.com/", "claude", False),                    # not one of Claude's sign-ins
+        ("https://claude.ai/", "chatgpt", False),                        # another AI's site
+        ("javascript:alert(1)", "claude", False), ("file:///etc/passwd", "claude", False)]:
+    check(f"{'shows' if want else 'keeps out'} {url} ({key})", allowed(url, key) is want)
+check("the chat page counts as the chat page", sidebar_sites.is_chat_page("https://claude.ai/new", "claude"))
+check("a sign-in page doesn't", not sidebar_sites.is_chat_page("https://accounts.google.com/", "claude"))
+
+print("signing in: a link to any other page opens in the user's own browser")
+opened = []
+from aqt.qt import QDesktopServices
+QDesktopServices.openUrl = staticmethod(lambda url: opened.append(url.toString()) or True)
+set_site("claude")
+open_page(chat_page())
+dock.view.page().runJavaScript("location.href = 'https://claude-login.example/phish'")
+wait_until(lambda: opened, 5); pump(0.5)
+check("look-alike page opened outside, not in the panel",
+      opened == ["https://claude-login.example/phish"] and dock.on_chat_page(), (opened, dock.view.url().toString()))
+dock.view.page().runJavaScript("window.open('https://example.com/article', '_blank')")
+wait_until(lambda: len(opened) > 1, 5)
+check("links that open a new tab go to the user's browser", opened[-1:] == ["https://example.com/article"], opened)
+
+print("signing in: the real address is shown while signing in, hidden on the chat")
+open_page("<html><body><form><input type=email><input type=password></form></body></html>",
+          "https://accounts.google.com/signin")
+check("sign-in page shows its address with a lock",
+      dock.address.isVisible() and "accounts.google.com" in dock.address.text(), dock.address.text())
+before_clip = QApplication.clipboard().text()
+search()
+check("Search card does nothing on a sign-in page", js("window.pastes === undefined") is True
+      and "signing in" in dock.status.text().lower(), dock.status.text())
+check("clipboard untouched", QApplication.clipboard().text() == before_clip)
+got = {}
+dock.view.page().runJavaScript(sidebar._paste_js() + "\nwindow.__aic.focus(['input'])",
+                               lambda r: got.update(json.loads(r)))
+wait_until(lambda: got)
+check("the paste script itself refuses any page with a password box", got.get("found") is False, got)
+open_page(chat_page())
+check("address hidden again on the chat page", not dock.address.isVisible())
+
+print("signing in: what pages in the panel can't do")
+secret = QMimeData(); secret.setText("my-password-123")
+QApplication.clipboard().setMimeData(secret)
+res = {}
+dock.view.page().runJavaScript("""
+  navigator.clipboard.readText().then(t => window.__r = 'read:' + t, e => window.__r = 'denied');
+  document.execCommand('paste') ? 'pasted' : 'no';""", lambda r: res.update(execPaste=r))
+wait_until(lambda: "execPaste" in res, 5); pump(1.0)
+check("can't read the clipboard", js("window.__r") == "denied", js("window.__r"))
+check("can't paste by script", res.get("execPaste") == "no" and "my-password" not in str(js("document.body.innerText")))
+perm = {}
+dock.view.page().runJavaScript("navigator.mediaDevices && navigator.mediaDevices.getUserMedia({audio:true})"
+                               ".then(() => window.__m = 'yes', () => window.__m = 'denied'); 1", lambda r: None)
+pump(1.5)
+check("can't use the microphone", js("window.__m") in ("denied", None), js("window.__m"))
+folder = os.path.join(sidebar._user_files(), "sidebar_browser")
+check("sign-in kept in a folder only this account can open", os.stat(folder).st_mode & 0o077 == 0,
+      oct(os.stat(folder).st_mode))
+check("own browser profile, apart from Anki's", dock.profile.storageName() == "AIConnectorSidebar"
+      and not dock.profile.isOffTheRecord())
+
+
+# ---------------------------------------------------------------- the shortcut
+
+print("shortcut")
+import re as _re
+import aqt as _aqt_pkg
+anki_dirs = [os.path.dirname(_aqt_pkg.__file__)]
+anki_dirs += [os.path.join(p, "_aqt") for p in sys.path if os.path.isdir(os.path.join(p, "_aqt"))]
+used = set()
+for base in anki_dirs:
+    for dirpath, _dirs, names in os.walk(base):
+        for n in names:
+            if n.endswith((".py", ".js")):
+                text_ = open(os.path.join(dirpath, n), encoding="utf-8", errors="ignore").read()
+                used |= {m.replace("Control", "Ctrl").lower() for m in
+                         _re.findall(r"(?:Ctrl|Control)\+Shift\+[A-Za-z0-9]+", text_)}
+check("Anki's shortcuts were found to compare against", "ctrl+shift+p" in used and "ctrl+shift+s" in used, used)
+check(f"{sidebar.DEFAULT_SHORTCUT} isn't used anywhere in Anki", sidebar.DEFAULT_SHORTCUT.lower() not in used,
+      sorted(used))
+from aqt.qt import QAction
+clash = QAction("Another add-on", mw); clash.setShortcut("Ctrl+Shift+K"); mw.addAction(clash)
+sidebar.apply_config()
+check("if another add-on already uses it, Search card leaves it alone",
+      sidebar._menu_actions["send"].shortcut().isEmpty())
+mw.removeAction(clash); clash.setParent(None)
+sidebar.apply_config()
+check("and takes it back once free", sidebar._menu_actions["send"].shortcut().toString() == "Ctrl+Shift+K")
 
 
 # ---------------------------------------------------------------- settings window
@@ -343,7 +449,8 @@ QTimer.singleShot(300, fill_settings)
 sidebar.show_settings()
 check("settings saved", config["sidebar_ai"] == "claude" and config["sidebar_show_when_reviewing"] is True
       and config["sidebar_prompt"] == "Quiz me on this:", {k: v for k, v in config.items() if "sidebar" in k})
-check("sidebar switched to the chosen AI", dock.site_key == "claude" and dock.windowTitle() == "Claude")
+check("sidebar switched to the chosen AI", dock.site_key == "claude" and dock.windowTitle() == "Claude",
+      (dock.site_key, dock.windowTitle()))
 dock.hide()
 sidebar._on_state_change("review", "overview")
 check("opens on its own when reviewing, if asked to", dock.isVisible())

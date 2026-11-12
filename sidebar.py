@@ -31,7 +31,7 @@ from . import card_front, sidebar_sites
 ADDON_KEY = __name__.split(".")[0]
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PROMPT = "Help me understand this Anki flashcard:"
-DEFAULT_SHORTCUT = "Ctrl+Shift+S"
+DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
 PYCMD = "aiconnector:search_card"
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
 IMAGE_DELAY_MS = 900   # images take longer: the site reads and uploads them
@@ -100,51 +100,136 @@ def _paste_js() -> str:
 
 # ---------------------------------------------------------------- the browser
 
+def _private_folder(path: str) -> str:
+    """A folder only this computer account can open (on macOS and Linux; Windows user folders already are)."""
+    os.makedirs(path, exist_ok=True)
+    if os.name == "posix":
+        os.chmod(path, 0o700)
+    return path
+
+
 def _make_profile(parent: Any) -> Any:
-    """A browser profile of its own that keeps the user signed in between Anki sessions."""
+    """The sidebar's own browser profile, kept apart from Anki's (whose pages run card templates' scripts), so
+    nothing else in Anki can see the sign-in. It keeps the user signed in between Anki sessions, and stores no
+    passwords: Qt WebEngine has no password saving."""
     from aqt.qt import QWebEngineProfile
 
     profile = QWebEngineProfile("AIConnectorSidebar", parent)
-    folder = os.path.join(_user_files(), "sidebar_browser")
+    folder = _private_folder(os.path.join(_user_files(), "sidebar_browser"))
     profile.setPersistentStoragePath(folder)
     profile.setCachePath(os.path.join(folder, "cache"))
     profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
     # Some sign-in pages turn away browsers that name themselves "QtWebEngine"; it is Chromium underneath.
     profile.setHttpUserAgent(re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent()))
+    profile.downloadRequested.connect(lambda item: item.cancel())  # nothing is ever saved to the computer
     return profile
 
 
+def _lock_down(page: Any) -> None:
+    """What a page in the sidebar may not do: read the clipboard (which may hold a password), use the camera,
+    microphone, location or notifications, or accept a bad certificate."""
+    from aqt.qt import QWebEnginePage, QWebEngineSettings
+
+    settings = page.settings()
+    for attr, on in [("JavascriptCanAccessClipboard", False), ("JavascriptCanPaste", False),
+                     ("PluginsEnabled", False), ("LocalContentCanAccessRemoteUrls", False),
+                     ("LocalContentCanAccessFileUrls", False), ("ScreenCaptureEnabled", False),
+                     ("AllowRunningInsecureContent", False), ("AllowGeolocationOnInsecureOrigins", False)]:
+        if hasattr(QWebEngineSettings.WebAttribute, attr):
+            settings.setAttribute(getattr(QWebEngineSettings.WebAttribute, attr), on)
+    if hasattr(page, "permissionRequested"):  # Qt 6.8+
+        page.permissionRequested.connect(lambda permission: permission.deny())
+    if hasattr(page, "featurePermissionRequested"):  # older Qt
+        page.featurePermissionRequested.connect(
+            lambda origin, feature: page.setFeaturePermission(
+                origin, feature, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser))
+    if hasattr(page, "certificateError"):
+        page.certificateError.connect(lambda error: error.rejectCertificate())
+
+
+def _open_outside(url: Any) -> None:
+    """Show a page that isn't the AI or its sign-in in the user's own browser, where they can see the address."""
+    from aqt.qt import QDesktopServices
+
+    if url.scheme() in ("http", "https"):
+        QDesktopServices.openUrl(url)
+
+
 def _page_class() -> type:
-    from aqt.qt import QDesktopServices, QWebEnginePage, QWebEngineView
+    from aqt.qt import QWebEnginePage, QWebEngineView
 
     class ExternalLink(QWebEnginePage):
         """Links that open a new tab go to the user's own browser instead."""
 
         def acceptNavigationRequest(self, url: Any, *_args: Any) -> bool:
-            QDesktopServices.openUrl(url)
+            _open_outside(url)
             self.deleteLater()
             return False
 
     class Page(QWebEnginePage):
+        """A page in the sidebar. It only ever shows the chosen AI's chat site and that AI's official sign-in pages
+        (sidebar_sites.allowed_in_panel). Anything else opens in the user's own browser instead, so a look-alike
+        sign-in page can never appear here, where there is no address bar to check."""
+
+        def __init__(self, profile: Any, parent: Any, site_key: Callable[[], str]) -> None:
+            super().__init__(profile, parent)
+            self.site_key = site_key
+            _lock_down(self)
+
+        def acceptNavigationRequest(self, url: Any, kind: Any, is_main_frame: bool) -> bool:
+            if not is_main_frame:
+                return True  # frames inside an allowed page (e.g. a bot check); they can't change the address
+            if url.scheme() == "about" or (url.scheme() == "data" and
+                                           kind == QWebEnginePage.NavigationType.NavigationTypeTyped):
+                return True  # blank pages and setHtml(), never from a link
+            if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
+                return True
+            _open_outside(url)
+            return False
+
         def createWindow(self, kind: Any) -> Any:
             tabs = (QWebEnginePage.WebWindowType.WebBrowserTab, QWebEnginePage.WebWindowType.WebBrowserBackgroundTab)
             if kind in tabs:
                 return ExternalLink(self.profile(), self)
-            # Sign-in pop-ups (Google, Apple, Microsoft) stay inside, so the session lands in this profile.
+            # Sign-in pop-ups (Google, Apple, Microsoft) stay inside, so the session lands in this profile. They
+            # follow the same rules, and show their address with a lock.
             popup = QDialog(mw)
             popup.setWindowTitle("Sign in")
             popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             popup.resize(520, 680)
+            layout = QVBoxLayout(popup)
+            layout.setContentsMargins(0, 0, 0, 0)
+            address = _address_label(popup)
+            layout.addWidget(address)
             view = QWebEngineView(popup)
-            page = Page(self.profile(), view)
+            page = Page(self.profile(), view, self.site_key)
             view.setPage(page)
+            view.urlChanged.connect(lambda url: _show_address(address, url.toString(), self.site_key(), True))
             page.windowCloseRequested.connect(popup.close)
-            QVBoxLayout(popup).addWidget(view)
-            popup.layout().setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(view)
             popup.show()
             return page
 
     return Page
+
+
+def _address_label(parent: Any) -> QLabel:
+    label = QLabel("", parent)
+    label.setContentsMargins(8, 4, 8, 4)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.hide()
+    return label
+
+
+def _show_address(label: QLabel, url: str, key: str, always: bool = False) -> None:
+    """While signing in, show the real address of the page asking for the password, with a lock (https only;
+    nothing else can be shown). Hidden on the chat page itself, so the chat looks like the normal one."""
+    host = sidebar_sites.host_of(url)
+    if host and (always or not sidebar_sites.is_chat_page(url, key)):
+        label.setText(f"\U0001F512 Signing in at <b>{host}</b>")
+        label.show()
+    else:
+        label.hide()
 
 
 class SidebarDock(QDockWidget):
@@ -157,6 +242,8 @@ class SidebarDock(QDockWidget):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
+        self.address = _address_label(body)
+        layout.addWidget(self.address)
         self.status = QLabel("", body)
         self.status.setWordWrap(True)
         self.status.hide()
@@ -166,12 +253,13 @@ class SidebarDock(QDockWidget):
         self.setWidget(body)
         # Created after the view, so Qt deletes the page before the profile when Anki closes.
         self.profile = _make_profile(self)
-        self.view.setPage(_page_class()(self.profile, self.view))
         self.site_key = ""
+        self.view.setPage(_page_class()(self.profile, self.view, lambda: self.site_key))
         self.loaded = False
         self.sender: _Sender | None = None
         self.view.loadStarted.connect(lambda: setattr(self, "loaded", False))
         self.view.loadFinished.connect(lambda _ok: setattr(self, "loaded", True))
+        self.view.urlChanged.connect(lambda url: _show_address(self.address, url.toString(), self.site_key))
         self.open_site(chosen_site())
         self.setMinimumWidth(320)
         self.visibilityChanged.connect(_sync_menu)
@@ -185,6 +273,9 @@ class SidebarDock(QDockWidget):
 
         self.view.setUrl(QUrl(sidebar_sites.SITES[key]["url"]))
 
+    def on_chat_page(self) -> bool:
+        return sidebar_sites.is_chat_page(self.view.page().url().toString(), self.site_key)
+
     def say(self, text: str, error: bool = False) -> None:
         self.status.setText(text)
         self.status.setStyleSheet("color: #c0392b;" if error else "color: palette(mid);")
@@ -197,8 +288,13 @@ class SidebarDock(QDockWidget):
             QApplication.sendEvent(target, QKeyEvent(kind, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier, "\r"))
 
     def run_js(self, call: str, done: Callable[[dict], None]) -> None:
-        """Run a window.__aic call in the page (in its own JavaScript world, out of the site's way)."""
+        """Run a window.__aic call in the page, in its own JavaScript world out of the site's way. Only ever on the
+        AI's chat page: never on a sign-in page or anything else."""
         from aqt.qt import QWebEngineScript
+
+        if not self.on_chat_page():
+            done({"found": False, "signIn": True})
+            return
 
         def parse(result: Any) -> None:
             try:
@@ -254,6 +350,9 @@ class _Sender:
                      "Search card again.", error=True)
 
     def _focused(self, r: dict) -> None:
+        if not r.get("found") and r.get("signIn") and self.dock.loaded:
+            return self._finish(f"Finish signing in to {self.site['name']} here, then press Search card again.",
+                                error=True)
         if not r.get("found"):
             return self._retry_find()
         self.guessed = bool(r.get("guessed"))
@@ -264,6 +363,8 @@ class _Sender:
     def _paste(self, fill: Callable[[QMimeData], None]) -> None:
         from aqt.qt import QWebEnginePage
 
+        if not self.dock.on_chat_page():
+            return  # the page moved on (e.g. to a sign-in page): nothing of ours goes there
         data = QMimeData()
         fill(data)
         self.clipboard.setMimeData(data)
@@ -404,7 +505,19 @@ def apply_config() -> None:
         _dock.open_site(chosen_site())
     action = _menu_actions.get("send")
     if action is not None:
-        action.setShortcut(QKeySequence(_shortcut()))
+        _set_shortcut(action)
+
+
+def _set_shortcut(action: QAction) -> None:
+    """Give Search card its shortcut, unless something else in Anki (another add-on) already uses it."""
+    keys = QKeySequence(_shortcut())
+    taken = [a.text() for a in mw.findChildren(QAction) if a is not action and not keys.isEmpty()
+             and a.shortcut().matches(keys) == QKeySequence.SequenceMatch.ExactMatch]
+    if taken:
+        print(f"AI Assistant Connector: {keys.toString()} is already used by {taken[0]!r}; Search card has no "
+              "shortcut. Change sidebar_shortcut in the add-on's config.")
+        keys = QKeySequence()
+    action.setShortcut(keys)
 
 
 def _shortcut() -> str:
@@ -454,7 +567,7 @@ def add_menu_items(menu: Any) -> None:
     show_action.toggled.connect(toggle)
     menu.addAction(show_action)
     send_action = QAction("Search card in AI sidebar", menu)
-    send_action.setShortcut(QKeySequence(_shortcut()))
+    _set_shortcut(send_action)
     send_action.triggered.connect(send_card)
     menu.addAction(send_action)
     settings_action = QAction("AI sidebar settings...", menu)

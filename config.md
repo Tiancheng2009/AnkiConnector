@@ -74,4 +74,4 @@ bottom of the review screen that asks the AI about the front of the card you're 
 - **sidebar_prompt** – text put before the card (default `"Help me understand this Anki flashcard:"`).
 - **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Search card. `true`:
   it also opens whenever you start reviewing.
-- **sidebar_shortcut** – keyboard shortcut for Search card (default `"Ctrl+Shift+S"`).
+- **sidebar_shortcut** – keyboard shortcut for Search card (default `"Ctrl+Shift+K"`).

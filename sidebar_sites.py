@@ -4,15 +4,17 @@ The selectors live in sidebar_sites.json. When ChatGPT, Claude or Gemini change 
 (.github/workflows/watch-sidebar-sites.yml) notices and opens a pull request with new selectors. Once that is merged
 into main, every add-on picks it up the next time its sidebar opens (fetch_latest), without a new add-on release.
 
-A downloaded file can only change selectors. The site addresses are fixed here, never taken from the download, and
-the file holds no code.
+A downloaded file can only change selectors. The site addresses, and the pages the sidebar may show at all
+(PANEL_HOSTS), are fixed here, never taken from the download, and the file holds no code.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
+from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLED = os.path.join(HERE, "sidebar_sites.json")
@@ -25,6 +27,52 @@ SITES: dict[str, dict[str, str]] = {
     "gemini": {"name": "Gemini", "url": "https://gemini.google.com/app"},
 }
 DEFAULT_SITE = "chatgpt"
+
+# The chat page itself: the only pages the add-on ever runs its own script on (to fill in the message box).
+CHAT_HOSTS: dict[str, set[str]] = {
+    "chatgpt": {"chatgpt.com", "chat.openai.com"},
+    "claude": {"claude.ai"},
+    "gemini": {"gemini.google.com"},
+}
+# Official sign-in pages each AI sends people through. The panel shows these (with their address and a lock) and
+# nothing else; any other link opens in the user's own browser, so no look-alike sign-in page can ever appear in
+# the panel, where there's no address bar to check.
+_GOOGLE = {"accounts.google.com", "accounts.youtube.com", "consent.google.com", "gds.google.com"}
+_APPLE = {"appleid.apple.com", "idmsa.apple.com"}
+_MICROSOFT = {"login.live.com", "login.microsoftonline.com", "account.live.com"}
+SIGN_IN_HOSTS: dict[str, set[str]] = {
+    "chatgpt": {"auth.openai.com", "auth0.openai.com"} | _GOOGLE | _APPLE | _MICROSOFT,
+    "claude": _GOOGLE | _APPLE,
+    "gemini": _GOOGLE,
+}
+_GOOGLE_COUNTRY = re.compile(r"^accounts\.google\.(com?\.)?[a-z]{2}$")  # accounts.google.de, accounts.google.co.uk
+
+
+def _host(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return ""
+    return (parts.hostname or "").lower() if parts.scheme == "https" and not parts.username else ""
+
+
+def is_chat_page(url: str, key: str) -> bool:
+    """An https page of the chosen AI's own chat site."""
+    return _host(url) in CHAT_HOSTS.get(key, set())
+
+
+def allowed_in_panel(url: str, key: str) -> bool:
+    """Whether the sidebar may show this page (https only): the chat site or one of its official sign-in pages."""
+    host = _host(url)
+    if not host:
+        return False
+    if host in CHAT_HOSTS.get(key, set()) or host in SIGN_IN_HOSTS.get(key, set()):
+        return True
+    return "accounts.google.com" in SIGN_IN_HOSTS.get(key, set()) and bool(_GOOGLE_COUNTRY.match(host))
+
+
+def host_of(url: str) -> str:
+    return _host(url)
 
 MAX_SELECTORS = 20
 MAX_SELECTOR_LEN = 300

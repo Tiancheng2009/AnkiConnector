@@ -85,8 +85,8 @@ Ask ChatGPT, Claude or Gemini about the card you're studying without typing it o
 1. **Pick your AI:** **AIConnector > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
    change the text put before the card (default "Help me understand this Anki flashcard:").
 2. **While reviewing, click Search card** at the bottom of the screen, next to **Edit** (or press
-   **Ctrl+Shift+S**). The AI opens in a panel beside the card, the front of the card (text and images) is pasted
-   into the chat, and it's sent.
+   **Ctrl+Shift+K**, which Anki doesn't use). The AI opens in a panel beside the card, the front of the card (text
+   and images) is pasted into the chat, and it's sent.
 3. The first time, sign in to the AI inside the panel. It remembers you after that.
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
@@ -98,12 +98,35 @@ Good to know:
 - Only the **front** of the card is sent: what you see before showing the answer. Sound and hidden hints are left
   out. Image occlusion cards aren't supported.
 - Your clipboard is put back the way it was afterwards.
-- Your sign-in stays on your computer, in the add-on's `user_files/sidebar_browser` folder.
 - Google sometimes refuses to sign in inside apps. If Gemini won't let you sign in, try ChatGPT or Claude.
 - **When a chat site changes its page:** a check runs every day (`.github/workflows/watch-sidebar-sites.yml`). If
   the AI's page changed, it finds the new message box and opens a pull request. Once that is merged, every copy of
   the add-on picks up the fix the next time its sidebar opens, with no new release. Until then, the sidebar uses the
   most likely text box on the page.
+
+**Signing in safely.** Your password goes only to the AI company or its sign-in partner (Google, Apple, Microsoft),
+never to this add-on:
+
+- **Only the real sites:** the panel only ever shows the AI you chose (https only) and that AI's official sign-in
+  pages. That list is fixed in the add-on's code (`sidebar_sites.py`), not downloaded. Any other link opens in your
+  own browser, so a fake sign-in page can't appear in the panel.
+- **You can see where you are:** while you sign in, the panel shows the page's real address with a lock (for example
+  "🔒 Signing in at accounts.google.com"). Pages with bad certificates are refused.
+- **The add-on stays out of sign-in:** it never runs anything on a sign-in page. Its paste script refuses any page
+  with a password box, and only ever touches the chat's message box.
+- **No passwords are stored:** the panel has no password saving. What keeps you signed in is the site's sign-in
+  cookie, kept in a separate browser profile apart from Anki's own pages (where card templates run their own
+  scripts). It's stored in `user_files/sidebar_browser`, a folder only your computer account can open. To sign
+  out, sign out in the panel or delete that folder.
+- **Pages in the panel can't** read your clipboard, paste by script, use your camera, microphone or location,
+  show notifications, or download files. The add-on's own paste puts your clipboard back afterwards.
+- **The daily site check never signs in:** no account, cookie or password is ever stored on GitHub. To check a site
+  signed in, run `scripts/watch_sidebar_sites.py --profile <folder>` on your own computer (it refuses to run that
+  way on a server). The job that visits the websites can't change the repository, and the selectors it proposes
+  are checked and reviewed in a pull request before anyone gets them.
+
+As with any app, other add-ons you install and anything else running as you on your computer can read your files,
+including that folder. Only install add-ons you trust.
 
 ## Is it safe?
 

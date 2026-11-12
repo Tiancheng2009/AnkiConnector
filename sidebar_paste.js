@@ -46,7 +46,11 @@
     return best;
   }
 
+  // Never anywhere near a sign-in form: on a page with a password box this script does nothing at all.
+  const signInPage = () => !!document.querySelector('input[type="password" i], input[autocomplete~="current-password" i]');
+
   function find(selectors) {
+    if (signInPage()) return null;
     const el = bySelectors(selectors);
     if (el) return { el, guessed: false };
     const g = guess();
@@ -108,7 +112,7 @@
     // Focus the message box with the caret at the end. {found, guessed, box}
     focus(selectors) {
       const f = find(selectors);
-      if (!f) return out({ found: false });
+      if (!f) return out({ found: false, signIn: signInPage() });
       caretToEnd(f.el);
       return out({ found: true, guessed: f.guessed, box: describe(f.el) });
     },
@@ -146,6 +150,7 @@
     },
     // Click the site's send button, if one is showing and enabled. {clicked}
     submit(selectors) {
+      if (signInPage()) return out({ clicked: false });
       for (const sel of selectors || []) {
         let found;
         try { found = document.querySelectorAll(sel); } catch (e) { continue; }
