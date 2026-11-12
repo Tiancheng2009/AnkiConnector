@@ -5,3 +5,6 @@ __pycache__/
 meta.json
 relay/node_modules/
 relay/.wrangler/
+
+# Built add-on for trying by hand (scripts/package.py makes it; releases attach it)
+try-it/*.ankiaddon
