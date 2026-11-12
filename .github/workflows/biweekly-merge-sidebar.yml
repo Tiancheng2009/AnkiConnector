@@ -1,0 +1,158 @@
+# Every other Sunday at 16:07 New York time (America/New_York), and on demand from the Actions tab, merges the
+# AISideBar branch (the AI sidebar and its Search card button) into main. The feature is developed on its own branch
+# so that a change that breaks something stays there instead of reaching main. Same Sundays as the AnKing finder's
+# merge (biweekly-merge-anking.yml), half an hour later.
+#
+# "Every other week": GitHub cron has no fortnightly schedule, so this is scheduled every Sunday and the "when" job
+# only lets it go ahead on even weeks counted from Sunday 2026-11-15 (the first run). A run started by hand from the
+# Actions tab always goes ahead.
+#
+# Safety, as in weekly-merge.yml:
+# - Every test suite (tests/test_*.py) runs on main first, then again after the merge. The merge is dropped if any
+#   suite fails that passed on main before (a new suite, such as test_sidebar_attacks.py, must pass), if the branch
+#   conflicts with main, or if it changes files under .github/workflows/ (the built-in token is not allowed to push
+#   those: merge such a change by hand with a pull request).
+# - main is only pushed if the merge went through, never force-pushed; the branch is never deleted.
+# - The merge is one merge commit, so it can be undone in one step: `git revert -m 1 <commit>` (the commit is in the
+#   run summary).
+# - The run fails if the merge was dropped, so GitHub sends a notification. The run summary says why.
+#
+# It shares the "weekly-merge" concurrency group with weekly-merge.yml, so the two never push main at the same time.
+#
+# GitHub schedules are UTC only: 16:07 New York is 20:07 UTC in daylight saving time (EDT) and 21:07 UTC in standard
+# time (EST). Both are scheduled; the "when" job lets only the one that is 16:07 in New York that day go ahead.
+#
+# Merging main also changes what installed add-ons use: their sidebar reads sidebar_sites.json from main.
+name: Biweekly merge (AISideBar)
+
+on:
+  schedule:
+    - cron: "7 20 * * 0"  # 16:07 EDT, Sunday
+    - cron: "7 21 * * 0"  # 16:07 EST, Sunday
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weekly-merge
+  cancel-in-progress: false
+
+env:
+  BRANCH: AISideBar
+  FIRST_SUNDAY: "2026-11-15"   # runs on this Sunday and every second Sunday after it
+
+jobs:
+  when:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          offset=$(TZ=America/New_York date +%z)   # -0400 in EDT, -0500 in EST
+          case "$SCHEDULE|$offset" in
+            "|"*) run=true; echo "Started by hand: going ahead." ;;
+            "7 20 * * 0|-0400"|"7 21 * * 0|-0500")
+              today=$(TZ=America/New_York date +%F)
+              weeks=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$FIRST_SUNDAY" +%s)) / 604800 ))
+              if [ "$weeks" -ge 0 ] && [ $((weeks % 2)) -eq 0 ]; then
+                run=true
+              else
+                run=false; echo "Off week ($today is week $weeks after $FIRST_SUNDAY); the merge runs next Sunday."
+              fi ;;
+            *) run=false; echo "Not 16:07 in New York today (UTC offset $offset); the other schedule runs instead." ;;
+          esac
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  merge:
+    needs: when
+    if: needs.when.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install the Anki library, Anki's GUI and web engine, and Chromium (for the sidebar and site-check tests)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
+          pip install anki==26.9.3 aqt==26.9.3 requests playwright==1.55.0
+          python -m playwright install --with-deps chromium
+
+      - name: Merge the branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          logs="$RUNNER_TEMP/test-logs"; mkdir -p "$logs"
+          summary="$GITHUB_STEP_SUMMARY"
+          echo "## Biweekly merge of \`$BRANCH\` into main" >> "$summary"
+
+          # Prints the names of the test files that fail, space separated.
+          failing() {
+            local failed="" f n
+            for f in tests/test_*.py; do
+              n=$(basename "$f" .py)
+              if ! python "$f" > "$logs/$n.log" 2>&1; then failed="$failed $n"; fi
+            done
+            echo "$failed"
+          }
+
+          if ! git rev-parse --verify -q "origin/$BRANCH" > /dev/null; then
+            echo "::error::Branch $BRANCH does not exist."
+            echo "Branch \`$BRANCH\` does not exist." >> "$summary"
+            exit 1
+          fi
+          if git merge-base --is-ancestor "origin/$BRANCH" HEAD; then
+            echo "Nothing new on $BRANCH." | tee -a "$summary"
+            exit 0
+          fi
+
+          result=""
+          changed=$(git diff --name-only HEAD...origin/"$BRANCH")
+          echo "Files changed on $BRANCH since it last matched main:"; echo "$changed"
+          if grep -q '^\.github/workflows/' <<< "$changed"; then
+            result="skipped: changes .github/workflows/, which the Actions token cannot push; merge it by hand with a pull request"
+          else
+            echo "::group::Baseline tests on main"
+            baseline=$(failing)
+            echo "Failing on main before merging:${baseline:- none}"
+            echo "::endgroup::"
+            echo "Failing on main before merging:${baseline:- none}" >> "$summary"
+            if ! git merge --no-ff "origin/$BRANCH" -m "Merge $BRANCH: biweekly AI sidebar update"; then
+              git merge --abort
+              result="skipped: merge conflict with main"
+            else
+              echo "::group::Tests after merging"
+              now=$(failing)
+              echo "::endgroup::"
+              new=""
+              for n in $now; do
+                case " $baseline " in *" $n "*) ;; *) new="$new $n" ;; esac
+              done
+              if [ -n "$new" ]; then
+                for n in $new; do echo "--- $n.py"; tail -n 40 "$logs/$n.log"; done
+                git reset --hard HEAD~1
+                result="skipped: tests fail after merging:$new"
+              else
+                git push origin HEAD:main
+                sha=$(git rev-parse --short HEAD)
+                result="merged ($sha); to undo: git revert -m 1 $sha"
+              fi
+            fi
+          fi
+
+          echo "$BRANCH: $result"
+          echo >> "$summary"
+          echo "\`$BRANCH\`: $result" >> "$summary"
+          case "$result" in
+            merged*) ;;
+            *) echo "::error::$BRANCH was not merged: $result"; exit 1 ;;
+          esac
