@@ -269,7 +269,6 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
     if name == "update_note_type":
         nt = _notetype(col, a["name"])
         _require_templates_to_rename(nt, a.get("templates") or [])
-        existing = {t["name"] for t in nt["tmpls"]}
         changes = []
         if a.get("new_name"):
             changes.append(f"rename it to \"{a['new_name']}\"")
@@ -277,7 +276,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
             changes.append("replace its styling")
         for t in a.get("templates") or []:
             tname = t.get("name", "")
-            changes.append(("edit" if tname in existing else "add") + f" the card type \"{tname}\"")
+            changes.append(("edit" if _template(nt, tname) else "add") + f" the card type \"{tname}\"")
         removed = a.get("remove_templates") or []
         if removed:
             cards = sum(len(col.find_cards(f'"note:{nt["name"]}" "card:{r}"')) for r in removed)
@@ -286,7 +285,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
             changes.append(f"sort by \"{a['sort_field']}\"")
         if not changes:
             return None
-        structural = removed or any(t.get("name", "") not in existing for t in a.get("templates") or [])
+        structural = removed or any(_template(nt, t.get("name", "")) is None for t in a.get("templates") or [])
         return (f"change the note type \"{nt['name']}\"", "It would: " + "; ".join(changes) + "."
                 + ("\nYour next AnkiWeb sync will need to upload your whole collection." if structural else ""), True)
     if name == "note_type_fields":
@@ -503,11 +502,18 @@ def _require_one_note_type(col, nids: list[int]) -> None:
 def _require_templates_to_rename(m: dict, templates: list) -> None:
     """A template entry with new_name renames a template; it must not quietly add a blank one (as a repeated
     rename, whose old name is already gone, would)."""
-    names = {t["name"] for t in m["tmpls"]}
     for t in templates:
-        if t.get("new_name") and t.get("name") not in names:
-            raise ToolError(f"No template named {t.get('name')} to rename (has {', '.join(sorted(names))}). "
+        if t.get("new_name") and _template(m, t.get("name")) is None:
+            names = sorted(x["name"] for x in m["tmpls"])
+            raise ToolError(f"No template named {t.get('name')} to rename (has {', '.join(names)}). "
                             "Nothing was changed.")
+
+
+def _template(m: dict, name: Any) -> dict | None:
+    """The template with this name. Anki treats names differing only in case as the same name (it would add
+    "card 1" next to "Card 1" as "card 1+"), so fall back to a case-insensitive match."""
+    exact = next((t for t in m["tmpls"] if t["name"] == name), None)
+    return exact or next((t for t in m["tmpls"] if t["name"].casefold() == str(name).casefold()), None)
 
 
 def _merge(base: dict, changes: dict) -> None:
@@ -1153,15 +1159,14 @@ def update_note_type(col, a):
     mm = col.models
     m = _notetype(col, a["name"])
     _require_templates_to_rename(m, a.get("templates") or [])
-    existing = {t["name"] for t in m["tmpls"]}
-    if a.get("remove_templates") or any(t["name"] not in existing for t in a.get("templates") or []):
+    if a.get("remove_templates") or any(_template(m, t["name"]) is None for t in a.get("templates") or []):
         _require_full_sync_ok(a, "adding or removing card templates")
     if a.get("new_name"):
         m["name"] = a["new_name"]
     if a.get("css") is not None:
         m["css"] = a["css"]
     for t in a.get("templates") or []:
-        tmpl = next((x for x in m["tmpls"] if x["name"] == t["name"]), None)
+        tmpl = _template(m, t["name"])
         if tmpl is None:
             tmpl = mm.new_template(t["name"])
             tmpl["qfmt"], tmpl["afmt"] = t.get("front", ""), t.get("back", "")
@@ -1174,7 +1179,7 @@ def update_note_type(col, a):
         if t.get("new_name"):
             tmpl["name"] = t["new_name"]
     for name in a.get("remove_templates") or []:
-        tmpl = next((x for x in m["tmpls"] if x["name"] == name), None)
+        tmpl = _template(m, name)
         if tmpl is None:
             raise ToolError(f"No template named {name}")
         mm.remove_template(m, tmpl)
