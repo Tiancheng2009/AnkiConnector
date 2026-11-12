@@ -255,7 +255,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
         return (f"delete the note type \"{nt['name']}\" and all {_plural(n, 'note')} that use it",
                 "Your next AnkiWeb sync will need to upload your whole collection.", True)
     if name == "change_note_type":
-        nids = [int(n) for n in a.get("note_ids") or []]
+        nids = _known_ids(col, "notes", a.get("note_ids") or [], "Note")
         if not nids:
             return None
         _require_one_note_type(col, nids)
@@ -361,9 +361,20 @@ QUEUE = {-3: "buried (manual)", -2: "buried (sibling)", -1: "suspended", 0: "new
          2: "review", 3: "day learning", 4: "preview"}
 
 
+def _known_ids(col, table: str, ids: list, what: str) -> list[int]:
+    """Given ids, each once, all existing: Anki skips unknown ids (or reports a corrupt database), so the counts
+    tools return would include ids that changed nothing."""
+    ids = list(dict.fromkeys(int(x) for x in ids))
+    found = set(col.db.list(f"select id from {table} where id in ({','.join(map(str, ids))})"))
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise ToolError(f"{what} not found: {', '.join(map(str, missing[:10]))}. Nothing was changed.")
+    return ids
+
+
 def _card_ids(col, a: dict) -> list[int]:
     if a.get("card_ids"):
-        return [int(x) for x in a["card_ids"]]
+        return _known_ids(col, "cards", a["card_ids"], "Card")
     if a.get("query"):
         return list(col.find_cards(a["query"]))
     raise ToolError("Pass card_ids or a non-empty query.")
@@ -371,7 +382,7 @@ def _card_ids(col, a: dict) -> list[int]:
 
 def _note_ids(col, a: dict) -> list[int]:
     if a.get("note_ids"):
-        return [int(x) for x in a["note_ids"]]
+        return _known_ids(col, "notes", a["note_ids"], "Note")
     if a.get("query"):
         return list(col.find_notes(a["query"]))
     raise ToolError("Pass note_ids or a non-empty query.")
@@ -743,7 +754,7 @@ def find_replace(col, a):
       required=("note_ids", "new_note_type"), destructive=True)
 def change_note_type(col, a):
     _require_full_sync_ok(a, "changing the note type of notes")
-    nids = [int(n) for n in a["note_ids"]]
+    nids = _note_ids(col, {"note_ids": a["note_ids"]})
     _require_one_note_type(col, nids)
     old = col.get_note(nids[0]).note_type()
     new = _notetype(col, a["new_note_type"])
