@@ -1162,7 +1162,8 @@ def create_note_type(col, a):
       required=("name",), destructive=True)
 def update_note_type(col, a):
     mm = col.models
-    m = _notetype(col, a["name"])
+    # A copy: Anki's cached dict, edited and then refused halfway, would be saved by the next note type change.
+    m = copy.deepcopy(_notetype(col, a["name"]))
     _require_templates_to_rename(m, a.get("templates") or [])
     if a.get("remove_templates") or any(_template(m, t["name"]) is None for t in a.get("templates") or []):
         _require_full_sync_ok(a, "adding or removing card templates")
@@ -1205,7 +1206,7 @@ def update_note_type(col, a):
 def note_type_fields(col, a):
     _require_full_sync_ok(a, "changing note type fields")
     mm = col.models
-    m = _notetype(col, a["name"])
+    m = copy.deepcopy(_notetype(col, a["name"]))   # see update_note_type
 
     def field(name: str) -> dict:
         f = next((f for f in m["flds"] if f["name"] == name), None)
