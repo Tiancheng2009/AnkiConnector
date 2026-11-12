@@ -516,6 +516,11 @@ def _template(m: dict, name: Any) -> dict | None:
     return exact or next((t for t in m["tmpls"] if t["name"].casefold() == str(name).casefold()), None)
 
 
+def _tag_list(tags: Any) -> list[str]:
+    """Tags as a list. A string is read the way Anki writes tags (space-separated), not split into letters."""
+    return tags.split() if isinstance(tags, str) else list(tags or [])
+
+
 def _merge(base: dict, changes: dict) -> None:
     for k, v in changes.items():
         if isinstance(v, dict) and isinstance(base.get(k), dict):
@@ -702,7 +707,7 @@ def add_notes(col, a):
                 if k not in note:
                     raise ToolError(f"Field '{k}' not in note type '{m['name']}' (has {list(note.keys())})")
                 note[k] = v
-            note.tags = list(spec.get("tags") or [])
+            note.tags = _tag_list(spec.get("tags"))
             problem = note.fields_check()
             if problem == 1:
                 raise ToolError("First field is empty")
@@ -728,10 +733,10 @@ def update_notes(col, a):
                 raise ToolError(f"Note {note.id} has no field '{k}' (has {list(note.keys())})")
             note[k] = v
         if "tags" in u:
-            note.tags = list(u["tags"])
-        for t in u.get("add_tags") or []:
+            note.tags = _tag_list(u["tags"])
+        for t in _tag_list(u.get("add_tags")):
             note.add_tag(t)
-        for t in u.get("remove_tags") or []:
+        for t in _tag_list(u.get("remove_tags")):
             note.remove_tag(t)
         notes.append(note)
     col.update_notes(notes)
