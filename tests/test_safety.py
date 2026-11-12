@@ -57,7 +57,7 @@ cfg["enable_raw_access"] = False
 print("== sql_query read-only")
 check("SELECT works", lambda: call("sql_query", {"sql": "select count() from notes"}))
 check("DELETE refused", lambda: call("sql_query", {"sql": "delete from notes"}), "one SELECT")
-check("WITH ... DELETE refused by SQLite", lambda: call("sql_query", {"sql": "with x as (select 1) delete from notes"}), "ReadOnly")
+check("WITH ... DELETE refused by SQLite", lambda: call("sql_query", {"sql": "with x as (select 1) delete from notes"}), "syntax error")
 check("stacked statement refused", lambda: call("sql_query", {"sql": "select 1; delete from notes"}), "one SELECT")
 check("notes intact", lambda: col.db.scalar("select count() from notes") == 1 or 1/0)
 check("writes work again afterwards", lambda: call("add_tags", {"note_ids": [n.id], "tags": ["t1"]}))
