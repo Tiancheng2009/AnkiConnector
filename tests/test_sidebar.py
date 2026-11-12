@@ -98,11 +98,9 @@ def load(name):
     m = importlib.util.module_from_spec(spec); sys.modules[spec.name] = m; spec.loader.exec_module(m); return m
 load("tools"); load("server"); load("remote")
 card_front = load("card_front"); sidebar_sites = load("sidebar_sites"); sidebar = load("sidebar"); setup = load("setup")
-sidebar.HERE = tempfile.mkdtemp()  # user_files (browser profile, cached site list) go here, not into the repo
+sidebar.HERE = tempfile.mkdtemp()  # user_files (the browser profile) go here, not into the repo
 for name in ("sidebar_paste.js", "card_visible.js"):
     os.symlink(os.path.join(ROOT, name), os.path.join(sidebar.HERE, name))
-fetched = []
-sidebar_sites.fetch_latest = lambda path, timeout=8.0: fetched.append(path) or False  # no network in tests
 for site in sidebar_sites.SITES.values():
     site["url"] = "about:blank"
 
@@ -154,14 +152,6 @@ for desc, mutate in [("missing site", lambda d: d["sites"].pop("gemini")),
         sidebar_sites.validate(d); check(f"rejects {desc}", False)
     except ValueError:
         check(f"rejects {desc}", True)
-cache = os.path.join(tempfile.mkdtemp(), "c.json")
-newer = json.loads(json.dumps(raw)); newer["version"] = raw["version"] + 1
-newer["sites"]["claude"]["input"] = ["#new-claude-box"]
-json.dump(newer, open(cache, "w"))
-check("a newer downloaded list wins", sidebar_sites.load(cache)["sites"]["claude"]["input"] == ["#new-claude-box"])
-older = json.loads(json.dumps(raw)); older["version"] = 0
-json.dump(older, open(cache, "w"))
-check("an older or broken one is ignored", sidebar_sites.load(cache)["version"] == raw["version"])
 
 
 # ---------------------------------------------------------------- menu
@@ -487,7 +477,9 @@ dock.hide()
 sidebar._on_state_change("review", "overview")
 check("opens on its own when reviewing, if asked to", dock.isVisible())
 check("menu tick follows the sidebar", sidebar._menu_actions["show"].isChecked())
-check("looked for newer selectors once, in the background", len(fetched) == 1, fetched)
+check("the add-on never downloads its site list (fixes ship in releases)",
+      not hasattr(sidebar_sites, "fetch_latest") and "urlopen" not in open(sidebar_sites.__file__).read()
+      and "urlopen" not in open(sidebar.__file__).read())
 
 check("no errors inside Qt handlers", not slot_errors, slot_errors)
 print(f"\n{ok} passed, {fail} failed")

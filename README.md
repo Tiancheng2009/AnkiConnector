@@ -103,9 +103,9 @@ Good to know:
 - Your clipboard is put back the way it was afterwards.
 - Google sometimes refuses to sign in inside apps. If Gemini won't let you sign in, try ChatGPT or Claude.
 - **When a chat site changes its page:** a check runs every day (`.github/workflows/watch-sidebar-sites.yml`). If
-  the AI's page changed, it finds the new message box and opens a pull request. Once that is merged, every copy of
-  the add-on picks up the fix the next time its sidebar opens, with no new release. Until then, the sidebar uses the
-  most likely text box on the page.
+  the AI's page changed, it finds the new message box and opens a pull request; the fix reaches users in the next
+  add-on release (the add-on never downloads anything itself). Until then, the sidebar uses the most likely text
+  box on the page.
 
 **Signing in safely.** Your password goes only to the AI company or its sign-in partner (Google, Apple, Microsoft),
 never to this add-on:
@@ -134,7 +134,7 @@ never to this add-on:
   signed in, run `scripts/watch_sidebar_sites.py --profile <folder>` on your own computer (it refuses to run that
   way on a server). The job that visits the websites can't change the repository, runs its code where the
   websites' scripts can't interfere, and the selectors it proposes are checked and reviewed in a pull request
-  before anyone gets them. A bad update can always be taken back by fixing `main`.
+  before they go into a release.
 
 `tests/test_sidebar_attacks.py` and `tests/test_site_check.py` try these attacks (hidden text, hidden images, a card
 pressing the button, focus-stealing frames, fake pop-ups, poisoned selectors, a site faking the check, card text

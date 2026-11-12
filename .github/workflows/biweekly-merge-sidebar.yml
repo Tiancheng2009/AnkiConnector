@@ -21,8 +21,6 @@
 #
 # GitHub schedules are UTC only: 16:07 New York is 20:07 UTC in daylight saving time (EDT) and 21:07 UTC in standard
 # time (EST). Both are scheduled; the "when" job lets only the one that is 16:07 in New York that day go ahead.
-#
-# Merging main also changes what installed add-ons use: their sidebar reads sidebar_sites.json from main.
 name: Biweekly merge (AISideBar)
 
 on:

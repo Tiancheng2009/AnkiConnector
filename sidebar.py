@@ -9,8 +9,9 @@ stays signed in.
   WebEngine pastes it, so the site handles it as an ordinary paste (images included). The user's clipboard is put
   back afterwards. If the text didn't land, sidebar_paste.js types it in instead. Then Enter is pressed in the box,
   as a person would (retrying while images upload), with the site's send button as a fallback.
-- The chat box is found with the selectors in sidebar_sites.json, which a daily check keeps up to date as the sites
-  change (see sidebar_sites.py). If they stop matching, the most likely text box on the page is used meanwhile.
+- The chat box is found with the selectors in sidebar_sites.json, shipped with the add-on (it never downloads
+  anything); a daily check spots site changes so fixes go into the next release (see sidebar_sites.py). If they
+  stop matching, the most likely text box on the page is used meanwhile.
 
 Nothing here loads Qt WebEngine until the panel is first opened.
 """
@@ -73,31 +74,11 @@ def _user_files() -> str:
     return path
 
 
-def _sites_cache() -> str:
-    return os.path.join(_user_files(), "sidebar_sites.json")
-
-
 def sites() -> dict:
     global _sites
     if _sites is None:
-        _sites = sidebar_sites.load(_sites_cache())
+        _sites = sidebar_sites.load()
     return _sites
-
-
-def _refresh_sites_in_background() -> None:
-    """Pick up selectors fixed since this add-on was released (see sidebar_sites.py)."""
-    def work() -> bool:
-        return sidebar_sites.fetch_latest(_sites_cache())
-
-    def done(fut: Any) -> None:
-        global _sites
-        try:
-            if fut.result():
-                _sites = sidebar_sites.load(_sites_cache())
-        except Exception as e:  # noqa: BLE001
-            print(f"AI Assistant Connector: could not update the sidebar's site list: {e}")
-
-    mw.taskman.run_in_background(work, done)
 
 
 def _paste_js() -> str:
@@ -696,7 +677,6 @@ def show(visible: bool = True) -> SidebarDock:
         # Edit / Explain / More buttons (it hides them below 584px).
         width = max(SIDEBAR_MIN_WIDTH, min(SIDEBAR_START_WIDTH, mw.width() - 600))
         mw.resizeDocks([_dock], [width], Qt.Orientation.Horizontal)
-        _refresh_sites_in_background()
     _dock.setVisible(visible)
     if visible:
         _dock.raise_()

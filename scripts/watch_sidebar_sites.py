@@ -10,7 +10,7 @@ sidebar_paste.js, and does what "Explain" does, except that it never sends anyth
 
 When a selector no longer matches but the box, attachment or send button can still be found another way, it writes
 new selectors (with --write-fixes) and bumps the version. The daily workflow turns that into a pull request; once
-merged, installed add-ons pick it up (sidebar_sites.fetch_latest).
+merged, the fix reaches users in the next add-on release.
 
 No account is ever signed in on GitHub, and no cookies or passwords are ever stored there. The daily workflow checks
 what a signed-out visitor sees (ChatGPT and Gemini show their chat box signed out; Claude doesn't, so it shows as
