@@ -3,7 +3,8 @@
 # nothing is ever sent), and repairs it when a site changes:
 #
 # - a site changed and new selectors were found: opens (or updates) a pull request changing sidebar_sites.json.
-#   Once a person merges it into main, every installed add-on picks it up the next time its sidebar opens.
+#   Once a person merges it into main, the fix reaches users in the next add-on release (the add-on itself never
+#   downloads the list).
 # - broken and no fix found: opens an issue (one per site); closed again automatically once that site checks out.
 #
 # Security:
@@ -130,9 +131,9 @@ jobs:
           git push --force -u origin "$branch"
           body="$(sed 's/@/＠/g' "$REPORT")
 
-          Review the selectors before merging: once merged, every installed add-on uses them the next time its AI
-          sidebar opens. They only say where the message box, send button and attachments are; the pages the sidebar
-          may show and run on are fixed in the add-on's code.
+          Review the selectors before merging: once merged, they ship in the next add-on release. They only say
+          where the message box, send button and attachments are; the pages the sidebar may show and run on are
+          fixed in the add-on's code.
           The run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if gh pr view "$branch" --json state -q .state 2>/dev/null | grep -q OPEN; then
             gh pr edit "$branch" --body "$body"

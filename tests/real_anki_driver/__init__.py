@@ -62,7 +62,6 @@ def patch_sites():
         self.setWindowTitle(m.sidebar_sites.SITES[key]["name"])
         self.view.setHtml(CHAT % {"name": m.sidebar_sites.SITES[key]["name"]}, QUrl(URLS[key]))
     m.SidebarDock.open_site = fake_open
-    m.sidebar_sites.fetch_latest = lambda *a, **k: False  # no network
 
 
 def page_js(view, code, box):

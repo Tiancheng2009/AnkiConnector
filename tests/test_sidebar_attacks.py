@@ -12,7 +12,7 @@ attack fails. (The daily site check's own attacks are in tests/test_site_check.p
 7. A page that reloads mid-search must not keep the user's clipboard or lock the button.
 8. A frame on the chat page that grabs focus must not receive the card, the images or the Enter press.
 9. A send-button selector that points outside the message box's form (e.g. "Share") must not be clicked; a
-   selector list with an absurd version must be refused; a newer list on main always replaces the cached one.
+   selector list with an absurd version must be refused.
 10. A pop-up opened by a frame and written into (a fake sign-in on about:blank) must never be shown, and pop-ups
     need a click.
 11. Card text built to break out of a JavaScript string (the flaw found in another sidebar add-on, whose escaping
@@ -120,7 +120,6 @@ card_front = load("card_front"); sidebar_sites = load("sidebar_sites"); sidebar 
 sidebar.HERE = tempfile.mkdtemp()
 for path in glob.glob(os.path.join(ROOT, "*.js")):
     os.symlink(path, os.path.join(sidebar.HERE, os.path.basename(path)))
-sidebar_sites.fetch_latest = lambda path, timeout=8.0: False
 for site in sidebar_sites.SITES.values():
     site["url"] = "about:blank"
 setup.add_menu()
@@ -344,21 +343,6 @@ try:
     sidebar_sites.validate(huge); check("an absurd version is refused", False)
 except ValueError:
     check("an absurd version is refused", True)
-cache = os.path.join(tempfile.mkdtemp(), "cache.json")
-pinned = json.loads(json.dumps(raw)); pinned["version"] = raw["version"] + 50
-pinned["sites"]["claude"]["input"] = ["#poisoned"]
-json.dump(pinned, open(cache, "w"))
-main_now = json.loads(json.dumps(raw)); main_now["version"] = raw["version"] + 1   # main was reverted and fixed
-import io, urllib.request
-real_urlopen = urllib.request.urlopen
-urllib.request.urlopen = lambda req, timeout=0: io.BytesIO(json.dumps(main_now).encode())
-sidebar_sites.fetch_latest = load("sidebar_sites").fetch_latest  # the real one, with the fake network
-urllib.request.urlopen = (lambda req, timeout=0: io.BytesIO(json.dumps(main_now).encode()))
-ss = sys.modules["claude_anki_mcp.sidebar_sites"]
-ss.fetch_latest(cache)
-urllib.request.urlopen = real_urlopen
-check("what's on main replaces a cached list, even one with a higher version",
-      ss.load(cache)["sites"]["claude"]["input"] != ["#poisoned"], ss.load(cache)["sites"]["claude"]["input"])
 
 # ---------------------------------------------------------------- 10
 print("10. pop-ups")

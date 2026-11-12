@@ -1,11 +1,11 @@
 """Where the AI sidebar finds the message box on each chat site (no Qt, so tests and the site check can use it).
 
-The selectors live in sidebar_sites.json. When ChatGPT, Claude or Gemini change their page, the daily site check
-(.github/workflows/watch-sidebar-sites.yml) notices and opens a pull request with new selectors. Once that is merged
-into main, every add-on picks it up the next time its sidebar opens (fetch_latest), without a new add-on release.
+The selectors live in sidebar_sites.json, shipped inside the add-on: the add-on never downloads them. When ChatGPT,
+Claude or Gemini change their page, the daily site check (.github/workflows/watch-sidebar-sites.yml) notices and
+opens a pull request with new selectors; once merged, they reach users in the next add-on release.
 
-A downloaded file can only change selectors. The site addresses, and the pages the sidebar may show at all
-(PANEL_HOSTS), are fixed here, never taken from the download, and the file holds no code.
+The file can only hold selectors: the site addresses, and the pages the sidebar may show at all (CHAT_HOSTS,
+SIGN_IN_HOSTS), are fixed here in code, and the file holds no code.
 """
 
 from __future__ import annotations
@@ -18,9 +18,8 @@ from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLED = os.path.join(HERE, "sidebar_sites.json")
-LATEST_URL = "https://raw.githubusercontent.com/Tiancheng2009/AnkiConnector/main/sidebar_sites.json"
 
-# The only pages the sidebar opens. Not configurable, and never read from a downloaded file.
+# The only pages the sidebar opens. Not configurable, and not read from sidebar_sites.json.
 SITES: dict[str, dict[str, str]] = {
     "chatgpt": {"name": "ChatGPT", "url": "https://chatgpt.com/"},
     "claude": {"name": "Claude", "url": "https://claude.ai/new"},
@@ -132,41 +131,9 @@ def _read(path: str) -> dict | None:
         return None
 
 
-def load(cache_path: str | None = None) -> dict:
-    """The newest valid selectors: the downloaded copy if it is at least as new as the one shipped with the add-on."""
+def load() -> dict:
+    """The selectors shipped with this version of the add-on, checked."""
     bundled = _read(BUNDLED)
     if bundled is None:
         raise RuntimeError("sidebar_sites.json shipped with the add-on is missing or broken")
-    cached = _read(cache_path) if cache_path else None
-    if cached and cached["version"] >= bundled["version"]:
-        return cached
     return bundled
-
-
-def fetch_latest(cache_path: str, timeout: float = 8.0) -> bool:
-    """Download the selectors on the repository's main branch into cache_path. True if a changed valid file was saved.
-    Runs in the background; any failure just keeps the current selectors."""
-    import urllib.request
-
-    try:
-        req = urllib.request.Request(LATEST_URL, headers={"User-Agent": "AIConnector-Anki"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read(256 * 1024)
-        data = json.loads(raw.decode("utf-8"))
-        latest = validate(data)
-    except Exception:  # noqa: BLE001 - offline, private repo, bad file: keep what we have
-        return False
-    # main is the authority: whatever it holds replaces the cached copy, even one with a higher version (so a bad
-    # update can always be taken back by fixing main).
-    try:
-        with open(cache_path, encoding="utf-8") as f:
-            if json.load(f) == data:
-                return False
-    except (OSError, ValueError):
-        pass
-    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-    tmp = cache_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, cache_path)
-    return True
