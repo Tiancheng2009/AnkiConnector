@@ -115,7 +115,7 @@ setup.init()
 menu = mw.form.menuAIConnector
 check("AIConnector has its own menu, between Tools and Help", [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
 visible = lambda: [a.text() for a in menu.actions() if a.isVisible() and not a.isSeparator()]
-SIDEBAR_ITEMS = ["AI sidebar", "Search card in AI sidebar", "AI sidebar settings..."]
+SIDEBAR_ITEMS = ["AI sidebar", "Search card in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."]
 check("before turning on, only Connect, the AnKing finder and the AI sidebar are in the menu", visible() == ["Connect ChatGPT or Claude...", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
 check("nothing for developers in the menu", not any(w in a.text() for a in menu.actions() for w in ("Code", "Codex", "token", "details")))
 setup.add_menu()

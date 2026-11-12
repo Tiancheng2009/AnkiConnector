@@ -74,4 +74,7 @@ bottom of the review screen that asks the AI about the front of the card you're 
 - **sidebar_prompt** – text put before the card (default `"Help me understand this Anki flashcard:"`).
 - **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Search card. `true`:
   it also opens whenever you start reviewing.
+- **sidebar_stay_signed_in** – `true` (default): the AI's sign-in cookie is kept (in a private folder) so you
+  stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
+  **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Search card (default `"Ctrl+Shift+K"`).

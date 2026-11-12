@@ -170,8 +170,9 @@ print("menu")
 setup.add_menu()
 sidebar.init()
 labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
-check("menu has the sidebar, Search card and settings",
-      labels[-3:] == ["AI sidebar", "Search card in AI sidebar", "AI sidebar settings..."], labels)
+check("menu has the sidebar, Search card, settings and sign out",
+      labels[-4:] == ["AI sidebar", "Search card in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."],
+      labels)
 check("startup didn't open the sidebar or load a web page", sidebar._dock is None)
 send_action = next(a for a in mw.form.menuAIConnector.actions() if a.text() == "Search card in AI sidebar")
 check("Search card has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+K")

@@ -119,8 +119,12 @@ never to this add-on:
   with a password box, and only ever touches the chat's message box.
 - **No passwords are stored:** the panel has no password saving. What keeps you signed in is the site's sign-in
   cookie, kept in a separate browser profile apart from Anki's own pages (where card templates run their own
-  scripts). It's stored in `user_files/sidebar_browser`, a folder only your computer account can open. To sign
-  out, sign out in the panel or delete that folder.
+  scripts). It's stored in `user_files/sidebar_browser`, a folder only your computer account can open.
+- **Sign out any time:** **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in from this computer.
+  Or untick **Keep me signed in after closing Anki** in the settings: then nothing about your sign-in is ever written
+  to disk, and closing Anki signs you out.
+- **Card text is only ever text:** it's never built into code that runs on the AI's page, and never inserted as HTML,
+  so a card can't run anything on the AI's site with your sign-in.
 - **Pages in the panel can't** read your clipboard, paste by script, open pop-ups without a click, use your camera,
   microphone or location, show notifications, or download files. A sign-in pop-up only appears once it has
   reached a real sign-in page. The add-on's own paste puts your clipboard back afterwards, whatever happens.
@@ -133,7 +137,8 @@ never to this add-on:
   before anyone gets them. A bad update can always be taken back by fixing `main`.
 
 `tests/test_sidebar_attacks.py` and `tests/test_site_check.py` try these attacks (hidden text, hidden images, a card
-pressing the button, focus-stealing frames, fake pop-ups, poisoned selectors, a site faking the check...) and pass
+pressing the button, focus-stealing frames, fake pop-ups, poisoned selectors, a site faking the check, card text
+built to run as code...) and pass
 only if they fail.
 
 As with any app, other add-ons you install and anything else running as you on your computer can read your files,

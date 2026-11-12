@@ -15,6 +15,9 @@ attack fails. (The daily site check's own attacks are in tests/test_site_check.p
    selector list with an absurd version must be refused; a newer list on main always replaces the cached one.
 10. A pop-up opened by a frame and written into (a fake sign-in on about:blank) must never be shown, and pop-ups
     need a click.
+11. Card text built to break out of a JavaScript string (the flaw found in another sidebar add-on, whose escaping
+    misses backslashes) or to be parsed as HTML (another one sets innerHTML) must arrive as plain text and never run.
+12. Signing out deletes the saved sign-in; "Keep me signed in" off writes nothing to disk.
 
 Needs `pip install aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
 import os
@@ -372,6 +375,52 @@ shown = [w for w in QApplication.topLevelWidgets()
 check("no pop-up is shown without a click, fake or not", not shown, [w.windowTitle() for w in shown])
 for w in shown:
     w.close()
+
+# ---------------------------------------------------------------- 11
+print("11. card text that tries to become code")
+set_site("chatgpt")
+payloads = ["What is preload?\\'); window.PWNED = `js-string`; //",
+            '"; window.PWNED = "dq"; //',
+            "</script><script>window.PWNED='script-tag'</script>",
+            "<img src=x onerror=\"window.PWNED='img-onerror'\">",
+            "line\u2028sep\u2029 ${window.PWNED='template'} `",
+            "{{c1::cloze}} %s %(x)s \\x41 \\u0041"]
+import html as _html
+for payload in payloads:
+    open_page(chat_page())
+    show_card("<div>" + _html.escape(payload) + "</div>")  # shown on the card as literal text
+    search()
+    text, sent = sent_text()
+    check(f"arrives as plain text, nothing runs: {payload[:28]!r}",
+          js("window.PWNED === undefined") is True and len(sent) == 1
+          and payload.replace("\u2028", " ").replace("\u2029", " ").split()[0] in text, (js("window.PWNED"), sent))
+
+# ---------------------------------------------------------------- 12
+print("12. signing out")
+folder = sidebar._profile_folder()
+check("signed-in data is kept in the private folder", os.path.isdir(folder))
+dock.view.page().profile().cookieStore().setCookie(
+    __import__("PyQt6.QtNetwork", fromlist=["QNetworkCookie"]).QNetworkCookie(b"session", b"secret"),
+    QUrl("https://chatgpt.com/"))
+pump(0.5)
+check("sign out asks first; No keeps everything",
+      (lambda: (setattr(__import__("aqt.qt", fromlist=["QMessageBox"]).QMessageBox, "question",
+                        staticmethod(lambda *a, **k: __import__("aqt.qt", fromlist=["QMessageBox"]).QMessageBox.StandardButton.No)),
+                sidebar.sign_out(True))[1])() is False and sidebar._dock is dock)
+sidebar.sign_out(False)
+wait_until(lambda: not os.path.exists(folder), 8)
+check("sign out deletes the saved sign-in from this computer", not os.path.exists(folder))
+check("and closes the sidebar", sidebar._dock is None)
+config["sidebar_stay_signed_in"] = False
+dock = sidebar.show(True)
+pump(1.0)
+check("'Keep me signed in' off: the browser keeps nothing on disk",
+      dock.profile.isOffTheRecord() and not os.path.exists(folder), (dock.profile.isOffTheRecord(), os.path.exists(folder)))
+set_site("chatgpt")
+open_page(chat_page())
+show_card("Still works signed-out-on-close")
+search()
+check("Search card works the same without a saved sign-in", "signed-out-on-close" in sent_text()[0])
 
 check("no errors inside Qt handlers", not slot_errors, slot_errors)
 print(f"\n{ok} passed, {fail} failed")

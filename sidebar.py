@@ -113,17 +113,53 @@ def _private_folder(path: str) -> str:
     return path
 
 
+def _profile_folder() -> str:
+    return os.path.join(_user_files(), "sidebar_browser")
+
+
+def _sign_out_marker() -> str:
+    return os.path.join(_user_files(), "sidebar_sign_out_pending")
+
+
+def _forget_saved_sign_in() -> bool:
+    """Delete everything the sidebar's browser saved (sign-in cookies, site storage, cache). True if it's gone.
+    If files are still in use, they are deleted the next time the sidebar opens (before anything loads)."""
+    import shutil
+
+    folder = _profile_folder()
+    try:
+        if os.path.exists(folder):
+            shutil.rmtree(folder)
+        if os.path.exists(_sign_out_marker()):
+            os.remove(_sign_out_marker())
+        return True
+    except OSError:
+        with open(_sign_out_marker(), "w", encoding="utf-8") as f:
+            f.write("delete sidebar_browser before the sidebar opens again\n")
+        return False
+
+
+def stay_signed_in() -> bool:
+    return _config().get("sidebar_stay_signed_in", True) is not False
+
+
 def _make_profile(parent: Any) -> Any:
     """The sidebar's own browser profile, kept apart from Anki's (whose pages run card templates' scripts), so
-    nothing else in Anki can see the sign-in. It keeps the user signed in between Anki sessions, and stores no
-    passwords: Qt WebEngine has no password saving."""
+    nothing else in Anki can see the sign-in. It stores no passwords (Qt WebEngine has no password saving).
+    With "Keep me signed in" (the default) it keeps the site's sign-in cookie in a private folder between Anki
+    sessions; without it, nothing is written to disk at all and closing Anki signs out."""
     from aqt.qt import QWebEngineProfile
 
-    profile = QWebEngineProfile("AIConnectorSidebar", parent)
-    folder = _private_folder(os.path.join(_user_files(), "sidebar_browser"))
-    profile.setPersistentStoragePath(folder)
-    profile.setCachePath(os.path.join(folder, "cache"))
-    profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+    if os.path.exists(_sign_out_marker()):
+        _forget_saved_sign_in()  # a sign-out that couldn't finish last time
+    if stay_signed_in():
+        profile = QWebEngineProfile("AIConnectorSidebar", parent)
+        folder = _private_folder(_profile_folder())
+        profile.setPersistentStoragePath(folder)
+        profile.setCachePath(os.path.join(folder, "cache"))
+        profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+    else:
+        profile = QWebEngineProfile(parent)  # off the record: memory only
     # Some sign-in pages turn away browsers that name themselves "QtWebEngine"; it is Chromium underneath.
     profile.setHttpUserAgent(re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent()))
     profile.downloadRequested.connect(lambda item: item.cancel())  # nothing is ever saved to the computer
@@ -607,6 +643,46 @@ def send_card() -> None:
     read_front(go)
 
 
+# ---------------------------------------------------------------- signing out
+
+def _close_browser() -> None:
+    """Take the sidebar (and its browser profile) down; the next show() starts a fresh one."""
+    global _dock
+    if _dock is None:
+        return
+    dock, _dock = _dock, None
+    if dock.sender not in (None, "reading the card") and hasattr(dock.sender, "_finish"):
+        dock.sender._finish("Signed out.", error=True)
+    try:
+        dock.profile.cookieStore().deleteAllCookies()
+        dock.profile.clearHttpCache()
+    except Exception:  # noqa: BLE001 - deleting the folder below covers it
+        pass
+    mw.removeDockWidget(dock)
+    dock.hide()
+    dock.deleteLater()
+    _sync_menu()
+
+
+def sign_out(ask: bool = True) -> bool:
+    """Sign out of the AI in the sidebar: its cookies, site storage and cache are deleted from this computer."""
+    from aqt.qt import QMessageBox
+
+    if ask:
+        answer = QMessageBox.question(
+            mw, "Sign out of AI sidebar",
+            "Sign out of the AI in the sidebar and delete its saved sign-in from this computer?\n\n"
+            "You'll need to sign in again the next time you use Search card.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+    _close_browser()
+    _front_cache.clear()
+    if not _forget_saved_sign_in():
+        # Chromium may still hold the files for a moment after the browser closes: try again shortly.
+        QTimer.singleShot(2000, _forget_saved_sign_in)
+    return True
+
+
 # ---------------------------------------------------------------- showing it
 
 def show(visible: bool = True) -> SidebarDock:
@@ -681,6 +757,10 @@ def show_settings() -> None:
     auto = QCheckBox("Also open the sidebar whenever I start reviewing", dialog)
     auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
     layout.addWidget(auto)
+    keep = QCheckBox("Keep me signed in after closing Anki", dialog)
+    keep.setToolTip("Off: nothing about your sign-in is saved on this computer, and closing Anki signs you out.")
+    keep.setChecked(stay_signed_in())
+    layout.addWidget(keep)
     layout.addWidget(QLabel("Text put before the card when you press Search card:"))
     prompt = QLineEdit(str(_config().get("sidebar_prompt", DEFAULT_PROMPT)), dialog)
     layout.addWidget(prompt)
@@ -695,7 +775,13 @@ def show_settings() -> None:
     layout.addWidget(buttons)
     dialog.setMinimumWidth(420)
     if dialog.exec() == QDialog.DialogCode.Accepted:
+        if keep.isChecked() != stay_signed_in():
+            # Switching starts a fresh browser; switching off also deletes what was saved.
+            _close_browser()
+            if not keep.isChecked():
+                _forget_saved_sign_in() or QTimer.singleShot(2000, _forget_saved_sign_in)
         _save_config(sidebar_ai=choice.currentData(), sidebar_show_when_reviewing=auto.isChecked(),
+                     sidebar_stay_signed_in=keep.isChecked(),
                      sidebar_prompt=prompt.text().strip())
         apply_config()
 
@@ -715,7 +801,10 @@ def add_menu_items(menu: Any) -> None:
     settings_action = QAction("AI sidebar settings...", menu)
     settings_action.triggered.connect(show_settings)
     menu.addAction(settings_action)
-    _menu_actions.update(show=show_action, send=send_action, settings=settings_action)
+    sign_out_action = QAction("Sign out of AI sidebar...", menu)
+    sign_out_action.triggered.connect(lambda: sign_out(True))
+    menu.addAction(sign_out_action)
+    _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action)
 
 
 # The "Search card" button, put next to Edit in the review screen's bottom bar.
