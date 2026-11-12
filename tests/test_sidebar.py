@@ -1,4 +1,4 @@
-"""The AI sidebar, end to end with Anki's real Qt WebEngine (no screen): the "Search card" button in the reviewer's
+"""The AI sidebar, end to end with Anki's real Qt WebEngine (no screen): the "Explain" button in the reviewer's
 bottom bar, reading the front of the card, pasting text and images into a chat box, sending it, and putting the
 user's clipboard back. The chat sites are stand-in pages that behave like ChatGPT/Claude/Gemini (a box that handles
 paste itself, Enter to send, images that take a moment to upload), so this runs offline; the real sites are checked
@@ -170,15 +170,15 @@ print("menu")
 setup.add_menu()
 sidebar.init()
 labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
-check("menu has the sidebar, Search card, settings and sign out",
-      labels[-4:] == ["AI sidebar", "Search card in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."],
+check("menu has the sidebar, Explain, settings and sign out",
+      labels[-4:] == ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."],
       labels)
 check("startup didn't open the sidebar or load a web page", sidebar._dock is None)
-send_action = next(a for a in mw.form.menuAIConnector.actions() if a.text() == "Search card in AI sidebar")
-check("Search card has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+K")
+send_action = next(a for a in mw.form.menuAIConnector.actions() if a.text() == "Explain in AI sidebar")
+check("Explain has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+K")
 
 
-# ---------------------------------------------------------------- the Search card button in the bottom bar
+# ---------------------------------------------------------------- the Explain button in the bottom bar
 
 print("bottom bar button")
 import anki.lang
@@ -203,7 +203,7 @@ bottom.page().runJavaScript(
     "JSON.stringify({text:b&&b.textContent, afterEdit:!!e&&e.getAttribute('onclick').indexOf('edit')>=0,"
     " calls:window.calls})", lambda r: result.update(json.loads(r)))
 wait_until(lambda: result)
-check("button says Search card, right after Edit", result.get("text") == "Search card" and result.get("afterEdit"),
+check("button says Explain, right after Edit", result.get("text") == "Explain" and result.get("afterEdit"),
       result)
 check("clicking it asks the add-on to search the card", result.get("calls") == [sidebar.PYCMD], result)
 handled = sidebar._on_js_message((False, None), "something else", None)
@@ -285,7 +285,7 @@ def set_site(key, **selectors):
     dock.open_site(key)
 
 
-print("search card: not reviewing")
+print("explain: not reviewing")
 mw.state = "deckBrowser"
 set_site("chatgpt")
 open_page(chat_page())
@@ -293,7 +293,7 @@ search()
 check("asks to start reviewing first", "Start reviewing" in dock.status.text(), dock.status.text())
 check("nothing pasted", js("window.pastes") == 0)
 
-print("search card: text card, ChatGPT-like box")
+print("explain: text card, ChatGPT-like box")
 mw.state = "review"
 show_card("<div>What is the <b>Frank-Starling</b> law?</div>")
 user_clip = QMimeData(); user_clip.setText("the user's own clipboard")
@@ -309,7 +309,7 @@ pump(1.0)
 check("user's clipboard put back", QApplication.clipboard().text() == "the user's own clipboard",
       QApplication.clipboard().text())
 
-print("search card: images wait for upload")
+print("explain: images wait for upload")
 open_page(chat_page())
 show_card('Name this: <img src="heart%20diagram.png"><img src="second.jpg">')
 search()
@@ -317,14 +317,14 @@ sent = js("window.sent")
 check("text and both images sent together after uploads finished",
       len(sent) == 1 and sent[0]["files"] == 2 and "Name this: [image 1] [image 2]" in sent[0]["text"], sent)
 
-print("search card: page that leaves the paste to the browser")
+print("explain: page that leaves the paste to the browser")
 open_page(chat_page(handle_paste="false"))
 show_card("Plain box question")
 search()
 sent = js("window.sent")
 check("native paste lands and is sent", len(sent) == 1 and "Plain box question" in sent[0]["text"], sent)
 
-print("search card: Enter doesn't send, the send button does")
+print("explain: Enter doesn't send, the send button does")
 set_site("chatgpt", submit=["#send"])
 open_page(chat_page(enter="false"))
 show_card("Button-only site")
@@ -332,7 +332,7 @@ search(60)
 sent = js("window.sent")
 check("falls back to the site's send button", len(sent) == 1 and "Button-only site" in sent[0]["text"], sent)
 
-print("search card: site changed, old selectors don't match")
+print("explain: site changed, old selectors don't match")
 set_site("claude", input=["#prompt-textarea", "div.old-class[contenteditable=true]"])
 open_page(chat_page(boxid="nothing-here").replace("id=prompt-textarea", "id=brand-new-box"))
 show_card("Renamed box question")
@@ -346,7 +346,7 @@ wait_until(lambda: picked)
 check("the site check can suggest a selector for it",
       (picked.get("guess") or {}).get("suggested") == "#brand-new-box", picked)
 
-print("search card: not signed in (no chat box)")
+print("explain: not signed in (no chat box)")
 set_site("gemini")
 open_page("<html><body><h1>Welcome</h1></body></html>")
 sidebar.FIND_TRIES = 3
@@ -406,7 +406,7 @@ check("sign-in page shows its address with a lock",
       dock.address.isVisible() and "accounts.google.com" in dock.address.text(), dock.address.text())
 before_clip = QApplication.clipboard().text()
 search()
-check("Search card does nothing on a sign-in page", js("window.pastes === undefined") is True
+check("Explain does nothing on a sign-in page", js("window.pastes === undefined") is True
       and "signing in" in dock.status.text().lower(), dock.status.text())
 check("clipboard untouched", QApplication.clipboard().text() == before_clip)
 got = {}
@@ -460,7 +460,7 @@ check(f"{sidebar.DEFAULT_SHORTCUT} isn't used anywhere in Anki", sidebar.DEFAULT
 from aqt.qt import QAction
 clash = QAction("Another add-on", mw); clash.setShortcut("Ctrl+Shift+K"); mw.addAction(clash)
 sidebar.apply_config()
-check("if another add-on already uses it, Search card leaves it alone",
+check("if another add-on already uses it, Explain leaves it alone",
       sidebar._menu_actions["send"].shortcut().isEmpty())
 mw.removeAction(clash); clash.setParent(None)
 sidebar.apply_config()

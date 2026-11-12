@@ -1,5 +1,5 @@
 """Test-only Anki add-on used by tests/test_real_anki.py: drives real Anki through the AI sidebar's "worth trying"
-list with the practice deck (try-it/), clicking the real Search card button, and records what each search put into a
+list with the practice deck (try-it/), clicking the real Explain button, and records what each search put into a
 stand-in chat page (the tests run offline, so the real AI sites are replaced by that page). Never shipped.
 
 DRIVER_MODE=size checks the bottom bar at a given window width (DRIVER_WIDTH) instead."""

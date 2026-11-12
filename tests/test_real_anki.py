@@ -7,7 +7,7 @@ offline.
 Checked: the button next to Edit; a plain card; the front only while the answer shows (Basic and Cloze); a picture;
 a cloze; a draft in the box is never sent; hidden text never sent; code-looking text arrives as text and runs
 nothing; switching to Claude; the keyboard shortcut; the user's clipboard put back; signing out; and at a narrow
-window (where Anki hides the bottom bar's side buttons) the small Search card button.
+window (where Anki hides the bottom bar's side buttons) the small Explain button.
 
 Needs `pip install aqt==<Anki version>` and, on Linux, libegl1, libnss3 and libxkbfile1. Run from the repo root."""
 import glob, json, os, shutil, subprocess, sys, tempfile, zipfile
@@ -80,8 +80,8 @@ check("Anki ran the whole list", "sign out" in steps and "CRASH" not in steps, (
 PROMPT = "Help me understand this Anki flashcard:\n\n"
 def sent(name):
     return ((steps.get(name) or {}).get("last_sent") or {})
-check("Search card is in the bottom bar, right after Edit",
-      (steps.get("button in the bottom bar") or {}).get("result") == {"text": "Search card", "nextToEdit": True})
+check("Explain is in the bottom bar, right after Edit",
+      (steps.get("button in the bottom bar") or {}).get("result") == {"text": "Explain", "nextToEdit": True})
 check("plain card sent", sent("1 plain card: button").get("text") == PROMPT + "What does the mitral valve prevent?")
 check("answer showing: only the front is sent (Basic)",
       sent("1b plain card: answer showing").get("text") == PROMPT + "What does the mitral valve prevent?")
@@ -116,7 +116,7 @@ for width, which in ((667, "small"), (1280, "full")):
     print(f"bottom bar with the sidebar open, window {width}px wide")
     steps, raw, log = run_anki("size", width)
     bar = (steps.get("with the sidebar open") or {}).get("bottom_bar") or {}
-    check(f"{'the small' if which == 'small' else 'the full'} Search card button shows", bar.get(which) is True
+    check(f"{'the small' if which == 'small' else 'the full'} Explain button shows", bar.get(which) is True
           and bar.get("small" if which == "full" else "full") is False, steps)
     clicked = next((r for r in raw if r["step"].startswith("clicked")), {})
     check("and sends the card", (clicked.get("sent") or [{}])[-1].get("text", "").endswith("mitral valve prevent?"),

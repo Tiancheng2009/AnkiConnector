@@ -7,7 +7,7 @@ attack fails. (The daily site check's own attacks are in tests/test_site_check.p
    closed <details>) must not reach the AI. Only what the user can see is sent.
 3. Slow site: a site that clears its box late must still get the card only once.
 4. Media fishing: images a card hides (zero-size, transparent, hidden) must not be uploaded.
-5. A card pressing Search card itself (pycmd from card scripts) must do nothing.
+5. A card pressing Explain itself (pycmd from card scripts) must do nothing.
 6. Someone else's custom GPT / Gem / shared page on the chat site must never receive the card.
 7. A page that reloads mid-search must not keep the user's clipboard or lock the button.
 8. A frame on the chat page that grabs focus must not receive the card, the images or the Enter press.
@@ -266,7 +266,7 @@ check("only the image the user can see is uploaded", len(sent) == 1 and sent[0][
 check("text doesn't reveal which hidden/missing files exist", "couldn't be attached" not in text, text)
 
 # ---------------------------------------------------------------- 5
-print("5. a card pressing Search card itself")
+print("5. a card pressing Explain itself")
 from aqt.reviewer import ReviewerBottomBar
 calls = []
 real_send = sidebar.send_card
@@ -314,7 +314,7 @@ for trigger in ("box.addEventListener('paste', () => setTimeout(() => location.r
 open_page(chat_page())
 show_card("After the reloads")
 search()
-check("Search card still works afterwards", "After the reloads" in sent_text()[0], sent_text()[1])
+check("Explain still works afterwards", "After the reloads" in sent_text()[0], sent_text()[1])
 
 # ---------------------------------------------------------------- 8
 print("8. a frame on the chat page grabbing focus")
@@ -420,7 +420,7 @@ set_site("chatgpt")
 open_page(chat_page())
 show_card("Still works signed-out-on-close")
 search()
-check("Search card works the same without a saved sign-in", "signed-out-on-close" in sent_text()[0])
+check("Explain works the same without a saved sign-in", "signed-out-on-close" in sent_text()[0])
 
 check("no errors inside Qt handlers", not slot_errors, slot_errors)
 print(f"\n{ok} passed, {fail} failed")

@@ -1,5 +1,5 @@
 # Every other Sunday at 16:07 New York time (America/New_York), and on demand from the Actions tab, merges the
-# AISideBar branch (the AI sidebar and its Search card button) into main. The feature is developed on its own branch
+# AISideBar branch (the AI sidebar and its Explain button) into main. The feature is developed on its own branch
 # so that a change that breaks something stays there instead of reaching main. Same Sundays as the AnKing finder's
 # merge (biweekly-merge-anking.yml), half an hour later.
 #

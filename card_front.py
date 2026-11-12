@@ -1,4 +1,4 @@
-"""The front of the card being studied, ready for the AI sidebar's "Search card" button.
+"""The front of the card being studied, ready for the AI sidebar's "Explain" button.
 
 What the card shows is read from Anki's reviewer itself by card_visible.js, so only text and images the user can
 actually see are sent; anything a card hides with styling or scripts never reaches the AI. This module turns that

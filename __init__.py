@@ -2,7 +2,7 @@
 
 - Remote access (off by default; AIConnector > Connect ChatGPT or Claude...): a stable address through the
   AIConnector relay, with sign-in approved in Anki. See remote.py.
-- AI sidebar: a "Search card" button in the reviewer opens ChatGPT, Claude or Gemini beside the card and asks
+- AI sidebar: an "Explain" button in the reviewer opens ChatGPT, Claude or Gemini beside the card and asks
   about it. See sidebar.py.
 - Claude desktop app: the anki-plus.mcpb extension runs bridge.ps1 / bridge.sh, which talk to the local server
   on 127.0.0.1 with the token in user_files/token.txt. No internet involved.

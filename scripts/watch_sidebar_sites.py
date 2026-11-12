@@ -1,7 +1,7 @@
 """Checks that the AI sidebar still works on the real ChatGPT, Claude and Gemini pages, and finds a fix when it doesn't.
 
 For each site it opens the page in Chromium (headed; under xvfb on Linux servers), runs the add-on's own
-sidebar_paste.js, and does what "Search card" does, except that it never sends anything:
+sidebar_paste.js, and does what "Explain" does, except that it never sends anything:
 
 1. finds the message box with the selectors in sidebar_sites.json;
 2. pastes text with a real Ctrl+V (Cmd+V on macOS), and checks it landed;

@@ -1,4 +1,4 @@
-"""The AI sidebar: ChatGPT, Claude or Gemini in a panel beside the reviewer, opened by a "Search card" button in
+"""The AI sidebar: ChatGPT, Claude or Gemini in a panel beside the reviewer, opened by an "Explain" button in
 the review screen's bottom bar (next to Edit). The button opens the panel, puts the front of the current card (text
 and images) into the chat and sends it. No API key: the user signs in to the chat site inside the panel once, and
 stays signed in.
@@ -375,7 +375,7 @@ def _copy_mime(source: QMimeData | None) -> QMimeData:
 
 
 class _Sender:
-    """One press of "Search card". Each step checks the page before acting:
+    """One press of "Explain". Each step checks the page before acting:
 
     - only on the AI's own chat page (never a sign-in page, someone else's GPT/Gem, or any other page);
     - only into an empty box (a draft the user typed is never sent along);
@@ -400,10 +400,10 @@ class _Sender:
         self.guarded = False
 
     def start(self) -> None:
-        self.dock.say("Searching...")
+        self.dock.say("Asking...")
         self.dock.view.loadStarted.connect(self._page_left)
         QTimer.singleShot(TIME_LIMIT_MS, lambda: self._finish(
-            "That took too long, so nothing more was done. Press Search card to try again.", error=True))
+            "That took too long, so nothing more was done. Press Explain to try again.", error=True))
         self._find()
 
     def _js(self, call: str, then: Callable[[dict], None]) -> None:
@@ -414,7 +414,7 @@ class _Sender:
 
     def _page_left(self) -> None:
         if self.saved is not None or self.guarded:  # the page changed while the card was going in
-            self._finish("The page changed while the card was going in. Press Search card to try again.",
+            self._finish("The page changed while the card was going in. Press Explain to try again.",
                          error=True)
 
     def _find(self) -> None:
@@ -425,7 +425,7 @@ class _Sender:
             if sidebar_sites.host_of(self.dock.view.url().toString()) in sidebar_sites.CHAT_HOSTS[self.dock.site_key]:
                 return self._finish(f"This page isn't one of your own {self.site['name']} chats (it may be someone "
                                     "else's GPT, Gem or shared page), so the card wasn't put here. Start a new "
-                                    "chat, then press Search card again.", error=True)
+                                    "chat, then press Explain again.", error=True)
         self._js(f"window.__aic.focus({self.args})", self._focused)
 
     def _retry_find(self) -> None:
@@ -434,17 +434,17 @@ class _Sender:
             self._later(750, self._find)
             return
         self._finish(f"Couldn't find {self.site['name']}'s message box. If you aren't signed in, sign in here, then "
-                     "press Search card again.", error=True)
+                     "press Explain again.", error=True)
 
     def _focused(self, r: dict) -> None:
         if not r.get("found") and r.get("signIn") and self.dock.loaded:
-            return self._finish(f"Finish signing in to {self.site['name']} here, then press Search card again.",
+            return self._finish(f"Finish signing in to {self.site['name']} here, then press Explain again.",
                                 error=True)
         if not r.get("found"):
             return self._retry_find()
         if r.get("length"):
             return self._finish(f"{self.site['name']}'s message box already has text in it, so nothing was added "
-                                "(it would have been sent too). Send or clear it, then press Search card again.",
+                                "(it would have been sent too). Send or clear it, then press Explain again.",
                                 error=True)
         self.guessed = bool(r.get("guessed"))
         self._js("window.__aic.guard(true)", lambda _r: self._guarded())
@@ -461,7 +461,7 @@ class _Sender:
                 return then()
             if not again:
                 return self._finish("Something else on the page took the focus, so the card wasn't sent. Press "
-                                    "Search card to try again.", error=True)
+                                    "Explain to try again.", error=True)
             self._js(f"window.__aic.focus({self.args})",
                      lambda _r: self._js(f"window.__aic.focused({self.args})", lambda r2: check(r2, False)))
 
@@ -500,7 +500,7 @@ class _Sender:
 
     def _typed(self, r: dict) -> None:
         if not r.get("contains"):
-            return self._finish("Couldn't put the card into the chat box. Click in the box and press Search card "
+            return self._finish("Couldn't put the card into the chat box. Click in the box and press Explain "
                                 "again.", error=True)
         self._next_image()
 
@@ -610,14 +610,14 @@ def read_front(done: Callable[[tuple[str, list[str]] | None, str], None]) -> Non
     """(text, image files) of the front of the card being studied, only what the user can see; or None and why."""
     card = getattr(getattr(mw, "reviewer", None), "card", None)
     if mw.state != "review" or card is None:
-        return done(None, "Start reviewing a deck, then press Search card to bring the card you're on into the chat.")
+        return done(None, "Start reviewing a deck, then press Explain to bring the card you're on into the chat.")
     answer_showing = getattr(mw.reviewer, "state", "") == "answer"
 
     def got(r: dict | None) -> None:
         if r is not None and answer_showing and not r.get("frontShown"):
             r = _front_cache.get(card.id)  # the answer side doesn't repeat the front: use what it looked like
         if r is None:
-            return done(None, "Couldn't read this card. Press Search card while the question is showing.")
+            return done(None, "Couldn't read this card. Press Explain while the question is showing.")
         done(card_front.resolve(r.get("text", ""), r.get("images", []), mw.col.media.dir()), "")
 
     _read_reviewer(got)
@@ -674,7 +674,7 @@ def sign_out(ask: bool = True) -> bool:
         answer = QMessageBox.question(
             mw, "Sign out of AI sidebar",
             "Sign out of the AI in the sidebar and delete its saved sign-in from this computer?\n\n"
-            "You'll need to sign in again the next time you use Search card.")
+            "You'll need to sign in again the next time you use Explain.")
         if answer != QMessageBox.StandardButton.Yes:
             return False
     _close_browser()
@@ -693,7 +693,7 @@ def show(visible: bool = True) -> SidebarDock:
         _dock = SidebarDock()
         mw.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, _dock)
         # Leave the review area at least ~600px wide when the window allows, so Anki keeps showing the bottom bar's
-        # Edit / Search card / More buttons (it hides them below 584px).
+        # Edit / Explain / More buttons (it hides them below 584px).
         width = max(SIDEBAR_MIN_WIDTH, min(SIDEBAR_START_WIDTH, mw.width() - 600))
         mw.resizeDocks([_dock], [width], Qt.Orientation.Horizontal)
         _refresh_sites_in_background()
@@ -733,12 +733,12 @@ def apply_config() -> None:
 
 
 def _set_shortcut(action: QAction) -> None:
-    """Give Search card its shortcut, unless something else in Anki (another add-on) already uses it."""
+    """Give Explain its shortcut, unless something else in Anki (another add-on) already uses it."""
     keys = QKeySequence(_shortcut())
     taken = [a.text() for a in mw.findChildren(QAction) if a is not action and not keys.isEmpty()
              and a.shortcut().matches(keys) == QKeySequence.SequenceMatch.ExactMatch]
     if taken:
-        print(f"AI Assistant Connector: {keys.toString()} is already used by {taken[0]!r}; Search card has no "
+        print(f"AI Assistant Connector: {keys.toString()} is already used by {taken[0]!r}; Explain has no "
               "shortcut. Change sidebar_shortcut in the add-on's config.")
         keys = QKeySequence()
     action.setShortcut(keys)
@@ -767,10 +767,10 @@ def show_settings() -> None:
     keep.setToolTip("Off: nothing about your sign-in is saved on this computer, and closing Anki signs you out.")
     keep.setChecked(stay_signed_in())
     layout.addWidget(keep)
-    layout.addWidget(QLabel("Text put before the card when you press Search card:"))
+    layout.addWidget(QLabel("Text put before the card when you press Explain:"))
     prompt = QLineEdit(str(_config().get("sidebar_prompt", DEFAULT_PROMPT)), dialog)
     layout.addWidget(prompt)
-    tip = QLabel(f"Search card ({_shortcut()}, or the button at the bottom of the review screen) opens the "
+    tip = QLabel(f"Explain ({_shortcut()}, or the button at the bottom of the review screen) opens the "
                  "sidebar and asks the AI about the front of the card you're on. Sign in to the AI inside the "
                  "sidebar the first time; it remembers you.")
     tip.setWordWrap(True)
@@ -800,7 +800,7 @@ def add_menu_items(menu: Any) -> None:
     show_action.setCheckable(True)
     show_action.toggled.connect(toggle)
     menu.addAction(show_action)
-    send_action = QAction("Search card in AI sidebar", menu)
+    send_action = QAction("Explain in AI sidebar", menu)
     _set_shortcut(send_action)
     send_action.triggered.connect(send_card)
     menu.addAction(send_action)
@@ -813,14 +813,14 @@ def add_menu_items(menu: Any) -> None:
     _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action)
 
 
-# The "Search card" button, put next to Edit in the review screen's bottom bar.
+# The "Explain" button, put next to Edit in the review screen's bottom bar.
 BUTTON_JS = """
 <script>
 (function () {
   if (document.getElementById("aic-search-card")) return;
   var b = document.createElement("button");
   b.id = "aic-search-card";
-  b.textContent = "Search card";
+  b.textContent = "Explain";
   b.title = %(title)s;
   b.onclick = function () { pycmd(%(cmd)s); return false; };
   var edit = document.querySelector("button[onclick*=\\"pycmd('edit')\\"]");
@@ -828,7 +828,7 @@ BUTTON_JS = """
   if (!cell) return;
   if (edit) cell.insertBefore(b, edit.nextSibling); else cell.appendChild(b);
   // Below 584px Anki hides the bar's side cells (Edit, More, and this button with them): then a small copy shows
-  // at the bottom left instead, so Search card stays reachable when the sidebar makes the review area narrow.
+  // at the bottom left instead, so Explain stays reachable when the sidebar makes the review area narrow.
   var small = b.cloneNode(true);
   small.id = "aic-search-card-small";
   small.onclick = b.onclick;
@@ -851,7 +851,7 @@ def _bottom_bar_button(web_content: Any, context: Any) -> None:
 
 
 def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tuple[bool, Any]:
-    """Only the Search card button in the reviewer's bottom bar may start a search. A card's own scripts can call
+    """Only the Explain button in the reviewer's bottom bar may start a search. A card's own scripts can call
     pycmd() too, but from the reviewer itself, so they can't press it."""
     if message != PYCMD:
         return handled

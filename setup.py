@@ -9,7 +9,7 @@ anki-plus.mcpb extension instead, which works without the internet.
 "Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
 (anking_finder.py).
 
-"AI sidebar", "Search card in AI sidebar" and "AI sidebar settings...": ChatGPT, Claude or Gemini beside the
+"AI sidebar", "Explain in AI sidebar" and "AI sidebar settings...": ChatGPT, Claude or Gemini beside the
 reviewer (sidebar.py). The AI is chosen in the settings window, so the sidebar itself is only the chat.
 """
 

@@ -78,19 +78,19 @@ menus, the config, the add-on's other tools and other add-ons' modules are untou
 AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
 is an untuned default.
 
-## AI sidebar: Search card
+## AI sidebar: Explain
 
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
 
 1. **Pick your AI:** **AIConnector > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
    change the text put before the card (default "Help me understand this Anki flashcard:").
-2. **While reviewing, click Search card** at the bottom of the screen, next to **Edit** (or press
+2. **While reviewing, click Explain** at the bottom of the screen, next to **Edit** (or press
    **Ctrl+Shift+K**, which Anki doesn't use). The AI opens in a panel beside the card, the front of the card (text
    and images) is pasted into the chat, and it's sent.
 3. The first time, sign in to the AI inside the panel. It remembers you after that.
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
-press Search card. Close it with its **×** or untick **AIConnector > AI sidebar**. To have it open every time you
+press Explain. Close it with its **×** or untick **AIConnector > AI sidebar**. To have it open every time you
 start reviewing, tick that box in the settings.
 
 Good to know:
@@ -98,7 +98,7 @@ Good to know:
 - Only what you can **see** on the **front** of the card is sent: it's read from the review screen itself, so text
   or images a shared deck hides (with styling or scripts) never reach the AI. Sound is left out. Image occlusion
   cards aren't supported.
-- If you've already typed something in the chat box, Search card adds nothing (so your draft isn't sent along).
+- If you've already typed something in the chat box, Explain adds nothing (so your draft isn't sent along).
 - The card only goes into your own chats with the AI: never someone else's custom GPT, Gem or shared chat.
 - Your clipboard is put back the way it was afterwards.
 - Google sometimes refuses to sign in inside apps. If Gemini won't let you sign in, try ChatGPT or Claude.
@@ -128,7 +128,7 @@ never to this add-on:
 - **Pages in the panel can't** read your clipboard, paste by script, open pop-ups without a click, use your camera,
   microphone or location, show notifications, or download files. A sign-in pop-up only appears once it has
   reached a real sign-in page. The add-on's own paste puts your clipboard back afterwards, whatever happens.
-- **Only you press Search card:** a card's own scripts can't press it, and frames embedded in the chat page can't
+- **Only you press Explain:** a card's own scripts can't press it, and frames embedded in the chat page can't
   take the card, its images or the Enter press.
 - **The daily site check never signs in:** no account, cookie or password is ever stored on GitHub. To check a site
   signed in, run `scripts/watch_sidebar_sites.py --profile <folder>` on your own computer (it refuses to run that
@@ -244,7 +244,7 @@ The setting is ignored on Windows and Linux.
 - `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
-- `sidebar.py` – the AI sidebar, its Search card button and its settings window. `card_front.py` turns the front
+- `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
   button and attachments are; `sidebar_sites.py` loads it and fetches newer copies from this repository's `main`.

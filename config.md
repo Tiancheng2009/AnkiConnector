@@ -66,15 +66,15 @@ normally don't change it. Empty means remote access isn't available.
 
 Turn power saving off if the assistant's Anki actions are slow while Anki isn't the front window.
 
-**AI sidebar** – ChatGPT, Claude or Gemini in a panel beside the reviewer, with a **Search card** button at the
+**AI sidebar** – ChatGPT, Claude or Gemini in a panel beside the reviewer, with a **Explain** button at the
 bottom of the review screen that asks the AI about the front of the card you're on. Easiest to change from
 **AIConnector > AI sidebar settings...**.
 
 - **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
 - **sidebar_prompt** – text put before the card (default `"Help me understand this Anki flashcard:"`).
-- **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Search card. `true`:
+- **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Explain. `true`:
   it also opens whenever you start reviewing.
 - **sidebar_stay_signed_in** – `true` (default): the AI's sign-in cookie is kept (in a private folder) so you
   stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
   **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in at any time.
-- **sidebar_shortcut** – keyboard shortcut for Search card (default `"Ctrl+Shift+K"`).
+- **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).

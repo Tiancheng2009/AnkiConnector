@@ -1,4 +1,4 @@
-# Checks every day that the AI sidebar's "Search card" still works on the real ChatGPT, Claude and Gemini pages
+# Checks every day that the AI sidebar's "Explain" still works on the real ChatGPT, Claude and Gemini pages
 # (scripts/watch_sidebar_sites.py: find the message box, paste text with a real Ctrl+V, find the send button;
 # nothing is ever sent), and repairs it when a site changes:
 #
@@ -155,7 +155,7 @@ jobs:
               name = {"chatgpt": "ChatGPT", "claude": "Claude", "gemini": "Gemini"}.get(r.get("site"))
               if not name:
                   continue
-              title = f"AI sidebar: Search card is broken on {name}"
+              title = f"AI sidebar: Explain is broken on {name}"
               existing = gh("issue", "list", "--state", "open", "--search", f'"{title}" in:title', "--json", "number,title",
                             "-q", f'.[] | select(.title == "{title}") | .number')
               # Notes can quote text from the websites: no @mentions.
