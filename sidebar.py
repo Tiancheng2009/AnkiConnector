@@ -41,10 +41,10 @@ FIND_TRIES = 16        # a just-opened page needs a few seconds before its chat 
 SEND_POLL_MS = 300     # how often to look whether the card has gone out
 SEND_WAIT_MS = 5000    # how long the box may keep the card after Enter before pressing again (slow sites, uploads)
 MAX_ENTERS = 6
-TIME_LIMIT_MS = 60000  # a search never runs longer than this, whatever the page does
-PRESS_GAP_S = 2.0
+TIME_LIMIT_MS = 60000  # an Explain never runs longer than this, whatever the page does
+PRESS_GAP_S = 2.0      # presses of the button closer together than this count as one
 SIDEBAR_MIN_WIDTH = 320
-SIDEBAR_START_WIDTH = 480      # presses of the button closer together than this count as one
+SIDEBAR_START_WIDTH = 480  # the panel's usual width (the daily site check looks at the sites at this width too)
 
 _dock: Any = None
 _sites: dict | None = None

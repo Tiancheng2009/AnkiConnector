@@ -42,6 +42,9 @@ import sidebar_sites  # noqa: E402
 
 PASTE_JS = open(os.path.join(ROOT, "sidebar_paste.js"), encoding="utf-8").read()
 TEST_TEXT = "AIConnector site check - please ignore. Q: What does the mitral valve do?"
+# The size of the add-on's panel (sidebar.SIDEBAR_START_WIDTH): chat sites lay themselves out differently in a
+# narrow window, so the check looks at them the way the panel shows them.
+VIEWPORT = {"width": 480, "height": 900}
 BLOCKED = ("just a moment", "verify you are human", "unusual activity", "access denied", "are you a robot",
            "checking your browser")
 
@@ -168,7 +171,7 @@ def check_site(context, key: str, site: dict, out_dir: str, signed_in: bool) -> 
             result["notes"].append("The site showed a bot check, so nothing could be checked." if blocked else
                                    "No message box (this site needs signing in). Check it signed in on your own "
                                    "computer: scripts/watch_sidebar_sites.py --profile <folder>.")
-            page.screenshot(path=os.path.join(out_dir, f"{key}.png"), clip={"x": 0, "y": 0, "width": 1280,
+            page.screenshot(path=os.path.join(out_dir, f"{key}.png"), clip={"x": 0, "y": 0, "width": VIEWPORT["width"],
                                                                              "height": 300})
             return result
 
@@ -243,7 +246,7 @@ def check_site(context, key: str, site: dict, out_dir: str, signed_in: bool) -> 
             if box:
                 y = max(0, box["y"] - 200)
                 page.screenshot(path=os.path.join(out_dir, f"{key}.png"),
-                                clip={"x": 0, "y": y, "width": 1280, "height": min(400, 900 - y)})
+                                clip={"x": 0, "y": y, "width": VIEWPORT["width"], "height": min(400, VIEWPORT["height"] - y)})
         except Exception:  # noqa: BLE001 - the picture is only a help
             pass
         page.keyboard.press("Meta+A" if sys.platform == "darwin" else "Control+A")
@@ -284,6 +287,20 @@ def report_md(results: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def chromium(p, persistent_folder: str | None = None, **options):
+    """Playwright's own Chromium; if it couldn't be installed on this system, the machine's Google Chrome instead
+    (GitHub's runners have it). Returns (browser or None, context-or-None)."""
+    for extra in ({}, {"channel": "chrome"}):
+        try:
+            if persistent_folder:
+                return None, p.chromium.launch_persistent_context(persistent_folder, **options, **extra)
+            return p.chromium.launch(**options, **extra), None
+        except Exception as e:  # noqa: BLE001 - try the next browser, then give up
+            if extra:
+                raise
+            print(f"Playwright's Chromium didn't start ({type(e).__name__}); trying Google Chrome.", flush=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="report")
@@ -303,12 +320,10 @@ def main() -> int:
         if args.profile:
             folder = os.path.abspath(os.path.expanduser(args.profile))
             os.makedirs(folder, mode=0o700, exist_ok=True)
-            context = p.chromium.launch_persistent_context(folder, viewport={"width": 1280, "height": 900},
-                                                           locale="en-US", **launch)
-            browser = None
+            browser, context = chromium(p, folder, viewport=VIEWPORT, locale="en-US", **launch)
         else:
-            browser = p.chromium.launch(**launch)
-            context = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US")
+            browser, _ = chromium(p, **launch)
+            context = browser.new_context(viewport=VIEWPORT, locale="en-US")
         for key in [k.strip() for k in args.sites.split(",") if k.strip()]:
             print(f"Checking {key}...", flush=True)
             results.append(check_site(context, key, sites[key], args.out, signed_in=bool(args.profile)))
