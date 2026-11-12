@@ -41,7 +41,9 @@ SEND_POLL_MS = 300     # how often to look whether the card has gone out
 SEND_WAIT_MS = 5000    # how long the box may keep the card after Enter before pressing again (slow sites, uploads)
 MAX_ENTERS = 6
 TIME_LIMIT_MS = 60000  # a search never runs longer than this, whatever the page does
-PRESS_GAP_S = 2.0      # presses of the button closer together than this count as one
+PRESS_GAP_S = 2.0
+SIDEBAR_MIN_WIDTH = 320
+SIDEBAR_START_WIDTH = 480      # presses of the button closer together than this count as one
 
 _dock: Any = None
 _sites: dict | None = None
@@ -317,7 +319,7 @@ class SidebarDock(QDockWidget):
         self.view.loadFinished.connect(lambda _ok: setattr(self, "loaded", True))
         self.view.urlChanged.connect(lambda url: _show_address(self.address, url.toString(), self.site_key))
         self.open_site(chosen_site())
-        self.setMinimumWidth(320)
+        self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
         self.visibilityChanged.connect(_sync_menu)
 
     def open_site(self, key: str) -> None:
@@ -690,6 +692,10 @@ def show(visible: bool = True) -> SidebarDock:
     if _dock is None:
         _dock = SidebarDock()
         mw.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, _dock)
+        # Leave the review area at least ~600px wide when the window allows, so Anki keeps showing the bottom bar's
+        # Edit / Search card / More buttons (it hides them below 584px).
+        width = max(SIDEBAR_MIN_WIDTH, min(SIDEBAR_START_WIDTH, mw.width() - 600))
+        mw.resizeDocks([_dock], [width], Qt.Orientation.Horizontal)
         _refresh_sites_in_background()
     _dock.setVisible(visible)
     if visible:
@@ -821,6 +827,16 @@ BUTTON_JS = """
   var cell = edit ? edit.parentNode : document.querySelector("td.stat");
   if (!cell) return;
   if (edit) cell.insertBefore(b, edit.nextSibling); else cell.appendChild(b);
+  // Below 584px Anki hides the bar's side cells (Edit, More, and this button with them): then a small copy shows
+  // at the bottom left instead, so Search card stays reachable when the sidebar makes the review area narrow.
+  var small = b.cloneNode(true);
+  small.id = "aic-search-card-small";
+  small.onclick = b.onclick;
+  document.body.appendChild(small);
+  var css = document.createElement("style");
+  css.textContent = "#aic-search-card-small{display:none;position:fixed;left:6px;bottom:6px;z-index:5}" +
+                    "@media(max-width:583px){#aic-search-card-small{display:inline-block}}";
+  document.head.appendChild(css);
 })();
 </script>
 """
