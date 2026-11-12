@@ -66,13 +66,21 @@ basic, cloze = col.models.by_name("Basic"), col.models.by_name("Cloze")
 mine = col.decks.id("My Step 1 deck")
 for text in cards:
     n = col.new_note(cloze); n["Text"] = text; col.add_note(n, mine)
-ak = col.decks.id("AnKing Step Deck::Renal")
+ak = col.decks.id("AnKing Step Deck")
+def as_anking_note(text, nid, deck=ak):
+    """Add an AnKing note (cloze) with the given note id, as if it came from the AnKing download."""
+    n = col.new_note(cloze); n["Text"] = text; col.add_note(n, deck)
+    col.db.execute("update notes set id=? where id=?", nid, n.id)
+    col.db.execute("update cards set nid=? where nid=?", nid, n.id)
 # One AnKing note with the id the matcher returns for the nephrotic card, so the Browser button has something to open.
 nephro_best = found["results"][1]["matches"][0]["note_id"]
-n = col.new_note(cloze); n["Text"] = "{{c1::Minimal change disease}} is the top cause of nephrotic syndrome in kids"
-col.add_note(n, ak)
-col.db.execute("update notes set id=? where id=?", nephro_best, n.id)
-col.db.execute("update cards set nid=? where nid=?", nephro_best, n.id)
+as_anking_note("{{c1::Minimal change disease}} is the top cause of nephrotic syndrome in kids", nephro_best)
+# The lithium card's match, with two cards (cloze siblings), so moving takes every card of a note.
+lithium_best = found["results"][2]["matches"][0]["note_id"]
+as_anking_note("{{c1::Lithium}} causes {{c2::nephrogenic DI}}", lithium_best)
+# A second deck of yours that overlaps with the first: only the nephrotic card.
+peds = col.decks.id("Peds")
+n = col.new_note(cloze); n["Text"] = cards[1]; col.add_note(n, peds)
 # The digoxin card's best match exists in the collection, but in another deck: it must not count as a match.
 digoxin_best = found["results"][0]["matches"][0]["note_id"]
 other = col.decks.id("Someone else's copy")
@@ -149,11 +157,71 @@ check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing 
       for r in seen["rows"]) and not any(r[1].startswith("Digoxin copy") for r in seen["rows"]))
 check("headline names the best fitting systems", "Best fitting AnKing systems: Cardio (1 card), Renal (1 card)" in seen["headline"]
       and "3 of your 4 cards matched" in seen["headline"])
-check("Show in Browser opens the matched AnKing note", seen["browse"] and len(opened) == 1 and opened[0][0] == "Browser"
-      and list(col.find_notes(opened[0][1]["search"][0])) == [nephro_best])
+check("Show in Browser opens the matched AnKing notes", seen["browse"] and len(opened) == 1 and opened[0][0] == "Browser"
+      and sorted(col.find_notes(opened[0][1]["search"][0])) == sorted([nephro_best, lithium_best]))
 check("Copy results gives a table", seen["clip"].startswith("Your card\tBest AnKing match") and len(seen["clip"].splitlines()) == 5)
 check("with Cardio ticked, matches come only from Cardio", seen["hinted_systems"] <= {"Cardio", "Unassigned"} and seen["hinted_systems"])
-check("the collection was not changed by matching", col.note_count() == 6)
+check("the collection was not changed by matching", col.note_count() == 8)
+print("== moving matches to a subdeck")
+def deck_of(nid):
+    return sorted({col.decks.name(col.get_card(c).did) for c in col.get_note(nid).card_ids()})
+asked = []
+def drive_move(deck, answer):
+    def go():
+        d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+        try:
+            box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
+            buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+            pump(lambda: buttons["Find matches"].isEnabled())
+            seen["move_before"] = buttons["Move to subdeck"].isEnabled()
+            box.setCurrentText(deck)
+            buttons["Find matches"].click()
+            pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+            af.ask_move = lambda text: (asked.append(text), answer)[1]
+            seen["move_enabled"] = buttons["Move to subdeck"].isEnabled()
+            buttons["Move to subdeck"].click()
+            seen["move_after"] = buttons["Move to subdeck"].isEnabled()
+            seen["move_headline"] = " ".join(l.text() for l in d.findChildren(QLabel))
+        finally:
+            d.accept()
+    QTimer.singleShot(50, go)
+    af.show_window()
+
+before = {nid: deck_of(nid) for nid in (nephro_best, lithium_best)}
+drive_move("Peds", False)
+check("Move to subdeck is off until there are matches, then on", seen["move_before"] is False and seen["move_enabled"])
+check("it asks first, naming the new subdeck", asked and 'into "AnKing Step Deck::Peds"?' in asked[-1]
+      and "Edit > Undo" in asked[-1])
+check("answering No moves nothing", {nid: deck_of(nid) for nid in before} == before
+      and col.decks.id_for_name("AnKing Step Deck::Peds") is None)
+
+drive_move("Peds", True)
+check("answering Yes moves the match into a new subdeck named like your deck",
+      deck_of(nephro_best) == ["AnKing Step Deck::Peds"] and deck_of(lithium_best) == ["AnKing Step Deck"])
+check("the window says what moved, and the button turns off", "Moved 1 card into AnKing Step Deck::Peds" in
+      seen["move_headline"] and seen["move_after"] is False)
+check("one Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
+
+drive_move("My Step 1 deck", True)
+check("overlapping deck: the card already in a subdeck stays where it is", deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
+check("overlapping deck: the new match moves, with all its cards",
+      deck_of(lithium_best) == ["AnKing Step Deck::My Step 1 deck"] and len(col.get_note(lithium_best).card_ids()) == 2)
+check("it says which cards stay", "1 card is already in a subdeck of the AnKing deck" in asked[-1]
+      and "already in a subdeck" in seen["move_headline"])
+check("cards outside the AnKing deck are never moved", deck_of(digoxin_best) == ["Someone else's copy"])
+check("your own decks are never touched", {col.decks.name(col.get_card(c).did) for nid in col.find_notes('"deck:My Step 1 deck"')
+      for c in col.get_note(nid).card_ids()} == {"My Step 1 deck"})
+
+drive_move("My Step 1 deck", True)
+check("matching again with nothing new: nothing to move", "Nothing to move." in seen["move_headline"]
+      and deck_of(lithium_best) == ["AnKing Step Deck::My Step 1 deck"])
+
+col.undo()
+check("undo puts the cards back", deck_of(lithium_best) == ["AnKing Step Deck"]
+      and col.decks.id_for_name("AnKing Step Deck::My Step 1 deck") is None
+      and deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
+af.ask_move = None
+
 print("== no AnKing deck downloaded")
 col.decks.remove([col.decks.id_for_name("AnKing Step Deck")])
 def drive_none():

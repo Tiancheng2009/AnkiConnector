@@ -2,8 +2,11 @@
 body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
-Read-only: it reads your deck's notes and looks up the matched AnKing notes; it never changes anything. Matching
-runs offline on the bundled index (no network). "Show in Browser" opens the matched AnKing notes in Anki's Browser.
+Finding matches only reads: it never changes anything, and runs offline on the bundled index (no network).
+"Show in Browser" opens the matched AnKing notes in Anki's Browser. "Move to subdeck" (asks first, one Edit > Undo
+step) moves the matched AnKing cards into a new subdeck of the AnKing deck with the same name as your deck: matches
+for "Pharm" go to "AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in
+a subdeck under it (for example moved there for another of your decks that overlaps) stays where it is.
 
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
 """
@@ -23,6 +26,8 @@ ANKING_DECK_NAMES = ("AnKing Step Deck", "AnKingMed", "AnKing")
 MIN_SCORE = 0.35   # the bundle's own (untuned) default for "this AnKing note fits"
 TOP_K = 3          # AnKing notes kept per card of yours
 TEXT_FIELDS = ("text", "front", "question")  # preferred field names, else the first two fields
+UNDO_LABEL = "Move matched AnKing cards"
+ask_move: Callable[[str], bool] | None = None    # confirmation prompt; set by show_window (tests replace it)
 
 _index: Any = None
 _index_lock = threading.Lock()
@@ -183,6 +188,78 @@ def _anking_lookup(col: Any, nids: list[int], deck_ids: list[int]) -> dict[int, 
     return found
 
 
+def plan_move(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> dict:
+    """What "Move to subdeck" would do with the cards of the matched AnKing notes, without changing anything.
+    Only cards directly in an AnKing top-level deck move, into "<that deck>::<source deck>".
+    {"move": {target deck name: [card ids]}, "already": [card ids already in a subdeck under the AnKing deck],
+     "filtered": [card ids in a filtered deck right now]}"""
+    plan: dict[str, Any] = {"move": {}, "already": [], "filtered": []}
+    tops = {int(did): name for name in anking if (did := col.decks.id_for_name(name))}
+    subdecks = {int(child) for did in tops for _, child in col.decks.children(did)}
+    if not tops or not note_ids:
+        return plan
+    rows = []
+    for start in range(0, len(note_ids), 500):
+        chunk = ",".join(str(int(n)) for n in note_ids[start:start + 500])
+        rows += col.db.all(f"select id, did, odid from cards where nid in ({chunk}) order by id")
+    for cid, did, odid in rows:
+        home = int(odid or did)
+        if home in subdecks:
+            plan["already"].append(int(cid))          # already in a subdeck under AnKing: leave it
+        elif home not in tops:
+            continue                                  # not in the AnKing deck at all
+        elif odid:
+            plan["filtered"].append(int(cid))         # studying it in a filtered deck right now: leave it
+        else:
+            plan["move"].setdefault(f"{tops[home]}::{source_deck}", []).append(int(cid))
+    return plan
+
+
+def move_text(plan: dict) -> str:
+    """The confirmation question for a plan."""
+    n = sum(len(c) for c in plan["move"].values())
+    lines = [f"Move {n} matched AnKing card{'s' if n != 1 else ''} into "
+             + ", ".join(f'"{t}"' for t in plan["move"]) + "?"]
+    lines += _left_alone(plan)
+    lines.append("You can undo this with Edit > Undo.")
+    return "\n\n".join(lines)
+
+
+def _left_alone(plan: dict) -> list[str]:
+    out = []
+    if plan["already"]:
+        n = len(plan["already"])
+        out.append(f"{n} card{'s are' if n != 1 else ' is'} already in a subdeck of the AnKing deck and "
+                   f"stay{'s' if n == 1 else ''} where {'it is' if n == 1 else 'they are'}.")
+    if plan["filtered"]:
+        n = len(plan["filtered"])
+        out.append(f"{n} card{'s are' if n != 1 else ' is'} in a filtered deck right now and "
+                   f"{'are' if n != 1 else 'is'} left alone; empty that deck and match again to move "
+                   f"{'them' if n != 1 else 'it'}.")
+    return out
+
+
+def execute_move(col: Any, plan: dict) -> int:
+    """Move the cards as planned, as one undo step. Returns how many cards moved."""
+    if not plan["move"]:
+        return 0
+    pos = col.add_custom_undo_entry(UNDO_LABEL)
+    moved = 0
+    try:
+        for target, cids in plan["move"].items():
+            col.set_deck(cids, int(col.decks.id(target)))
+            moved += len(cids)
+    finally:
+        col.merge_undo_entries(pos)
+    return moved
+
+
+def done_text(moved: int, plan: dict) -> str:
+    """The headline after moving."""
+    lines = [f"Moved {moved} card{'s' if moved != 1 else ''} into " + ", ".join(plan["move"]) + "."]
+    return "\n".join(lines + _left_alone(plan))
+
+
 def browser_search(col: Any, decks: list[str], nids: list[int]) -> str:
     """Browser search for the matched notes, inside the AnKing deck only."""
     from anki.collection import SearchNode
@@ -191,12 +268,26 @@ def browser_search(col: Any, decks: list[str], nids: list[int]) -> str:
     return col.build_search_string(deck_part, SearchNode(nids=SearchNode.IdList(ids=list(nids))))
 
 
+def _refresh_anki(mw: Any) -> None:
+    """Let Anki's windows (deck list, Browser, undo menu) see the move, the same way the add-on's tools do."""
+    try:
+        from . import tools
+
+        tools._refresh_gui()
+    except Exception:  # noqa: BLE001 - a stale screen is better than a crash
+        for name in ("reset", "update_undo_actions"):
+            try:
+                getattr(mw, name)()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def show_window() -> None:
     from aqt import mw
     from aqt.qt import (QAbstractItemView, QApplication, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
                         QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
                         QTableWidgetItem, QVBoxLayout, QWidget)
-    from aqt.utils import showWarning, tooltip
+    from aqt.utils import askUser, showWarning, tooltip
 
     if mw.col is None:
         showWarning("Open a profile first.")
@@ -277,19 +368,23 @@ def show_window() -> None:
     find = QPushButton("Find matches")
     find.setDefault(True)
     browse = QPushButton("Show in Browser")
+    move = QPushButton("Move to subdeck")
+    move.setToolTip("Move the matched AnKing cards into a new subdeck of the AnKing deck named like your deck")
     copy = QPushButton("Copy results")
     close = QPushButton("Close")
     browse.setEnabled(False)
+    move.setEnabled(False)
     copy.setEnabled(False)
     buttons.addWidget(find)
     buttons.addWidget(browse)
+    buttons.addWidget(move)
     buttons.addWidget(copy)
     buttons.addStretch()
     buttons.addWidget(close)
     layout.addLayout(buttons)
     close.clicked.connect(dialog.reject)
 
-    state: dict[str, Any] = {"running": False, "rows": [], "present": []}
+    state: dict[str, Any] = {"running": False, "rows": [], "present": [], "deck": ""}
 
     def fill_hints(systems: list[tuple[str, int]]) -> None:
         hints.clear()
@@ -317,6 +412,8 @@ def show_window() -> None:
     def set_busy(busy: bool) -> None:
         state["running"] = busy
         find.setEnabled(not busy)
+        if busy:
+            move.setEnabled(False)
         deck_box.setEnabled(not busy)
         hints.setEnabled(not busy)
         clear_hints.setEnabled(not busy)
@@ -349,6 +446,7 @@ def show_window() -> None:
         headline.setText(summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
                                       len(selection["note_ids"]), len(state["present"])))
         browse.setEnabled(bool(state["present"]))
+        move.setEnabled(bool(state["present"]))
         copy.setEnabled(bool(rows))
 
     def run() -> None:
@@ -359,7 +457,9 @@ def show_window() -> None:
         texts = _note_texts(mw.col, nids)
         systems = ticked()
         table.setRowCount(0)
+        state["deck"] = deck
         browse.setEnabled(False)
+        move.setEnabled(False)
         copy.setEnabled(False)
         if not texts:
             headline.setText(summary_text([], 0, 0, 0, 0))
@@ -391,6 +491,22 @@ def show_window() -> None:
         if state["present"]:
             aqt.dialogs.open("Browser", mw, search=(browser_search(mw.col, anking, state["present"]),))
 
+    def move_to_subdeck() -> None:
+        if state["running"] or mw.col is None or not state["present"]:
+            return
+        plan = plan_move(mw.col, state["deck"], anking, state["present"])
+        if not plan["move"]:
+            headline.setText("\n".join(["Nothing to move."] + _left_alone(plan)))
+            move.setEnabled(False)
+            return
+        confirm = ask_move or (lambda text: askUser(text, parent=dialog, title="Move matched AnKing cards"))
+        if not confirm(move_text(plan)):
+            return
+        moved = execute_move(mw.col, plan)
+        _refresh_anki(mw)
+        headline.setText(done_text(moved, plan))
+        move.setEnabled(False)
+
     def copy_results() -> None:
         QApplication.clipboard().setText(results_tsv(state["rows"]))
         tooltip("Results copied", parent=dialog)
@@ -399,6 +515,7 @@ def show_window() -> None:
     clear_hints.clicked.connect(untick_all)
     find.clicked.connect(run)
     browse.clicked.connect(show_in_browser)
+    move.clicked.connect(move_to_subdeck)
     copy.clicked.connect(copy_results)
 
     # The list of systems comes from the index; load it in the background so the window opens at once.

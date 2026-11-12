@@ -238,6 +238,72 @@ check("no network connections", network == [])
 check("no threads left running", not any(t.name.startswith("aiconnector-anking") for t in threading.enumerate()))
 check("no errors in any window", not slot_errors)
 
+print("== Move to subdeck changes only the moved cards")
+af = sys.modules["claude_anki_mcp.anking_finder"]
+# An AnKing note (two cards) directly in the AnKing deck that matches "Pharm::Cardio"'s lithium card.
+lith = af.find_matches([af.note_text(list(mine[1].items()))], None)["results"][0]["matches"][0]["note_id"]
+n = col.new_note(cloze); n["Text"] = "{{c1::Lithium}} causes {{c2::nephrogenic diabetes insipidus}}"
+col.add_note(n, col.decks.id("AnKing Step Deck"))
+col.db.execute("update notes set id=? where id=?", lith, n.id)
+col.db.execute("update cards set nid=? where nid=?", lith, n.id)
+moved_ids = set(col.db.list("select id from cards where nid=?", lith))
+
+# Column names are read once, before moving: Anki treats a non-SELECT statement (even a pragma) as a possible
+# write and clears the undo history, which would hide the move's undo step.
+COLUMNS = {t: [r[1] for r in col.db.all(f"pragma table_info({t})")] for t in TABLES}
+def rows(table):
+    return COLUMNS[table], {r[0]: r for r in col.db.all(f"select * from {table}")}
+
+before_tables = {t: rows(t) for t in TABLES}
+before_full = snapshot()
+hooks_before, path_before, writes_before = hook_sizes(), list(sys.path), len(config_writes)
+asked = []
+af.ask_move = lambda text: (asked.append(text), True)[1]
+def drive_move():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    try:
+        box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        pump(lambda: buttons["Find matches"].isEnabled())
+        box.setCurrentText("Pharm::Cardio")
+        buttons["Find matches"].click()
+        pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        buttons["Move to subdeck"].click()
+    finally:
+        d.accept()
+QTimer.singleShot(50, drive_move)
+menu_action.trigger()
+pump(lambda: not any(t.name.startswith("aiconnector-anking") for t in threading.enumerate()), 30)
+af.ask_move = None
+
+target = "AnKing Step Deck::Pharm::Cardio"
+check("asked before moving", len(asked) == 1 and target in asked[0])
+check("the matched AnKing cards moved to the new subdeck",
+      {col.decks.name(col.get_card(c).did) for c in moved_ids} == {target})
+cols, before_cards = before_tables["cards"]
+_, after_cards = rows("cards")
+allowed = {cols.index(c) for c in ("did", "mod", "usn")}
+check("moved cards: only their deck changed (scheduling, history, flags untouched)", all(
+      [v for i, v in enumerate(after_cards[c]) if i not in allowed] == [v for i, v in enumerate(before_cards[c]) if i not in allowed]
+      for c in moved_ids))
+check("every other card is exactly as before", {k: v for k, v in after_cards.items() if k not in moved_ids}
+      == {k: v for k, v in before_cards.items() if k not in moved_ids})
+_, before_decks = before_tables["decks"]
+_, after_decks = rows("decks")
+new_decks = [after_decks[k] for k in set(after_decks) - set(before_decks)]
+check("only the subdeck (and its parent path) was added, no other deck changed",
+      sorted(d[1] for d in new_decks) == ["AnKing Step Deck\x1fPharm", "AnKing Step Deck\x1fPharm\x1fCardio"]
+      and all(after_decks[k] == v for k, v in before_decks.items()))
+check("notes, review history, note types, deck options, tags and settings untouched",
+      all(rows(t)[1] == before_tables[t][1] for t in ("notes", "revlog", "notetypes", "fields", "templates",
+                                                      "deck_config", "tags", "graves", "config")))
+check("still only on the main thread, no hooks, no add-on config, sys.path unchanged",
+      off_main == [] and hook_sizes() == hooks_before and len(config_writes) == writes_before and sys.path == path_before)
+check("a single Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
+col.undo()
+check("undo puts every table back exactly", snapshot()[0] == before_full[0])
+check("no errors in the move", not slot_errors)
+
 print("== the rest of the add-on and Anki still work")
 check("MCP tool list unchanged", json.dumps(mcp("tools/list")["result"], sort_keys=True) == tool_list_before)
 check("MCP tools give the same answers", [call_tool("count", {"query": "deck:Pharm"}),

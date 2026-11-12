@@ -72,9 +72,14 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
 3. Click **Find matches**. You get the AnKing systems that fit the deck best and, for each of your cards, the
    closest AnKing card with a score. **Show in Browser** opens the matched AnKing cards; **Copy results** copies
    the table.
+4. **Move to subdeck** (optional) moves the matched AnKing cards into a new subdeck of the AnKing deck with the
+   same name as your deck: matches for `Pharm` go to `AnKing Step Deck::Pharm`. It asks first, and it's one
+   **Edit > Undo** step. Only cards sitting directly in the AnKing deck move: if two of your decks overlap, a card
+   already moved into a subdeck for the first one stays there. Cards in a filtered deck at the time are left alone.
 
-It only reads; nothing is changed (`tests/test_anking_isolation.py` checks that the collection, Anki's hooks and
-menus, the config, the add-on's other tools and other add-ons' modules are untouched). It runs offline on the bundled index in `anking_bundle/` (from the
+Finding matches only reads; moving changes nothing but the moved cards' deck. `tests/test_anking_isolation.py`
+checks that the collection (byte for byte, apart from the moved cards' deck), Anki's hooks and menus, the config,
+the add-on's other tools and other add-ons' modules are untouched, and that undo restores everything. It runs offline on the bundled index in `anking_bundle/` (from the
 AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
 is an untuned default.
 
