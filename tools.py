@@ -873,12 +873,23 @@ RATING = {1: "AGAIN", 2: "HARD", 3: "GOOD", 4: "EASY"}
        "render": B("Include rendered question/answer.")})
 def get_due_cards(col, a):
     prev = col.decks.get_current_id()
-    if a.get("deck"):
-        col.decks.select(_deck_id(col, a["deck"]))
+    did = _deck_id(col, a["deck"]) if a.get("deck") else prev
+    status = col.undo_status()
+    if did != prev:
+        col.decks.select(did)
     try:
         q = col.sched.get_queued_cards(fetch_limit=int(a.get("limit") or 10))
     finally:
-        col.decks.select(prev)
+        if did != prev:
+            col.decks.select(prev)
+            # Selecting a deck is an undo step of its own; fold both selections into the last step (or drop them
+            # if there was none), so reading due cards doesn't take over Edit > Undo.
+            if status.undo:
+                col.merge_undo_entries(status.last_step)
+            else:
+                for _ in range(2):
+                    if col.undo_status().undo:
+                        col.undo()
     return {"new": q.new_count, "learning": q.learning_count, "review": q.review_count,
             "cards": [_card_dict(col, col.get_card(qc.card.id), bool(a.get("render"))) for qc in q.cards]}
 
