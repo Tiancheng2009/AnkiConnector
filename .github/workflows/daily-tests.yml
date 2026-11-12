@@ -1,4 +1,4 @@
-# Runs every test suite in tests/ (safety, grammar, restrict, edge cases, connection, dialog, AnKing finder + its
+# Runs every test suite in tests/ (safety, grammar, restrict, edge cases, connection, dialog, AI sidebar, AnKing finder + its
 # isolation checks, diagnostics, confirm, remote access + relay) every day at 04:00 US Central time
 # (America/Chicago), and on demand from the Actions tab.
 #
@@ -46,8 +46,9 @@ jobs:
 
       - name: Install the Anki library and Anki's GUI (for the dialog and AnKing finder tests)
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
-          pip install anki==26.9.3 aqt==26.9.3 requests
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
+          pip install anki==26.9.3 aqt==26.9.3 requests playwright==1.55.0
+          python -m playwright install --with-deps chromium
 
       - name: Run tests
         run: |

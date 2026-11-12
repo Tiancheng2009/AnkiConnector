@@ -1,0 +1,63 @@
+{
+    "version": 1,
+    "updated": "2026-11-12",
+    "sites": {
+        "chatgpt": {
+            "name": "ChatGPT",
+            "url": "https://chatgpt.com/",
+            "input": [
+                "#prompt-textarea",
+                "div.ProseMirror[contenteditable=\"true\"]",
+                "textarea[name=\"prompt-textarea\"]"
+            ],
+            "attachments": [
+                "[data-testid*=\"attachment\"]",
+                "form [data-testid*=\"file\"]",
+                "form img[alt*=\"Uploaded\" i]"
+            ],
+            "submit": [
+                "[data-testid=\"send-button\"]",
+                "#composer-submit-button",
+                "button[aria-label*=\"Send\" i]"
+            ]
+        },
+        "claude": {
+            "name": "Claude",
+            "url": "https://claude.ai/new",
+            "input": [
+                "[data-testid=\"chat-input\"]",
+                "div.ProseMirror[contenteditable=\"true\"]",
+                "fieldset div[contenteditable=\"true\"]"
+            ],
+            "attachments": [
+                "[data-testid=\"file-thumbnail\"]",
+                "[data-testid*=\"attachment\"]",
+                "fieldset img[alt]"
+            ],
+            "submit": [
+                "button[aria-label=\"Send message\"]",
+                "button[aria-label*=\"Send\" i]",
+                "fieldset button[type=\"submit\"]"
+            ]
+        },
+        "gemini": {
+            "name": "Gemini",
+            "url": "https://gemini.google.com/app",
+            "input": [
+                "rich-textarea div.ql-editor[contenteditable=\"true\"]",
+                "div.ql-editor[contenteditable=\"true\"]",
+                "[contenteditable=\"true\"][aria-label*=\"prompt\" i]"
+            ],
+            "attachments": [
+                "uploader-file-preview",
+                "[data-test-id*=\"file-preview\"]",
+                ".file-preview-container img"
+            ],
+            "submit": [
+                "button.send-button",
+                "button[aria-label*=\"Send\" i]",
+                "[data-test-id=\"send-button\"]"
+            ]
+        }
+    }
+}

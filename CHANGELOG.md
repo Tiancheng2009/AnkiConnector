@@ -4,6 +4,14 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: Explain.** A **Explain** button in the review screen opens ChatGPT, Claude or Gemini in a
+  panel beside the card, pastes the front of the card (text and images) into the chat and sends it. No API key:
+  you sign in once inside the panel. Choose the AI in **AIConnector > AI sidebar settings...**. A daily check keeps it
+  working when the chat sites change their pages. Sign-in is locked down: the panel only shows the AI's own
+  site and its official sign-in pages (with their address), never runs the add-on's script on them, and can't read
+  your clipboard. Only what's visible on the card is sent, never hidden text or images.
+  **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in, and **Keep me signed in** can be turned off
+  so nothing about it is stored.
 - **Find matching AnKing cards:** AIConnector > Find matching AnKing cards... picks one of your own decks, lets you
   tick the systems it covers as hints, and finds the AnKing Step 1 v12 cards that fit each card best, plus the
   AnKing systems that fit the deck. Matches always resolve into your AnKing deck ("AnKing Step Deck",
