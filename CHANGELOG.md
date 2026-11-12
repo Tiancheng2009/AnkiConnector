@@ -4,6 +4,10 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: Search card.** A **Search card** button in the review screen opens ChatGPT, Claude or Gemini in a
+  panel beside the card, pastes the front of the card (text and images) into the chat and sends it. No API key:
+  you sign in once inside the panel. Choose the AI in **AIConnector > AI sidebar settings...**. A daily check keeps it
+  working when the chat sites change their pages.
 - **Find matching AnKing cards:** AIConnector > Find matching AnKing cards... picks one of your own decks, lets you
   tick the systems it covers as hints, and finds the AnKing Step 1 v12 cards that fit each card best, plus the
   AnKing systems that fit the deck. Matches always resolve into your AnKing deck ("AnKing Step Deck",

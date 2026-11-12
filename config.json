@@ -4,7 +4,13 @@
     "enable_raw_access": false,
     "grammar_check": false,
     "restrict_edits": false,
-    "allowed_edit_tools": ["grammar_fix_words"],
+    "allowed_edit_tools": [
+        "grammar_fix_words"
+    ],
     "remote_access": false,
-    "relay_url": "https://aiconnector-relay.tiancheng2009.workers.dev"
+    "relay_url": "https://aiconnector-relay.tiancheng2009.workers.dev",
+    "sidebar_ai": "chatgpt",
+    "sidebar_prompt": "Help me understand this Anki flashcard:",
+    "sidebar_show_when_reviewing": false,
+    "sidebar_shortcut": "Ctrl+Shift+S"
 }

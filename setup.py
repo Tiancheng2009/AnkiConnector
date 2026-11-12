@@ -8,6 +8,9 @@ anki-plus.mcpb extension instead, which works without the internet.
 
 "Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
 (anking_finder.py).
+
+"AI sidebar", "Search card in AI sidebar" and "AI sidebar settings...": ChatGPT, Claude or Gemini beside the
+reviewer (sidebar.py). The AI is chosen in the settings window, so the sidebar itself is only the chat.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from typing import Any
 from aqt import mw
 from aqt.qt import QAction, QMenu
 
-from . import diagnostics, remote
+from . import diagnostics, remote, sidebar
 
 MENU_TITLE = "AIConnector"
 ADDON_KEY = __name__.split(".")[0]
@@ -512,6 +515,8 @@ def add_menu() -> QMenu:
     anking_action = QAction("Find matching AnKing cards...", menu)
     anking_action.triggered.connect(_show_anking_window)
     menu.addAction(anking_action)
+    menu.addSeparator()
+    sidebar.add_menu_items(menu)
     update_menu()
     help_menu = getattr(mw.form, "menuHelp", None)
     if help_menu is not None:

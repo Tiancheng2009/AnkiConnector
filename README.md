@@ -78,6 +78,33 @@ menus, the config, the add-on's other tools and other add-ons' modules are untou
 AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
 is an untuned default.
 
+## AI sidebar: Search card
+
+Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
+
+1. **Pick your AI:** **AIConnector > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
+   change the text put before the card (default "Help me understand this Anki flashcard:").
+2. **While reviewing, click Search card** at the bottom of the screen, next to **Edit** (or press
+   **Ctrl+Shift+S**). The AI opens in a panel beside the card, the front of the card (text and images) is pasted
+   into the chat, and it's sent.
+3. The first time, sign in to the AI inside the panel. It remembers you after that.
+
+The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
+press Search card. Close it with its **×** or untick **AIConnector > AI sidebar**. To have it open every time you
+start reviewing, tick that box in the settings.
+
+Good to know:
+
+- Only the **front** of the card is sent: what you see before showing the answer. Sound and hidden hints are left
+  out. Image occlusion cards aren't supported.
+- Your clipboard is put back the way it was afterwards.
+- Your sign-in stays on your computer, in the add-on's `user_files/sidebar_browser` folder.
+- Google sometimes refuses to sign in inside apps. If Gemini won't let you sign in, try ChatGPT or Claude.
+- **When a chat site changes its page:** a check runs every day (`.github/workflows/watch-sidebar-sites.yml`). If
+  the AI's page changed, it finds the new message box and opens a pull request. Once that is merged, every copy of
+  the add-on picks up the fix the next time its sidebar opens, with no new release. Until then, the sidebar uses the
+  most likely text box on the page.
+
 ## Is it safe?
 
 In short: you approve every app in Anki, you can undo its changes, and it's off until you turn it on.
@@ -178,6 +205,10 @@ The setting is ignored on Windows and Linux.
 - `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
+- `sidebar.py` – the AI sidebar, its Search card button and its settings window. `card_front.py` turns the front
+  of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
+  site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
+  button and attachments are; `sidebar_sites.py` loads it and fetches newer copies from this repository's `main`.
 
 ## Changing it
 

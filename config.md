@@ -65,3 +65,13 @@ normally don't change it. Empty means remote access isn't available.
   and lasts only while Anki is open.
 
 Turn power saving off if the assistant's Anki actions are slow while Anki isn't the front window.
+
+**AI sidebar** – ChatGPT, Claude or Gemini in a panel beside the reviewer, with a **Search card** button at the
+bottom of the review screen that asks the AI about the front of the card you're on. Easiest to change from
+**AIConnector > AI sidebar settings...**.
+
+- **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
+- **sidebar_prompt** – text put before the card (default `"Help me understand this Anki flashcard:"`).
+- **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Search card. `true`:
+  it also opens whenever you start reviewing.
+- **sidebar_shortcut** – keyboard shortcut for Search card (default `"Ctrl+Shift+S"`).
