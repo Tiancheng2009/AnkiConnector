@@ -395,6 +395,8 @@ sidebar.sign_out(False)
 wait_until(lambda: not os.path.exists(folder), 8)
 check("sign out deletes the saved sign-in from this computer", not os.path.exists(folder))
 check("and closes the sidebar", sidebar._dock is None)
+pump(3.0)
+check("and Chromium shutting down doesn't write the folder back", not os.path.exists(folder))
 config["sidebar_stay_signed_in"] = False
 dock = sidebar.show(True)
 pump(1.0)

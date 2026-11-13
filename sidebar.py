@@ -658,11 +658,15 @@ def sign_out(ask: bool = True) -> bool:
             "You'll need to sign in again the next time you use Explain.")
         if answer != QMessageBox.StandardButton.Yes:
             return False
+    profile = _dock.profile if _dock is not None else None
     _close_browser()
     _front_cache.clear()
     if not _forget_saved_sign_in():
         # Chromium may still hold the files for a moment after the browser closes: try again shortly.
         QTimer.singleShot(2000, _forget_saved_sign_in)
+    if profile is not None:
+        # Chromium can write the folder back while the closed profile shuts down: delete it again once it's gone.
+        profile.destroyed.connect(lambda *_: QTimer.singleShot(500, _forget_saved_sign_in))
     return True
 
 
