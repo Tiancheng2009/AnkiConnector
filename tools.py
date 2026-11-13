@@ -779,8 +779,20 @@ def change_note_type(col, a):
     _require_one_note_type(col, nids)
     old = col.get_note(nids[0]).note_type()
     new = _notetype(col, a["new_note_type"])
-    fmap = a.get("field_map") or {}
     old_names = [f["name"] for f in old["flds"]]
+    new_names = [f["name"] for f in new["flds"]]
+
+    def real(name: Any, names: list[str], nt: str) -> str:
+        # Anki treats field names that differ only in case as the same; an unknown name would empty that field.
+        hit = next((x for x in names if x == name), None) or \
+            next((x for x in names if x.casefold() == str(name).casefold()), None)
+        if hit is None:
+            raise ToolError(f"field_map: {nt} has no field named {name} (has {', '.join(names)}). "
+                            "Nothing was changed.")
+        return hit
+
+    fmap = {real(o, old_names, old["name"]): real(n, new_names, new["name"])
+            for o, n in (a.get("field_map") or {}).items() if n not in (None, "")}
     source = {n: o for o, n in fmap.items()} if fmap else {n: n for n in old_names}
     info = col.models.change_notetype_info(old_notetype_id=old["id"], new_notetype_id=new["id"])
     req = info.input
