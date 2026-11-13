@@ -391,6 +391,10 @@ def _note_ids(col, a: dict) -> list[int]:
 def _deck_id(col, deck: Any, create: bool = False) -> int:
     if deck is None or deck == "":
         raise ToolError("A deck name or id is required.")
+    # A name wins over an id: a deck named "1" is that deck, not the Default deck (whose id is 1).
+    did = col.decks.id_for_name(deck) if isinstance(deck, str) else None
+    if did:
+        return did
     if isinstance(deck, int) or (isinstance(deck, str) and deck.isdigit()):
         if col.decks.get(int(deck), default=False):
             return int(deck)

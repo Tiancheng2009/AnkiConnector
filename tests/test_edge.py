@@ -135,7 +135,12 @@ check("current deck unchanged after unknown deck", lambda: (col.decks.get_curren
 check("create_deck is idempotent", lambda: call("create_deck", {"name": "A::B"})["deck_id"] == call("create_deck", {"name": "A::B"})["deck_id"] or 1/0)
 check("create_deck on a case twin reports the existing deck's real name", lambda: call("create_deck", {"name": "a::b"})["name"] == "A::B" or 1/0)
 check("filtered_deck named like a normal deck gets a clear error", lambda: call("filtered_deck", {"name": "other", "search": "deck:Other"}), "is a normal deck")
-check("list_decks glob filter is case-insensitive", lambda: [d["name"] for d in call("list_decks", {"filter": "a::*"})] == ["A::B"] or 1/0)
+_d1 = col.decks.id("1")
+check("cards_move to a deck named '1' moves there, not to Default (id 1)", lambda: call("cards_move", {"card_ids": [e1c], "deck": "1"})["deck"] == "1" and col.get_card(e1c).did == _d1 or 1/0)
+check("rename_deck '1' renames that deck, not Default", lambda: call("rename_deck", {"deck": "1", "new_name": "Chapter 1"})["deck_id"] == _d1 and col.decks.name(1) == "Default" or 1/0)
+check("deck id 1 given as a number is still Default", lambda: call("cards_move", {"card_ids": [e1c], "deck": 1})["deck"] == "Default" or 1/0)
+col.decks.remove([_d1])
+check("list_decks glob filter is case-insensitive",lambda: [d["name"] for d in call("list_decks", {"filter": "a::*"})] == ["A::B"] or 1/0)
 
 print("== notes")
 an = lambda notes, **kw: call("add_notes", {"notes": notes, **kw})
