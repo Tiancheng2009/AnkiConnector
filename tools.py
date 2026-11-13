@@ -1060,10 +1060,28 @@ def update_deck_options(col, a):
     if blocked:
         raise ToolError(f"FSRS settings are read-only ({', '.join(blocked)}). The user can change them in Anki's "
                         "deck options yourself.")
-    conf = col.decks.config_dict_for_deck_id(_deck_id(col, a["deck"]))
+    did = _deck_id(col, a["deck"])
+    conf = col.decks.config_dict_for_deck_id(did)
+    before = copy.deepcopy(conf)
     _merge(conf, a["changes"])
     col.decks.update_config(conf)
+    # Anki quietly stores 0 or [] for a value of the wrong type (perDay "30", delays "1 10"): check what it kept.
+    lost = _not_stored(a["changes"], col.decks.config_dict_for_deck_id(did))
+    if lost:
+        col.decks.update_config(before)
+        raise ToolError(f"Anki can't store {', '.join(lost)} as given (wrong type? numbers must be numbers, steps a "
+                        "list of numbers). Nothing was changed.")
     return {"preset": conf["name"], "updated": list(a["changes"].keys())}
+
+
+def _not_stored(changes: dict, stored: dict, prefix: str = "") -> list[str]:
+    lost = []
+    for k, v in changes.items():
+        if isinstance(v, dict) and isinstance(stored.get(k), dict):
+            lost += _not_stored(v, stored[k], f"{prefix}{k}.")
+        elif stored.get(k) != v:
+            lost.append(f"{prefix}{k}={v!r}")
+    return lost
 
 
 @tool("set_deck_preset", "Make decks use a named options preset (created by cloning the first deck's preset if missing). "
