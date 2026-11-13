@@ -83,7 +83,7 @@ is an untuned default.
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
 
 1. **Pick your AI:** **AIConnector > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
-   change the text put before the card (default "Help me understand this Anki flashcard:").
+   add your lecture PDFs and change what Explain asks (see below).
 2. **While reviewing, click Explain** at the bottom of the screen, next to **Edit** (or press
    **Ctrl+Shift+K**, which Anki doesn't use). The AI opens in a panel beside the card, the front of the card (text
    and images) is pasted into the chat, and it's sent.
@@ -92,6 +92,17 @@ Ask ChatGPT, Claude or Gemini about the card you're studying without typing it o
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
 press Explain. Close it with its **×** or untick **AIConnector > AI sidebar**. To have it open every time you
 start reviewing, tick that box in the settings.
+
+**What Explain asks for** (you can change it in the settings):
+
+- For a **histology** image or diagram: the **3 main things to look for** to recognise it.
+- **Your lecture PDFs first:** the answer uses your lectures when they cover the card, and says which lecture.
+  Otherwise the AI searches the web and gives **at most 3 big main points**.
+- If the card's deck or tags mention histology, the AI is told so.
+
+**Your lecture PDFs:** upload them once to a ChatGPT project, a Claude project or a Gemini Gem, then paste its
+address into **AI sidebar settings...** under that AI. Explain then opens your project, so every card is answered
+with your lectures at hand. Only that exact address is used: someone else's custom GPT or Gem is still kept out.
 
 Good to know:
 

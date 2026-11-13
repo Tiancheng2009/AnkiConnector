@@ -291,6 +291,18 @@ for key, url in [("chatgpt", "https://chatgpt.com/g/g-EvilTutor-abc/c/123"),
     show_card("Card secret for " + url)
     search()
     check(f"nothing pasted on {url}", js("window.pastes") == 0 and js("window.sent.length") == 0)
+config["sidebar_projects"] = {"gemini": "https://gemini.google.com/gem/my-histology-gem"}
+check("with the user's own Gem set, it counts as theirs",
+      sidebar_sites.is_chat_page("https://gemini.google.com/gem/my-histology-gem", "gemini", sidebar.project_path("gemini")))
+set_site("gemini")
+open_page(chat_page(), "https://gemini.google.com/gem/someone-elses-gem")
+show_card("Card secret for another Gem")
+search()
+check("someone else's Gem still gets nothing", js("window.pastes") == 0 and js("window.sent.length") == 0)
+check("a project address on another site is never accepted",
+      sidebar_sites.project_url("https://gemini.google.com.evil.example/gem/x", "gemini") is None
+      and sidebar_sites.project_url("https://chatgpt.com/g/g-EvilTutor", "chatgpt") is None)
+config["sidebar_projects"] = {}
 for key, url in [("chatgpt", "https://chatgpt.com/c/123"), ("chatgpt", "https://chatgpt.com/g/g-p-abc/c/1"),
                  ("claude", "https://claude.ai/chat/abc"), ("claude", "https://claude.ai/project/abc"),
                  ("gemini", "https://gemini.google.com/app/abc")]:

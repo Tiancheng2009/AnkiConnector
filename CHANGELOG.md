@@ -10,6 +10,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
   when the chat sites change their pages, and fixes ship in add-on releases. Sign-in is locked down: the panel only shows the AI's own
   site and its official sign-in pages (with their address), never runs the add-on's script on them, and can't read
   your clipboard. Only what's visible on the card is sent, never hidden text or images.
+  Explain asks for the 3 main things to look for on histology images, uses your lecture PDFs first (add a ChatGPT
+  project, Claude project or Gemini Gem in the settings) and otherwise searches the web for at most 3 main points.
   **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in, and **Keep me signed in** can be turned off
   so nothing about it is stored.
 - **Find matching AnKing cards:** AIConnector > Find matching AnKing cards... picks one of your own decks, lets you
