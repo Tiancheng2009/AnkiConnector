@@ -36,6 +36,7 @@ Run every example given in the descriptions of the tools a workflow uses, exactl
   Moderate. Workflow "Leech Obituary Column", 2026-11-05, fix `8b24fd8`.
   - 2026-11-09: Glob Lantern, Prophecy Reader -> nothing.
   - 2026-11-11: Description Karaoke, Field Name Whisper -> nothing.
+  - 2026-11-13: Example Recital Night, Glob Choir Practice -> nothing.
 
 ### S4. Inputs in other apps' shapes
 Send ids as strings, booleans as `"true"`/`"false"`, numbers as strings, empty lists, and leave optional fields out;
@@ -47,6 +48,7 @@ expect the same handling as sibling tools.
   - 2026-11-10: Stringly Typed Telegram -> nothing (string ids/flag/rating all accepted).
   - 2026-11-11: Shouting Deck Census -> nothing (string deck ids accepted everywhere tried).
   - 2026-11-12: Telegraph Flag Ping-Pong -> nothing. Template Name Boomerang -> found `add_notes`/`update_notes` split `tags: "exam"` into tags e, x, a, m, fix `50c78ef`.
+  - 2026-11-13: Pager-Code Review Session -> nothing. Chapter Numbers as Deck Names -> with S9, found deck "1" resolved to Default (see S9).
 
 ### S5. Boundary values
 `limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
@@ -75,6 +77,7 @@ Read a tool's description and check each promise in it on purpose: return fields
   - 2026-11-11: Fine-Print Inspector -> found `change_note_type` with notes of two note types mapped the Cloze note's fields by position into Basic's (description: "all must share one note type"), fix `da6e70e`. Serious.
   - 2026-11-11: Media Escape Room -> found `delete_media` counted a name given twice as 2 and "../x" as trashed (nothing moved), fix `fdab920`.
   - 2026-11-12: Amnesia With a Diary, Fine Print Batch Party -> nothing (`cards_forget` keeps reps/lapses/flag by default as described).
+  - 2026-11-13: The Double-Booked Note -> found `update_notes` with two updates for one note saved the second over the first ("only listed fields change"), fix `e23c7aa`. Defaults Detective -> nothing.
 
 ### S8. Count versus reality (was C6)
 Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `deleted_notes`) with what actually changed, using inputs that match nothing, duplicates and nonexistent names.
@@ -83,6 +86,7 @@ Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `d
   - 2026-11-10: Promise Audit -> found `delete_media` counted a missing file as trashed, fix `4e2d7c8`.
   - 2026-11-11: (applied inside Media Escape Room) -> same family: duplicate and `../` names counted, fix `fdab920`.
   - 2026-11-12: Ghost Card Roll Call, One Rotten Apple Harvest -> found every card/note bulk tool counted unknown ids (`cards_move` "moved: 4" for 3 cards, `delete_notes` "deleted_notes: 2" for 1), fix `7b22c5a`.
+  - 2026-11-13: Graveyard Shift Census -> found `delete_decks` ["Bio", "bio"] reported 2 deleted decks for one, fix `da4a6ee`.
 
 ### S9. Look-alike names (new 2026-11-11)
 Pass a name that Anki treats as the same as an existing one but Python doesn't: other case ("spanish" for "Spanish"),
@@ -94,6 +98,7 @@ the name each tool reports back and whether it found the same object Anki would.
   - 2026-11-11: Filtered Doppelgänger -> found `filtered_deck` "bio" with a normal deck "Bio" failed with a bare "not filtered", fix `d1de479`.
   - 2026-11-11: Preset Echo (NFD twin applied to media names too) -> found `get_media`/`delete_media` could not find a file by the NFD name `store_media` was given, fix `5dc8b50`. Field Name Whisper -> nothing.
   - 2026-11-12: Note Type Nicknames -> found `update_note_type` took template "card 1" as a new template ("card 1+") instead of "Card 1", fix `12ef7d1`; and `sort_field: "back"` failed with a bare ValueError, fix `35c26bc`.
+  - 2026-11-13: Chapter Numbers as Deck Names -> found a deck named "1" resolved to Default (id 1): `rename_deck` "1" renamed Default, fix `75154f4`. Lowercase Migration Map -> found `change_note_type` field_map {"front": "Front"} (or a typo) emptied every field and reported success, fix `2f587a3`. Name Echo Chamber -> nothing.
 
 ### S10. One bad apple in a batch (was C7, new 2026-11-12)
 Give a batch or multi-part call one invalid item after valid ones (an unknown id, a missing template/field after a
@@ -103,6 +108,24 @@ later (make an unrelated write afterwards and re-read from a fresh cache, e.g. `
 - Found:
   - 2026-11-12: Fine Print Batch Party -> found `update_note_type`/`note_type_fields` edited Anki's cached note type before refusing, so the next CSS edit saved the refused field/note type rename, fix `dd674a7`. Serious.
   - 2026-11-12: One Rotten Apple Harvest -> unknown ids made unsuspend/unbury/`cards_edit`/`change_note_type` report a corrupt database and a repeated id crashed (same fix as S8, `7b22c5a`).
+
+### S11. Reload and compare (was C8, new 2026-11-12)
+After a call (successful or refused), drop Anki's Python-side caches or re-read from the backend and compare what is
+stored with what the tool returned or was asked to store. Catches cached objects saved later, and values Anki
+silently replaces.
+- How to apply: after each note type/deck option call, `col.models._clear_cache()` and re-read with `get_note_type`/`get_deck_options`; compare every requested value.
+- Found / tried:
+  - 2026-11-12: Fine Print Batch Party -> helped confirm S10's bug (`dd674a7`); nothing on its own.
+  - 2026-11-13: Options Séance With a Mirror -> found `update_deck_options` {"new": {"perDay": "30"}} stored 0 and {"delays": "1 10"} stored [] while reporting "updated", fix `aabe4b9`.
+
+### S12. Same target, two spellings (new 2026-11-13)
+Name one target twice in a single call under different spellings: a note id as a number and as a string, a deck by
+name, by its other-case name and by id, the same note in two batch entries. Check the result keeps every change and
+counts the target once.
+- How to apply: for every batch/list argument, repeat one item in another spelling; compare the result and counts with the same call done once.
+- Found:
+  - 2026-11-13: The Double-Booked Note -> `update_notes` [{note X, fields}, {"X", add_tags}] lost the field edit and said "updated: 2", fix `e23c7aa`.
+  - 2026-11-13: Graveyard Shift Census -> `delete_decks` ["Bio", "bio"] counted 2, fix `da4a6ee`.
 
 
 ## Candidate strategies (being tried; not yet proven)
@@ -115,6 +138,7 @@ that assume an ordinary review card: `cards_move`, `cards_set_due`, `answer_card
 - Tried:
   - 2026-11-09: Learning-Step Séance, Filtered Deck Haunting -> nothing (answering a suspended card unsuspends it: Anki's own behaviour).
   - 2026-11-10: Filtered Deck Sleepover, Boundary Bakery, Learning Limbo -> nothing (all tools pull cards out of the filtered deck sensibly).
+  - 2026-11-13: Graveyard Shift Census -> nothing (`cards_set_due` on a suspended card unsuspends it: Anki's own behaviour).
 
 ### C5. Sibling-state side effects
 After every write tool, compare a snapshot of *other* card attributes (queue, due, flag, odid) for the cards you did not mean to change, and for the changed cards, every attribute except the one the tool names.
@@ -124,14 +148,6 @@ After every write tool, compare a snapshot of *other* card attributes (queue, du
   - 2026-11-10: Tag Emoji Quarantine, Snapshot Detective -> nothing.
   - 2026-11-11: Reposition Zero Gravity, Filtered Doppelgänger -> nothing.
   - 2026-11-12: Reshuffle Without Ripples, Amnesia With a Diary -> nothing (reposition/set_due/forget touch only the named cards).
-
-### C8. Reload and compare (new 2026-11-12)
-After a call (successful or refused), drop Anki's Python-side caches or reopen the collection and compare what is
-stored with what the tool returned. Catches tools that change cached objects (note types, deck configs) that are
-saved later, or reports that describe an unsaved state.
-- How to apply: after each note type/deck option call, `col.models._clear_cache()` and re-read with `get_note_type`/`get_deck_options`.
-- Tried:
-  - 2026-11-12: Fine Print Batch Party -> helped confirm S10's bug (`dd674a7`); nothing on its own.
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -151,6 +167,7 @@ saved later, or reports that describe an unsaved state.
 - `cards_flag` -1 or 8 and `filtered_deck_action` on a normal deck fail with Anki's own clear errors; `confirm_full_sync: "true"` (a string) is refused: typed boolean.
 - `add_tags`/`remove_tags` with `tags: "exam"` (schema: array of strings) is a client error; only the untyped note specs of `add_notes`/`update_notes` accept a string.
 - Harness: run the suites with `python3.13` if plain `python` is an older version without `anki`; `collection_info` needs `aqt.appVersion`, which the stand-in `aqt` lacks.
+- `cards_set_due` on a suspended card makes it a due review (Anki's `set_due_date` does this itself); `list_decks` 'Spanish*' doesn't match 'Languages::Spanish': the glob is matched against the full name.
 
 ## How to update this file (each daily run)
 
