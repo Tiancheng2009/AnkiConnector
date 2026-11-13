@@ -1018,7 +1018,7 @@ def rename_deck(col, a):
 @tool("delete_decks", "Delete decks, their subdecks and ALL cards in them.",
       {"decks": STRS("Deck names or ids.")}, required=("decks",), destructive=True)
 def delete_decks(col, a):
-    dids = [_deck_id(col, d) for d in a["decks"]]
+    dids = list(dict.fromkeys(_deck_id(col, d) for d in a["decks"]))  # "Bio" and "bio" are one deck
     out = col.decks.remove(dids)
     return {"deleted_decks": len(dids), "cards_deleted": getattr(out, "count", None)}
 

@@ -121,6 +121,8 @@ check("missing deck refused", lambda: call("get_deck_options", {"deck": None}), 
 check("unknown numeric deck id not found", lambda: call("get_deck_options", {"deck": "987654321"}), "Deck not found")
 check("delete_decks unknown deck refused", lambda: call("delete_decks", {"decks": ["Default", "No Such Deck"]}), "Deck not found")
 check("Default deck survives a refused delete", lambda: (col.decks.id_for_name("Default") == 1) or 1/0)
+_dd = col.decks.id("Dup Deck")
+check("delete_decks counts one deck named twice (other case, and by id) once", lambda: call("delete_decks", {"decks": ["Dup Deck", "dup deck", str(_dd)]})["deleted_decks"] == 1 or 1/0)
 check("rename_deck unknown deck refused", lambda: call("rename_deck", {"deck": "Ghost", "new_name": "X"}), "Deck not found")
 cur = col.decks.get_current_id()
 call("get_due_cards", {"deck": "Other"})
