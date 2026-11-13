@@ -729,9 +729,11 @@ def add_notes(col, a):
       {"updates": {"type": "array", "items": {"type": "object"}, "description": "Updates to apply."}},
       required=("updates",), writes=True)
 def update_notes(col, a):
-    notes = []
+    notes: dict[int, Any] = {}
     for u in a["updates"]:
-        note = _note(col, u["note_id"])
+        # Two updates for one note edit the same copy; separate copies would undo each other's changes when saved.
+        note = notes.get(int(u["note_id"])) if str(u.get("note_id")).isdigit() else None
+        note = note or _note(col, u["note_id"])
         for k, v in (u.get("fields") or {}).items():
             if k not in note:
                 raise ToolError(f"Note {note.id} has no field '{k}' (has {list(note.keys())})")
@@ -742,8 +744,8 @@ def update_notes(col, a):
             note.add_tag(t)
         for t in _tag_list(u.get("remove_tags")):
             note.remove_tag(t)
-        notes.append(note)
-    col.update_notes(notes)
+        notes[note.id] = note
+    col.update_notes(list(notes.values()))
     return {"updated": len(notes)}
 
 

@@ -164,6 +164,10 @@ check("update_notes tags given as a string are words, not letters", lambda: (sor
 _st = an([{"fields": {"Front": "string tags"}, "tags": "exam"}])["results"][0]["note_id"]
 check("add_notes tags given as a string are words, not letters", lambda: (col.get_note(_st).tags == ["exam"]) or 1/0)
 call("update_notes", {"updates": [{"note_id": e2.id, "tags": ["b", "c"]}]})
+_two = call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": "both kept"}}, {"note_id": str(e2.id), "add_tags": ["d"]}]})
+check("two updates for one note keep both changes", lambda: (col.get_note(e2.id)["Back"], sorted(col.get_note(e2.id).tags)) == ("both kept", ["b", "c", "d"]) or 1/0)
+check("two updates for one note count one note", lambda: _two["updated"] == 1 or 1/0)
+call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": "b"}, "tags": ["b", "c"]}]})
 check("get_notes unknown id refused", lambda: call("get_notes", {"note_ids": [123]}), "Note not found")
 check("get_notes non-numeric id refused", lambda: call("get_notes", {"note_ids": ["abc"]}), "Note not found")
 check("get_cards unknown id refused", lambda: call("get_cards", {"card_ids": [123]}), "Card not found")
