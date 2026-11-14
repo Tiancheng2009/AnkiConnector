@@ -661,9 +661,10 @@ def sign_out(ask: bool = True) -> bool:
     profile = _dock.profile if _dock is not None else None
     _close_browser()
     _front_cache.clear()
-    if not _forget_saved_sign_in():
-        # Chromium may still hold the files for a moment after the browser closes: try again shortly.
-        QTimer.singleShot(2000, _forget_saved_sign_in)
+    _forget_saved_sign_in()
+    # Chromium may still hold the files for a moment, or write some back while it clears the cookies and cache
+    # (even when the first delete succeeded): delete again shortly.
+    QTimer.singleShot(2000, _forget_saved_sign_in)
     if profile is not None:
         # Chromium can write the folder back while the closed profile shuts down: delete it again once it's gone.
         profile.destroyed.connect(lambda *_: QTimer.singleShot(500, _forget_saved_sign_in))
