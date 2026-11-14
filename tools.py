@@ -1258,12 +1258,19 @@ def note_type_fields(col, a):
             raise ToolError(f"No field named {name}")
         return f
 
+    def free(name: str, own: dict | None = None) -> str:
+        # Anki would quietly save a taken name (in any case) as "name+": a repeated add would add a second field.
+        if any(f is not own and f["name"].casefold() == str(name).strip().casefold() for f in m["flds"]):
+            raise ToolError(f"{m['name']} already has a field named {name}. Nothing was changed.")
+        return name
+
     for old, new in (a.get("rename") or {}).items():
-        mm.rename_field(m, field(old), new)
+        f = field(old)
+        mm.rename_field(m, f, free(new, f))
     for n in a.get("remove") or []:
         mm.remove_field(m, field(n))
     for n in a.get("add") or []:
-        mm.add_field(m, mm.new_field(n))
+        mm.add_field(m, mm.new_field(free(n)))
     for n, idx in (a.get("reposition") or {}).items():
         mm.reposition_field(m, field(n), int(idx))
     mm.update_dict(m)
