@@ -88,6 +88,7 @@ check("card unchanged after refused cards_edit", lambda: (col.get_card(e1c).flag
 check("cards_edit unknown attribute refused", lambda: call("cards_edit", {"card_ids": [e1c], "set": {"bogus": 1}}), "no attribute")
 check("cards_edit FSRS via query target refused", lambda: call("cards_edit", {"query": "tag:edge", "set": {"memory_state": None}}), "read-only")
 check("set_deck_preset unknown deck refused", lambda: call("set_deck_preset", {"decks": ["Nope"], "preset": "X"}), "Deck not found")
+check("set_deck_preset with no decks refused clearly", lambda: call("set_deck_preset", {"decks": [], "preset": "Brand new"}), "at least one deck")
 check("set_deck_preset counts a deck named twice once", lambda: call("set_deck_preset", {"decks": ["Default", "default", "1"], "preset": "Default"})["decks"] == 1 or 1/0)
 
 print("== targets never default to the whole collection")
