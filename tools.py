@@ -1094,7 +1094,7 @@ def _not_stored(changes: dict, stored: dict, prefix: str = "") -> list[str]:
       "Refused if it would change a deck's FSRS settings (those are read-only).",
       {"decks": STRS("Deck names or ids."), "preset": S("Preset name.")}, required=("decks", "preset"), writes=True)
 def set_deck_preset(col, a):
-    dids = [_deck_id(col, d) for d in a["decks"]]
+    dids = list(dict.fromkeys(_deck_id(col, d) for d in a["decks"]))  # "Bio", "bio" and its id are one deck
     conf = next((c for c in col.decks.all_config() if c["name"] == a["preset"]), None)
     source = conf if conf is not None else col.decks.config_dict_for_deck_id(dids[0])
     target = _fsrs_view(source)
