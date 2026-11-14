@@ -78,6 +78,13 @@ c = col.decks.config_dict_for_deck_id(1); c2 = dict(c); c2["desiredRetention"] =
 col.decks.add_config_returning_id("Different", c2)
 check("switch to preset with other FSRS settings refused", lambda: call("set_deck_preset", {"decks": ["Default"], "preset": "Different"}), "read-only")
 check("new cloned preset (same FSRS) works", lambda: call("set_deck_preset", {"decks": ["Default", "Other"], "preset": "Clone"}))
+diff_id = next(c["id"] for c in col.decks.all_config() if c["name"] == "Different")
+check("changes with another preset's id refused", lambda: call("update_deck_options", {"deck": "Other", "changes": {"id": diff_id, "new": {"perDay": 7}}}), "preset id")
+check("and that other preset is untouched", lambda: (col.decks.get_config(diff_id)["name"], col.decks.get_config(diff_id)["new"]["perDay"]) == ("Different", 33) or 1/0)
+echo = {k: v for k, v in call("get_deck_options", {"deck": "Other"})["preset"].items() if not tools.FSRS_KEY.search(k)}
+echo["new"]["perDay"] = 44; echo["mod"] -= 100  # read a while ago
+check("a preset read back with one value changed is saved (Anki keeps id/mod/usn)", lambda: call("update_deck_options", {"deck": "Other", "changes": echo}))
+check("and the value is stored", lambda: col.decks.config_dict_for_deck_id(other)["new"]["perDay"] == 44 or 1/0)
 check("cards_edit memory_state refused", lambda: call("cards_edit", {"card_ids": [cid], "set": {"memory_state": None}}), "read-only")
 check("cards_edit desired_retention refused", lambda: call("cards_edit", {"card_ids": [cid], "set": {"desired_retention": 0.5}}), "read-only")
 check("cards_edit ivl works", lambda: call("cards_edit", {"card_ids": [cid], "set": {"flags": 1}}))
