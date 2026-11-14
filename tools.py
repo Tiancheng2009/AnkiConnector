@@ -521,8 +521,9 @@ def _template(m: dict, name: Any) -> dict | None:
 
 
 def _tag_list(tags: Any) -> list[str]:
-    """Tags as a list. A string is read the way Anki writes tags (space-separated), not split into letters."""
-    return tags.split() if isinstance(tags, str) else list(tags or [])
+    """Tags as a list. A string is read the way Anki writes tags (space-separated), not split into letters.
+    Anki stores tags in NFC; a decomposed "café" would otherwise never match the stored tag."""
+    return [unicodedata.normalize("NFC", str(t)) for t in (tags.split() if isinstance(tags, str) else list(tags or []))]
 
 
 def _merge(base: dict, changes: dict) -> None:
@@ -1312,14 +1313,14 @@ def add_tags(col, a):
 @tool("remove_tags", "Remove tags from notes.", {**NOTES, "tags": STRS("Tags to remove.")}, required=("tags",), writes=True)
 def remove_tags(col, a):
     nids = _note_ids(col, a)
-    col.tags.bulk_remove(nids, " ".join(a["tags"]))
+    col.tags.bulk_remove(nids, " ".join(_tag_list(a["tags"])))
     return {"notes": len(nids)}
 
 
 @tool("rename_tag", "Rename a tag everywhere (children like old::x are renamed too).",
       {"old": S("Current tag."), "new": S("New tag.")}, required=("old", "new"), writes=True)
 def rename_tag(col, a):
-    out = col.tags.rename(a["old"], a["new"])
+    out = col.tags.rename(unicodedata.normalize("NFC", a["old"]), unicodedata.normalize("NFC", a["new"]))
     return {"notes_changed": getattr(out, "count", None)}
 
 

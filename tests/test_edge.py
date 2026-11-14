@@ -293,6 +293,13 @@ for t in ("lit_x", "litax", "lit*y", "litbby", "lit\\z", 'lit"q'):
 lit_counts = lambda: {d["tag"]: d["notes"] for d in call("list_tags", {"filter": "lit*", "with_counts": True})}
 check("list_tags counts treat _ * \\ \" in tag names literally",
       lambda: lit_counts() == {"lit_x": 1, "litax": 1, "lit*y": 1, "litbby": 1, "lit\\z": 1, 'lit"q': 1} or 1/0)
+_cafe = mk("tag café", tags=["café", "caféx"]).id
+_tnfd = lambda t: unicodedata.normalize("NFD", t)
+call("remove_tags", {"note_ids": [_cafe], "tags": [_tnfd("caféx")]})
+check("remove_tags finds a tag given in decomposed Unicode (NFD)", lambda: "caféx" not in col.get_note(_cafe).tags or 1/0)
+check("rename_tag finds a tag given in NFD", lambda: call("rename_tag", {"old": _tnfd("café"), "new": "coffee"})["notes_changed"] == 1 or 1/0)
+call("update_notes", {"updates": [{"note_id": _cafe, "remove_tags": [_tnfd("coffee")], "add_tags": [_tnfd("thé")]}]})
+check("update_notes remove_tags in NFD removes, add_tags is stored as NFC", lambda: col.get_note(_cafe).tags == ["thé"] or 1/0)
 check("clear_unused_tags runs", lambda: call("clear_unused_tags", {}))
 
 print("== media")
