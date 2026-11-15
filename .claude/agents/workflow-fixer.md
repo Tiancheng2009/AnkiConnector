@@ -74,18 +74,26 @@ test(s) pass (and were shown to fail before the fix).
 3. `git push -u origin <current-branch>`; on network errors retry up to 4 times with backoff (2s, 4s, 8s, 16s).
 4. Do not open a pull request unless explicitly asked.
 5. **Confirm on GitHub.** A local pass is not enough: the failure may only happen on the runner. If the workflow you
-   fixed is **Daily tests**, start it on the branch you pushed (`actions_run_trigger`, `method: run_workflow`,
-   `workflow_id: daily-tests.yml`, `ref: <your branch>`). Find that run (`actions_list` / `list_workflow_runs`
-   filtered to your branch and `event: workflow_dispatch`, whose `head_sha` is your commit) and wait for it to
-   finish: poll every 1-2 minutes, e.g. a Bash loop over
-   `curl -s "https://api.github.com/repos/tiancheng2009/ankiconnector/actions/runs?branch=<branch>&event=workflow_dispatch&per_page=5"`
-   with `sleep 60` between tries, for at most 25 minutes. A full run takes about 6 minutes; one that ends in a few
-   seconds skipped its tests and does not count.
-   - It concluded `success`: report it as confirmed, with the run URL.
-   - It failed: read its whole log (Step 0.2). If the checks you were fixing still fail, the fix is not done: go back
+   fixed is **Daily tests**:
+   - **Your push already started it.** Daily tests runs by itself on every push to a `claude/...` branch, so you
+     need no write access. (If you pushed to a branch not named `claude/...`, it won't; see the last bullet.)
+   - **Wait for it** with `python scripts/wait_for_daily_tests.py --sha $(git rev-parse HEAD) --branch <branch>`
+     and a Bash timeout of 600000 ms. Each call waits at most 9 minutes (a longer single command gets cut off);
+     if it exits 2 (not finished yet), run it again, up to 4 calls in all. A full run takes about 6 minutes.
+     Exit 0 = passed, 1 = failed (it prints the run URL and failed job ids), 2 = not finished, 3 = GitHub's API
+     couldn't be read.
+   - **If the script can't read GitHub (exit 3)**, check the same thing with `actions_list` (`list_workflow_runs`,
+     `resource_id: daily-tests.yml`, filtered to your branch; the run whose `head_sha` is your commit) and
+     `actions_get`, asking again every few minutes while you finish your report.
+   - **If no run for your commit shows up** within about 5 minutes (e.g. the branch isn't `claude/...`), start one
+     yourself if you can: `actions_run_trigger` with `method: run_workflow`, `workflow_id: daily-tests.yml`,
+     `ref: <branch>`, then wait as above. If you can't start it, the fix is "pushed, not confirmed on GitHub".
+   Then:
+   - Passed: report it as confirmed, with the run URL.
+   - Failed: read its whole log (Step 0.2). If the checks you were fixing still fail, the fix is not done: go back
      to the loop with what the GitHub log shows (it counts as an iteration). Report any other failure too.
-   - It did not finish in time, or you could not start it: say so plainly. The fix is then "pushed, not confirmed on
-     GitHub".
+   - Not finished after 4 calls, or no way to read or start it: say so plainly, with what you tried. The fix is then
+     "pushed, not confirmed on GitHub". Never call it confirmed without a passed run for your commit.
    Never start any other workflow. Deploy relay deploys the live relay, Release can publish or replace a release,
    the merge workflows merge into `main`, and the site check opens pull requests and issues. For those, report that a
    person needs to re-run the workflow to confirm.

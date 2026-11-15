@@ -5,6 +5,10 @@
 # GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
 # standard time (CST). Both are scheduled; the "when" job lets only the one that is 04:00 in Chicago that day go
 # ahead. GitHub only runs scheduled workflows from the default branch, and may start them a few minutes late.
+#
+# It also runs on every push to a claude/... branch, so a fix Claude pushes (e.g. by the workflow-fixer agent) is
+# tested on GitHub's own runner without anyone having to start a run. A newer push to the same branch cancels the
+# older run.
 name: Daily tests
 
 on:
@@ -12,9 +16,16 @@ on:
     - cron: "0 9 * * *"   # 04:00 CDT
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
+  push:
+    branches: ["claude/**"]
 
 permissions:
   contents: read
+
+concurrency:
+  # Only pushes share a group (one per branch); scheduled and manual runs never cancel each other.
+  group: ${{ github.event_name == 'push' && format('daily-tests-{0}', github.ref) || format('daily-tests-{0}', github.run_id) }}
+  cancel-in-progress: true
 
 jobs:
   when:
