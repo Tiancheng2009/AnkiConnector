@@ -395,6 +395,13 @@ sidebar.sign_out(False)
 wait_until(lambda: not os.path.exists(folder), 8)
 check("sign out deletes the saved sign-in from this computer", not os.path.exists(folder))
 check("and closes the sidebar", sidebar._dock is None)
+pump(3.0)
+check("and Chromium shutting down doesn't write the folder back", not os.path.exists(folder))
+sidebar.sign_out(False)  # sidebar already closed: no profile shutdown to wait for
+pump(0.3)
+os.makedirs(os.path.join(folder, "written back"))  # as Chromium does while it clears cookies and cache
+wait_until(lambda: not os.path.exists(folder), 5)
+check("a folder written back after sign-out's first delete is deleted too", not os.path.exists(folder))
 config["sidebar_stay_signed_in"] = False
 dock = sidebar.show(True)
 pump(1.0)
