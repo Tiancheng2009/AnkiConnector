@@ -11,3 +11,13 @@ These rules replace the default per-session `claude/...` branch.
 - If the user names a branch, use that one.
 
 Before pushing, fetch the target branch and build on top of it (rebase or merge your commits onto it) so you never overwrite someone else's work. Don't force-push these branches.
+
+## Tests travel with the feature
+
+Development happens off `main`, but a feature's tests move with it:
+
+- Put a feature's tests (`tests/test_*.py`) and any change to its scheduled test workflow in the same branch, and
+  ideally the same commits, as the feature itself. Never add them to `main` or another branch ahead of the feature.
+- When the feature is merged into `main`, its tests and scheduled tests arrive with it, not before and not after.
+- Scheduled runs that check `main` must only run the tests that are on `main`, so they never test a feature `main`
+  doesn't have yet.
