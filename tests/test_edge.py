@@ -248,6 +248,8 @@ check("still one template after the repeated rename", lambda: [t["name"] for t i
 call("update_note_type", {"name": "Basic", "templates": [{"name": "Front Side", "new_name": "Card 1"}]})
 check("template name in other case edits that template without confirmation", lambda: call("update_note_type", {"name": "Basic", "templates": [{"name": "card 1", "back": "{{FrontSide}}<hr id=answer>{{Back}}!"}]})["templates"] == ["Card 1"] or 1/0)
 check("the edit reached Card 1", lambda: col.models.by_name("Basic")["tmpls"][0]["afmt"].endswith("{{Back}}!") or 1/0)
+check("rename, then an entry for the old name, unconfirmed: refused (it would add a template)", lambda: call("update_note_type", {"name": "Basic", "templates": [{"name": "Card 1", "new_name": "Ask"}, {"name": "card 1", "front": "{{Front}}?"}]}), "full sync")
+check("still just Card 1 after the refused rename-and-edit", lambda: [t["name"] for t in col.models.by_name("Basic")["tmpls"]] == ["Card 1"] or 1/0)
 check("unknown sort_field: clear error", lambda: call("update_note_type", {"name": "Basic", "sort_field": "back"}), "No field named back")
 check("refused field change (rename + unknown remove)", lambda: call("note_type_fields", {"name": "Basic", "rename": {"Back": "Answer"}, "remove": ["Ghost"], "confirm_full_sync": True}), "No field named Ghost")
 check("refused note type change (rename + unknown template)", lambda: call("update_note_type", {"name": "Basic", "new_name": "Renamed", "remove_templates": ["Ghost"], "confirm_full_sync": True}), "No template named Ghost")
