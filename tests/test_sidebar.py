@@ -1,0 +1,487 @@
+"""The AI sidebar, end to end with Anki's real Qt WebEngine (no screen): the "Explain" button in the reviewer's
+bottom bar, reading the front of the card, pasting text and images into a chat box, sending it, and putting the
+user's clipboard back. The chat sites are stand-in pages that behave like ChatGPT/Claude/Gemini (a box that handles
+paste itself, Enter to send, images that take a moment to upload), so this runs offline; the real sites are checked
+daily by .github/workflows/watch-sidebar-sites.yml.
+
+Needs `pip install aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+import importlib.util, json, sys, tempfile, time, traceback, types
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import aqt
+from aqt.qt import (QApplication, QComboBox, QCheckBox, QCoreApplication, QDialog, QImage, QLineEdit, QMainWindow,
+                    QMimeData, QObject, Qt, QTimer, QUrl, pyqtSignal)
+from aqt.qt import QWebEngineView  # noqa: F401 - must load before the QApplication exists
+
+QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+app = QApplication.instance() or QApplication(["test"])
+
+slot_errors = []
+def _hook(kind, err, tb):
+    slot_errors.append(f"{kind.__name__}: {err}"); traceback.print_exception(kind, err, tb)
+sys.excepthook = _hook
+
+ok = fail = 0
+def check(name, cond, detail=""):
+    global ok, fail
+    if cond:
+        ok += 1; print(f"  ok   {name}")
+    else:
+        fail += 1; print(f"  FAIL {name} {detail}")
+
+
+def wait_until(cond, timeout=20.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def pump(seconds):
+    wait_until(lambda: False, seconds)
+
+
+# ---------------------------------------------------------------- a stand-in Anki main window
+
+class Invoker(QObject):
+    call = pyqtSignal(object)
+    def __init__(self):
+        super().__init__(); self.call.connect(lambda f: f())
+
+invoker = Invoker()
+config = json.load(open(os.path.join(ROOT, "config.json")))
+media = tempfile.mkdtemp()
+QImage(40, 30, QImage.Format.Format_RGB32).save(os.path.join(media, "heart diagram.png"))
+QImage(20, 20, QImage.Format.Format_RGB32).save(os.path.join(media, "second.jpg"))
+
+mw = QMainWindow()
+mw.resize(1200, 800)
+bar = mw.menuBar()
+mw.form = types.SimpleNamespace(menubar=bar, menuTools=bar.addMenu("&Tools"), menuHelp=bar.addMenu("&Help"))
+mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config), writeConfig=lambda k, c: config.update(c))
+mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f),
+                                   run_in_background=lambda work, done: done(types.SimpleNamespace(result=work)))
+mw.progress = types.SimpleNamespace(timer=lambda *a, **k: None)
+mw.state = "deckBrowser"
+mw.state = "review"
+# The reviewer: a real web view inside the main window showing the card, as Anki's does.
+from aqt.qt import QWebEngineView as _View
+reviewer_web = _View(mw)
+mw.setCentralWidget(reviewer_web)
+mw.reviewer = types.SimpleNamespace(web=reviewer_web, state="question", card=types.SimpleNamespace(id=0))
+
+
+def show_card(html):
+    """Show a card's front in the stand-in reviewer, like Anki (inside #qa, from the media folder)."""
+    mw.reviewer.card = types.SimpleNamespace(id=mw.reviewer.card.id + 1)
+    mw.reviewer.state = "question"
+    done = []
+    reviewer_web.loadFinished.connect(lambda _ok: done.append(1))
+    reviewer_web.setHtml(f"<html><body><div id=qa>{html}</div></body></html>",
+                         QUrl.fromLocalFile(os.path.join(media, "_card.html")))
+    wait_until(lambda: done, 10)
+    reviewer_web.loadFinished.disconnect()
+    pump(0.4)
+mw.col = types.SimpleNamespace(media=types.SimpleNamespace(dir=lambda: media))
+aqt.mw = mw
+mw.show()
+
+pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
+def load(name):
+    spec = importlib.util.spec_from_file_location(f"claude_anki_mcp.{name}", os.path.join(ROOT, f"{name}.py"))
+    m = importlib.util.module_from_spec(spec); sys.modules[spec.name] = m; spec.loader.exec_module(m); return m
+load("tools"); load("server"); load("remote")
+card_front = load("card_front"); sidebar_sites = load("sidebar_sites"); sidebar = load("sidebar"); setup = load("setup")
+sidebar.HERE = tempfile.mkdtemp()  # user_files (the browser profile) go here, not into the repo
+for name in ("sidebar_paste.js", "card_visible.js"):
+    os.symlink(os.path.join(ROOT, name), os.path.join(sidebar.HERE, name))
+for site in sidebar_sites.SITES.values():
+    site["url"] = "about:blank"
+
+
+# ---------------------------------------------------------------- reading the front of a card
+
+print("front of the card")
+html = ("<style>.card{color:red}</style><script>var x=1;</script><div class=card>What does the "
+        "<b>mitral</b>&nbsp;valve do?<br>Look at <img src=\"heart%20diagram.png\"> and "
+        "<img src='second.jpg?x=1'><img src=\"https://example.com/web.png\"><img src=\"../../etc/passwd\">"
+        "[anki:play:q:0]<a class=hint href=#>Show Hint</a><div class=hint style=\"display: none\">secret hint</div>"
+        "<span class=cloze>[...]</span> stops backflow<input id=typeans></div>")
+show_card(html)
+front = {}
+sidebar.read_front(lambda f, why: front.update(f=f, why=why))
+wait_until(lambda: front, 10)
+text, files = front["f"] or ("", [])
+check("text kept, styles/scripts/sound/hidden hint left out",
+      text.startswith("What does the mitral valve do?") and "color:red" not in text and "var x" not in text
+      and "anki:play" not in text and "secret hint" not in text, repr(text))
+check("cloze shows as [...]", "[...] stops backflow" in text, repr(text))
+check("local images attached, in order, escaped names decoded",
+      [os.path.basename(f) for f in files] == ["heart diagram.png", "second.jpg"], files)
+check("images numbered to match the attached files", "[image 1]" in text and "[image 2]" in text
+      and "[image 3]" not in text, repr(text))
+check("nothing outside the media folder", all(os.path.dirname(f) == os.path.realpath(media) for f in files))
+check("files outside the media folder, or not files, are never attached",
+      card_front.resolve("[image 1] [image 2]", ["../../etc/passwd", "https://x/y.png"], media) == ("[image] [image]", []))
+check("message puts the prompt first", card_front.message("Explain:", "Q", 0) == "Explain:\n\nQ")
+check("image-only card still has text", "image" in card_front.message("", "", 1))
+
+
+# ---------------------------------------------------------------- the site list
+
+print("site list")
+bundled = sidebar_sites.load()
+check("shipped site list is valid, all three AIs", set(bundled["sites"]) == {"chatgpt", "claude", "gemini"})
+raw = json.load(open(sidebar_sites.BUNDLED))
+bad = json.loads(json.dumps(raw)); bad["sites"]["claude"]["url"] = "https://evil.example/"
+check("a downloaded file can't change where the sidebar goes",
+      sidebar_sites.validate(bad)["sites"]["claude"]["url"] == sidebar_sites.SITES["claude"]["url"] != bad["sites"]["claude"]["url"])
+for desc, mutate in [("missing site", lambda d: d["sites"].pop("gemini")),
+                     ("extra site", lambda d: d["sites"].__setitem__("x", d["sites"]["claude"])),
+                     ("no selectors", lambda d: d["sites"]["chatgpt"].__setitem__("input", [])),
+                     ("not text", lambda d: d["sites"]["chatgpt"].__setitem__("input", [5])),
+                     ("no version", lambda d: d.pop("version"))]:
+    d = json.loads(json.dumps(raw)); mutate(d)
+    try:
+        sidebar_sites.validate(d); check(f"rejects {desc}", False)
+    except ValueError:
+        check(f"rejects {desc}", True)
+
+
+# ---------------------------------------------------------------- menu
+
+print("menu")
+setup.add_menu()
+sidebar.init()
+labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
+check("menu has the sidebar, Explain, settings and sign out",
+      labels[-4:] == ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."],
+      labels)
+check("startup didn't open the sidebar or load a web page", sidebar._dock is None)
+send_action = next(a for a in mw.form.menuAIConnector.actions() if a.text() == "Explain in AI sidebar")
+check("Explain has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+K")
+
+
+# ---------------------------------------------------------------- the Explain button in the bottom bar
+
+print("bottom bar button")
+import anki.lang
+anki.lang.set_lang("en_US")  # the bottom bar's button labels
+from aqt.reviewer import Reviewer, ReviewerBottomBar
+fake_reviewer = types.SimpleNamespace(card=types.SimpleNamespace(time_taken=lambda: 0))
+bottom_html = Reviewer._bottomHTML(fake_reviewer)
+content = types.SimpleNamespace(body=bottom_html)
+sidebar._bottom_bar_button(content, ReviewerBottomBar(fake_reviewer))
+other = types.SimpleNamespace(body="x")
+sidebar._bottom_bar_button(other, object())
+check("only the reviewer's bottom bar gets the button", other.body == "x")
+bottom = QWebEngineView()
+bottom.setHtml("<html><body><script>window.calls=[];function pycmd(c){calls.push(c)}</script>" + content.body
+               + "</body></html>")
+loaded = []
+bottom.loadFinished.connect(lambda ok: loaded.append(ok))
+wait_until(lambda: loaded)
+result = {}
+bottom.page().runJavaScript(
+    "var b=document.getElementById('aic-search-card'); var e=b&&b.previousElementSibling; b&&b.click();"
+    "JSON.stringify({text:b&&b.textContent, afterEdit:!!e&&e.getAttribute('onclick').indexOf('edit')>=0,"
+    " calls:window.calls})", lambda r: result.update(json.loads(r)))
+wait_until(lambda: result)
+check("button says Explain, right after Edit", result.get("text") == "Explain" and result.get("afterEdit"),
+      result)
+check("clicking it asks the add-on to search the card", result.get("calls") == [sidebar.PYCMD], result)
+handled = sidebar._on_js_message((False, None), "something else", None)
+check("other bottom-bar commands are left to Anki", handled == (False, None))
+
+
+# ---------------------------------------------------------------- stand-in chat pages
+
+# A box like ChatGPT/Claude (ProseMirror): handles paste itself, Enter sends, images take a moment to upload and
+# Enter does nothing until they're done.
+CHAT = """<!doctype html><html><body style="margin:0;height:700px">
+<div id=log></div><div id=uploads></div>
+<form style="position:absolute;bottom:10px;left:10px;right:10px">
+<div id=prompt-textarea contenteditable=true aria-label="Message" style="min-height:40px;border:1px solid #888"></div>
+<button type=button aria-label="Send prompt" id=send>Send</button></form>
+<script>
+window.sent = []; window.pastes = 0; window.uploading = 0; window.enterWorks = %(enter)s;
+const box = document.getElementById('%(boxid)s') || document.querySelector('[contenteditable]');
+box.addEventListener('paste', (e) => {
+  window.pastes++;
+  const files = [...e.clipboardData.files];
+  if (files.length) {
+    e.preventDefault();
+    for (const f of files) { window.uploading++;
+      setTimeout(() => { const d = document.createElement('div'); d.setAttribute('data-testid','attachment');
+        d.textContent = f.type; document.getElementById('uploads').appendChild(d); window.uploading--; }, 1500); }
+    return;
+  }
+  if (%(handle_paste)s) {
+    e.preventDefault();
+    const t = e.clipboardData.getData('text/plain');
+    for (const line of t.split('\\n')) { const p = document.createElement('p'); p.textContent = line; box.appendChild(p); }
+  }
+});
+function send() {
+  if (window.uploading || !box.innerText.trim()) return;
+  window.sent.push({text: box.innerText, files: document.querySelectorAll('[data-testid=attachment]').length});
+  box.innerHTML = ''; document.getElementById('uploads').innerHTML = '';
+}
+box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && window.enterWorks) { e.preventDefault(); send(); } });
+document.getElementById('send').addEventListener('click', send);
+</script></body></html>"""
+
+
+def chat_page(enter="true", boxid="prompt-textarea", handle_paste="true"):
+    return CHAT % {"enter": enter, "boxid": boxid, "handle_paste": handle_paste}
+
+
+dock = sidebar.show(True)
+pump(0.5)
+
+
+def open_page(html_text, url=None):
+    """Show a stand-in page as if it were at url (default: the chosen AI's chat page)."""
+    dock.loaded = False
+    url = url or {"chatgpt": "https://chatgpt.com/", "claude": "https://claude.ai/new",
+                  "gemini": "https://gemini.google.com/app"}[dock.site_key]
+    dock.view.setHtml(html_text, QUrl(url))
+    wait_until(lambda: dock.loaded)
+    pump(0.3)
+
+
+def js(code):
+    out = {}
+    dock.view.page().runJavaScript(f"JSON.stringify({code})", lambda r: out.update(v=json.loads(r) if r else None))
+    wait_until(lambda: "v" in out, 5)
+    return out.get("v")
+
+
+def search(timeout=40):
+    sidebar.send_card()
+    wait_until(lambda: dock.sender is None, timeout)
+
+
+def set_site(key, **selectors):
+    sidebar._sites = sidebar_sites.load()
+    sidebar._sites["sites"][key].update(selectors)
+    config["sidebar_ai"] = key
+    dock.open_site(key)
+
+
+print("explain: not reviewing")
+mw.state = "deckBrowser"
+set_site("chatgpt")
+open_page(chat_page())
+search()
+check("asks to start reviewing first", "Start reviewing" in dock.status.text(), dock.status.text())
+check("nothing pasted", js("window.pastes") == 0)
+
+print("explain: text card, ChatGPT-like box")
+mw.state = "review"
+show_card("<div>What is the <b>Frank-Starling</b> law?</div>")
+user_clip = QMimeData(); user_clip.setText("the user's own clipboard")
+QApplication.clipboard().setMimeData(user_clip)
+search()
+sent = js("window.sent")
+check("the card was sent once, with the prompt first",
+      len(sent) == 1 and sent[0]["text"].startswith("Help me understand this Anki flashcard:")
+      and "Frank-Starling law?" in sent[0]["text"], sent)
+check("box is empty afterwards", js("document.getElementById('prompt-textarea').innerText.trim()") == "")
+check("no error shown", dock.status.styleSheet().find("#c0392b") < 0, dock.status.text())
+pump(1.0)
+check("user's clipboard put back", QApplication.clipboard().text() == "the user's own clipboard",
+      QApplication.clipboard().text())
+
+print("explain: images wait for upload")
+open_page(chat_page())
+show_card('Name this: <img src="heart%20diagram.png"><img src="second.jpg">')
+search()
+sent = js("window.sent")
+check("text and both images sent together after uploads finished",
+      len(sent) == 1 and sent[0]["files"] == 2 and "Name this: [image 1] [image 2]" in sent[0]["text"], sent)
+
+print("explain: page that leaves the paste to the browser")
+open_page(chat_page(handle_paste="false"))
+show_card("Plain box question")
+search()
+sent = js("window.sent")
+check("native paste lands and is sent", len(sent) == 1 and "Plain box question" in sent[0]["text"], sent)
+
+print("explain: Enter doesn't send, the send button does")
+set_site("chatgpt", submit=["#send"])
+open_page(chat_page(enter="false"))
+show_card("Button-only site")
+search(60)
+sent = js("window.sent")
+check("falls back to the site's send button", len(sent) == 1 and "Button-only site" in sent[0]["text"], sent)
+
+print("explain: site changed, old selectors don't match")
+set_site("claude", input=["#prompt-textarea", "div.old-class[contenteditable=true]"])
+open_page(chat_page(boxid="nothing-here").replace("id=prompt-textarea", "id=brand-new-box"))
+show_card("Renamed box question")
+search()
+sent = js("window.sent")
+check("the likely message box is found anyway and the card sent",
+      len(sent) == 1 and "Renamed box question" in sent[0]["text"], sent)
+picked = {}
+dock.run_js("window.__aic.candidates()", lambda r: picked.update(r))
+wait_until(lambda: picked)
+check("the site check can suggest a selector for it",
+      (picked.get("guess") or {}).get("suggested") == "#brand-new-box", picked)
+
+print("explain: not signed in (no chat box)")
+set_site("gemini")
+open_page("<html><body><h1>Welcome</h1></body></html>")
+sidebar.FIND_TRIES = 3
+search()
+check("explains to sign in", "sign in" in dock.status.text().lower() and "Gemini" in dock.status.text(),
+      dock.status.text())
+
+
+# ---------------------------------------------------------------- signing in safely
+
+print("signing in: only the AI and its official sign-in pages, ever")
+allowed = sidebar_sites.allowed_in_panel
+for url, key, want in [
+        ("https://chatgpt.com/c/123", "chatgpt", True), ("https://auth.openai.com/log-in", "chatgpt", True),
+        ("https://accounts.google.com/signin", "chatgpt", True), ("https://appleid.apple.com/auth", "claude", True),
+        ("https://claude.ai/login", "claude", True), ("https://accounts.google.de/x", "gemini", True),
+        ("https://gemini.google.com/app", "gemini", True),
+        ("http://accounts.google.com/signin", "gemini", False),          # not https
+        ("https://sites.google.com/view/fake-login", "gemini", False),   # anyone can publish here
+        ("https://docs.google.com/forms/d/x", "gemini", False),
+        ("https://accounts.google.com.evil.example/", "gemini", False),  # look-alike
+        ("https://claude.ai.evil.example/login", "claude", False),
+        ("https://user:pw@claude.ai/", "claude", False),
+        ("https://login.live.com/", "claude", False),                    # not one of Claude's sign-ins
+        ("https://claude.ai/", "chatgpt", False),                        # another AI's site
+        ("javascript:alert(1)", "claude", False), ("file:///etc/passwd", "claude", False)]:
+    check(f"{'shows' if want else 'keeps out'} {url} ({key})", allowed(url, key) is want)
+check("the chat page counts as the chat page", sidebar_sites.is_chat_page("https://claude.ai/new", "claude"))
+check("a sign-in page doesn't", not sidebar_sites.is_chat_page("https://accounts.google.com/", "claude"))
+
+print("signing in: a link to any other page opens in the user's own browser")
+opened = []
+from aqt.qt import QDesktopServices
+QDesktopServices.openUrl = staticmethod(lambda url: opened.append(url.toString()) or True)
+set_site("claude")
+open_page(chat_page())
+dock.view.page().runJavaScript("location.href = 'https://claude-login.example/phish'")
+wait_until(lambda: opened, 5); pump(0.5)
+check("look-alike page opened outside, not in the panel",
+      opened == ["https://claude-login.example/phish"] and dock.on_chat_page(), (opened, dock.view.url().toString()))
+dock.view.page().runJavaScript("window.open('https://example.com/popup-no-click', '_blank')")
+pump(1.0)
+check("a page can't open windows without a click", "https://example.com/popup-no-click" not in opened, opened)
+open_page(chat_page() + "<a id=lnk target=_blank href='https://example.com/article' "
+          "style='position:absolute;top:20px;left:20px;font-size:30px'>article</a>")
+from PyQt6.QtTest import QTest
+from aqt.qt import QPoint
+QTest.mouseClick(dock.view.focusProxy(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(40, 35))
+wait_until(lambda: "https://example.com/article" in opened, 5)
+check("links the user clicks that open a new tab go to the user's browser",
+      opened[-1:] == ["https://example.com/article"] and dock.on_chat_page(), opened)
+
+print("signing in: the real address is shown while signing in, hidden on the chat")
+open_page("<html><body><form><input type=email><input type=password></form></body></html>",
+          "https://accounts.google.com/signin")
+check("sign-in page shows its address with a lock",
+      dock.address.isVisible() and "accounts.google.com" in dock.address.text(), dock.address.text())
+before_clip = QApplication.clipboard().text()
+search()
+check("Explain does nothing on a sign-in page", js("window.pastes === undefined") is True
+      and "signing in" in dock.status.text().lower(), dock.status.text())
+check("clipboard untouched", QApplication.clipboard().text() == before_clip)
+got = {}
+dock.view.page().runJavaScript(sidebar._paste_js() + "\nwindow.__aic.focus(['input'])",
+                               lambda r: got.update(json.loads(r)))
+wait_until(lambda: got)
+check("the paste script itself refuses any page with a password box", got.get("found") is False, got)
+open_page(chat_page())
+check("address hidden again on the chat page", not dock.address.isVisible())
+
+print("signing in: what pages in the panel can't do")
+secret = QMimeData(); secret.setText("my-password-123")
+QApplication.clipboard().setMimeData(secret)
+res = {}
+dock.view.page().runJavaScript("""
+  navigator.clipboard.readText().then(t => window.__r = 'read:' + t, e => window.__r = 'denied');
+  document.execCommand('paste') ? 'pasted' : 'no';""", lambda r: res.update(execPaste=r))
+wait_until(lambda: "execPaste" in res, 5); pump(1.0)
+check("can't read the clipboard", js("window.__r") == "denied", js("window.__r"))
+check("can't paste by script", res.get("execPaste") == "no" and "my-password" not in str(js("document.body.innerText")))
+perm = {}
+dock.view.page().runJavaScript("navigator.mediaDevices && navigator.mediaDevices.getUserMedia({audio:true})"
+                               ".then(() => window.__m = 'yes', () => window.__m = 'denied'); 1", lambda r: None)
+pump(1.5)
+check("can't use the microphone", js("window.__m") in ("denied", None), js("window.__m"))
+folder = os.path.join(sidebar._user_files(), "sidebar_browser")
+check("sign-in kept in a folder only this account can open", os.stat(folder).st_mode & 0o077 == 0,
+      oct(os.stat(folder).st_mode))
+check("own browser profile, apart from Anki's", dock.profile.storageName() == "AIConnectorSidebar"
+      and not dock.profile.isOffTheRecord())
+
+
+# ---------------------------------------------------------------- the shortcut
+
+print("shortcut")
+import re as _re
+import aqt as _aqt_pkg
+anki_dirs = [os.path.dirname(_aqt_pkg.__file__)]
+anki_dirs += [os.path.join(p, "_aqt") for p in sys.path if os.path.isdir(os.path.join(p, "_aqt"))]
+used = set()
+for base in anki_dirs:
+    for dirpath, _dirs, names in os.walk(base):
+        for n in names:
+            if n.endswith((".py", ".js")):
+                text_ = open(os.path.join(dirpath, n), encoding="utf-8", errors="ignore").read()
+                used |= {m.replace("Control", "Ctrl").lower() for m in
+                         _re.findall(r"(?:Ctrl|Control)\+Shift\+[A-Za-z0-9]+", text_)}
+check("Anki's shortcuts were found to compare against", "ctrl+shift+p" in used and "ctrl+shift+s" in used, used)
+check(f"{sidebar.DEFAULT_SHORTCUT} isn't used anywhere in Anki", sidebar.DEFAULT_SHORTCUT.lower() not in used,
+      sorted(used))
+from aqt.qt import QAction
+clash = QAction("Another add-on", mw); clash.setShortcut("Ctrl+Shift+K"); mw.addAction(clash)
+sidebar.apply_config()
+check("if another add-on already uses it, Explain leaves it alone",
+      sidebar._menu_actions["send"].shortcut().isEmpty())
+mw.removeAction(clash); clash.setParent(None)
+sidebar.apply_config()
+check("and takes it back once free", sidebar._menu_actions["send"].shortcut().toString() == "Ctrl+Shift+K")
+
+
+# ---------------------------------------------------------------- settings window
+
+print("settings")
+def fill_settings():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()
+             and w.windowTitle() == "AI sidebar settings")
+    d.findChild(QComboBox).setCurrentIndex(1)  # Claude
+    d.findChild(QCheckBox).setChecked(True)
+    d.findChild(QLineEdit).setText("Quiz me on this:")
+    d.accept()
+QTimer.singleShot(300, fill_settings)
+sidebar.show_settings()
+check("settings saved", config["sidebar_ai"] == "claude" and config["sidebar_show_when_reviewing"] is True
+      and config["sidebar_prompt"] == "Quiz me on this:", {k: v for k, v in config.items() if "sidebar" in k})
+check("sidebar switched to the chosen AI", dock.site_key == "claude" and dock.windowTitle() == "Claude",
+      (dock.site_key, dock.windowTitle()))
+dock.hide()
+sidebar._on_state_change("review", "overview")
+check("opens on its own when reviewing, if asked to", dock.isVisible())
+check("menu tick follows the sidebar", sidebar._menu_actions["show"].isChecked())
+check("the add-on never downloads its site list (fixes ship in releases)",
+      not hasattr(sidebar_sites, "fetch_latest") and "urlopen" not in open(sidebar_sites.__file__).read()
+      and "urlopen" not in open(sidebar.__file__).read())
+
+check("no errors inside Qt handlers", not slot_errors, slot_errors)
+print(f"\n{ok} passed, {fail} failed")
+dock.close()
+sys.exit(1 if fail else 0)

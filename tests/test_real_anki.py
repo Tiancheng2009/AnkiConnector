@@ -1,0 +1,134 @@
+"""The AI sidebar in real Anki, end to end: Anki's own main window, reviewer, bottom bar, card rendering, media and
+hooks, with the add-on installed from the release package (scripts/package.py) and the practice deck
+(try-it/AI sidebar - try it.apkg) imported. A small test-only add-on (tests/real_anki_driver/) clicks through what a
+person would try and records what reached the chat. The AI sites are replaced by a stand-in chat page, so this runs
+offline.
+
+Checked: the button next to Edit; a plain card; the front only while the answer shows (Basic and Cloze); a picture;
+a cloze; a draft in the box is never sent; hidden text never sent; code-looking text arrives as text and runs
+nothing; switching to Claude; the keyboard shortcut; the user's clipboard put back; signing out; and at a narrow
+window (where Anki hides the bottom bar's side buttons) the small Explain button.
+
+Needs `pip install aqt==<Anki version>` and, on Linux, libegl1, libnss3 and libxkbfile1. Run from the repo root."""
+import glob, json, os, shutil, subprocess, sys, tempfile, zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DECK = os.path.join(ROOT, "try-it", "AI sidebar - try it.apkg")
+ok = fail = 0
+def check(name, cond, detail=""):
+    global ok, fail
+    if cond:
+        ok += 1; print(f"  ok   {name}")
+    else:
+        fail += 1; print(f"  FAIL {name} {str(detail)[:600]}")
+
+
+work = tempfile.mkdtemp()
+dist = os.path.join(work, "dist")
+out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "package.py")], capture_output=True, text=True,
+                     cwd=ROOT)
+package = os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")
+check("release package builds", out.returncode == 0 and os.path.exists(package), out.stderr[-400:])
+shutil.copytree(os.path.join(ROOT, "dist"), dist)
+shutil.rmtree(os.path.join(ROOT, "dist"), ignore_errors=True)
+package = os.path.join(dist, "ai_assistant_connector.ankiaddon")
+
+PREP = r"""
+import sys
+from pathlib import Path
+from aqt.qt import QApplication
+app = QApplication(["x"])
+import anki.lang; anki.lang.set_lang("en_US")
+from aqt.profiles import ProfileManager
+pm = ProfileManager(Path(sys.argv[1])); pm.setupMeta()
+pm.meta["firstRun"] = False
+# No update checks: when a newer Anki is out, Anki's "new version available" box takes the focus from the sidebar
+# and every Explain stops with "Something else on the page took the focus". The test stays offline and repeatable.
+pm.set_update_check(False)
+pm.set_check_for_addon_updates(False)
+pm.setLang("en_US")
+if "Tester" not in pm.profiles(): pm.create("Tester")
+"""
+
+
+def run_anki(mode, width=0):
+    """A fresh Anki folder with the packaged add-on and the driver, run until the driver closes Anki."""
+    base = os.path.join(work, f"base-{mode}-{width}")
+    outdir = os.path.join(work, f"out-{mode}-{width}")
+    os.makedirs(os.path.join(base, "addons21", "claude_anki_mcp")); os.makedirs(outdir)
+    with zipfile.ZipFile(package) as z:
+        z.extractall(os.path.join(base, "addons21", "claude_anki_mcp"))
+    shutil.copytree(os.path.join(ROOT, "tests", "real_anki_driver"), os.path.join(base, "addons21", "zz_driver"))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", DRIVER_OUT=outdir, DRIVER_DECK=DECK, DRIVER_MODE=mode,
+               DRIVER_WIDTH=str(width))
+    env.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+    subprocess.run([sys.executable, "-c", PREP, base], env=env, capture_output=True, timeout=120)
+    try:
+        r = subprocess.run([sys.executable, "-c", "import aqt, sys; sys.argv = ['anki', '-b', sys.argv[1], '-p', "
+                            "'Tester']; aqt.run()", base], env=env, capture_output=True, text=True, timeout=300)
+        log = r.stdout + r.stderr
+    except subprocess.TimeoutExpired as e:
+        log = f"timed out: {e}"
+    try:
+        results = json.load(open(os.path.join(outdir, "results.json")))
+    except (OSError, ValueError):
+        results = []
+    if not results:
+        print(log[-3000:])
+    return {r["step"]: r for r in results}, results, log
+
+
+print("the worth-trying list, in real Anki")
+steps, raw, log = run_anki("scenario")
+check("Anki ran the whole list", "sign out" in steps and "CRASH" not in steps, (steps.get("CRASH"), log[-1500:]))
+PROMPT = "Help me understand this Anki flashcard:\n\n"
+def sent(name):
+    return ((steps.get(name) or {}).get("last_sent") or {})
+check("Explain is in the bottom bar, right after Edit",
+      (steps.get("button in the bottom bar") or {}).get("result") == {"text": "Explain", "nextToEdit": True})
+check("plain card sent", sent("1 plain card: button").get("text") == PROMPT + "What does the mitral valve prevent?")
+check("answer showing: only the front is sent (Basic)",
+      sent("1b plain card: answer showing").get("text") == PROMPT + "What does the mitral valve prevent?")
+check("picture card: text and the picture", sent("2 picture card") ==
+      {"text": PROMPT + "[image 1]\n\nName the valve marked in red.", "files": 1}, sent("2 picture card"))
+check("cloze: the blank, not the answer",
+      sent("3 cloze: question").get("text") == PROMPT + "The [...] is the heart's natural pacemaker.")
+check("answer showing: only the front is sent (Cloze, whose back doesn't repeat the front)",
+      sent("3b cloze: answer showing").get("text") == PROMPT + "The [...] is the heart's natural pacemaker.",
+      sent("3b cloze: answer showing"))
+draft = steps.get("4a draft in the box") or {}
+check("a draft in the box is never sent, and the user is told",
+      "already has text" in draft.get("status", "") and draft.get("sent_count") == 5, draft)
+check("hidden text never sent", sent("4b hidden-text card").get("text") == PROMPT + "What is preload?",
+      sent("4b hidden-text card"))
+check("switching AI in the settings opens it",
+      (steps.get("switched AI") or {}).get("title") == "Claude" and "claude.ai" in (steps.get("switched AI") or {}).get("url", ""))
+check("the shortcut is Ctrl+Shift+K", (steps.get("shortcut") or {}).get("keys") == "Ctrl+Shift+K")
+code = sent("5 code-looking card: shortcut, Claude").get("text", "")
+check("code-looking text arrives as plain text",
+      "\\'); alert('card code ran'); //" in code and "<img src=x onerror=\"alert('card html ran')\">" in code, code)
+check("nothing ran in the chat page", (steps.get("no alert ran in the chat page") or {}).get("alerted") == [])
+check("the user's clipboard is back after every search",
+      all(r.get("clipboard_after") == "my own clipboard text" for r in raw if "clipboard_after" in r))
+check("no step shows an error", not [r for r in raw if r.get("status") and r["step"] != "4a draft in the box"],
+      [(r["step"], r.get("status")) for r in raw if r.get("status")])
+so = steps.get("sign out") or {}
+check("sign out deletes the saved sign-in and closes the sidebar",
+      so.get("folder_existed") and so.get("folder_gone") and so.get("sidebar_closed") and so.get("menu_tick") is False, so)
+
+for width, which in ((667, "small"), (1280, "full")):
+    print(f"bottom bar with the sidebar open, window {width}px wide")
+    steps, raw, log = run_anki("size", width)
+    bar = (steps.get("with the sidebar open") or {}).get("bottom_bar") or {}
+    check(f"{'the small' if which == 'small' else 'the full'} Explain button shows", bar.get(which) is True
+          and bar.get("small" if which == "full" else "full") is False, steps)
+    clicked = next((r for r in raw if r["step"].startswith("clicked")), {})
+    check("and sends the card", (clicked.get("sent") or [{}])[-1].get("text", "").endswith("mitral valve prevent?"),
+          clicked)
+    if which == "full":
+        check("the sidebar leaves the review area wide enough for Anki's full bottom bar",
+              (steps.get("with the sidebar open") or {}).get("dock") == 480 and bar.get("width", 0) >= 584, steps)
+
+shutil.rmtree(work, ignore_errors=True)
+print(f"\n{ok} passed, {fail} failed")
+sys.exit(1 if fail else 0)

@@ -24,6 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
 ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
                "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_cache.py",
+               "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
                "anking_bundle/__init__.py", "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py",
                "anking_bundle/anking_index.bin.gz"]
 # Every place the version is written: (file, regex whose group 1 is the version).

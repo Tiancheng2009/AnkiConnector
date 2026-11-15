@@ -92,6 +92,72 @@ the add-on's other tools and other add-ons' modules are untouched, and that undo
 AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
 is an untuned default.
 
+## AI sidebar: Explain
+
+Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
+
+1. **Pick your AI:** **AIConnector > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
+   change the text put before the card (default "Help me understand this Anki flashcard:").
+2. **While reviewing, click Explain** at the bottom of the screen, next to **Edit** (or press
+   **Ctrl+Shift+K**, which Anki doesn't use). The AI opens in a panel beside the card, the front of the card (text
+   and images) is pasted into the chat, and it's sent.
+3. The first time, sign in to the AI inside the panel. It remembers you after that.
+
+The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
+press Explain. Close it with its **×** or untick **AIConnector > AI sidebar**. To have it open every time you
+start reviewing, tick that box in the settings.
+
+Good to know:
+
+- Only what you can **see** on the **front** of the card is sent: it's read from the review screen itself, so text
+  or images a shared deck hides (with styling or scripts) never reach the AI. Sound is left out. Image occlusion
+  cards aren't supported.
+- If you've already typed something in the chat box, Explain adds nothing (so your draft isn't sent along).
+- The card only goes into your own chats with the AI: never someone else's custom GPT, Gem or shared chat.
+- Your clipboard is put back the way it was afterwards.
+- Google sometimes refuses to sign in inside apps. If Gemini won't let you sign in, try ChatGPT or Claude.
+- **When a chat site changes its page:** a check runs every day (`.github/workflows/watch-sidebar-sites.yml`). If
+  the AI's page changed, it finds the new message box and opens a pull request; the fix reaches users in the next
+  add-on release (the add-on never downloads anything itself). Until then, the sidebar uses the most likely text
+  box on the page.
+
+**Signing in safely.** Your password goes only to the AI company or its sign-in partner (Google, Apple, Microsoft),
+never to this add-on:
+
+- **Only the real sites:** the panel only ever shows the AI you chose (https only) and that AI's official sign-in
+  pages. That list is fixed in the add-on's code (`sidebar_sites.py`), not downloaded. Any other link opens in your
+  own browser, so a fake sign-in page can't appear in the panel.
+- **You can see where you are:** while you sign in, the panel shows the page's real address with a lock (for example
+  "🔒 Signing in at accounts.google.com"). Pages with bad certificates are refused.
+- **The add-on stays out of sign-in:** it never runs anything on a sign-in page. Its paste script refuses any page
+  with a password box, and only ever touches the chat's message box.
+- **No passwords are stored:** the panel has no password saving. What keeps you signed in is the site's sign-in
+  cookie, kept in a separate browser profile apart from Anki's own pages (where card templates run their own
+  scripts). It's stored in `user_files/sidebar_browser`, a folder only your computer account can open.
+- **Sign out any time:** **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in from this computer.
+  Or untick **Keep me signed in after closing Anki** in the settings: then nothing about your sign-in is ever written
+  to disk, and closing Anki signs you out.
+- **Card text is only ever text:** it's never built into code that runs on the AI's page, and never inserted as HTML,
+  so a card can't run anything on the AI's site with your sign-in.
+- **Pages in the panel can't** read your clipboard, paste by script, open pop-ups without a click, use your camera,
+  microphone or location, show notifications, or download files. A sign-in pop-up only appears once it has
+  reached a real sign-in page. The add-on's own paste puts your clipboard back afterwards, whatever happens.
+- **Only you press Explain:** a card's own scripts can't press it, and frames embedded in the chat page can't
+  take the card, its images or the Enter press.
+- **The daily site check never signs in:** no account, cookie or password is ever stored on GitHub. To check a site
+  signed in, run `scripts/watch_sidebar_sites.py --profile <folder>` on your own computer (it refuses to run that
+  way on a server). The job that visits the websites can't change the repository, runs its code where the
+  websites' scripts can't interfere, and the selectors it proposes are checked and reviewed in a pull request
+  before they go into a release.
+
+`tests/test_sidebar_attacks.py` and `tests/test_site_check.py` try these attacks (hidden text, hidden images, a card
+pressing the button, focus-stealing frames, fake pop-ups, poisoned selectors, a site faking the check, card text
+built to run as code...) and pass
+only if they fail.
+
+As with any app, other add-ons you install and anything else running as you on your computer can read your files,
+including that folder. Only install add-ons you trust.
+
 ## Is it safe?
 
 In short: you approve every app in Anki, you can undo its changes, and it's off until you turn it on.
@@ -193,6 +259,10 @@ The setting is ignored on Windows and Linux.
   checks through the `anking_matches` / `anking_matches_prune` tools (in `tools.py`). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
+- `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front
+  of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
+  site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
+  button and attachments are; `sidebar_sites.py` loads it and fetches newer copies from this repository's `main`.
 
 ## Changing it
 

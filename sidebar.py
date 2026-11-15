@@ -1,0 +1,851 @@
+"""The AI sidebar: ChatGPT, Claude or Gemini in a panel beside the reviewer, opened by an "Explain" button in
+the review screen's bottom bar (next to Edit). The button opens the panel, puts the front of the current card (text
+and images) into the chat and sends it. No API key: the user signs in to the chat site inside the panel once, and
+stays signed in.
+
+- The panel is only the chat site itself, so it looks and works like the normal chat. Which AI, the text put before
+  the card, and whether the panel opens on its own are chosen in AIConnector > AI sidebar settings....
+- The card goes in like the user pasting by hand: it goes onto the clipboard, the chat box is focused, and Qt
+  WebEngine pastes it, so the site handles it as an ordinary paste (images included). The user's clipboard is put
+  back afterwards. If the text didn't land, sidebar_paste.js types it in instead. Then Enter is pressed in the box,
+  as a person would (retrying while images upload), with the site's send button as a fallback.
+- The chat box is found with the selectors in sidebar_sites.json, shipped with the add-on (it never downloads
+  anything); a daily check spots site changes so fixes go into the next release (see sidebar_sites.py). If they
+  stop matching, the most likely text box on the page is used meanwhile.
+
+Nothing here loads Qt WebEngine until the panel is first opened.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from typing import Any, Callable
+
+from aqt import gui_hooks, mw
+from aqt.qt import (QAction, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QEvent,
+                    QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMimeData, QTimer, Qt, QVBoxLayout, QWidget)
+
+from . import card_front, sidebar_sites
+
+ADDON_KEY = __name__.split(".")[0]
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_PROMPT = "Help me understand this Anki flashcard:"
+DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
+PYCMD = "aiconnector:search_card"
+PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
+IMAGE_DELAY_MS = 900   # images take longer: the site reads and uploads them
+FIND_TRIES = 16        # a just-opened page needs a few seconds before its chat box exists
+SEND_POLL_MS = 300     # how often to look whether the card has gone out
+SEND_WAIT_MS = 5000    # how long the box may keep the card after Enter before pressing again (slow sites, uploads)
+MAX_ENTERS = 6
+TIME_LIMIT_MS = 60000  # an Explain never runs longer than this, whatever the page does
+PRESS_GAP_S = 2.0      # presses of the button closer together than this count as one
+SIDEBAR_MIN_WIDTH = 320
+SIDEBAR_START_WIDTH = 480  # the panel's usual width (the daily site check looks at the sites at this width too)
+
+_dock: Any = None
+_sites: dict | None = None
+_menu_actions: dict[str, QAction] = {}
+
+
+# ---------------------------------------------------------------- settings
+
+def _config() -> dict:
+    return mw.addonManager.getConfig(ADDON_KEY) or {}
+
+
+def _save_config(**changes: Any) -> None:
+    config = _config()
+    config.update(changes)
+    mw.addonManager.writeConfig(ADDON_KEY, config)
+
+
+def chosen_site() -> str:
+    key = str(_config().get("sidebar_ai") or "").lower()
+    return key if key in sidebar_sites.SITES else sidebar_sites.DEFAULT_SITE
+
+
+def _user_files() -> str:
+    path = os.path.join(HERE, "user_files")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def sites() -> dict:
+    global _sites
+    if _sites is None:
+        _sites = sidebar_sites.load()
+    return _sites
+
+
+def _paste_js() -> str:
+    with open(os.path.join(HERE, "sidebar_paste.js"), encoding="utf-8") as f:
+        return f.read()
+
+
+# ---------------------------------------------------------------- the browser
+
+def _private_folder(path: str) -> str:
+    """A folder only this computer account can open (on macOS and Linux; Windows user folders already are)."""
+    os.makedirs(path, exist_ok=True)
+    if os.name == "posix":
+        os.chmod(path, 0o700)
+    return path
+
+
+def _profile_folder() -> str:
+    return os.path.join(_user_files(), "sidebar_browser")
+
+
+def _sign_out_marker() -> str:
+    return os.path.join(_user_files(), "sidebar_sign_out_pending")
+
+
+def _forget_saved_sign_in() -> bool:
+    """Delete everything the sidebar's browser saved (sign-in cookies, site storage, cache). True if it's gone.
+    If files are still in use, they are deleted the next time the sidebar opens (before anything loads)."""
+    import shutil
+
+    folder = _profile_folder()
+    try:
+        if os.path.exists(folder):
+            shutil.rmtree(folder)
+        if os.path.exists(_sign_out_marker()):
+            os.remove(_sign_out_marker())
+        return True
+    except OSError:
+        with open(_sign_out_marker(), "w", encoding="utf-8") as f:
+            f.write("delete sidebar_browser before the sidebar opens again\n")
+        return False
+
+
+def stay_signed_in() -> bool:
+    return _config().get("sidebar_stay_signed_in", True) is not False
+
+
+def _make_profile(parent: Any) -> Any:
+    """The sidebar's own browser profile, kept apart from Anki's (whose pages run card templates' scripts), so
+    nothing else in Anki can see the sign-in. It stores no passwords (Qt WebEngine has no password saving).
+    With "Keep me signed in" (the default) it keeps the site's sign-in cookie in a private folder between Anki
+    sessions; without it, nothing is written to disk at all and closing Anki signs out."""
+    from aqt.qt import QWebEngineProfile
+
+    if os.path.exists(_sign_out_marker()):
+        _forget_saved_sign_in()  # a sign-out that couldn't finish last time
+    if stay_signed_in():
+        profile = QWebEngineProfile("AIConnectorSidebar", parent)
+        folder = _private_folder(_profile_folder())
+        profile.setPersistentStoragePath(folder)
+        profile.setCachePath(os.path.join(folder, "cache"))
+        profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+    else:
+        profile = QWebEngineProfile(parent)  # off the record: memory only
+    # Some sign-in pages turn away browsers that name themselves "QtWebEngine"; it is Chromium underneath.
+    profile.setHttpUserAgent(re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent()))
+    profile.downloadRequested.connect(lambda item: item.cancel())  # nothing is ever saved to the computer
+    return profile
+
+
+def _lock_down(page: Any) -> None:
+    """What a page in the sidebar may not do: read the clipboard (which may hold a password), use the camera,
+    microphone, location or notifications, or accept a bad certificate."""
+    from aqt.qt import QWebEnginePage, QWebEngineSettings
+
+    settings = page.settings()
+    for attr, on in [("JavascriptCanAccessClipboard", False), ("JavascriptCanPaste", False),
+                     ("JavascriptCanOpenWindows", False),  # pop-ups only from a real click
+                     ("PluginsEnabled", False), ("LocalContentCanAccessRemoteUrls", False),
+                     ("LocalContentCanAccessFileUrls", False), ("ScreenCaptureEnabled", False),
+                     ("AllowRunningInsecureContent", False), ("AllowGeolocationOnInsecureOrigins", False)]:
+        if hasattr(QWebEngineSettings.WebAttribute, attr):
+            settings.setAttribute(getattr(QWebEngineSettings.WebAttribute, attr), on)
+    if hasattr(page, "permissionRequested"):  # Qt 6.8+
+        page.permissionRequested.connect(lambda permission: permission.deny())
+    if hasattr(page, "featurePermissionRequested"):  # older Qt
+        page.featurePermissionRequested.connect(
+            lambda origin, feature: page.setFeaturePermission(
+                origin, feature, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser))
+    if hasattr(page, "certificateError"):
+        page.certificateError.connect(lambda error: error.rejectCertificate())
+
+
+def _open_outside(url: Any) -> None:
+    """Show a page that isn't the AI or its sign-in in the user's own browser, where they can see the address."""
+    from aqt.qt import QDesktopServices
+
+    if url.scheme() in ("http", "https"):
+        QDesktopServices.openUrl(url)
+
+
+def _page_class() -> type:
+    from aqt.qt import QWebEnginePage, QWebEngineView
+
+    class ExternalLink(QWebEnginePage):
+        """Links that open a new tab go to the user's own browser instead."""
+
+        def acceptNavigationRequest(self, url: Any, *_args: Any) -> bool:
+            _open_outside(url)
+            self.deleteLater()
+            return False
+
+    class Page(QWebEnginePage):
+        """A page in the sidebar. It only ever shows the chosen AI's chat site and that AI's official sign-in pages
+        (sidebar_sites.allowed_in_panel). Anything else opens in the user's own browser instead, so a look-alike
+        sign-in page can never appear here, where there is no address bar to check."""
+
+        def __init__(self, profile: Any, parent: Any, site_key: Callable[[], str]) -> None:
+            super().__init__(profile, parent)
+            self.site_key = site_key
+            self.navigated = False
+            _lock_down(self)
+
+        def acceptNavigationRequest(self, url: Any, kind: Any, is_main_frame: bool) -> bool:
+            if not is_main_frame:
+                return True  # frames inside an allowed page (e.g. a bot check); they can't change the address
+            first, self.navigated = not self.navigated, True
+            if url.scheme() == "about" and first:
+                return True  # a fresh page starts blank; never later (a blank page can be written into by others)
+            if url.scheme() == "data" and kind == QWebEnginePage.NavigationType.NavigationTypeTyped:
+                return True  # setHtml(), never from a link
+            if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
+                return True
+            _open_outside(url)
+            return False
+
+        def createWindow(self, kind: Any) -> Any:
+            tabs = (QWebEnginePage.WebWindowType.WebBrowserTab, QWebEnginePage.WebWindowType.WebBrowserBackgroundTab)
+            if kind in tabs:
+                return ExternalLink(self.profile(), self)
+            # Sign-in pop-ups (Google, Apple, Microsoft) stay inside, so the session lands in this profile. They
+            # follow the same rules, and show their address with a lock. The window only appears once it has
+            # reached an allowed sign-in page: a pop-up that stays blank (which its opener could write a fake
+            # sign-in into) or goes anywhere else is never shown, and is thrown away.
+            popup = QDialog(mw)
+            popup.setWindowTitle("Sign in")
+            popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            popup.resize(520, 680)
+            layout = QVBoxLayout(popup)
+            layout.setContentsMargins(0, 0, 0, 0)
+            address = _address_label(popup)
+            layout.addWidget(address)
+            view = QWebEngineView(popup)
+            page = Page(self.profile(), view, self.site_key)
+            view.setPage(page)
+            layout.addWidget(view)
+
+            def url_changed(url: Any) -> None:
+                if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
+                    _show_address(address, url.toString(), self.site_key(), True)
+                    if not popup.isVisible():
+                        popup.show()
+                elif popup.isVisible():
+                    popup.close()
+
+            view.urlChanged.connect(url_changed)
+            page.windowCloseRequested.connect(popup.close)
+            QTimer.singleShot(30000, lambda: None if popup.isVisible() else popup.close())
+            return page
+
+    return Page
+
+
+def _address_label(parent: Any) -> QLabel:
+    label = QLabel("", parent)
+    label.setContentsMargins(8, 4, 8, 4)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.hide()
+    return label
+
+
+def _show_address(label: QLabel, url: str, key: str, always: bool = False) -> None:
+    """While signing in, show the real address of the page asking for the password, with a lock (https only;
+    nothing else can be shown). Hidden on the chat page itself, so the chat looks like the normal one."""
+    host = sidebar_sites.host_of(url)
+    if host and (always or not sidebar_sites.is_chat_page(url, key)):
+        label.setText(f"\U0001F512 Signing in at <b>{host}</b>")
+        label.show()
+    else:
+        label.hide()
+
+
+class SidebarDock(QDockWidget):
+    def __init__(self) -> None:
+        super().__init__("AI sidebar", mw)
+        from aqt.qt import QWebEngineView
+
+        self.setObjectName("AIConnectorSidebar")
+        body = QWidget(self)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        self.address = _address_label(body)
+        layout.addWidget(self.address)
+        self.status = QLabel("", body)
+        self.status.setWordWrap(True)
+        self.status.hide()
+        layout.addWidget(self.status)
+        self.view = QWebEngineView(body)
+        layout.addWidget(self.view, 1)
+        self.setWidget(body)
+        # Created after the view, so Qt deletes the page before the profile when Anki closes.
+        self.profile = _make_profile(self)
+        self.site_key = ""
+        self.view.setPage(_page_class()(self.profile, self.view, lambda: self.site_key))
+        self.loaded = False
+        self.sender: Any = None  # the search in progress (or a note that the card is being read)
+        self.view.loadStarted.connect(lambda: setattr(self, "loaded", False))
+        self.view.loadFinished.connect(lambda _ok: setattr(self, "loaded", True))
+        self.view.urlChanged.connect(lambda url: _show_address(self.address, url.toString(), self.site_key))
+        self.open_site(chosen_site())
+        self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
+        self.visibilityChanged.connect(_sync_menu)
+
+    def open_site(self, key: str) -> None:
+        if key == self.site_key:
+            return
+        self.site_key = key
+        self.setWindowTitle(sidebar_sites.SITES[key]["name"])
+        from aqt.qt import QUrl
+
+        self.view.setUrl(QUrl(sidebar_sites.SITES[key]["url"]))
+
+    def on_chat_page(self) -> bool:
+        return sidebar_sites.is_chat_page(self.view.page().url().toString(), self.site_key)
+
+    def say(self, text: str, error: bool = False) -> None:
+        self.status.setText(text)
+        self.status.setStyleSheet("color: #c0392b;" if error else "color: palette(mid);")
+        self.status.setVisible(bool(text))
+
+    def press_enter(self) -> None:
+        """A real Enter key press in the page, exactly as if typed."""
+        target = self.view.focusProxy() or self.view
+        for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            QApplication.sendEvent(target, QKeyEvent(kind, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier, "\r"))
+
+    def run_js(self, call: str, done: Callable[[dict], None]) -> None:
+        """Run a window.__aic call in the page, in its own JavaScript world out of the site's way. Only ever on the
+        AI's chat page: never on a sign-in page or anything else."""
+        from aqt.qt import QWebEngineScript
+
+        if not self.on_chat_page():
+            done({"found": False, "signIn": True})
+            return
+
+        def parse(result: Any) -> None:
+            try:
+                done(json.loads(result) if isinstance(result, str) else {})
+            except ValueError:
+                done({})
+
+        self.view.page().runJavaScript(_paste_js() + "\n" + call, QWebEngineScript.ScriptWorldId.ApplicationWorld,
+                                       parse)
+
+
+# ---------------------------------------------------------------- sending the card
+
+def _copy_mime(source: QMimeData | None) -> QMimeData:
+    copy = QMimeData()
+    if source is not None:
+        for fmt in source.formats():
+            copy.setData(fmt, source.data(fmt))
+    return copy
+
+
+class _Sender:
+    """One press of "Explain". Each step checks the page before acting:
+
+    - only on the AI's own chat page (never a sign-in page, someone else's GPT/Gem, or any other page);
+    - only into an empty box (a draft the user typed is never sent along);
+    - frames on the page are made inert while it works, and the box must have the focus right before every paste
+      and every Enter, so nothing goes anywhere else;
+    - Enter is pressed again only once the box has kept the card for a while (images still uploading), so a slow
+      site doesn't get it twice;
+    - whatever happens (the page reloads, a step never answers), it gives up after TIME_LIMIT_MS, and the user's
+      clipboard is always put back."""
+
+    def __init__(self, dock: SidebarDock, text: str, images: list[str]) -> None:
+        self.dock, self.text, self.images = dock, text, list(images)
+        self.site = sites()["sites"][dock.site_key]
+        self.args = json.dumps(self.site["input"])
+        self.clipboard = QApplication.clipboard()
+        self.saved: QMimeData | None = None
+        self.skipped = 0
+        self.tries = 0
+        self.enters = 0
+        self.guessed = False
+        self.over = False
+        self.guarded = False
+
+    def start(self) -> None:
+        self.dock.say("Asking...")
+        self.dock.view.loadStarted.connect(self._page_left)
+        QTimer.singleShot(TIME_LIMIT_MS, lambda: self._finish(
+            "That took too long, so nothing more was done. Press Explain to try again.", error=True))
+        self._find()
+
+    def _js(self, call: str, then: Callable[[dict], None]) -> None:
+        self.dock.run_js(call, lambda r: None if self.over else then(r))
+
+    def _later(self, ms: int, then: Callable[[], None]) -> None:
+        QTimer.singleShot(ms, lambda: None if self.over else then())
+
+    def _page_left(self) -> None:
+        if self.saved is not None or self.guarded:  # the page changed while the card was going in
+            self._finish("The page changed while the card was going in. Press Explain to try again.",
+                         error=True)
+
+    def _find(self) -> None:
+        self.dock.view.setFocus()
+        if not self.dock.loaded:
+            return self._retry_find()
+        if not self.dock.on_chat_page():
+            if sidebar_sites.host_of(self.dock.view.url().toString()) in sidebar_sites.CHAT_HOSTS[self.dock.site_key]:
+                return self._finish(f"This page isn't one of your own {self.site['name']} chats (it may be someone "
+                                    "else's GPT, Gem or shared page), so the card wasn't put here. Start a new "
+                                    "chat, then press Explain again.", error=True)
+        self._js(f"window.__aic.focus({self.args})", self._focused)
+
+    def _retry_find(self) -> None:
+        self.tries += 1
+        if self.tries < FIND_TRIES:
+            self._later(750, self._find)
+            return
+        self._finish(f"Couldn't find {self.site['name']}'s message box. If you aren't signed in, sign in here, then "
+                     "press Explain again.", error=True)
+
+    def _focused(self, r: dict) -> None:
+        if not r.get("found") and r.get("signIn") and self.dock.loaded:
+            return self._finish(f"Finish signing in to {self.site['name']} here, then press Explain again.",
+                                error=True)
+        if not r.get("found"):
+            return self._retry_find()
+        if r.get("length"):
+            return self._finish(f"{self.site['name']}'s message box already has text in it, so nothing was added "
+                                "(it would have been sent too). Send or clear it, then press Explain again.",
+                                error=True)
+        self.guessed = bool(r.get("guessed"))
+        self._js("window.__aic.guard(true)", lambda _r: self._guarded())
+
+    def _guarded(self) -> None:
+        self.guarded = True
+        self.saved = _copy_mime(self.clipboard.mimeData())
+        self._paste(lambda m: m.setText(self.text), lambda: self._later(PASTE_DELAY_MS, self._check_text))
+
+    def _when_focused(self, then: Callable[[], None]) -> None:
+        """Run `then` only if the message box has the keyboard focus right now (refocusing it once if not)."""
+        def check(r: dict, again: bool) -> None:
+            if r.get("focused"):
+                return then()
+            if not again:
+                return self._finish("Something else on the page took the focus, so the card wasn't sent. Press "
+                                    "Explain to try again.", error=True)
+            self._js(f"window.__aic.focus({self.args})",
+                     lambda _r: self._js(f"window.__aic.focused({self.args})", lambda r2: check(r2, False)))
+
+        if not self.dock.on_chat_page():
+            return self._finish("The page changed while the card was going in.", error=True)
+        self.dock.view.setFocus()
+        self._js(f"window.__aic.focused({self.args})", lambda r: check(r, True))
+
+    def _paste(self, fill: Callable[[QMimeData], None], then: Callable[[], None]) -> None:
+        from aqt.qt import QWebEnginePage
+
+        def go() -> None:
+            data = QMimeData()
+            fill(data)
+            self.clipboard.setMimeData(data)
+            self.dock.view.page().triggerAction(QWebEnginePage.WebAction.Paste)
+            then()
+
+        self._when_focused(go)
+
+    def _snippet(self) -> str:
+        first = next((line for line in self.text.splitlines() if line.strip()), self.text)
+        return first.strip()[:60]
+
+    def _contains(self, then: Callable[[dict], None]) -> None:
+        self._js(f"window.__aic.contains({self.args}, {json.dumps(self._snippet())})", then)
+
+    def _check_text(self) -> None:
+        self._contains(self._text_checked)
+
+    def _text_checked(self, r: dict) -> None:
+        if r.get("contains"):
+            return self._next_image()
+        # The paste didn't land in the box: put the text in directly (straight into the box, focus or not).
+        self._js(f"window.__aic.insertText({self.args}, {json.dumps(self.text)})", self._typed)
+
+    def _typed(self, r: dict) -> None:
+        if not r.get("contains"):
+            return self._finish("Couldn't put the card into the chat box. Click in the box and press Explain "
+                                "again.", error=True)
+        self._next_image()
+
+    def _next_image(self) -> None:
+        while self.images:
+            image = QImage(self.images.pop(0))
+            if image.isNull():
+                self.skipped += 1
+                continue
+            self._paste(lambda m, img=image: m.setImageData(img), lambda: self._later(IMAGE_DELAY_MS, self._next_image))
+            return
+        self._restore_clipboard()
+        self._enter()
+
+    def _enter(self) -> None:
+        def press() -> None:
+            self.enters += 1
+            self.dock.press_enter()
+            self.waited = 0
+            self._later(SEND_POLL_MS, lambda: self._contains(self._sent_checked))
+
+        self._when_focused(press)
+
+    def _sent_checked(self, r: dict) -> None:
+        if r.get("found") and not r.get("contains"):
+            note = f" ({self.skipped} image(s) couldn't be read.)" if self.skipped else ""
+            return self._finish(note.strip())
+        self.waited += SEND_POLL_MS
+        if self.waited < SEND_WAIT_MS:  # slow sites clear the box late: wait before pressing again
+            return self._later(SEND_POLL_MS, lambda: self._contains(self._sent_checked))
+        if self.enters >= MAX_ENTERS:
+            return self._finish("The card is in the chat box but couldn't be sent. Press Enter in the box.",
+                                error=True)
+        if self.enters == 2:  # Enter isn't doing it: try the send button in the box's own form, once
+            self.enters += 1
+            self.waited = 0
+            return self._js(f"window.__aic.submit({json.dumps(self.site['submit'])}, {self.args})",
+                            lambda _r: self._later(SEND_POLL_MS, lambda: self._contains(self._sent_checked)))
+        self._enter()
+
+    def _restore_clipboard(self) -> None:
+        if self.saved is not None:
+            saved, self.saved = self.saved, None
+            # Put the user's clipboard back once the page has finished reading ours.
+            QTimer.singleShot(PASTE_DELAY_MS, lambda: self.clipboard.setMimeData(saved))
+
+    def _finish(self, message: str, error: bool = False) -> None:
+        if self.over:
+            return
+        self.over = True
+        self._restore_clipboard()
+        try:
+            self.dock.view.loadStarted.disconnect(self._page_left)
+        except (TypeError, RuntimeError):
+            pass
+        if self.guarded:
+            self.dock.run_js("window.__aic.guard(false)", lambda _r: None)
+        if self.guessed and not error:
+            print("AI Assistant Connector: sidebar used a guessed message box; the site may have changed.")
+        self.dock.say(message, error)
+        self.dock.sender = None
+
+
+# ---------------------------------------------------------------- the front of the card, as the user sees it
+
+_front_cache: dict[int, dict] = {}
+
+
+def _card_visible_js() -> str:
+    with open(os.path.join(HERE, "card_visible.js"), encoding="utf-8") as f:
+        return f.read()
+
+
+def _read_reviewer(done: Callable[[dict | None], None]) -> None:
+    """What the reviewer shows right now (card_visible.js), run in its own JavaScript world so card scripts
+    can't interfere."""
+    from aqt.qt import QWebEngineScript
+
+    web = getattr(mw.reviewer, "web", None)
+    if web is None:
+        return done(None)
+
+    def parse(result: Any) -> None:
+        try:
+            done(json.loads(result) if isinstance(result, str) else None)
+        except ValueError:
+            done(None)
+
+    web.page().runJavaScript(_card_visible_js(), QWebEngineScript.ScriptWorldId.ApplicationWorld, parse)
+
+
+def _remember_front(card: Any) -> None:
+    """Keep what the front looked like, for cards whose answer side doesn't repeat the front."""
+    if _dock is None:
+        return
+    card_id = getattr(card, "id", None)
+
+    def capture() -> None:
+        if getattr(mw.reviewer, "state", "") == "question" and getattr(mw.reviewer.card, "id", None) == card_id:
+            _read_reviewer(lambda r: r and _front_cache.update({card_id: r}))
+
+    _front_cache.clear()
+    QTimer.singleShot(700, capture)
+
+
+def read_front(done: Callable[[tuple[str, list[str]] | None, str], None]) -> None:
+    """(text, image files) of the front of the card being studied, only what the user can see; or None and why."""
+    card = getattr(getattr(mw, "reviewer", None), "card", None)
+    if mw.state != "review" or card is None:
+        return done(None, "Start reviewing a deck, then press Explain to bring the card you're on into the chat.")
+    answer_showing = getattr(mw.reviewer, "state", "") == "answer"
+
+    def got(r: dict | None) -> None:
+        if r is not None and answer_showing and not r.get("frontShown"):
+            r = _front_cache.get(card.id)  # the answer side doesn't repeat the front: use what it looked like
+        if r is None:
+            return done(None, "Couldn't read this card. Press Explain while the question is showing.")
+        done(card_front.resolve(r.get("text", ""), r.get("images", []), mw.col.media.dir()), "")
+
+    _read_reviewer(got)
+
+
+_last_press = 0.0
+
+
+def send_card() -> None:
+    dock = show(True)
+    if dock.sender is not None:
+        return
+    dock.sender = "reading the card"  # busy from the press on: a second press while reading does nothing
+
+    def go(front: tuple[str, list[str]] | None, why: str) -> None:
+        dock.sender = None
+        if front is None:
+            dock.say(why, True)
+            return
+        text, images = front
+        prompt = str(_config().get("sidebar_prompt", DEFAULT_PROMPT))
+        dock.sender = _Sender(dock, card_front.message(prompt, text, len(images)), images)
+        dock.sender.start()
+
+    read_front(go)
+
+
+# ---------------------------------------------------------------- signing out
+
+def _close_browser() -> None:
+    """Take the sidebar (and its browser profile) down; the next show() starts a fresh one."""
+    global _dock
+    if _dock is None:
+        return
+    dock, _dock = _dock, None
+    if dock.sender not in (None, "reading the card") and hasattr(dock.sender, "_finish"):
+        dock.sender._finish("Signed out.", error=True)
+    try:
+        dock.profile.cookieStore().deleteAllCookies()
+        dock.profile.clearHttpCache()
+    except Exception:  # noqa: BLE001 - deleting the folder below covers it
+        pass
+    mw.removeDockWidget(dock)
+    dock.hide()
+    dock.deleteLater()
+    _sync_menu()
+
+
+def sign_out(ask: bool = True) -> bool:
+    """Sign out of the AI in the sidebar: its cookies, site storage and cache are deleted from this computer."""
+    from aqt.qt import QMessageBox
+
+    if ask:
+        answer = QMessageBox.question(
+            mw, "Sign out of AI sidebar",
+            "Sign out of the AI in the sidebar and delete its saved sign-in from this computer?\n\n"
+            "You'll need to sign in again the next time you use Explain.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+    _close_browser()
+    _front_cache.clear()
+    if not _forget_saved_sign_in():
+        # Chromium may still hold the files for a moment after the browser closes: try again shortly.
+        QTimer.singleShot(2000, _forget_saved_sign_in)
+    return True
+
+
+# ---------------------------------------------------------------- showing it
+
+def show(visible: bool = True) -> SidebarDock:
+    global _dock
+    if _dock is None:
+        _dock = SidebarDock()
+        mw.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, _dock)
+        # Leave the review area at least ~600px wide when the window allows, so Anki keeps showing the bottom bar's
+        # Edit / Explain / More buttons (it hides them below 584px).
+        width = max(SIDEBAR_MIN_WIDTH, min(SIDEBAR_START_WIDTH, mw.width() - 600))
+        mw.resizeDocks([_dock], [width], Qt.Orientation.Horizontal)
+    _dock.setVisible(visible)
+    if visible:
+        _dock.raise_()
+    _sync_menu()
+    return _dock
+
+
+def toggle(checked: bool) -> None:
+    if checked or _dock is not None:
+        show(checked)
+
+
+def _sync_menu(*_args: Any) -> None:
+    action = _menu_actions.get("show")
+    if action is not None:
+        action.setChecked(bool(_dock is not None and _dock.isVisible()))
+    if _dock is not None and mw.state == "review" and _dock.status.text().startswith("Start reviewing"):
+        _dock.say("")
+
+
+def _on_state_change(new_state: str, _old_state: str) -> None:
+    if new_state == "review" and _config().get("sidebar_show_when_reviewing", False) is True:
+        show(True)
+    _sync_menu()
+
+
+def apply_config() -> None:
+    """Called when the add-on's config changes (settings window or Tools > Add-ons > Config)."""
+    if _dock is not None:
+        _dock.open_site(chosen_site())
+    action = _menu_actions.get("send")
+    if action is not None:
+        _set_shortcut(action)
+
+
+def _set_shortcut(action: QAction) -> None:
+    """Give Explain its shortcut, unless something else in Anki (another add-on) already uses it."""
+    keys = QKeySequence(_shortcut())
+    taken = [a.text() for a in mw.findChildren(QAction) if a is not action and not keys.isEmpty()
+             and a.shortcut().matches(keys) == QKeySequence.SequenceMatch.ExactMatch]
+    if taken:
+        print(f"AI Assistant Connector: {keys.toString()} is already used by {taken[0]!r}; Explain has no "
+              "shortcut. Change sidebar_shortcut in the add-on's config.")
+        keys = QKeySequence()
+    action.setShortcut(keys)
+
+
+def _shortcut() -> str:
+    return str(_config().get("sidebar_shortcut") or DEFAULT_SHORTCUT)
+
+
+# ---------------------------------------------------------------- settings window
+
+def show_settings() -> None:
+    dialog = QDialog(mw)
+    dialog.setWindowTitle("AI sidebar settings")
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel("Which AI should the sidebar use?"))
+    choice = QComboBox(dialog)
+    for key, site in sidebar_sites.SITES.items():
+        choice.addItem(site["name"], key)
+    choice.setCurrentIndex(list(sidebar_sites.SITES).index(chosen_site()))
+    layout.addWidget(choice)
+    auto = QCheckBox("Also open the sidebar whenever I start reviewing", dialog)
+    auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
+    layout.addWidget(auto)
+    keep = QCheckBox("Keep me signed in after closing Anki", dialog)
+    keep.setToolTip("Off: nothing about your sign-in is saved on this computer, and closing Anki signs you out.")
+    keep.setChecked(stay_signed_in())
+    layout.addWidget(keep)
+    layout.addWidget(QLabel("Text put before the card when you press Explain:"))
+    prompt = QLineEdit(str(_config().get("sidebar_prompt", DEFAULT_PROMPT)), dialog)
+    layout.addWidget(prompt)
+    tip = QLabel(f"Explain ({_shortcut()}, or the button at the bottom of the review screen) opens the "
+                 "sidebar and asks the AI about the front of the card you're on. Sign in to the AI inside the "
+                 "sidebar the first time; it remembers you.")
+    tip.setWordWrap(True)
+    layout.addWidget(tip)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    dialog.setMinimumWidth(420)
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        if keep.isChecked() != stay_signed_in():
+            # Switching starts a fresh browser; switching off also deletes what was saved.
+            _close_browser()
+            if not keep.isChecked():
+                _forget_saved_sign_in() or QTimer.singleShot(2000, _forget_saved_sign_in)
+        _save_config(sidebar_ai=choice.currentData(), sidebar_show_when_reviewing=auto.isChecked(),
+                     sidebar_stay_signed_in=keep.isChecked(),
+                     sidebar_prompt=prompt.text().strip())
+        apply_config()
+
+
+# ---------------------------------------------------------------- menu and hooks
+
+def add_menu_items(menu: Any) -> None:
+    """The AI sidebar's entries in the AIConnector menu."""
+    show_action = QAction("AI sidebar", menu)
+    show_action.setCheckable(True)
+    show_action.toggled.connect(toggle)
+    menu.addAction(show_action)
+    send_action = QAction("Explain in AI sidebar", menu)
+    _set_shortcut(send_action)
+    send_action.triggered.connect(send_card)
+    menu.addAction(send_action)
+    settings_action = QAction("AI sidebar settings...", menu)
+    settings_action.triggered.connect(show_settings)
+    menu.addAction(settings_action)
+    sign_out_action = QAction("Sign out of AI sidebar...", menu)
+    sign_out_action.triggered.connect(lambda: sign_out(True))
+    menu.addAction(sign_out_action)
+    _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action)
+
+
+# The "Explain" button, put next to Edit in the review screen's bottom bar.
+BUTTON_JS = """
+<script>
+(function () {
+  if (document.getElementById("aic-search-card")) return;
+  var b = document.createElement("button");
+  b.id = "aic-search-card";
+  b.textContent = "Explain";
+  b.title = %(title)s;
+  b.onclick = function () { pycmd(%(cmd)s); return false; };
+  var edit = document.querySelector("button[onclick*=\\"pycmd('edit')\\"]");
+  var cell = edit ? edit.parentNode : document.querySelector("td.stat");
+  if (!cell) return;
+  if (edit) cell.insertBefore(b, edit.nextSibling); else cell.appendChild(b);
+  // Below 584px Anki hides the bar's side cells (Edit, More, and this button with them): then a small copy shows
+  // at the bottom left instead, so Explain stays reachable when the sidebar makes the review area narrow.
+  var small = b.cloneNode(true);
+  small.id = "aic-search-card-small";
+  small.onclick = b.onclick;
+  document.body.appendChild(small);
+  var css = document.createElement("style");
+  css.textContent = "#aic-search-card-small{display:none;position:fixed;left:6px;bottom:6px;z-index:5}" +
+                    "@media(max-width:583px){#aic-search-card-small{display:inline-block}}";
+  document.head.appendChild(css);
+})();
+</script>
+"""
+
+
+def _bottom_bar_button(web_content: Any, context: Any) -> None:
+    from aqt.reviewer import ReviewerBottomBar
+
+    if isinstance(context, ReviewerBottomBar):
+        title = f"Ask the AI about this card ({_shortcut()})"
+        web_content.body += BUTTON_JS % {"title": json.dumps(title), "cmd": json.dumps(PYCMD)}
+
+
+def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tuple[bool, Any]:
+    """Only the Explain button in the reviewer's bottom bar may start a search. A card's own scripts can call
+    pycmd() too, but from the reviewer itself, so they can't press it."""
+    if message != PYCMD:
+        return handled
+    from aqt.reviewer import ReviewerBottomBar
+
+    global _last_press
+    if isinstance(context, ReviewerBottomBar) and time.monotonic() - _last_press >= PRESS_GAP_S:
+        _last_press = time.monotonic()
+        send_card()
+    return True, None
+
+
+def init() -> None:
+    gui_hooks.state_did_change.append(_on_state_change)
+    gui_hooks.webview_will_set_content.append(_bottom_bar_button)
+    gui_hooks.webview_did_receive_js_message.append(_on_js_message)
+    gui_hooks.reviewer_did_show_question.append(_remember_front)

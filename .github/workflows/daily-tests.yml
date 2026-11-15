@@ -1,10 +1,14 @@
-# Runs every test suite in tests/ (safety, grammar, restrict, edge cases, connection, dialog, AnKing finder + its
+# Runs every test suite in tests/ (safety, grammar, restrict, edge cases, connection, dialog, AI sidebar, AnKing finder + its
 # isolation checks, diagnostics, confirm, remote access + relay) every day at 04:00 US Central time
 # (America/Chicago), and on demand from the Actions tab.
 #
 # GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
 # standard time (CST). Both are scheduled; the "when" job lets only the one that is 04:00 in Chicago that day go
 # ahead. GitHub only runs scheduled workflows from the default branch, and may start them a few minutes late.
+#
+# It also runs on every push to a claude/... branch, so a fix Claude pushes (e.g. by the workflow-fixer agent) is
+# tested on GitHub's own runner without anyone having to start a run. A newer push to the same branch cancels the
+# older run.
 name: Daily tests
 
 on:
@@ -12,9 +16,16 @@ on:
     - cron: "0 9 * * *"   # 04:00 CDT
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
+  push:
+    branches: ["claude/**"]
 
 permissions:
   contents: read
+
+concurrency:
+  # Only pushes share a group (one per branch); scheduled and manual runs never cancel each other.
+  group: ${{ github.event_name == 'push' && format('daily-tests-{0}', github.ref) || format('daily-tests-{0}', github.run_id) }}
+  cancel-in-progress: true
 
 jobs:
   when:
@@ -46,8 +57,11 @@ jobs:
 
       - name: Install the Anki library and Anki's GUI (for the dialog and AnKing finder tests)
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
-          pip install anki==26.9.3 aqt==26.9.3 requests
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
+          pip install anki==26.9.3 aqt==26.9.3 requests playwright==1.64.0
+          # Only test_site_check.py needs it; if it can't install, that suite falls back to the runner's Google Chrome
+          # and the other suites still run.
+          python -m playwright install --with-deps chromium || echo "::warning::Playwright's Chromium didn't install."
 
       - name: Run tests
         run: |
