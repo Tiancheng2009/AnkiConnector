@@ -793,8 +793,20 @@ def change_note_type(col, a):
                             "Nothing was changed.")
         return hit
 
-    fmap = {real(o, old_names, old["name"]): real(n, new_names, new["name"])
-            for o, n in (a.get("field_map") or {}).items() if n not in (None, "")}
+    fmap: dict[str, str] = {}
+    for o, n in (a.get("field_map") or {}).items():
+        if n in (None, ""):
+            continue
+        o, n = real(o, old_names, old["name"]), real(n, new_names, new["name"])
+        # "Front" and "front" are one field; and a field can take only one field's content. Either clash would
+        # silently drop a mapping.
+        if fmap.get(o, n) != n:
+            raise ToolError(f"field_map maps {o} twice (to {fmap[o]} and {n}). Nothing was changed.")
+        other = next((x for x, y in fmap.items() if y == n and x != o), None)
+        if other:
+            raise ToolError(f"field_map maps both {other} and {o} into {n}; a field can take only one. "
+                            "Nothing was changed.")
+        fmap[o] = n
     source = {n: o for o, n in fmap.items()} if fmap else {n: n for n in old_names}
     info = col.models.change_notetype_info(old_notetype_id=old["id"], new_notetype_id=new["id"])
     req = info.input
