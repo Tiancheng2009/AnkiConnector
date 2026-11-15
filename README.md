@@ -71,13 +71,22 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
    each card is routed to its likely systems by itself.
 3. Click **Find matches**. You get the AnKing systems that fit the deck best and, for each of your cards, the
    closest AnKing card with a score. **Show in Browser** opens the matched AnKing cards; **Copy results** copies
-   the table.
-4. **Move to subdeck** (optional) moves the matched AnKing cards into a new subdeck of the AnKing deck with the
-   same name as your deck: matches for `Pharm` go to `AnKing Step Deck::Pharm`. It asks first, and it's one
-   **Edit > Undo** step. Only cards sitting directly in the AnKing deck move: if two of your decks overlap, a card
-   already moved into a subdeck for the first one stays there. Cards in a filtered deck at the time are left alone.
+   the table. Every pair of (your note, matched AnKing note) is saved to a small match cache
+   (`user_files/anking_matches.json`), each side labelled as yours or AnKing.
+4. In ChatGPT or Claude, connected to Anki (see above), say **"Check my AnKing matches"**. The AI pulls the pairs
+   from the cache (`anking_matches` tool, short plain text, grouped so each of your notes is sent once), judges
+   whether each AnKing note tests the *same concept* as your note, and removes the ones that don't
+   (`anking_matches_prune`). It only changes the cache, never your cards.
+5. Back in Anki, click **Reload**: the table is rebuilt from the cache, with the AI's verdict in the **AI check**
+   column. (Reload also works after closing and reopening the window.)
+6. **Move to subdeck** (shows up once you click Find matches; on once the AI has finished and you've reloaded)
+   moves the kept AnKing cards into a new subdeck of the AnKing deck with the same name as your deck: matches for
+   `Pharm` go to `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. Only cards sitting
+   directly in the AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the
+   first one stays there. Cards in a filtered deck at the time are left alone.
 
-Finding matches only reads; moving changes nothing but the moved cards' deck. `tests/test_anking_isolation.py`
+Finding matches only reads your collection (it writes the match cache); moving changes nothing but the moved cards'
+deck. `tests/test_anking_isolation.py`
 checks that the collection (byte for byte, apart from the moved cards' deck), Anki's hooks and menus, the config,
 the add-on's other tools and other add-ons' modules are untouched, and that undo restores everything. It runs offline on the bundled index in `anking_bundle/` (from the
 AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
@@ -180,7 +189,8 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Check my connection: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
-- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_bundle/` holds the vendored AnKing Step 1
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_cache.py` is the match cache the AI
+  checks through the `anking_matches` / `anking_matches_prune` tools (in `tools.py`). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
 

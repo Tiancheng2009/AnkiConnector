@@ -156,6 +156,12 @@ def call_tool(name, args):
     pump(lambda: not t.is_alive(), 30)
     return box["r"]["result"]
 
+# The match cache goes in its own folder here (in Anki: the add-on's user_files), outside the folders watched below.
+cache_mod = importlib.import_module("claude_anki_mcp.anking_cache")
+cache_mod.PATH = os.path.join(tempfile.mkdtemp(), "anking_matches.json")
+no_cache = call_tool("anking_matches", {})
+check("before Find matches, the AI is told there's nothing to check yet", no_cache["isError"]
+      and "click Find matches first" in no_cache["content"][0]["text"])
 tool_list_before = json.dumps(mcp("tools/list")["result"], sort_keys=True)
 tool_answers_before = [call_tool("count", {"query": "deck:Pharm"}), call_tool("search_notes", {"query": "tag:mine"})]
 check("MCP tools answer before using the feature", all(not r["isError"] for r in tool_answers_before))
@@ -268,6 +274,11 @@ def drive_move():
         box.setCurrentText("Pharm::Cardio")
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        seen["move_before_ai"] = buttons["Move to subdeck"].isEnabled()
+        # The AI's turn, through the add-on's MCP tools: read the pairs, keep them all, finish.
+        seen["ai_read"] = call_tool("anking_matches", {})
+        seen["ai_prune"] = call_tool("anking_matches_prune", {"remove_pairs": [], "done": True})
+        buttons["Reload"].click()
         buttons["Move to subdeck"].click()
     finally:
         d.accept()
@@ -277,6 +288,12 @@ pump(lambda: not any(t.name.startswith("aiconnector-anking") for t in threading.
 af.ask_move = None
 
 target = "AnKing Step Deck::Pharm::Cardio"
+ai_read = json.loads(seen["ai_read"]["content"][0]["text"]) if not seen["ai_read"]["isError"] else {}
+check("Move stays off until the AI has checked the matches", seen["move_before_ai"] is False)
+check("the AI reads the pairs from the cache, your note and the AnKing note labelled", ai_read.get("your_deck") == "Pharm::Cardio"
+      and ai_read["items"][0]["your_note"].startswith("Lithium can cause")
+      and ai_read["items"][0]["anking_notes"][0]["anking_note"].startswith("Lithium causes"))
+check("the AI's prune call only touches the cache", not seen["ai_prune"]["isError"] and os.path.exists(cache_mod.PATH))
 check("asked before moving", len(asked) == 1 and target in asked[0])
 check("the matched AnKing cards moved to the new subdeck",
       {col.decks.name(col.get_card(c).did) for c in moved_ids} == {target})
@@ -308,8 +325,11 @@ print("== the rest of the add-on and Anki still work")
 check("MCP tool list unchanged", json.dumps(mcp("tools/list")["result"], sort_keys=True) == tool_list_before)
 check("MCP tools give the same answers", [call_tool("count", {"query": "deck:Pharm"}),
                                           call_tool("search_notes", {"query": "tag:mine"})] == tool_answers_before)
-check("no AnKing tool was added to what ChatGPT/Claude can use", not any("anking" in t["name"].lower()
-      for t in mcp("tools/list")["result"]["tools"]))
+listed = {t["name"]: t for t in mcp("tools/list")["result"]["tools"]}
+check("ChatGPT/Claude get exactly the two AnKing match tools", sorted(n for n in listed if "anking" in n)
+      == ["anking_matches", "anking_matches_prune"])
+check("reading the matches is read-only; pruning is marked as a change",
+      listed["anking_matches"]["annotations"]["readOnlyHint"] and not listed["anking_matches_prune"]["annotations"]["readOnlyHint"])
 n = add(basic, "Pharm", Front="new", Back="note")
 check("adding a note still works", col.find_notes("Front:new") == [n.id])
 review(mine[1].cards()[0].id)
@@ -328,7 +348,7 @@ earlier = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.py",
            "config.json", "config.md", "manifest.json", "remote.py", "server.py", "setup.py", "tools.py"]
 check("every earlier file is still in the release", all(f in names for f in earlier))
 check("the feature and its index are in the release", all(f in names for f in [
-      "anking_finder.py", "anking_bundle/__init__.py", "anking_bundle/anking_match.py",
+      "anking_finder.py", "anking_cache.py", "anking_bundle/__init__.py", "anking_bundle/anking_match.py",
       "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz"]))
 installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))

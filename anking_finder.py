@@ -2,11 +2,18 @@
 body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
-Finding matches only reads: it never changes anything, and runs offline on the bundled index (no network).
-"Show in Browser" opens the matched AnKing notes in Anki's Browser. "Move to subdeck" (asks first, one Edit > Undo
-step) moves the matched AnKing cards into a new subdeck of the AnKing deck with the same name as your deck: matches
-for "Pharm" go to "AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in
-a subdeck under it (for example moved there for another of your decks that overlaps) stays where it is.
+Finding matches never changes the collection, and runs offline on the bundled index (no network). It saves every
+(your note, matched AnKing note) pair to the match cache (anking_cache.py), each side labelled. The AI assistant
+connected to Anki (ChatGPT or Claude, through the add-on's anking_matches / anking_matches_prune tools) reads the
+pairs from the cache, judges whether each tests the same concept, and removes the ones that don't. "Reload" then
+rebuilds the results from the cache.
+
+"Show in Browser" opens the matched (after Reload: the kept) AnKing notes in Anki's Browser. "Move to subdeck" shows
+up once Find matches has been clicked and turns on once the AI has finished its check and Reload has been clicked.
+It (asks first, one Edit > Undo step) moves the kept AnKing cards into a new subdeck of the AnKing deck with the
+same name as your deck: matches for "Pharm" go to "AnKing Step Deck::Pharm". Only cards sitting directly in the
+AnKing deck move; a card already in a subdeck under it (for example moved there for another of your decks that
+overlaps) stays where it is.
 
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
 """
@@ -18,6 +25,8 @@ import os
 import re
 import threading
 from typing import Any, Callable
+
+from . import anking_cache
 
 BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anking_bundle")
 INDEX_FILE = os.path.join(BUNDLE_DIR, "anking_index.bin.gz")
@@ -138,10 +147,14 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
     return "\n".join(lines)
 
 
-def results_tsv(rows: list[tuple[str, str, str, str]]) -> str:
+COLUMNS = ["Your card", "Best AnKing match", "Score", "System", "AI check"]
+ASK_AI = "Check my AnKing matches"   # what to say to ChatGPT or Claude (connected to Anki)
+
+
+def results_tsv(rows: list[tuple[str, ...]]) -> str:
     """Tab-separated copy of the results table, with a header row."""
     clean = lambda s: str(s).replace("\t", " ").replace("\n", " ")  # noqa: E731
-    lines = ["Your card\tBest AnKing match\tScore\tSystem"]
+    lines = ["\t".join(COLUMNS)]
     lines += ["\t".join(clean(c) for c in row) for row in rows]
     return "\n".join(lines)
 
@@ -260,6 +273,35 @@ def done_text(moved: int, plan: dict) -> str:
     return "\n".join(lines + _left_alone(plan))
 
 
+def cache_cards(nids: list[int], texts: list[str], results: list[dict], per_card: list[list[int]],
+                lookup: dict[int, str]) -> list[dict]:
+    """The pairs for the match cache: each of your notes with its matched AnKing notes that are in the AnKing deck
+    (best first), as plain text."""
+    out = []
+    for i, picks in enumerate(per_card):
+        info = {m["note_id"]: m for m in results[i]["matches"]}
+        anking = [{"note_id": n, "text": plain(lookup[n], anking_cache.TEXT_CHARS),
+                   "score": info.get(n, {}).get("score"), "system": info.get(n, {}).get("system", "")}
+                  for n in picks if n in lookup]
+        if anking:
+            out.append({"your_note": {"note_id": nids[i], "text": plain(texts[i], anking_cache.TEXT_CHARS)},
+                        "anking": anking})
+    return out
+
+
+def reload_text(cache: dict, n_kept_notes: int) -> str:
+    """The headline after Reload."""
+    left, total = len(cache["pairs"]), sum(len(c["pairs"]) for c in cache["cards"])
+    if not cache.get("checked"):
+        return (f"The AI hasn't finished checking the matches from {cache['your_deck']} yet ({left} of {total} "
+                f"pairs left so far). Ask ChatGPT or Claude (connected to Anki): \"{ASK_AI}\", then click Reload.")
+    if not n_kept_notes:
+        return f"The AI checked the matches from {cache['your_deck']}: none test the same concept. Nothing to move."
+    return (f"The AI checked the matches from {cache['your_deck']} and kept {left} of {total} pairs "
+            f"({n_kept_notes} AnKing note{'s' if n_kept_notes != 1 else ''}). Click Move to subdeck to put them into "
+            "a subdeck named like your deck.")
+
+
 def browser_search(col: Any, decks: list[str], nids: list[int]) -> str:
     """Browser search for the matched notes, inside the AnKing deck only."""
     from anki.collection import SearchNode
@@ -304,7 +346,9 @@ def show_window() -> None:
     layout = QVBoxLayout(dialog)
 
     intro = QLabel("Pick one of your own decks. Each of its cards is compared with AnKing Step 1 v12 to find the "
-                   "AnKing cards that fit it best. Nothing is changed.")
+                   "AnKing cards that fit it best. Then ask ChatGPT or Claude (connected to Anki) to "
+                   f"\"{ASK_AI}\": it removes the matches that aren't the same concept. Click Reload to see what "
+                   "it kept, and Move to subdeck to move those.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
 
@@ -345,8 +389,8 @@ def show_window() -> None:
     headline.setWordWrap(True)
     headline.setStyleSheet("font-weight: bold")
     results_layout.addWidget(headline)
-    table = QTableWidget(0, 4)
-    table.setHorizontalHeaderLabels(["Your card", "Best AnKing match", "Score", "System"])
+    table = QTableWidget(0, len(COLUMNS))
+    table.setHorizontalHeaderLabels(COLUMNS)
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setWordWrap(True)
     header = table.horizontalHeader()
@@ -354,6 +398,7 @@ def show_window() -> None:
     header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
     header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
     splitter.addWidget(results_panel)
     splitter.setStretchFactor(1, 1)
@@ -367,15 +412,20 @@ def show_window() -> None:
     buttons = QHBoxLayout()
     find = QPushButton("Find matches")
     find.setDefault(True)
+    reload_button = QPushButton("Reload")
+    reload_button.setToolTip("Show the matches the AI kept (read from the match cache)")
     browse = QPushButton("Show in Browser")
     move = QPushButton("Move to subdeck")
-    move.setToolTip("Move the matched AnKing cards into a new subdeck of the AnKing deck named like your deck")
+    move.setToolTip("Move the AnKing cards the AI kept into a new subdeck of the AnKing deck named like your deck")
+    move.hide()      # shows up once Find matches has been clicked (or a saved check is reloaded)
     copy = QPushButton("Copy results")
     close = QPushButton("Close")
     browse.setEnabled(False)
     move.setEnabled(False)
     copy.setEnabled(False)
+    reload_button.setEnabled(anking_cache.load(mw.col.path) is not None)
     buttons.addWidget(find)
+    buttons.addWidget(reload_button)
     buttons.addWidget(browse)
     buttons.addWidget(move)
     buttons.addWidget(copy)
@@ -385,6 +435,17 @@ def show_window() -> None:
     close.clicked.connect(dialog.reject)
 
     state: dict[str, Any] = {"running": False, "rows": [], "present": [], "deck": ""}
+
+    def fill_table(rows: list[tuple[str, ...]]) -> None:
+        state["rows"] = rows
+        table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                item = QTableWidgetItem(value)
+                if c < 2:
+                    item.setToolTip(value)
+                table.setItem(r, c, item)
+        table.resizeRowsToContents()
 
     def fill_hints(systems: list[tuple[str, int]]) -> None:
         hints.clear()
@@ -412,6 +473,7 @@ def show_window() -> None:
     def set_busy(busy: bool) -> None:
         state["running"] = busy
         find.setEnabled(not busy)
+        reload_button.setEnabled(not busy and os.path.exists(anking_cache.cache_path()))
         if busy:
             move.setEnabled(False)
         deck_box.setEnabled(not busy)
@@ -430,23 +492,28 @@ def show_window() -> None:
                 best = results[i]["matches"][0]
                 match_text = plain(lookup[best["note_id"]]) if best["note_id"] in lookup else \
                     f"AnKing note {best['note_id']} (not in your AnKing deck)"
-                rows.append((mine, match_text, f"{best['score']:.2f}", best["system"]))
+                waiting = "Waiting for the AI" if any(n in lookup for n in picks) else ""
+                rows.append((mine, match_text, f"{best['score']:.2f}", best["system"], waiting))
             else:
-                rows.append((mine, "No close match", "", ""))
-        state["rows"] = rows
+                rows.append((mine, "No close match", "", "", ""))
         state["present"] = [n for n in selection["note_ids"] if n in lookup]
-        table.setRowCount(len(rows))
-        for r, row in enumerate(rows):
-            for c, value in enumerate(row):
-                item = QTableWidgetItem(value)
-                if c < 2:
-                    item.setToolTip(value)
-                table.setItem(r, c, item)
-        table.resizeRowsToContents()
-        headline.setText(summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
-                                      len(selection["note_ids"]), len(state["present"])))
+        fill_table(rows)
+        text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
+                            len(selection["note_ids"]), len(state["present"]))
+        # Save the pairs for the AI to check; this replaces any earlier, unfinished check.
+        cards = cache_cards(nids, texts, results, selection["per_card"], lookup)
+        if cards and mw.col is not None:
+            cache = anking_cache.build(state["deck"], mw.col.path, cards)
+            try:
+                anking_cache.save(cache)
+                text += (f"\n{len(cache['pairs'])} match pairs are ready for the AI check. Ask ChatGPT or Claude "
+                         f"(connected to Anki): \"{ASK_AI}\". When it's done, click Reload.")
+                reload_button.setEnabled(True)
+            except OSError as e:
+                text += f"\nCouldn't save the matches for the AI check: {e}"
+        headline.setText(text)
         browse.setEnabled(bool(state["present"]))
-        move.setEnabled(bool(state["present"]))
+        move.setEnabled(False)   # on once the AI has checked the matches and they're reloaded
         copy.setEnabled(bool(rows))
 
     def run() -> None:
@@ -459,6 +526,7 @@ def show_window() -> None:
         table.setRowCount(0)
         state["deck"] = deck
         browse.setEnabled(False)
+        move.show()
         move.setEnabled(False)
         copy.setEnabled(False)
         if not texts:
@@ -507,6 +575,27 @@ def show_window() -> None:
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
 
+    def reload_cache() -> None:
+        if state["running"] or mw.col is None:
+            return
+        cache = anking_cache.load(mw.col.path)
+        if cache is None:
+            headline.setText("There are no saved matches to reload. Click Find matches first.")
+            reload_button.setEnabled(False)
+            return
+        state["deck"] = cache["your_deck"]
+        if deck_box.findText(cache["your_deck"]) >= 0:
+            deck_box.setCurrentText(cache["your_deck"])
+        fill_table(anking_cache.rows(cache))
+        kept = anking_cache.kept_anking_ids(cache)
+        present = _anking_lookup(mw.col, kept, _anking_deck_ids(mw.col, anking))
+        state["present"] = [n for n in kept if n in present]
+        headline.setText(reload_text(cache, len(state["present"])))
+        browse.setEnabled(bool(state["present"]))
+        copy.setEnabled(bool(state["rows"]))
+        move.show()
+        move.setEnabled(bool(cache.get("checked")) and bool(state["present"]))
+
     def copy_results() -> None:
         QApplication.clipboard().setText(results_tsv(state["rows"]))
         tooltip("Results copied", parent=dialog)
@@ -516,6 +605,7 @@ def show_window() -> None:
     find.clicked.connect(run)
     browse.clicked.connect(show_in_browser)
     move.clicked.connect(move_to_subdeck)
+    reload_button.clicked.connect(reload_cache)
     copy.clicked.connect(copy_results)
 
     # The list of systems comes from the index; load it in the background so the window opens at once.
@@ -535,6 +625,9 @@ def show_window() -> None:
             fill_hints(systems)
             hints.setEnabled(True)
             find.setEnabled(bool(anking))
+            if reload_button.isEnabled() and not state["rows"]:
+                headline.setText("Matches from an earlier Find are saved. Click Reload to see what the AI kept, "
+                                 "or Find matches to start again.")
 
         mw.taskman.run_on_main(ready)
 
