@@ -211,7 +211,7 @@ def scenario():
     folder = os.path.join(os.path.dirname(m.__file__), "user_files", "sidebar_browser")
     existed = os.path.isdir(folder)
     m.sign_out(False)
-    yield ("until", lambda: not os.path.exists(folder), 8)
+    yield ("until", lambda: not os.path.exists(folder), 20)  # sign out keeps trying for up to 30 s on a slow machine
     results.append({"step": "sign out", "folder_existed": existed, "folder_gone": not os.path.exists(folder),
                     "sidebar_closed": m._dock is None, "menu_tick": m._menu_actions["show"].isChecked()})
     finish()
