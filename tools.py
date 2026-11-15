@@ -434,7 +434,9 @@ def _card(col, cid: int):
 def _note_dict(col, note, fields: list[str] | None = None) -> dict:
     items = dict(note.items())
     if fields:
-        items = {k: v for k, v in items.items() if k in fields}
+        # Anki field names ignore case ("front" is the Front field), as in a "front:..." search.
+        wanted = {str(f).casefold() for f in fields}
+        items = {k: v for k, v in items.items() if k.casefold() in wanted}
     return {
         "note_id": note.id,
         "note_type": note.note_type()["name"],
