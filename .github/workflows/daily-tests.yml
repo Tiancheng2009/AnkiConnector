@@ -4,11 +4,14 @@
 #
 # GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
 # standard time (CST). Both are scheduled; the "when" job lets only the one that is 04:00 in Chicago that day go
-# ahead. GitHub only runs scheduled workflows from the default branch, and may start them a few minutes late.
+# ahead. GitHub only runs scheduled workflows from the default branch (beta-dev), and may start them a few minutes late.
 #
-# It also runs on every push to a claude/... branch, so a fix Claude pushes (e.g. by the workflow-fixer agent) is
-# tested on GitHub's own runner without anyone having to start a run. A newer push to the same branch cancels the
-# older run.
+# Scheduled and manual runs test both main (what users get) and beta-dev (work in progress), each in its own job,
+# whichever branch the run was started from.
+#
+# It also runs on every push to beta-dev, AISideBar, matchAnKingDeck or a claude/... branch, testing just that
+# branch, so a fix Claude pushes is tested on GitHub's own runner without anyone having to start a run. A newer push
+# to the same branch cancels the older run.
 name: Daily tests
 
 on:
@@ -17,7 +20,7 @@ on:
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
   push:
-    branches: ["claude/**"]
+    branches: ["beta-dev", "AISideBar", "matchAnKingDeck", "claude/**"]
 
 permissions:
   contents: read
@@ -47,9 +50,17 @@ jobs:
   test:
     needs: when
     if: needs.when.outputs.run == 'true'
+    name: test (${{ matrix.ref }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # A push tests the pushed branch; scheduled and manual runs test main and beta-dev.
+        ref: ${{ fromJSON(github.event_name == 'push' && format('["{0}"]', github.ref_name) || '["main", "beta-dev"]') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
 
       - uses: actions/setup-python@v6
         with:
