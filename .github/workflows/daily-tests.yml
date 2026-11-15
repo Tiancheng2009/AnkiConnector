@@ -6,6 +6,9 @@
 # standard time (CST). Both are scheduled; the "when" job lets only the one that is 04:00 in Chicago that day go
 # ahead. GitHub only runs scheduled workflows from the default branch, and may start them a few minutes late.
 #
+# A "preflight" job runs first and reports on the environment (network, GitHub status, runner and browser speed, fresh
+# upstream releases); see scripts/preflight.py. When tests fail, its findings are repeated next to the failure.
+#
 # It also runs on every push to a claude/... branch, so a fix Claude pushes (e.g. by the workflow-fixer agent) is
 # tested on GitHub's own runner without anyone having to start a run. A newer push to the same branch cancels the
 # older run.
@@ -44,9 +47,37 @@ jobs:
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-  test:
+  # Runs first and checks the world around the tests: network, GitHub's status, runner speed, the browser's speed,
+  # fresh upstream releases (scripts/preflight.py). It never blocks the tests; it reports, so a test failure can be
+  # told apart from an environment problem at a glance.
+  preflight:
     needs: when
     if: needs.when.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      notes: ${{ steps.check.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install Anki's GUI (for the browser check)
+        continue-on-error: true  # a failed install is itself reported by the browser check
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
+          pip install aqt==26.9.3
+
+      - name: Pre-flight
+        id: check
+        run: python scripts/preflight.py --json preflight.json
+
+  test:
+    needs: [when, preflight]
+    # Runs even if pre-flight itself broke: pre-flight only reports.
+    if: ${{ !cancelled() && needs.when.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -80,3 +111,12 @@ jobs:
             case " $ran " in *" $must "*) ;; *) echo "::error::$must.py did not run"; status=1 ;; esac
           done
           exit $status
+
+      - name: What pre-flight saw
+        if: failure()
+        env:
+          NOTES: ${{ needs.preflight.outputs.notes || 'Pre-flight did not report (it failed or was skipped).' }}
+        run: |
+          # Next to the failure, so a broken environment (network, GitHub, a slow runner or browser, a fresh release)
+          # is the first thing to rule out.
+          echo "::error title=Tests failed. Pre-flight saw::$NOTES"
