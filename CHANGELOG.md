@@ -21,6 +21,10 @@ Each version's section becomes the "What's new" part of its GitHub release.
   with `anking_matches_prune`. The window reloads by itself as the AI works (**Reload** does it by hand), and
   **Move to subdeck** moves those into a new AnKing subdeck named like your deck (asks
   first, one undo step); cards already in a subdeck, for example from an overlapping deck, stay where they are.
+- **Find AnKing cards for a PDF:** AIConnector > Find AnKing cards for a PDF... reads a PDF (lecture slides,
+  notes), cuts it into card-sized passages, and finds the Step 1 tagged AnKing cards in your AnKing deck that fit
+  it best. The AI in the AI sidebar checks the matches the same way, and **Move to subdeck** moves the kept cards
+  into a new AnKing subdeck named after the PDF. PDFs are read with a bundled copy of pypdf (BSD license).
 
 ## 0.1.0
 

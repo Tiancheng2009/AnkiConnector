@@ -95,6 +95,27 @@ the add-on's other tools and other add-ons' modules are untouched, and that undo
 AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
 is an untuned default.
 
+## Find AnKing cards for a PDF
+
+**AIConnector > Find AnKing cards for a PDF...** does the same for a PDF (lecture slides, notes, a review chapter)
+instead of one of your decks:
+
+1. Click **Choose PDF...**. The PDF's text is read (with pypdf, bundled in `pdf_bundle/` since Anki has no PDF
+   reader) and cut into card-sized passages of a sentence or two. Page numbers and headers/footers that repeat on
+   most pages are left out. A scanned PDF (pictures of pages) has no text: run it through OCR first.
+2. Optionally tick the systems the PDF covers, then click **Find matches**. Each passage is matched against
+   AnKing Step 1 v12, and only AnKing notes that are **in your AnKing deck and carry a Step 1 tag** (for example
+   `#AK_Step1_v12::...`) count. The table shows each passage with its page and its best match.
+3. As with decks, the pairs go into the match cache (marked as coming from a PDF) and the AI in the AI sidebar is
+   asked to remove the ones where the AnKing note doesn't test something the passage teaches. The window reloads
+   by itself.
+4. **Move to subdeck** moves the kept AnKing cards into a new subdeck named after the PDF: matches for
+   `Cardio lecture 3.pdf` go to `AnKing Step Deck::Cardio lecture 3`. It asks first and is one **Edit > Undo**
+   step; the same rules as for decks apply (only cards directly in the AnKing deck move).
+
+Reading and matching never change the collection and run offline. `tests/test_pdf_finder.py` covers it end to end
+with real PDFs (written by `tests/pdf_maker.py`).
+
 ## AI sidebar: Explain
 
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
@@ -258,7 +279,8 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Connection Status: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
-- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_cache.py` is the match cache the AI
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `pdf_finder.py` – Find AnKing cards for a PDF
+  (reuses anking_finder; `pdf_bundle/` is the vendored pypdf it reads PDFs with). `anking_cache.py` is the match cache the AI
   checks through the `anking_matches` / `anking_matches_prune` tools (in `tools.py`). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.

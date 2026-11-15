@@ -29,6 +29,14 @@ def build_ankiaddon() -> str:
         for name in sorted(os.listdir(bundle)):
             if os.path.isfile(os.path.join(bundle, name)) and name.endswith((".py", ".gz")):
                 z.write(os.path.join(bundle, name), f"anking_bundle/{name}")
+        pdf = os.path.join(ADDON, "pdf_bundle")  # pypdf, used by pdf_finder.py to read PDFs
+        for folder, _, names in os.walk(pdf):
+            if "__pycache__" in folder:
+                continue
+            for name in sorted(names):
+                if not name.endswith(".pyc"):
+                    full = os.path.join(folder, name)
+                    z.write(full, os.path.relpath(full, ADDON).replace(os.sep, "/"))
     return path
 
 

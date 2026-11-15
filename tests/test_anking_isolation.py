@@ -137,7 +137,8 @@ other_addon_module = types.ModuleType("cardbreakdown"); other_addon_module.OWNER
 sys.modules["cardbreakdown"] = other_addon_module
 
 print("== startup is unaffected")
-check("the feature isn't imported at startup", not any(m.startswith("claude_anki_mcp.anking") for m in sys.modules))
+check("the feature isn't imported at startup", not any(m.startswith(("claude_anki_mcp.anking", "claude_anki_mcp.pdf"))
+      for m in sys.modules) and "pypdf" not in sys.modules)
 check("the AnKing index isn't loaded at startup", "claude_anki_mcp.anking_finder" not in sys.modules)
 menu = mw.form.menuAIConnector
 check("menu bar: Tools, AIConnector, Help (Anki's own menus untouched)",
@@ -361,6 +362,9 @@ check("every earlier file is still in the release", all(f in names for f in earl
 check("the feature and its index are in the release", all(f in names for f in [
       "anking_finder.py", "anking_cache.py", "anking_bundle/__init__.py", "anking_bundle/anking_match.py",
       "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz"]))
+check("the PDF finder and its bundled pypdf are in the release", all(f in names for f in [
+      "pdf_finder.py", "pdf_bundle/__init__.py", "pdf_bundle/pypdf/__init__.py", "pdf_bundle/pypdf/LICENSE",
+      "pdf_bundle/pypdf/_page.py"]) and not any("__pycache__" in f or f.endswith(".pyc") for f in names))
 installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))
 code = ("import sys, types, importlib; pkg = types.ModuleType('addon_1234'); pkg.__path__ = [sys.argv[1]]; "
