@@ -19,6 +19,7 @@ note/card `mod` times, the collection's modified flag).
   - 2026-11-09: Revlog Echo Chamber -> nothing (all 18 read tools leave undo and mod times alone).
   - 2026-11-12: Undo Through the Media Fog -> found `get_due_cards` for another deck left two "Select Deck" undo steps (undo switched decks instead of undoing the write), fix `cd1c5c2`; and `sql_query` WITH queries still cleared the undo history, fix `245a0d5`.
   - 2026-11-14: Flag, Peek, Unflag -> nothing (9 read tools between `cards_flag` and `undo`).
+  - 2026-11-15: Undo Receipt Printer -> nothing (11 read tools between `add_tags` and `undo`).
 
 ### S2. Awkward but legal names
 Use deck, tag, field, note type and media names containing `_ * \ " ::`, spaces, leading/trailing spaces and emoji,
@@ -29,6 +30,7 @@ especially anywhere a name is put into an Anki search.
   - 2026-11-09: Glob Lantern, Deck Rename Boomerang, Backslash Cabaret -> nothing.
   - 2026-11-10: Tag Emoji Quarantine, Deck Name Postcards, Field-Name Poetry Slam -> nothing (Anki splits tags on spaces itself).
   - 2026-11-12: Ghost Card Roll Call, Asterisk Study Hall -> nothing (decks named `Hall_*`, `Hall "quoted"`, `Hall\back` work in every deck tool).
+  - 2026-11-15: Emoji Preset Pageant -> nothing (emoji/`_*`/`"`/`\` preset and deck names work).
 
 ### S3. Documented examples, word for word
 Run every example given in the descriptions of the tools a workflow uses, exactly as written.
@@ -51,6 +53,7 @@ expect the same handling as sibling tools.
   - 2026-11-12: Telegraph Flag Ping-Pong -> nothing. Template Name Boomerang -> found `add_notes`/`update_notes` split `tags: "exam"` into tags e, x, a, m, fix `50c78ef`.
   - 2026-11-13: Pager-Code Review Session -> nothing. Chapter Numbers as Deck Names -> with S9, found deck "1" resolved to Default (see S9).
   - 2026-11-14: Empty Suitcase Preset Swap -> found `set_deck_preset` with `decks: []` and a new preset crashed (IndexError), fix `984d8ae`. Stringly Filtered Detour -> nothing.
+  - 2026-11-15: Floating-Point Note Ledger -> with S12, found `update_notes` with one note's id as 123.0 and " 123" lost the first update, fix `4fdb4fd`.
 
 ### S5. Boundary values
 `limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
@@ -70,6 +73,7 @@ Call a write twice in a row (idempotence: the second call should change nothing 
   - 2026-11-11: Note Type Photocopier -> found `create_note_type` with a taken name returned the requested name, not Anki's "Twin-67fd3", fix `9affb6d`. Tag Case Flip-Flop, Preset Echo -> nothing.
   - 2026-11-12: Template Name Boomerang -> found `update_note_type` repeating a template rename added a new template (a card for every note), fix `0996e1f`. Telegraph Flag Ping-Pong -> nothing.
   - 2026-11-14: Field Add Echo Chamber -> found `note_type_fields` adding a field twice (or "back" next to "Back", or renaming onto another field's name) saved "Extra2+"/"FRONT+", fix `9dc6a84`.
+  - 2026-11-15: Tag Yo-Yo With Fine Print, Template Rename Relay -> nothing.
 
 ### S7. Description versus behaviour (was C4)
 Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
@@ -82,6 +86,7 @@ Read a tool's description and check each promise in it on purpose: return fields
   - 2026-11-12: Amnesia With a Diary, Fine Print Batch Party -> nothing (`cards_forget` keeps reps/lapses/flag by default as described).
   - 2026-11-13: The Double-Booked Note -> found `update_notes` with two updates for one note saved the second over the first ("only listed fields change"), fix `e23c7aa`. Defaults Detective -> nothing.
   - 2026-11-14: Shuffle Without Neighbours -> nothing (`cards_reposition` touches only what it says).
+  - 2026-11-15: Undo Receipt Printer, Tag Yo-Yo With Fine Print -> nothing.
 
 ### S8. Count versus reality (was C6)
 Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `deleted_notes`) with what actually changed, using inputs that match nothing, duplicates and nonexistent names.
@@ -92,6 +97,7 @@ Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `d
   - 2026-11-12: Ghost Card Roll Call, One Rotten Apple Harvest -> found every card/note bulk tool counted unknown ids (`cards_move` "moved: 4" for 3 cards, `delete_notes` "deleted_notes: 2" for 1), fix `7b22c5a`.
   - 2026-11-13: Graveyard Shift Census -> found `delete_decks` ["Bio", "bio"] reported 2 deleted decks for one, fix `da4a6ee`.
   - 2026-11-14: Tag Ledger Audit -> nothing.
+  - 2026-11-15: Preset Nickname Census -> nothing (see false alarms).
 
 ### S9. Look-alike names (new 2026-11-11)
 Pass a name that Anki treats as the same as an existing one but Python doesn't: other case ("spanish" for "Spanish"),
@@ -115,6 +121,7 @@ later (make an unrelated write afterwards and re-read from a fresh cache, e.g. `
   - 2026-11-12: Fine Print Batch Party -> found `update_note_type`/`note_type_fields` edited Anki's cached note type before refusing, so the next CSS edit saved the refused field/note type rename, fix `dd674a7`. Serious.
   - 2026-11-12: One Rotten Apple Harvest -> unknown ids made unsuspend/unbury/`cards_edit`/`change_note_type` report a corrupt database and a repeated id crashed (same fix as S8, `7b22c5a`).
   - 2026-11-14: Field Add Echo Chamber -> nothing (refused `note_type_fields`/`update_notes`/`cards_edit`/`filtered_deck` batches leave nothing behind).
+  - 2026-11-15: Rotten Field in the Basket -> nothing.
 
 ### S11. Reload and compare (was C8, new 2026-11-12)
 After a call (successful or refused), drop Anki's Python-side caches or re-read from the backend and compare what is
@@ -125,6 +132,7 @@ silently replaces.
   - 2026-11-12: Fine Print Batch Party -> helped confirm S10's bug (`dd674a7`); nothing on its own.
   - 2026-11-13: Options Séance With a Mirror -> found `update_deck_options` {"new": {"perDay": "30"}} stored 0 and {"delays": "1 10"} stored [] while reporting "updated", fix `aabe4b9`.
   - 2026-11-14: Preset Photocopy Return -> with S13, found `update_deck_options` {"id": <other preset>} overwrote that other preset and said "Nothing was changed", fix `ffe5bb2`.
+  - 2026-11-15: Template Rename Relay -> nothing (rename there and back keeps one template after a cache drop).
 
 ### S12. Same target, two spellings (new 2026-11-13)
 Name one target twice in a single call under different spellings: a note id as a number and as a string, a deck by
@@ -135,6 +143,9 @@ counts the target once.
   - 2026-11-13: The Double-Booked Note -> `update_notes` [{note X, fields}, {"X", add_tags}] lost the field edit and said "updated: 2", fix `e23c7aa`.
   - 2026-11-13: Graveyard Shift Census -> `delete_decks` ["Bio", "bio"] counted 2, fix `da4a6ee`.
   - 2026-11-14: Three Names, One Deck Preset -> `set_deck_preset` ["Default", "default", "1"] reported "decks: 3", fix `3238d37`.
+  - 2026-11-15: Floating-Point Note Ledger -> `update_notes` [{123.0, fields}, {" 123", add_tags}] lost the field edit, fix `4fdb4fd`.
+  - 2026-11-15: The Template Called Twice -> `update_note_type` [{"Card 1" -> "Ask"}, {"card 1", front}] added a template without confirm_full_sync, fix `acdfab4`.
+  - 2026-11-15: Two Arrows, One Field -> `change_note_type` field_map {"Front": "Back", "front": "Front"} (or two fields into one) silently dropped a mapping, fix `ebc836f`. Rotten Field in the Basket -> nothing.
 
 ### S13. Write back what you read (new 2026-11-14)
 Take a read tool's output and pass it, whole or with one value changed, to the matching write tool
@@ -144,6 +155,15 @@ echo with one bookkeeping key (id, mod, usn) pointing somewhere else.
 - How to apply: for each read/write pair a workflow uses, round-trip once unchanged, once stale, once with a foreign id; re-read everything after.
 - Found:
   - 2026-11-14: Preset Photocopy Return -> `update_deck_options` with a preset echo was refused ("can't store mod=..."), and with another preset's `id` overwrote that preset (name and settings) while saying "Nothing was changed". Serious. Fix `ffe5bb2`. Note type and note echoes worked.
+
+
+### S14. Sibling tools, same name rule (was C10, new 2026-11-14)
+Give the same look-alike name (other case, stray space) to every tool that takes that kind of name (fields:
+`find_replace`, `find_duplicates`, `note_type_fields`, `update_note_type` sort_field, `change_note_type`) and compare:
+each must either find the same object or refuse clearly; none may silently act on nothing or on a new object.
+- Found / tried:
+  - 2026-11-14: Field Twin Census -> nothing (`note_type_fields`/`sort_field` refuse "back" clearly; `find_replace`/`find_duplicates` match it like Anki).
+  - 2026-11-15: Field Alias Roll Call -> found `search_notes` `fields: ["front"]` returned empty fields silently, fix `738f9c5`. Preset Nickname Census, Emoji Preset Pageant -> nothing.
 
 
 ## Candidate strategies (being tried; not yet proven)
@@ -168,12 +188,12 @@ After every write tool, compare a snapshot of *other* card attributes (queue, du
   - 2026-11-12: Reshuffle Without Ripples, Amnesia With a Diary -> nothing (reposition/set_due/forget touch only the named cards).
   - 2026-11-14: Accent Hunt Tag Sweep, Shuffle Without Neighbours, Flag, Peek, Unflag -> nothing.
 
-### C10. Sibling tools, same name rule (new 2026-11-14)
-Give the same look-alike name (other case, stray space) to every tool that takes that kind of name (fields:
-`find_replace`, `find_duplicates`, `note_type_fields`, `update_note_type` sort_field, `change_note_type`) and compare:
-each must either find the same object or refuse clearly; none may silently act on nothing or on a new object.
+### C11. Blank names (new 2026-11-15)
+Pass "" and " " wherever a name is taken (deck, preset, tag, note type, field, filtered deck, media file) and
+check each tool refuses clearly or reports the name Anki really stored.
+- How to apply: one blank and one whitespace-only name per name argument; re-list afterwards.
 - Tried:
-  - 2026-11-14: Field Twin Census -> nothing (`note_type_fields`/`sort_field` refuse "back" clearly; `find_replace`/`find_duplicates` match it like Anki).
+  - 2026-11-15: (extra check after the 10 workflows) -> nothing clear: Anki itself turns a blank deck into "blank" and accepts blank preset/note type names (left, ambiguous); `store_media` "" fails with Anki's BackendIOError.
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -195,6 +215,7 @@ each must either find the same object or refuse clearly; none may silently act o
 - Harness: run the suites with `python3.13` if plain `python` is an older version without `anki`; `collection_info` needs `aqt.appVersion`, which the stand-in `aqt` lacks.
 - `cards_set_due` on a suspended card makes it a due review (Anki's `set_due_date` does this itself); `list_decks` 'Spanish*' doesn't match 'Languages::Spanish': the glob is matched against the full name.
 - `find_replace` with a field name no note type has changes 0 notes without an error (Anki's own; left, ambiguous). `filtered_deck` limit 0 -> 100 and `review_history` limit 0 -> 500 (defaults; ambiguous like `get_due_cards`). `cards_edit` with a wrongly typed value fails with Anki's TypeError ("written as given").
+- `set_deck_preset` "Default " (trailing space) makes a new preset, like the case twin above (Anki allows it; left). `add_tags`/`remove_tags` return the number of notes targeted, not changed (description just says "notes"; left).
 
 ## How to update this file (each daily run)
 
