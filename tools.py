@@ -1587,8 +1587,8 @@ def anking_matches(col, a):
 
 @tool("anking_matches_prune", "Remove AnKing match pairs that don't test the same concept as the user's note (pair "
       "numbers from anking_matches), and mark the check finished with done=true once every pair has been judged. "
-      "Changes only the add-on's match list, never the user's cards; the user then clicks Reload in the Find "
-      "matching AnKing cards window and moves what's left.",
+      "Changes only the add-on's match list, never the user's cards; Anki's Find matching AnKing cards window "
+      "updates by itself.",
       {"remove_pairs": IDS("Pair numbers to remove (may be empty)."),
        "done": B("true once you've judged every pair (on the last call).")})
 def anking_matches_prune(col, a):
@@ -1596,6 +1596,6 @@ def anking_matches_prune(col, a):
     result = cache_mod.prune(cache, list(a.get("remove_pairs") or []), bool(a.get("done")))
     cache_mod.save(cache)
     if result["checked"]:
-        result["next"] = ("Done. Tell the user to click Reload in the Find matching AnKing cards window, then "
-                          "Move to subdeck.")
+        result["next"] = ("Done. The Find matching AnKing cards window in Anki updates by itself; tell the user "
+                          "how many matches you kept and that Move to subdeck there moves them.")
     return result

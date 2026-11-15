@@ -16,9 +16,10 @@ Each version's section becomes the "What's new" part of its GitHub release.
   tick the systems it covers as hints, and finds the AnKing Step 1 v12 cards that fit each card best, plus the
   AnKing systems that fit the deck. Matches always resolve into your AnKing deck ("AnKing Step Deck",
   "AnKingMed" or "AnKing"). Finding matches is read-only and offline; the matched pairs go into a match cache.
-  Ask ChatGPT or Claude (connected to Anki) to "Check my AnKing matches": it reads the pairs through the new
-  `anking_matches` tool and removes the ones that aren't the same concept with `anking_matches_prune`. **Reload**
-  shows what it kept, and **Move to subdeck** moves those into a new AnKing subdeck named like your deck (asks
+  The add-on then asks the AI in the AI sidebar for you (one short request, no card text): the AI, connected to
+  Anki, reads the pairs through the new `anking_matches` tool and removes the ones that aren't the same concept
+  with `anking_matches_prune`. The window reloads by itself as the AI works (**Reload** does it by hand), and
+  **Move to subdeck** moves those into a new AnKing subdeck named like your deck (asks
   first, one undo step); cards already in a subdeck, for example from an overlapping deck, stay where they are.
 
 ## 0.1.0

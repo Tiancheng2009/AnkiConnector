@@ -3,10 +3,11 @@ body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
 Finding matches never changes the collection, and runs offline on the bundled index (no network). It saves every
-(your note, matched AnKing note) pair to the match cache (anking_cache.py), each side labelled. The AI assistant
-connected to Anki (ChatGPT or Claude, through the add-on's anking_matches / anking_matches_prune tools) reads the
-pairs from the cache, judges whether each tests the same concept, and removes the ones that don't. "Reload" then
-rebuilds the results from the cache.
+(your note, matched AnKing note) pair to the match cache (anking_cache.py), each side labelled, and then asks the AI
+chosen in AIConnector > AI sidebar settings for you: one short request goes into the AI sidebar's chat (no card
+text). The AI, connected to Anki, reads the pairs from the cache with the add-on's anking_matches tool, judges
+whether each tests the same concept, and removes the ones that don't with anking_matches_prune. The window watches
+the cache and reloads by itself whenever it changes ("Reload" does the same by hand).
 
 "Show in Browser" opens the matched (after Reload: the kept) AnKing notes in Anki's Browser. "Move to subdeck" shows
 up once Find matches has been clicked and turns on once the AI has finished its check and Reload has been clicked.
@@ -148,7 +149,18 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
 
 
 COLUMNS = ["Your card", "Best AnKing match", "Score", "System", "AI check"]
-ASK_AI = "Check my AnKing matches"   # what to say to ChatGPT or Claude (connected to Anki)
+ASK_AI = "Check my AnKing matches"   # what the user can say to ChatGPT or Claude (connected to Anki) themselves
+WATCH_MS = 1000                      # how often the window looks whether the AI changed the cache
+RETRY = "click Find matches"
+
+
+def ai_request(deck: str, n_pairs: int) -> str:
+    """The one message put into the AI sidebar's chat. No card text: the AI pulls the pairs through the tools."""
+    return (f"Using the Anki connector (AI Assistant Connector), check my AnKing matches for my deck \"{deck}\" "
+            f"({n_pairs} pairs): get them with the anking_matches tool, decide for each pair whether the AnKing note "
+            "tests the same concept as my note (not just the same topic), remove the ones that don't with "
+            "anking_matches_prune, and set done=true on the last call. Don't ask me first; just tell me how many "
+            "you kept.")
 
 
 def results_tsv(rows: list[tuple[str, ...]]) -> str:
@@ -293,13 +305,26 @@ def reload_text(cache: dict, n_kept_notes: int) -> str:
     """The headline after Reload."""
     left, total = len(cache["pairs"]), sum(len(c["pairs"]) for c in cache["cards"])
     if not cache.get("checked"):
-        return (f"The AI hasn't finished checking the matches from {cache['your_deck']} yet ({left} of {total} "
-                f"pairs left so far). Ask ChatGPT or Claude (connected to Anki): \"{ASK_AI}\", then click Reload.")
+        return (f"The AI is checking the matches from {cache['your_deck']} ({left} of {total} pairs left so far). "
+                "This window updates by itself when it's done.")
     if not n_kept_notes:
         return f"The AI checked the matches from {cache['your_deck']}: none test the same concept. Nothing to move."
     return (f"The AI checked the matches from {cache['your_deck']} and kept {left} of {total} pairs "
             f"({n_kept_notes} AnKing note{'s' if n_kept_notes != 1 else ''}). Click Move to subdeck to put them into "
             "a subdeck named like your deck.")
+
+
+def _ai_name() -> str:
+    from . import sidebar
+
+    return sidebar.ai_name()
+
+
+def _ask_ai(text: str, on_done: Callable[[bool, str], None]) -> bool:
+    """Send the request into the AI sidebar's chat (sidebar.send_message). Tests replace this."""
+    from . import sidebar
+
+    return sidebar.send_message(text, on_done, retry=RETRY)
 
 
 def browser_search(col: Any, decks: list[str], nids: list[int]) -> str:
@@ -308,6 +333,15 @@ def browser_search(col: Any, decks: list[str], nids: list[int]) -> str:
 
     deck_part = col.group_searches(*(SearchNode(deck=d) for d in decks), joiner="OR")
     return col.build_search_string(deck_part, SearchNode(nids=SearchNode.IdList(ids=list(nids))))
+
+
+def _cache_mtime() -> tuple[int, int] | None:
+    """(modification time, size) of the cache: changes whenever anyone writes it, even within the same second."""
+    try:
+        st = os.stat(anking_cache.cache_path())
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
 
 
 def _refresh_anki(mw: Any) -> None:
@@ -326,9 +360,9 @@ def _refresh_anki(mw: Any) -> None:
 
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QApplication, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
-                        QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
-                        QTableWidgetItem, QVBoxLayout, QWidget)
+    from aqt.qt import (QAbstractItemView, QApplication, QComboBox, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
+                        QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
+                        QTableWidgetItem, QTimer, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning, tooltip
 
     if mw.col is None:
@@ -346,9 +380,9 @@ def show_window() -> None:
     layout = QVBoxLayout(dialog)
 
     intro = QLabel("Pick one of your own decks. Each of its cards is compared with AnKing Step 1 v12 to find the "
-                   "AnKing cards that fit it best. Then ask ChatGPT or Claude (connected to Anki) to "
-                   f"\"{ASK_AI}\": it removes the matches that aren't the same concept. Click Reload to see what "
-                   "it kept, and Move to subdeck to move those.")
+                   "AnKing cards that fit it best. Then the AI you chose for the AI sidebar (connected to Anki) "
+                   "is asked to remove the matches that aren't the same concept; this window updates by itself. "
+                   "Move to subdeck moves what it kept.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
 
@@ -434,7 +468,7 @@ def show_window() -> None:
     layout.addLayout(buttons)
     close.clicked.connect(dialog.reject)
 
-    state: dict[str, Any] = {"running": False, "rows": [], "present": [], "deck": ""}
+    state: dict[str, Any] = {"running": False, "rows": [], "present": [], "deck": "", "mtime": _cache_mtime()}
 
     def fill_table(rows: list[tuple[str, ...]]) -> None:
         state["rows"] = rows
@@ -502,16 +536,20 @@ def show_window() -> None:
                             len(selection["note_ids"]), len(state["present"]))
         # Save the pairs for the AI to check; this replaces any earlier, unfinished check.
         cards = cache_cards(nids, texts, results, selection["per_card"], lookup)
+        cache = None
         if cards and mw.col is not None:
             cache = anking_cache.build(state["deck"], mw.col.path, cards)
             try:
                 anking_cache.save(cache)
-                text += (f"\n{len(cache['pairs'])} match pairs are ready for the AI check. Ask ChatGPT or Claude "
-                         f"(connected to Anki): \"{ASK_AI}\". When it's done, click Reload.")
+                state["mtime"] = _cache_mtime()   # our own write isn't a change by the AI
                 reload_button.setEnabled(True)
             except OSError as e:
                 text += f"\nCouldn't save the matches for the AI check: {e}"
+                cache = None
+        state["summary"] = text
         headline.setText(text)
+        if cache is not None:
+            ask_ai(cache)
         browse.setEnabled(bool(state["present"]))
         move.setEnabled(False)   # on once the AI has checked the matches and they're reloaded
         copy.setEnabled(bool(rows))
@@ -575,6 +613,35 @@ def show_window() -> None:
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
 
+    def ask_ai(cache: dict) -> None:
+        name = _ai_name()
+        n = len(cache["pairs"])
+        by_hand = (f"You can also ask ChatGPT or Claude (connected to Anki) yourself: \"{ASK_AI}\". This window "
+                   "updates by itself.")
+
+        def sent(ok: bool, message: str) -> None:
+            if not ok and state.get("summary") is not None:
+                headline.setText(f"{state['summary']}\nCouldn't ask {name} in the AI sidebar: {message}\n{by_hand}")
+
+        headline.setText(f"{state['summary']}\nAsking {name} in the AI sidebar to check the {n} match pair"
+                         f"{'s' if n != 1 else ''} (it reads them from Anki itself). This window updates by itself "
+                         f"when it's done. If {name} can't reach Anki, connect it first (AIConnector > Connect "
+                         "ChatGPT or Claude...).")
+        try:
+            started = _ask_ai(ai_request(cache["your_deck"], n), sent)
+        except Exception as e:  # noqa: BLE001 - never crash Anki
+            return sent(False, f"{type(e).__name__}: {e}")
+        if not started:
+            sent(False, "it's busy with something else.")
+
+    def watch_cache() -> None:
+        """Reload by itself when the AI changes the cache (and only then)."""
+        mtime = _cache_mtime()
+        if mtime != state["mtime"] and not state["running"]:
+            state["mtime"] = mtime
+            if mtime is not None:
+                reload_cache()
+
     def reload_cache() -> None:
         if state["running"] or mw.col is None:
             return
@@ -633,5 +700,14 @@ def show_window() -> None:
 
     threading.Thread(target=load, name="aiconnector-anking-load", daemon=True).start()
     deck_changed()
+    watcher = QTimer(dialog)
+    watcher.timeout.connect(watch_cache)
+    watcher.start(WATCH_MS)
+    dialog.finished.connect(lambda _r: watcher.stop())
     dialog.resize(940, 620)
-    dialog.exec()
+    # Not modal: the AI sidebar in Anki's main window must stay usable (to sign in, and to watch the AI work).
+    # The call still returns only once the window is closed.
+    loop = QEventLoop()
+    dialog.finished.connect(lambda _r: loop.quit())
+    dialog.show()
+    loop.exec()

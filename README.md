@@ -73,13 +73,16 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
    closest AnKing card with a score. **Show in Browser** opens the matched AnKing cards; **Copy results** copies
    the table. Every pair of (your note, matched AnKing note) is saved to a small match cache
    (`user_files/anking_matches.json`), each side labelled as yours or AnKing.
-4. In ChatGPT or Claude, connected to Anki (see above), say **"Check my AnKing matches"**. The AI pulls the pairs
-   from the cache (`anking_matches` tool, short plain text, grouped so each of your notes is sent once), judges
-   whether each AnKing note tests the *same concept* as your note, and removes the ones that don't
-   (`anking_matches_prune`). It only changes the cache, never your cards.
-5. Back in Anki, click **Reload**: the table is rebuilt from the cache, with the AI's verdict in the **AI check**
-   column. (Reload also works after closing and reopening the window.)
-6. **Move to subdeck** (shows up once you click Find matches; on once the AI has finished and you've reloaded)
+4. The add-on then asks the AI for you: it opens the **AI sidebar** (the AI you chose in **AIConnector > AI sidebar
+   settings...**) and sends one short request, with no card text in it. The AI, connected to Anki (see above),
+   pulls the pairs from the cache (`anking_matches` tool, short plain text, grouped so each of your notes is sent
+   once), judges whether each AnKing note tests the *same concept* as your note, and removes the ones that don't
+   (`anking_matches_prune`). It only changes the cache, never your cards. If the sidebar can't send the request
+   (for example you aren't signed in there yet), the window says why; you can also say **"Check my AnKing
+   matches"** to ChatGPT or Claude yourself.
+5. The window watches the cache and reloads by itself whenever the AI changes it, with the AI's verdict in the
+   **AI check** column. **Reload** does the same by hand (also after closing and reopening the window).
+6. **Move to subdeck** (shows up once you click Find matches; on once the AI has finished)
    moves the kept AnKing cards into a new subdeck of the AnKing deck with the same name as your deck: matches for
    `Pharm` go to `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. Only cards sitting
    directly in the AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the

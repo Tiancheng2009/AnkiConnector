@@ -265,6 +265,17 @@ before_full = snapshot()
 hooks_before, path_before, writes_before = hook_sizes(), list(sys.path), len(config_writes)
 asked = []
 af.ask_move = lambda text: (asked.append(text), True)[1]
+# The AI, stood in for: it gets the request, then uses the add-on's real MCP tools to read the pairs and finish.
+def fake_ai(text, on_done):
+    seen["request"] = text
+    on_done(True, "")
+    def answer():
+        seen["ai_read"] = call_tool("anking_matches", {})
+        seen["ai_prune"] = call_tool("anking_matches_prune", {"remove_pairs": [], "done": True})
+    QTimer.singleShot(300, answer)
+    return True
+af._ask_ai = fake_ai
+af._ai_name = lambda: "Claude"
 def drive_move():
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     try:
@@ -275,10 +286,8 @@ def drive_move():
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
         seen["move_before_ai"] = buttons["Move to subdeck"].isEnabled()
-        # The AI's turn, through the add-on's MCP tools: read the pairs, keep them all, finish.
-        seen["ai_read"] = call_tool("anking_matches", {})
-        seen["ai_prune"] = call_tool("anking_matches_prune", {"remove_pairs": [], "done": True})
-        buttons["Reload"].click()
+        # No clicks: the AI is asked for the user, and the window reloads by itself once it's done.
+        pump(lambda: buttons["Move to subdeck"].isEnabled(), 20)
         buttons["Move to subdeck"].click()
     finally:
         d.accept()
@@ -290,6 +299,8 @@ af.ask_move = None
 target = "AnKing Step Deck::Pharm::Cardio"
 ai_read = json.loads(seen["ai_read"]["content"][0]["text"]) if not seen["ai_read"]["isError"] else {}
 check("Move stays off until the AI has checked the matches", seen["move_before_ai"] is False)
+check("the AI was asked for the user, without any card text", 'deck "Pharm::Cardio"' in seen.get("request", "")
+      and "lithium" not in seen["request"].lower())
 check("the AI reads the pairs from the cache, your note and the AnKing note labelled", ai_read.get("your_deck") == "Pharm::Cardio"
       and ai_read["items"][0]["your_note"].startswith("Lithium can cause")
       and ai_read["items"][0]["anking_notes"][0]["anking_note"].startswith("Lithium causes"))
