@@ -1,4 +1,4 @@
-"""Check my connection: each fault is found, explained, and paired with the right fix. No Anki or network needed."""
+"""Connection Status: each fault is found, explained, and paired with the right fix. No Anki or network needed."""
 import importlib.util, json, os, sys, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

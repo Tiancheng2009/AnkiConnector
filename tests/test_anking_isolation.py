@@ -144,7 +144,7 @@ check("menu bar: Tools, AIConnector, Help (Anki's own menus untouched)",
       [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
 check("Anki's Tools menu untouched", [a.text() for a in tools_menu.actions()] == ["Add-ons", "Preferences"])
 check("the existing AIConnector items are still there, first",
-      [a.text() for a in menu.actions() if not a.isSeparator()][:2] == ["Connect ChatGPT or Claude...", "Check my connection"])
+      [a.text() for a in menu.actions() if not a.isSeparator()][:2] == ["Connect to AI...", "Connection Status"])
 
 def mcp(method, params=None):
     return server.handle({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})

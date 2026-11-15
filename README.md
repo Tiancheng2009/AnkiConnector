@@ -10,7 +10,7 @@ in the browser, or on your phone, as long as Anki is open.
 
 1. **Install:** **Tools > Add-ons > Install from file...**, pick **ai_assistant_connector.ankiaddon** (from the
    latest release), then restart Anki.
-2. **Turn on:** **AIConnector > Connect ChatGPT or Claude...**, tick the switch, and click **Copy** to copy your
+2. **Turn on:** **AIConnector > Connect to AI...**, tick the switch, and click **Copy** to copy your
    address.
 
 #### Then, for Claude
@@ -48,7 +48,7 @@ in the browser, or on your phone, as long as Anki is open.
 
 #### Good to know
 
-Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my connection**.
+Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection Status**.
 
 <details>
 <summary>More details</summary>
@@ -56,7 +56,7 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
 - **Menus look different?** ChatGPT and Claude rename their menus from time to time. Look for "connector" or
   "custom MCP server".
 - **Work or school account?** An admin may have to allow custom connectors.
-- **Check my connection** checks everything by itself and says what to do. **Copy report** gives a summary to send
+- **Connection Status** checks everything by itself and says what to do. **Copy report** gives a summary to send
   for help (no passwords included).
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
 </details>
@@ -235,10 +235,10 @@ The setting is ignored on Windows and Linux.
 - `bridge.ps1` (Windows) / `bridge.sh` (macOS, Linux; needs only `/bin/sh` and `curl`) – the stdio bridge the
   Claude desktop app launches. The same scripts ship inside `anki-plus.mcpb`; from there they find this add-on in Anki's default
   add-ons folder (override with the `ANKI_MCP_ADDON_DIR` environment variable).
-- `setup.py` – the AIConnector menu and its "Connect ChatGPT or Claude" window (turn remote access on or off,
+- `setup.py` – the AIConnector menu and its "Connect to AI" window (turn remote access on or off,
   your address, connected apps, and the Allow/Deny prompt).
 - `remote.py` – remote access: the connection to the relay and the OAuth sign-in.
-- `diagnostics.py` – AIConnector > Check my connection: every check, in plain words, with what to do.
+- `diagnostics.py` – AIConnector > Connection Status: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
 - `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_bundle/` holds the vendored AnKing Step 1

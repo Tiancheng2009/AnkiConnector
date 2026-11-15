@@ -49,7 +49,7 @@ you can list:
 Example, grammar fixes and quizzing only: `"restrict_edits": true, "allowed_edit_tools": ["grammar_fix_words",
 "answer_card", "gui_answer"]`.
 
-**remote_access** – `false` (default). Turned on and off in **AIConnector > Connect ChatGPT or Claude...**. When
+**remote_access** – `false` (default). Turned on and off in **AIConnector > Connect to AI...**. When
 `true`, regular ChatGPT and Claude chats can use Anki through your own address on the AIConnector relay, after you
 approve each app in Anki. Only works while Anki is open.
 
