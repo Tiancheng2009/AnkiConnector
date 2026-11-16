@@ -14,9 +14,6 @@ on:
       index_branch:
         description: "Branch holding anking_index.npz"
         default: "sapbert-index"
-  # Also by pushing a tag sapbert-deploy-<anything> (deploys the tagged commit; works before this file is on main).
-  push:
-    tags: ["sapbert-deploy-*"]
 
 permissions:
   contents: read
