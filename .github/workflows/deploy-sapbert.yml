@@ -14,6 +14,9 @@ on:
       index_branch:
         description: "Branch holding anking_index.npz"
         default: "sapbert-index"
+  # Also by pushing a tag sapbert-deploy-<anything> (deploys the tagged commit; works before this file is on main).
+  push:
+    tags: ["sapbert-deploy-*"]
 
 permissions:
   contents: read
@@ -50,7 +53,7 @@ jobs:
       - name: Get the AnKing index
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.index_branch }}
+          ref: ${{ inputs.index_branch || 'sapbert-index' }}
           path: index-data
           sparse-checkout: anking_index.npz
           sparse-checkout-cone-mode: false
@@ -133,6 +136,10 @@ jobs:
             out=$(curl -sS --max-time 120 -H "Authorization: Bearer $secret" -H "content-type: application/json" \
               -d '{"queries": ["What is the mode of inheritance of Friedreich ataxia? Autosomal recessive"], "search": "anking", "top_k": 1}' \
               "$relay/u/$id/agent/sapbert/match" || true)
+            if [ "$(echo "$out" | jq -r '.error? // empty' 2>/dev/null)" = "not found" ]; then
+              echo "::warning::The live relay doesn't have the SapBERT route yet (its code comes with the merge into main). The service is deployed and the relay's secrets are set; SapBERT starts working once the relay is redeployed from main."
+              echo "Service deployed; waiting for the relay update from main." >> "$GITHUB_STEP_SUMMARY"; exit 0
+            fi
             if echo "$out" | jq -e '.results[0][0][1] > 0.85' >/dev/null 2>&1; then
               echo "Through the relay: $(echo "$out" | jq -c '.results[0][0]')"
               echo "SapBERT matching is on." >> "$GITHUB_STEP_SUMMARY"; exit 0
