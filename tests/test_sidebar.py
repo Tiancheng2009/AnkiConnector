@@ -398,7 +398,7 @@ check("links the user clicks that open a new tab go to the user's browser",
 
 print("signing in: the sign-in window never just vanishes")
 before = {id(w) for w in QApplication.topLevelWidgets()}
-open_page(chat_page() + "<button id=g onclick=\"window.open('https://accounts.google.com/gsi/select','g',"
+open_page(chat_page() + "<button id=g onclick=\"window.open('https://accounts.google.com/gsi/select?code=secret','g',"
           "'popup,width=500,height=600')\" style='position:absolute;top:20px;left:20px;font-size:30px'>Google</button>")
 QTest.mouseClick(dock.view.focusProxy(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(40, 35))
 popups = lambda: [w for w in QApplication.topLevelWidgets()
@@ -412,6 +412,9 @@ if popups():
     check("when the sign-in page closes its window, the sidebar says so",
           not popups() and dock.status.isVisible() and "closed its own window" in dock.status.text()
           and "accounts.google.com" in dock.status.text() and "Continue with email" in dock.status.text(),
+          dock.status.text())
+    check("the note lists where the window went, without the address's query (it can hold sign-in codes)",
+          "Steps: https://accounts.google.com/gsi/select" in dock.status.text() and "?" not in dock.status.text(),
           dock.status.text())
     open_page(chat_page())
     wait_until(lambda: not dock.status.isVisible(), 5)

@@ -236,20 +236,25 @@ def _page_class() -> type:
             super().__init__(profile, parent)
             self.site_key = site_key
             self.navigated = False
+            self.trail: list[str] = []  # where a sign-in window went (no queries), for the note if it closes
             _lock_down(self)
 
         def acceptNavigationRequest(self, url: Any, kind: Any, is_main_frame: bool) -> bool:
             if not is_main_frame:
                 return True  # frames inside an allowed page (e.g. a bot check); they can't change the address
+            ok = self._allowed(url, kind)
+            self.trail = (self.trail + [("" if ok else "blocked ") + _short_address(url.toString())])[-6:]
+            if not ok:
+                _open_outside(url)
+            return ok
+
+        def _allowed(self, url: Any, kind: Any) -> bool:
             first, self.navigated = not self.navigated, True
             if url.scheme() == "about" and first:
                 return True  # a fresh page starts blank; never later (a blank page can be written into by others)
             if url.scheme() == "data" and kind == QWebEnginePage.NavigationType.NavigationTypeTyped:
                 return True  # setHtml(), never from a link
-            if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
-                return True
-            _open_outside(url)
-            return False
+            return sidebar_sites.allowed_in_panel(url.toString(), self.site_key())
 
         def createWindow(self, kind: Any) -> Any:
             tabs = (QWebEnginePage.WebWindowType.WebBrowserTab, QWebEnginePage.WebWindowType.WebBrowserBackgroundTab)
@@ -275,11 +280,12 @@ def _page_class() -> type:
             seen = {"host": ""}  # the sign-in page it last showed, for the note below
 
             def closed_because(why: str) -> None:
-                """Say in the sidebar why the sign-in window went away, so it never just vanishes."""
+                """Say in the sidebar why the sign-in window went away, and where it went (so one try shows what
+                the site's sign-in really does), so it never just vanishes."""
                 if popup.isVisible():
                     popup.close()
                     if _dock is not None:
-                        _dock.say(why, error=True)
+                        _dock.say(f"{why}\nSteps: {' → '.join(page.trail) or 'none'}", error=True)
                         _dock.sign_in_note = True
 
             def url_changed(url: Any) -> None:
@@ -297,12 +303,23 @@ def _page_class() -> type:
             def close_requested() -> None:
                 closed_because(_sign_in_closed_note(seen["host"]))
 
+            def load_finished(ok: bool) -> None:
+                if not ok:
+                    page.trail = (page.trail + ["couldn't load"])[-6:]
+
             view.urlChanged.connect(url_changed)
+            view.loadFinished.connect(load_finished)
             page.windowCloseRequested.connect(close_requested)
             QTimer.singleShot(30000, lambda: None if popup.isVisible() else popup.close())
             return page
 
     return Page
+
+
+def _short_address(url: str) -> str:
+    """An address without its query or fragment (those can hold one-time sign-in codes), kept short."""
+    head = re.split(r"[?#]", url, 1)[0]
+    return head[:90] + ("…" if len(head) > 90 else "")
 
 
 _EMAIL_TIP = ("If Google sign-in keeps closing, use \"Continue with email\" on the login page instead: it works "
@@ -365,6 +382,7 @@ class SidebarDock(QDockWidget):
         layout.addWidget(self.address)
         self.status = QLabel("", body)
         self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)  # so it can be copied
         self.status.hide()
         layout.addWidget(self.status)
         self.view = QWebEngineView(body)
