@@ -28,6 +28,10 @@ on:
       sites:
         description: "Sites to check (comma-separated)"
         default: "chatgpt,claude,gemini"
+      trace_sign_in:
+        description: "Also record where Claude's sign-in buttons go (signed out, nothing typed)"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -58,8 +62,9 @@ jobs:
       - name: Check the sites (signed out)
         env:
           SITES: ${{ inputs.sites || 'chatgpt,claude,gemini' }}
+          TRACE: ${{ inputs.trace_sign_in && '--trace-sign-in' || '' }}
         run: |
-          xvfb-run -a python scripts/watch_sidebar_sites.py --out report --write-fixes --sites "$SITES"
+          xvfb-run -a python scripts/watch_sidebar_sites.py --out report --write-fixes --sites "$SITES" $TRACE
           cp sidebar_sites.json report/proposed_sidebar_sites.json
           cat report/report.md >> "$GITHUB_STEP_SUMMARY"
 
