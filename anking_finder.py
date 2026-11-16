@@ -2,6 +2,11 @@
 body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
+With internet (the default when the add-on's sapbert_url is set): Find matches sends the deck's card text to SapBERT
+in the cloud (sapbert_client.py, through the relay), which compares each card with ALL of AnKing and returns the best
+AnKing notes with a SapBERT score (0.80 and up = the same fact). "Use SapBERT in the cloud" next to Find matches turns
+it off. If SapBERT can't be reached, Find matches says why and matches offline instead:
+
 Works fully offline: Find matches runs in two passes on the bundled data (no network) and never changes the
 collection:
   1. the bundled index finds up to CANDIDATES AnKing notes on the same topic as each of your cards (keywords and
@@ -113,6 +118,7 @@ def plain(html: str, limit: int = 160) -> str:
     """Short plain-text version of a field for the results table."""
     text = re.sub(r"<[^>]+>", " ", html or "")
     text = re.sub(r"\{\{c\d+::(.*?)(::[^}]*)?\}\}", r"\1", text, flags=re.S)
+    text = re.sub(r"\b[0-9a-f]{32}(-[a-z]{2}-\d+)?\b", " ", text)  # image occlusion note ids aren't content
     text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
     text = re.sub(r"\s+", " ", text).strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
@@ -211,6 +217,76 @@ def refine_by_concept(found: dict, texts: list[str], lookup: dict[int, str], mat
                  "per_card": per, "unmatched": unmatched}
     return {**found, "selection": selection, "best_systems": best_systems(results, selection),
             "concept_scores": scores, "concept_dropped": dropped, "concept_unmatched": concept_unmatched}
+
+
+def sapbert_matches(texts: list[str], systems: list[str] | None, lookup: dict[int, str],
+                    service: Callable[[], tuple[str, str]],
+                    progress: Callable[[int, int], None] | None = None) -> dict:
+    """Find matches with SapBERT in the cloud (sapbert_client): every card compared with all of AnKing. lookup =
+    {AnKing note id: Text field} of EVERY note in the user's AnKing deck (only those can be matched). service()
+    gives (url, key) and may contact the relay, so call this off the main thread. Ticked systems keep only matches
+    in them (or with no system). Raises sapbert_client.SapbertError when the service can't help; the window then
+    matches offline. Returns the same shape as refine_by_concept, plus "engine": "sapbert" and "seconds"."""
+    from . import sapbert_client as sc
+
+    url, key = service()
+    idx = load_index()
+    gi = idx.gi
+    systems_of = {int(gi.ids[d]): idx.systems[gi.sysc[d]] for d in range(len(gi.ids)) if gi.sysc[d] >= 0}
+    n = len(texts)
+    out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
+                 lambda: idx.match_cards(texts, systems=systems or None, top_k=sc.SHORTLIST), systems_of,
+                 progress=(lambda i, total: progress(min(i * sc.MAX_QUERIES, n), n)) if progress else None)
+    results = out["results"]
+    if systems:
+        wanted = set(systems) | {"Unassigned"}
+        for r in results:
+            r["matches"] = [m for m in r["matches"] if m.get("system") in wanted]
+    selection = sc.select(results)
+    return {"results": results, "selection": selection, "best_systems": best_systems(results, selection),
+            "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [], "engine": "sapbert",
+            "seconds": out["seconds"]}
+
+
+def _sapbert_service() -> Callable[[], tuple[str, str]] | None:
+    """How to reach SapBERT in the cloud (from the add-on's config), or None when it isn't set up."""
+    try:
+        from .tools import _sapbert_service as service
+        return service()
+    except Exception:  # noqa: BLE001 - not set up (ToolError) or no tools module: match offline
+        return None
+
+
+def _anking_all(col: Any, deck_ids: list[int]) -> dict[int, str]:
+    """{note id: Text field} of every note with a card in the AnKing deck (read only)."""
+    if not deck_ids:
+        return {}
+    dids = ",".join(str(int(d)) for d in deck_ids)
+    rows = col.db.all(f"select id, flds from notes where id in (select nid from cards where did in ({dids}) "
+                      f"or odid in ({dids}))")
+    return {int(nid): flds.split("\x1f", 1)[0] for nid, flds in rows}
+
+
+BANNERS = {   # mode -> (text, background, text colour); explicit colours so it reads in light and night mode
+    "online": ("<b>Online: SapBERT in the cloud.</b> Find matches compares each card with all of AnKing. This deck's "
+               "card text is sent to the add-on's SapBERT service, which keeps nothing.", "#e3f4e6", "#1b5e20"),
+    "offline": ("<b>Offline: matching on this computer.</b> Find matches uses the bundled matcher; nothing leaves "
+                "your computer.", "#eceff1", "#37474f"),
+    "fallback": ("<b>Offline: SapBERT couldn't be reached{why}.</b> These results come from the bundled matcher on "
+                 "this computer. Check your internet and click Find matches to try SapBERT again.",
+                 "#fff3e0", "#8a4b00"),
+}
+
+
+def banner(mode: str, why: str = "") -> tuple[str, str]:
+    """(text, style sheet) for the online/offline banner at the top of the window."""
+    text, bg, fg = BANNERS[mode]
+    return (text.format(why=f" ({why})" if why else ""),
+            f"background: {bg}; color: {fg}; border-radius: 4px; padding: 6px 8px;")
+
+
+SAPBERT_NOTE = ("Matched with SapBERT in the cloud: each card compared with all of AnKing "
+                "(Score 0.80 and up = the same fact).")
 
 
 def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
@@ -598,7 +674,7 @@ def _deck_picker(names: list[str]):
 
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QApplication, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
+    from aqt.qt import (QAbstractItemView, QApplication, QCheckBox, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
                         QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
                         QTableWidgetItem, QTimer, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning, tooltip
@@ -617,13 +693,23 @@ def show_window() -> None:
     dialog.setWindowTitle("AIConnector: Find matching AnKing cards")
     layout = QVBoxLayout(dialog)
 
-    intro = QLabel("Pick one of your own decks. Each of its cards is compared with AnKing Step 1 v12 to find the "
-                   "AnKing cards on the same topic, offline, and then two bundled medical embedding models keep the "
-                   "ones that test the same concept. Move to subdeck puts them into a subdeck of AnKing named like "
-                   "your deck. Optional, with internet: Check with AI has the AI you chose for the AI sidebar remove "
-                   "the matches that aren't the same concept first.")
+    intro = QLabel("Pick one of your own decks. With internet, SapBERT (a biomedical meaning model, in the cloud) "
+                   "compares each of its cards with all of AnKing Step 1 v12; without, the bundled offline matcher "
+                   "does. Move to subdeck puts the matches into a subdeck of AnKing named like your deck. Optional: "
+                   "Check with AI has the AI you chose for the AI sidebar remove the matches that aren't the same "
+                   "concept first.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
+    mode_banner = QLabel()
+    mode_banner.setObjectName("mode_banner")
+    mode_banner.setWordWrap(True)
+    mode_banner.setTextFormat(Qt.TextFormat.RichText)
+    layout.addWidget(mode_banner)
+
+    def show_mode(mode: str, why: str = "") -> None:
+        text, style = banner(mode, why)
+        mode_banner.setText(text)
+        mode_banner.setStyleSheet(style)
 
     deck_row = QHBoxLayout()
     deck_row.addWidget(QLabel("Your deck:"))
@@ -685,6 +771,14 @@ def show_window() -> None:
     buttons = QHBoxLayout()
     find = QPushButton("Find matches")
     find.setDefault(True)
+    cloud = QCheckBox("Use SapBERT in the cloud")
+    cloud.setToolTip("More accurate, needs internet: this deck's card text goes to the add-on's SapBERT service, "
+                     "which keeps nothing. Untick to match offline.")
+    cloud_service = _sapbert_service()
+    cloud.setChecked(cloud_service is not None)
+    cloud.setVisible(cloud_service is not None)
+    show_mode("online" if cloud_service is not None else "offline")
+    cloud.toggled.connect(lambda on: show_mode("online" if on else "offline"))
     check_ai = QPushButton("Check with AI")
     check_ai.setToolTip("Optional, needs internet: the AI in the AI sidebar (connected to Anki) removes the matches "
                         "that aren't the same concept. Move to subdeck works without it.")
@@ -703,6 +797,7 @@ def show_window() -> None:
     copy.setEnabled(False)
     reload_button.setEnabled(anking_cache.load(mw.col.path) is not None)
     buttons.addWidget(find)
+    buttons.addWidget(cloud)
     buttons.addWidget(check_ai)
     buttons.addWidget(reload_button)
     buttons.addWidget(browse)
@@ -756,6 +851,7 @@ def show_window() -> None:
         if busy:
             move.setEnabled(False)
         deck_box.setEnabled(not busy)
+        cloud.setEnabled(not busy)
         hints.setEnabled(not busy)
         clear_hints.setEnabled(not busy)
         progress_bar.setVisible(busy)
@@ -783,6 +879,11 @@ def show_window() -> None:
         fill_table(rows)
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
                             len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))
+        table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
+        if found.get("engine") == "sapbert":
+            text = SAPBERT_NOTE + "\n" + text
+        elif state.get("offline_note"):
+            text = state["offline_note"] + "\n" + text
         # Save the pairs for the AI to check; this replaces any earlier, unfinished check.
         cards = cache_cards(nids, texts, results, selection["per_card"], lookup, answers, concept_scores)
         cache = None
@@ -823,7 +924,18 @@ def show_window() -> None:
         if not texts:
             headline.setText(summary_text([], 0, 0, 0, 0))
             return
-        headline.setText(f"Matching {len(texts):,} cards from {deck}...")
+        service = cloud_service if cloud.isVisible() and cloud.isChecked() else None
+        everything = None
+        state["offline_note"] = ""
+        if service is not None:
+            try:
+                everything = _anking_all(mw.col, _anking_deck_ids(mw.col, anking))
+            except Exception:  # noqa: BLE001 - match offline instead
+                service = None
+        show_mode("online" if service else "offline")
+        headline.setText(f"Matching {len(texts):,} cards from {deck}"
+                         + (" with SapBERT in the cloud (the first search after a quiet spell takes a little longer)"
+                            if service else "") + "...")
         progress_bar.setRange(0, len(texts))
         progress_bar.setValue(0)
         set_busy(True)
@@ -837,8 +949,19 @@ def show_window() -> None:
                 f"Matching stopped: {type(e).__name__}: {e}")))
 
         def work() -> None:
-            # Pass 1 (index) in the background, then the AnKing texts from the collection (main thread), then
-            # pass 2 (answers) in the background again.
+            # With SapBERT: one call to the cloud for the whole deck (background). Without, or if it fails: pass 1
+            # (index) in the background, then the AnKing texts from the collection (main thread), then pass 2
+            # (answers) in the background again.
+            if service is not None:
+                try:
+                    found = sapbert_matches(texts, systems, everything, service, progress)
+                    return mw.taskman.run_on_main(
+                        lambda: (set_busy(False), show_results(nids, texts, answers, found, everything)))
+                except Exception as e:  # noqa: BLE001 - match offline instead, and say why
+                    why = str(e) if type(e).__name__ == "SapbertError" else f"{type(e).__name__}: {e}"
+                    state["offline_note"] = f"SapBERT in the cloud wasn't available ({why}). Matched offline instead."
+                    mw.taskman.run_on_main(lambda: (show_mode("fallback", why), progress_bar.setValue(0), headline.setText(
+                        f"SapBERT wasn't available; matching {len(texts):,} cards offline...")))
             try:
                 found = find_matches(texts, systems, progress)
             except Exception as e:  # noqa: BLE001 - never crash Anki

@@ -1836,7 +1836,7 @@ def anking_sapbert_match(col, a):
     nids = af._deck_note_ids(col, deck)
     if not nids:
         raise ToolError(f"The deck {deck!r} has no cards.")
-    texts = af._note_texts(col, nids)
+    texts, _ = af._note_parts(col, nids)
     idx = af.load_index()
     systems = [str(s) for s in (a.get("systems") or [])] or None
     try:

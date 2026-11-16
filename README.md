@@ -69,7 +69,16 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
 2. Optionally tick the systems it covers (Cardio, Renal, ...) in the **Hints** list. Leave them all unticked and
    each card is routed to its likely systems by itself.
-3. Click **Find matches**. Matching runs in two passes:
+3. Click **Find matches**. A banner at the top of the window always says which way it matches:
+   - **Online (green): SapBERT in the cloud.** With internet, each of your cards is compared with *all* of AnKing
+     by SapBERT, a biomedical meaning model, on the add-on's own service. The Score column is SapBERT's (0.80 and
+     up = the same fact; about a minute for a 2,400-card deck). Your deck's card text is sent to that service,
+     which keeps nothing; untick **Use SapBERT in the cloud** next to Find matches to match offline instead.
+   - **Offline (grey):** nothing leaves your computer; the steps below.
+   - **Offline (amber):** SapBERT couldn't be reached (the banner says why), so these results come from the
+     offline matcher. Click Find matches again once you're back online.
+
+   Offline, matching runs in two passes:
    - **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords
      and medical terms anywhere on the card).
    - **Concept:** the concept check (`anking_concept.py`) then scores each pair with two medical text-embedding
@@ -88,7 +97,7 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
    AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the first one stays
    there. Cards in a filtered deck at the time are left alone.
 
-Steps 1-4 need **no internet**: both matching passes run on bundled data and moving happens in Anki.
+Steps 1-4 work with **no internet**: offline, both matching passes run on bundled data, and moving happens in Anki. With internet, Find matches uses SapBERT in the cloud unless you untick it.
 
 **Optional, with internet: Check with AI.** Before moving, you can have an AI drop the matches the concept check
 let through (related but different facts). Find matches saves every pair of (your note, matched AnKing note) to a

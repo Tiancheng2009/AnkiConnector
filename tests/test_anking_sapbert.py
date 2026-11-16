@@ -1,0 +1,235 @@
+"""AIConnector > Find matching AnKing cards with SapBERT in the cloud: the real window (Anki's Qt, no screen) on a real
+collection, against a SapBERT service on this computer that holds an AnKing index (stand-in model).
+
+- With sapbert_url set, "Use SapBERT in the cloud" shows next to Find matches, ticked; Find matches then sends the
+  deck to SapBERT (whole-AnKing search), shows SapBERT's matches and scores, says so, and saves them to the match
+  cache, so Move to subdeck / Check with AI work on them. Ticked system hints filter SapBERT's matches.
+- Unticked: matches offline, with no request to the service.
+- Service down: says why and matches offline instead.
+- No sapbert_url: no checkbox, offline as before.
+- The collection isn't changed by finding matches.
+Needs `pip install anki aqt==<Anki version> numpy` and, on Linux, libegl1. Run from the repo root."""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import hashlib, importlib, importlib.util, json, sys, tempfile, threading, time, types
+from http.server import ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
+import aqt
+from anki.collection import Collection
+from aqt.qt import (QApplication, QCheckBox, QComboBox, QDialog, QLabel, QListWidget, QMainWindow, QObject, QPushButton,
+                    QTableWidget, QTimer, Qt, pyqtSignal)
+
+app = QApplication.instance() or QApplication(["test"])
+ok = fail = 0
+def check(label, cond):
+    global ok, fail
+    ok += bool(cond); fail += not cond
+    print(("PASS " if cond else "FAIL ") + label)
+
+def pump(until, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end and not until():
+        app.processEvents(); time.sleep(0.02)
+    return until()
+
+# ---------------------------------------------------------------- the add-on, loaded the way Anki loads it
+pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
+af = importlib.import_module("claude_anki_mcp.anking_finder")
+cache_mod = sys.modules["claude_anki_mcp.anking_cache"]
+cache_mod.PATH = os.path.join(tempfile.mkdtemp(), "anking_matches.json")
+sc = importlib.import_module("claude_anki_mcp.sapbert_client")
+sc.MIN_SCORE = 0.5   # the stand-in model's word-overlap scores run lower than SapBERT's
+spec = importlib.util.spec_from_file_location("sapbert_app", os.path.join(ROOT, "sapbert_server", "app.py"))
+service = importlib.util.module_from_spec(spec); spec.loader.exec_module(service)
+
+# ---------------------------------------------------------------- a collection with an AnKing deck
+tmp = tempfile.mkdtemp()
+col = Collection(os.path.join(tmp, "c.anki2"))
+cloze = col.models.by_name("Cloze")
+cards = ["{{c1::Digoxin}} inhibits the Na+/K+ ATPase, increasing intracellular {{c2::calcium}}",
+         "{{c1::Lithium}} can cause nephrogenic diabetes insipidus",
+         "The best way to pick a study schedule is to ask a friend"]
+mine = col.decks.id("Pharm")
+for t in cards:
+    n = col.new_note(cloze); n["Text"] = t; col.add_note(n, mine)
+short = af.load_index().match_cards([af.note_text([("Text", t)]) for t in cards], top_k=20)
+dig = [m["note_id"] for m in short[0]["matches"]]
+lit = [m["note_id"] for m in short[1]["matches"]]
+ak = col.decks.id("AnKing Step Deck")
+anking_text = {}
+def as_anking_note(text, nid):
+    n = col.new_note(cloze); n["Text"] = text; col.add_note(n, ak)
+    col.db.execute("update notes set id=? where id=?", nid, n.id)
+    col.db.execute("update cards set nid=? where nid=?", nid, n.id)
+    anking_text[nid] = text
+digoxin_true, lithium_true = dig[2], lit[3]
+as_anking_note("{{c1::Digoxin}} inhibits the sodium potassium Na+/K+ ATPase pump so intracellular calcium increases",
+               digoxin_true)
+as_anking_note("{{c1::Ouabain}} is a plant toxin", dig[0])
+as_anking_note("{{c1::Lithium}} can cause nephrogenic diabetes insipidus by ADH resistance", lithium_true)
+as_anking_note("{{c1::Lithium}} is a mood stabilizer", lit[0])
+
+def snapshot():
+    h = hashlib.sha256()
+    for t in ("notes", "cards", "revlog", "decks"):
+        h.update(repr(col.db.all(f"select * from {t} order by 1")).encode())
+    return h.hexdigest()
+
+# ---------------------------------------------------------------- the SapBERT service, with a stored AnKing index
+def embed(texts):  # stand-in for SapBERT: word overlap
+    out = np.zeros((len(texts), 256), dtype=np.float32)
+    for i, t in enumerate(texts):
+        for w in t.lower().replace("+", " ").replace("/", " ").split():
+            out[i, int(hashlib.md5(w.strip(".,").encode()).hexdigest(), 16) % 256] += 1
+    return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+ids = list(anking_text)
+index = service.AnkingIndex(np.array(ids), embed([service.clean(anking_text[i]) for i in ids]), "test index")
+requests_seen = []
+Base = service.make_handler(embed, "k3y", index)
+class Watching(Base):
+    def do_POST(self):
+        requests_seen.append(self.path); super().do_POST()
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Watching)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+URL = f"http://127.0.0.1:{srv.server_address[1]}"
+
+# ---------------------------------------------------------------- Anki's window, stood in for
+class Invoker(QObject):
+    call = pyqtSignal(object)
+    def __init__(self):
+        super().__init__(); self.call.connect(lambda f: f())
+invoker = Invoker()
+config = {"sapbert_url": URL, "sapbert_key": "k3y"}
+mw = QMainWindow(); mw.col = col
+mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f))
+mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config))
+def _timer(delay, func, repeat, *args, **kwargs):
+    t = QTimer(app); t.setSingleShot(not repeat); t.timeout.connect(func); t.start(delay); return t
+mw.progress = types.SimpleNamespace(timer=_timer)
+aqt.mw = mw
+af._ask_ai = lambda text, on_done: True
+af._ai_name = lambda: "ChatGPT"
+aqt.dialogs = types.SimpleNamespace(open=lambda name, parent, **kw: None)
+
+def open_window(steps):
+    seen = {}
+    def drive():
+        d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+        try:
+            parts = {"dialog": d, "table": d.findChild(QTableWidget), "hints": d.findChild(QListWidget),
+                     "cloud": d.findChild(QCheckBox), "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
+                     "headline": lambda: " ".join(l.text() for l in d.findChildren(QLabel)),
+                     "banner": lambda: d.findChild(QLabel, "mode_banner").text()}
+            pump(lambda: parts["buttons"]["Find matches"].isEnabled())
+            box = d.findChild(QComboBox)
+            box.setCurrentIndex(box.findText("Pharm"))
+            app.processEvents()
+            steps(parts, seen)
+        finally:
+            d.accept()
+    QTimer.singleShot(50, drive)
+    af.show_window()
+    return seen
+
+def find(parts):
+    b = parts["buttons"]["Find matches"]
+    b.click()
+    pump(lambda: b.isEnabled() and parts["table"].rowCount() == len(cards))
+
+before = snapshot()
+
+print("== SapBERT in the cloud (default when set up)")
+def with_sapbert(p, seen):
+    seen["cloud_shown"] = p["cloud"] is not None and p["cloud"].isVisible() and p["cloud"].isChecked()
+    seen["banner_before"] = p["banner"]()
+    p["cloud"].setChecked(False); seen["banner_unticked"] = p["banner"]()
+    p["cloud"].setChecked(True); seen["banner_reticked"] = p["banner"]()
+    find(p)
+    seen["banner_after"] = p["banner"]()
+    seen["concept_hidden"] = p["table"].isColumnHidden(af.COLUMNS.index("Concept match"))
+    t = p["table"]
+    seen["rows"] = [(t.item(r, 0).text(), t.item(r, 1).text(), t.item(r, 2).text()) for r in range(t.rowCount())]
+    seen["headline"] = p["headline"]()
+    seen["move"] = p["buttons"]["Move to subdeck"].isEnabled()
+    c = cache_mod.load(col.path)
+    seen["cached"] = set(cache_mod.kept_anking_ids(c)) if c else set()
+    # Tick a system none of the matches is in: SapBERT's matches are filtered by it.
+    h = p["hints"]
+    for i in range(h.count()):
+        h.item(i).setCheckState(Qt.CheckState.Checked if h.item(i).data(Qt.ItemDataRole.UserRole) == "Cardio"
+                                else Qt.CheckState.Unchecked)
+    find(p)
+    seen["cardio_rows"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
+seen = open_window(with_sapbert)
+check("'Use SapBERT in the cloud' shows next to Find matches, ticked", seen["cloud_shown"])
+check("banner: Online, SapBERT in the cloud, and says card text is sent",
+      seen["banner_before"].startswith("<b>Online") and "card text is sent" in seen["banner_before"])
+check("banner switches to Offline as soon as the box is unticked, and back when ticked",
+      seen["banner_unticked"].startswith("<b>Offline: matching on this computer")
+      and seen["banner_reticked"].startswith("<b>Online"))
+check("banner still says Online after a SapBERT search", seen["banner_after"].startswith("<b>Online"))
+check("the offline-only Concept match column is hidden for SapBERT results", seen["concept_hidden"])
+check("image occlusion ids aren't shown as card text",
+      af.plain("804ebe4b7bdc446089cd6ca5c1e1e32b-ao-1 Lymph Node - Paracortex") == "Lymph Node - Paracortex")
+check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
+check("the headline says SapBERT compared each card with all of AnKing", af.SAPBERT_NOTE in seen["headline"])
+rows = seen["rows"]
+check("digoxin card: its AnKing card, with a SapBERT score",
+      rows[0][1] == af.plain(anking_text[digoxin_true]) and float(rows[0][2]) >= sc.MIN_SCORE)
+check("lithium card: its AnKing card", rows[1][1] == af.plain(anking_text[lithium_true]))
+check("the nonsense card has no match", rows[2][1] in ("No close match", "No AnKing match for the same concept"))
+check("matches saved to the match cache (for Check with AI / Move to subdeck)",
+      seen["cached"] >= {digoxin_true, lithium_true})
+check("Move to subdeck is ready", seen["move"])
+check("a ticked system hint filters SapBERT's matches (only the Cardio card keeps its match)",
+      seen["cardio_rows"][0] == af.plain(anking_text[digoxin_true]) and seen["cardio_rows"][1] == "No close match")
+check("finding matches didn't change the collection", snapshot() == before)
+
+print("== unticked: offline")
+def unticked(p, seen):
+    p["cloud"].setChecked(False)
+    n = len(requests_seen)
+    find(p)
+    seen["calls"] = len(requests_seen) - n
+    seen["concept_hidden"] = p["table"].isColumnHidden(af.COLUMNS.index("Concept match"))
+    seen["headline"] = p["headline"]()
+    seen["banner"] = p["banner"]()
+seen = open_window(unticked)
+check("no request to SapBERT", seen["calls"] == 0)
+check("offline results show the Concept match column again", not seen["concept_hidden"])
+check("banner: Offline, nothing leaves the computer", seen["banner"].startswith("<b>Offline: matching on this computer")
+      and "nothing leaves" in seen["banner"])
+check("offline results, without the SapBERT note", af.SAPBERT_NOTE not in seen["headline"]
+      and "matched" in seen["headline"])
+
+print("== service down: offline, and says why")
+srv.shutdown(); srv.server_close()
+def down(p, seen):
+    find(p)
+    seen["headline"] = p["headline"]()
+    seen["rows"] = p["table"].rowCount()
+    seen["banner"] = p["banner"]()
+seen = open_window(down)
+check("says SapBERT wasn't available and matched offline", "wasn't available" in seen["headline"]
+      and "Matched offline instead" in seen["headline"])
+check("still shows results", seen["rows"] == len(cards))
+check("banner: Offline because SapBERT couldn't be reached, with the reason",
+      seen["banner"].startswith("<b>Offline: SapBERT couldn't be reached (") and "internet" in seen["banner"])
+
+print("== not set up: no checkbox, offline as before")
+config.clear()
+def not_set_up(p, seen):
+    seen["cloud_shown"] = p["cloud"] is not None and p["cloud"].isVisible()
+    seen["banner"] = p["banner"]()
+    find(p)
+    seen["headline"] = p["headline"]()
+seen = open_window(not_set_up)
+check("no SapBERT checkbox", not seen["cloud_shown"])
+check("banner: Offline", seen["banner"].startswith("<b>Offline: matching on this computer"))
+check("offline results", af.SAPBERT_NOTE not in seen["headline"] and "wasn't available" not in seen["headline"])
+check("the collection is still unchanged", snapshot() == before)
+
+print(f"\n{ok} passed, {fail} failed")
+sys.exit(1 if fail else 0)
