@@ -102,5 +102,45 @@ with tempfile.TemporaryDirectory() as d:
     check("--json writes every result", len(json.load(open(js))) == 3)
     check("--skip skips", pf.main(["--skip", ",".join(pf.CHECKS)]) == 0)
 
+print("waiting for a healthy environment (--wait-healthy)")
+def run_main(checks, *argv):
+    """main() with fake checks and a fake clock; returns (exit code, notes line, minutes slept, calls per check)."""
+    calls, slept = {}, []
+    def counted(name, seq):
+        def fn():
+            calls[name] = calls.get(name, 0) + 1
+            return seq[min(calls[name], len(seq)) - 1]
+        return fn
+    real, real_sleep, env_before = dict(pf.CHECKS), pf.SLEEP, dict(os.environ)
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "out")
+        os.environ["GITHUB_OUTPUT"] = out
+        os.environ.pop("GITHUB_STEP_SUMMARY", None)
+        pf.CHECKS.clear(); pf.CHECKS.update({n: counted(n, seq) for n, seq in checks.items()})
+        pf.SLEEP = lambda s: slept.append(s / 60)
+        try:
+            code = pf.main(list(argv))
+        finally:
+            pf.CHECKS.clear(); pf.CHECKS.update(real); pf.SLEEP = real_sleep
+            os.environ.clear(); os.environ.update(env_before)
+        return code, open(out).read(), sum(slept), calls
+
+ok_net = [pf.result("network", "h", True, "0.1s")]
+bad_net = [pf.result("network", "h", False, "10s", "no answer")]
+ok_up = [pf.result("upstream", "anki", True, "1")]
+bad_up = [pf.result("upstream", "anki", False, "1 -> 2", "NEW")]
+code, notes, slept, calls = run_main({"network": [bad_net, bad_net, ok_net], "upstream": [ok_up]},
+                                     "--wait-healthy", "30", "--every", "5")
+check("a network problem that clears: waits, re-checks, then goes ahead", code == 0 and slept == 10
+      and calls == {"network": 3, "upstream": 1} and "healthy now" in notes and "everything normal" in notes,
+      (slept, calls, notes))
+code, notes, slept, calls = run_main({"network": [bad_net]}, "--wait-healthy", "12", "--every", "5")
+check("a problem that stays: waits no longer than asked, then goes ahead and says so",
+      code == 0 and slept == 12 and "still not healthy" in notes and "network" in notes, (slept, notes))
+code, notes, slept, calls = run_main({"network": [ok_net], "upstream": [bad_up]}, "--wait-healthy", "30")
+check("a fresh release isn't waited for (waiting won't change it)", slept == 0 and calls["upstream"] == 1, (slept, calls))
+code, notes, slept, calls = run_main({"network": [bad_net]})
+check("without --wait-healthy it never waits", slept == 0 and calls["network"] == 1)
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

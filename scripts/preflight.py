@@ -18,7 +18,9 @@ Checks (each one is timed, and none of them needs a secret):
 - upstream  Whether a newer Anki, aqt, Playwright or wrangler than the pinned one is out. A new Anki makes Anki's
             update box pop up (that once took the focus from the sidebar and failed 11 checks).
 
-It never fails the workflow: it reports. Each problem becomes a ::warning annotation, the full table goes to the
+With --wait-healthy N it also waits (re-checking every --every minutes, up to N) while a network, GitHub, runner or
+browser check flags a problem, so a scheduled run doesn't start its tests in a broken environment and fail for
+nothing. It never blocks the tests for longer than N, and it never fails the workflow: it reports. Each problem becomes a ::warning annotation, the full table goes to the
 run's summary page, and a one-line digest goes to the step output `notes` (Daily tests repeats it next to any test
 failure). Exit code is 0 unless the script itself is broken."""
 from __future__ import annotations
@@ -326,15 +328,14 @@ def one_line(text):
     return re.sub(r"[\r\n]+", " ", text).replace("%", "%25")
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--skip", default="", help="comma-separated checks to skip: " + ",".join(CHECKS))
-    ap.add_argument("--json", help="also write all results here")
-    args = ap.parse_args(argv)
-    skip = {s.strip() for s in args.skip.split(",") if s.strip()}
+TRANSIENT = ("github", "network", "runner", "browser")  # problems that can clear up by waiting
+SLEEP = time.sleep
+
+
+def run_checks(names, skip):
     results = []
     for name, fn in CHECKS.items():
-        if name in skip:
+        if name in skip or name not in names:
             continue
         start = time.monotonic()
         try:
@@ -345,7 +346,36 @@ def main(argv=None):
         print(f"[{name}] {time.monotonic() - start:.1f}s")
         for r in got:
             print(f"  {'ok  ' if r['ok'] else 'WARN'} {r['name']}: {r['value']} {r['detail']}".rstrip())
+    return results
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--skip", default="", help="comma-separated checks to skip: " + ",".join(CHECKS))
+    ap.add_argument("--json", help="also write all results here")
+    ap.add_argument("--wait-healthy", type=float, default=0, metavar="MINUTES",
+                    help="while a network, GitHub, runner or browser check flags a problem, wait and check those "
+                         "again, for up to this many minutes, so the tests don't start in a broken environment")
+    ap.add_argument("--every", type=float, default=5, metavar="MINUTES", help="how often to re-check while waiting")
+    args = ap.parse_args(argv)
+    skip = {s.strip() for s in args.skip.split(",") if s.strip()}
+    results = run_checks(set(CHECKS), skip)
+    waited = 0.0
+    while args.wait_healthy and waited < args.wait_healthy:
+        bad = sorted({r["category"] for r in results if not r["ok"] and r["category"] in TRANSIENT})
+        if not bad:
+            break
+        step = min(args.every, args.wait_healthy - waited)
+        print(f"::notice title=Pre-flight::Environment problem ({', '.join(bad)}): waiting {step:g} min, then "
+              f"checking again before the tests run ({waited:g} of {args.wait_healthy:g} min waited so far)",
+              flush=True)
+        SLEEP(step * 60)
+        waited += step
+        results = [r for r in results if r["category"] not in bad] + run_checks(set(bad), skip)
     line = digest(results)
+    if waited:
+        still = any(not r["ok"] and r["category"] in TRANSIENT for r in results)
+        line += f" (waited {waited:g} min for the environment; {'still not healthy' if still else 'healthy now'})"
     print("\n" + line)
     for r in results:
         if not r["ok"]:
@@ -353,6 +383,8 @@ def main(argv=None):
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(markdown(results))
+            if waited:
+                f.write(f"\nWaited {waited:g} min for the environment before the tests.\n")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write(f"notes={one_line(line)}\n")

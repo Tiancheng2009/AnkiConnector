@@ -20,7 +20,7 @@ on:
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
   push:
-    branches: ["claude/**"]
+    branches: ["claude/**", "beta-dev"]
 
 permissions:
   contents: read
@@ -54,7 +54,7 @@ jobs:
     needs: when
     if: needs.when.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 35
     outputs:
       notes: ${{ steps.check.outputs.notes }}
     steps:
@@ -72,7 +72,9 @@ jobs:
 
       - name: Pre-flight
         id: check
-        run: python scripts/preflight.py --json preflight.json
+        # If the network, GitHub, the runner or the browser look broken, wait (re-checking every 5 min, up to 20) before
+        # the tests start, so they don't fail because of the environment. The tests always run after that.
+        run: python scripts/preflight.py --json preflight.json --wait-healthy 20
 
   test:
     needs: [when, preflight]
