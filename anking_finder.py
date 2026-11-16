@@ -2,7 +2,13 @@
 body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
-Finding matches never changes the collection, and runs offline on the bundled index (no network). It saves every
+Matching runs in two passes, offline (no network), and never changes the collection:
+  1. the bundled index finds up to CANDIDATES AnKing notes on the same topic as each of your cards (keywords and
+     lexicon entities across the whole card);
+  2. the answer check (anking_answer.py) compares what each pair actually asks you to recall, the cloze answers or
+     the Back field, with synonyms, abbreviations, drug classes and up/down direction normalised. Pairs whose answers
+     are about different things are dropped; the best TOP_K left per card are kept.
+It saves every
 (your note, matched AnKing note) pair to the match cache (anking_cache.py), each side labelled, and then asks the AI
 chosen in AIConnector > AI sidebar settings for you: one short request goes into the AI sidebar's chat (no card
 text). The AI, connected to Anki, reads the pairs from the cache with the add-on's anking_matches tool, judges
@@ -27,14 +33,16 @@ import re
 import threading
 from typing import Any, Callable
 
-from . import anking_cache
+from . import anking_answer, anking_cache
 
 BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anking_bundle")
 INDEX_FILE = os.path.join(BUNDLE_DIR, "anking_index.bin.gz")
 # The AnKing deck is always downloaded under one of these top-level names; matches always resolve into it.
 ANKING_DECK_NAMES = ("AnKing Step Deck", "AnKingMed", "AnKing")
 MIN_SCORE = 0.35   # the bundle's own (untuned) default for "this AnKing note fits"
-TOP_K = 3          # AnKing notes kept per card of yours
+CANDIDATES = 8     # AnKing notes the index pass hands to the answer check per card of yours
+CANDIDATE_MARGIN = 0.25  # ... within this much of that card's best index score
+TOP_K = 3          # AnKing notes kept per card of yours, after the answer check
 TEXT_FIELDS = ("text", "front", "question")  # preferred field names, else the first two fields
 UNDO_LABEL = "Move matched AnKing cards"
 ask_move: Callable[[str], bool] | None = None    # confirmation prompt; set by show_window (tests replace it)
@@ -115,40 +123,93 @@ def _import_matcher() -> Any:
 
 def find_matches(texts: list[str], systems: list[str] | None,
                  progress: Callable[[int, int], None] | None = None) -> dict:
-    """Run the matcher. systems = the ticked hints (None/[] = work them out per card).
-    Returns {"results": per card, "selection": AnKingIndex.select(...), "best_systems": [(system, n_cards)]}."""
+    """Pass 1, the index. systems = the ticked hints (None/[] = work them out per card).
+    Returns {"results": per card, "selection": AnKingIndex.select(...) with up to CANDIDATES per card,
+    "best_systems": [(system, n_cards)]}. refine_by_answer() then runs pass 2 on the candidates."""
     idx = load_index()
-    results = idx.match_cards(texts, systems=systems or None, top_k=5, progress=progress)
-    selection = idx.select(results, min_score=MIN_SCORE, top_k=TOP_K)
+    results = idx.match_cards(texts, systems=systems or None, top_k=CANDIDATES, progress=progress)
+    selection = idx.select(results, min_score=MIN_SCORE, top_k=CANDIDATES, rel_margin=CANDIDATE_MARGIN)
     return {"results": results, "selection": selection, "best_systems": best_systems(results, selection)}
 
 
 def best_systems(results: list[dict], selection: dict) -> list[tuple[str, int]]:
-    """Which AnKing systems fit the deck best: the system of each matched card's best AnKing note, counted."""
+    """Which AnKing systems fit the deck best: the system of each matched card's best kept AnKing note, counted."""
     count: collections.Counter = collections.Counter()
     for i, picks in enumerate(selection["per_card"]):
         if picks:
-            count[results[i]["matches"][0]["system"]] += 1
+            info = {m["note_id"]: m for m in results[i]["matches"]}
+            count[info.get(picks[0], results[i]["matches"][0])["system"]] += 1
     return count.most_common()
 
 
-def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int) -> str:
-    """The headline above the results table."""
+def answer_matcher() -> Any:
+    """The answer check, with the index's lexicon (synonyms) and word rarity."""
+    return anking_answer.AnswerMatcher.from_index(load_index())
+
+
+def refine_by_answer(found: dict, texts: list[str], answers: list[list[list[str]]], lookup: dict[int, str],
+                     matcher: Any, minimum: float = anking_answer.ANSWER_MIN, top_k: int = TOP_K,
+                     progress: Callable[[int, int], None] | None = None) -> dict:
+    """Pass 2, the answer check, on the index's candidates (found from find_matches). answers = each of your notes'
+    answers (anking_answer.note_answers); lookup = {AnKing note id: its Text field}. A candidate is dropped when its
+    answer score is below minimum; one with no answer to compare (no text, no cloze) is kept on its index score.
+    The rest are ranked by the mean of index and answer score, best top_k kept. Returns found with "selection"
+    replaced, "best_systems" recounted, and "answers": {(card index, note id): score dict or None},
+    "answer_dropped": pairs dropped, "answer_unmatched": cards left with nothing only because of the answer check."""
+    results, old = found["results"], found["selection"]
+    per, scores, best, unmatched, answer_unmatched, dropped = [], {}, {}, [], [], 0
+    for i, picks in enumerate(old["per_card"]):
+        info = {m["note_id"]: m for m in results[i]["matches"]}
+        ranked = []
+        for n in picks:
+            idx_score = float(info.get(n, {}).get("score") or 0)
+            sc = matcher.score(texts[i], answers[i], lookup[n], anking_answer.cloze_answers(lookup[n])) \
+                if n in lookup else None
+            scores[(i, n)] = sc
+            if not anking_answer.keep(sc, minimum):
+                dropped += 1
+                continue
+            ranked.append(((idx_score + (sc["score"] if sc else idx_score)) / 2, n))
+        ranked.sort(key=lambda x: -x[0])
+        keep = [n for _, n in ranked[:top_k]]
+        per.append(keep)
+        if not keep:
+            unmatched.append(i)
+            if picks:
+                answer_unmatched.append(i)
+        for blend, n in ranked[:top_k]:
+            best[n] = max(best.get(n, -1.0), blend)
+        if progress:
+            progress(i + 1, len(old["per_card"]))
+    selection = {"note_ids": [n for n, _ in sorted(best.items(), key=lambda x: -x[1])], "scores": best,
+                 "per_card": per, "unmatched": unmatched}
+    return {**found, "selection": selection, "best_systems": best_systems(results, selection), "answers": scores,
+            "answer_dropped": dropped, "answer_unmatched": answer_unmatched}
+
+
+def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
+                 n_dropped: int = 0) -> str:
+    """The headline above the results table. n_dropped = pairs the answer check removed."""
     if n_cards == 0:
         return "That deck has no cards to match."
     if not best:
         return (f"None of your {n_cards} cards has a close AnKing Step 1 match. Try ticking the systems the deck "
-                "covers, or pick another deck.")
+                "covers, or pick another deck."
+                + (f" (The answer check removed {n_dropped} match{'es' if n_dropped != 1 else ''} whose answers "
+                   "are about something else.)" if n_dropped else ""))
     top = ", ".join(f"{s} ({n} card{'s' if n != 1 else ''})" for s, n in best[:3])
     lines = [f"Best fitting AnKing systems: {top}.",
              f"{n_cards - n_unmatched} of your {n_cards} cards matched {n_notes} AnKing note{'s' if n_notes != 1 else ''}"
              + (f"; {n_unmatched} had no close match." if n_unmatched else ".")]
     if n_present < n_notes:
         lines.append(f"{n_notes - n_present} of those notes aren't in your AnKing deck.")
+    if n_dropped:
+        lines.append(f"The answer check removed {n_dropped} match{'es' if n_dropped != 1 else ''} on the same topic "
+                     "whose answers are about something else.")
     return "\n".join(lines)
 
 
-COLUMNS = ["Your card", "Best AnKing match", "Score", "System", "AI check"]
+COLUMNS = ["Your card", "Best AnKing match", "Score", "Answer match", "System", "AI check"]
 ASK_AI = "Check my AnKing matches"   # what the user can say to ChatGPT or Claude (connected to Anki) themselves
 WATCH_MS = 1000                      # how often the window looks whether the AI changed the cache
 RETRY = "click Find matches"
@@ -158,9 +219,10 @@ def ai_request(deck: str, n_pairs: int) -> str:
     """The one message put into the AI sidebar's chat. No card text: the AI pulls the pairs through the tools."""
     return (f"Using the Anki connector (AI Assistant Connector), check my AnKing matches for my deck \"{deck}\" "
             f"({n_pairs} pairs): get them with the anking_matches tool, decide for each pair whether the AnKing note "
-            "tests the same concept as my note (not just the same topic), remove the ones that don't with "
-            "anking_matches_prune, and set done=true on the last call. Don't ask me first; just tell me how many "
-            "you kept.")
+            "tests the same concept as my note (not just the same topic): compare the answers first (your_answer "
+            "and anking_answer), counting synonyms, abbreviations and generic/brand names as the same. Remove the "
+            "ones that don't match with anking_matches_prune, and set done=true on the last call. Don't ask me "
+            "first; just tell me how many you kept.")
 
 
 def results_tsv(rows: list[tuple[str, ...]]) -> str:
@@ -179,12 +241,14 @@ def _deck_note_ids(col: Any, deck: str) -> list[int]:
     return list(col.find_notes(col.build_search_string(SearchNode(deck=deck))))
 
 
-def _note_texts(col: Any, nids: list[int]) -> list[str]:
-    out = []
+def _note_parts(col: Any, nids: list[int]) -> tuple[list[str], list[list[list[str]]]]:
+    """For each note: the text to match (note_text) and its answers (anking_answer.note_answers)."""
+    texts, answers = [], []
     for nid in nids:
-        note = col.get_note(nid)
-        out.append(note_text(list(note.items())))
-    return out
+        fields = list(col.get_note(nid).items())
+        texts.append(note_text(fields))
+        answers.append(anking_answer.note_answers(fields))
+    return texts, answers
 
 
 def _anking_deck_ids(col: Any, decks: list[str]) -> list[int]:
@@ -285,19 +349,36 @@ def done_text(moved: int, plan: dict) -> str:
     return "\n".join(lines + _left_alone(plan))
 
 
+def answer_cell(score: dict | None) -> str:
+    """The Answer match column: the answer score, or blank when there was no answer to compare."""
+    return "" if score is None else f"{score['score']:.2f}"
+
+
 def cache_cards(nids: list[int], texts: list[str], results: list[dict], per_card: list[list[int]],
-                lookup: dict[int, str]) -> list[dict]:
+                lookup: dict[int, str], answers: list[list[list[str]]] | None = None,
+                answer_scores: dict | None = None) -> list[dict]:
     """The pairs for the match cache: each of your notes with its matched AnKing notes that are in the AnKing deck
-    (best first), as plain text."""
+    (best first), as plain text, with each side's answer and the answer score when there are any."""
     out = []
+    answer_scores = answer_scores or {}
     for i, picks in enumerate(per_card):
         info = {m["note_id"]: m for m in results[i]["matches"]}
-        anking = [{"note_id": n, "text": plain(lookup[n], anking_cache.TEXT_CHARS),
-                   "score": info.get(n, {}).get("score"), "system": info.get(n, {}).get("system", "")}
-                  for n in picks if n in lookup]
+        anking = []
+        for n in picks:
+            if n not in lookup:
+                continue
+            item = {"note_id": n, "text": plain(lookup[n], anking_cache.TEXT_CHARS),
+                    "score": info.get(n, {}).get("score"), "system": info.get(n, {}).get("system", "")}
+            if answers is not None:
+                item["answer"] = anking_answer.answer_text(anking_answer.cloze_answers(lookup[n]))
+                sc = answer_scores.get((i, n))
+                item["answer_match"] = None if sc is None else sc["score"]
+            anking.append(item)
         if anking:
-            out.append({"your_note": {"note_id": nids[i], "text": plain(texts[i], anking_cache.TEXT_CHARS)},
-                        "anking": anking})
+            mine = {"note_id": nids[i], "text": plain(texts[i], anking_cache.TEXT_CHARS)}
+            if answers is not None:
+                mine["answer"] = anking_answer.answer_text(answers[i])
+            out.append({"your_note": mine, "anking": anking})
     return out
 
 
@@ -380,7 +461,8 @@ def show_window() -> None:
     layout = QVBoxLayout(dialog)
 
     intro = QLabel("Pick one of your own decks. Each of its cards is compared with AnKing Step 1 v12 to find the "
-                   "AnKing cards that fit it best. Then the AI you chose for the AI sidebar (connected to Anki) "
+                   "AnKing cards on the same topic, and then their answers are compared to keep the ones that ask "
+                   "for the same thing. Then the AI you chose for the AI sidebar (connected to Anki) "
                    "is asked to remove the matches that aren't the same concept; this window updates by itself. "
                    "Move to subdeck moves what it kept.")
     intro.setWordWrap(True)
@@ -433,6 +515,7 @@ def show_window() -> None:
     header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
     splitter.addWidget(results_panel)
     splitter.setStretchFactor(1, 1)
@@ -515,27 +598,31 @@ def show_window() -> None:
         clear_hints.setEnabled(not busy)
         progress_bar.setVisible(busy)
 
-    def show_results(nids: list[int], texts: list[str], found: dict) -> None:
+    def show_results(nids: list[int], texts: list[str], answers: list, found: dict, lookup: dict[int, str]) -> None:
         results, selection = found["results"], found["selection"]
-        lookup = _anking_lookup(mw.col, selection["note_ids"], _anking_deck_ids(mw.col, anking)) \
-            if mw.col is not None else {}
+        answer_scores = found.get("answers", {})
+        answer_unmatched = set(found.get("answer_unmatched", []))
         rows = []
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
             if picks:
-                best = results[i]["matches"][0]
+                info = {m["note_id"]: m for m in results[i]["matches"]}
+                best = info.get(picks[0], results[i]["matches"][0])
                 match_text = plain(lookup[best["note_id"]]) if best["note_id"] in lookup else \
                     f"AnKing note {best['note_id']} (not in your AnKing deck)"
                 waiting = "Waiting for the AI" if any(n in lookup for n in picks) else ""
-                rows.append((mine, match_text, f"{best['score']:.2f}", best["system"], waiting))
+                rows.append((mine, match_text, f"{best['score']:.2f}",
+                             answer_cell(answer_scores.get((i, best["note_id"]))), best["system"], waiting))
+            elif i in answer_unmatched:
+                rows.append((mine, "No AnKing match with the same answer", "", "", "", ""))
             else:
-                rows.append((mine, "No close match", "", "", ""))
+                rows.append((mine, "No close match", "", "", "", ""))
         state["present"] = [n for n in selection["note_ids"] if n in lookup]
         fill_table(rows)
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
-                            len(selection["note_ids"]), len(state["present"]))
+                            len(selection["note_ids"]), len(state["present"]), found.get("answer_dropped", 0))
         # Save the pairs for the AI to check; this replaces any earlier, unfinished check.
-        cards = cache_cards(nids, texts, results, selection["per_card"], lookup)
+        cards = cache_cards(nids, texts, results, selection["per_card"], lookup, answers, answer_scores)
         cache = None
         if cards and mw.col is not None:
             cache = anking_cache.build(state["deck"], mw.col.path, cards)
@@ -559,7 +646,7 @@ def show_window() -> None:
             return
         deck = deck_box.currentText()
         nids = _deck_note_ids(mw.col, deck)
-        texts = _note_texts(mw.col, nids)
+        texts, answers = _note_parts(mw.col, nids)
         systems = ticked()
         table.setRowCount(0)
         state["deck"] = deck
@@ -579,15 +666,38 @@ def show_window() -> None:
             if done == total or done % 25 == 0:
                 mw.taskman.run_on_main(lambda d=done: progress_bar.setValue(d))
 
+        def stopped(e: Exception) -> None:
+            mw.taskman.run_on_main(lambda: (set_busy(False), headline.setText(
+                f"Matching stopped: {type(e).__name__}: {e}")))
+
         def work() -> None:
+            # Pass 1 (index) in the background, then the AnKing texts from the collection (main thread), then
+            # pass 2 (answers) in the background again.
             try:
                 found = find_matches(texts, systems, progress)
             except Exception as e:  # noqa: BLE001 - never crash Anki
-                err = e
-                mw.taskman.run_on_main(lambda: (set_busy(False), headline.setText(
-                    f"Matching stopped: {type(err).__name__}: {err}")))
-                return
-            mw.taskman.run_on_main(lambda: (set_busy(False), show_results(nids, texts, found)))
+                return stopped(e)
+            mw.taskman.run_on_main(lambda: fetch_anking(found))
+
+        def fetch_anking(found: dict) -> None:
+            if mw.col is None:
+                return set_busy(False)
+            try:
+                lookup = _anking_lookup(mw.col, found["selection"]["note_ids"], _anking_deck_ids(mw.col, anking))
+            except Exception as e:  # noqa: BLE001
+                return stopped(e)
+            headline.setText(f"Checking the answers of {sum(len(p) for p in found['selection']['per_card']):,} "
+                             f"possible matches from {deck}...")
+            progress_bar.setValue(0)
+            threading.Thread(target=check_answers, args=(found, lookup), name="aiconnector-anking-answers",
+                             daemon=True).start()
+
+        def check_answers(found: dict, lookup: dict[int, str]) -> None:
+            try:
+                refined = refine_by_answer(found, texts, answers, lookup, answer_matcher(), progress=progress)
+            except Exception as e:  # noqa: BLE001
+                return stopped(e)
+            mw.taskman.run_on_main(lambda: (set_busy(False), show_results(nids, texts, answers, refined, lookup)))
 
         threading.Thread(target=work, name="aiconnector-anking", daemon=True).start()
 

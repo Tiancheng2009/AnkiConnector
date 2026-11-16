@@ -1575,7 +1575,12 @@ def _anking_cache(col) -> tuple[Any, dict]:
 @tool("anking_matches", "The AnKing matches waiting for your check, from AIConnector > Find matching AnKing cards. "
       "Each item is one of the user's notes (your_note) with the AnKing notes a keyword search matched to it "
       "(anking_notes, each with a pair number). Decide for each pair whether the AnKing note tests the SAME concept "
-      "as the user's note (the same fact, so studying one covers the other), not just the same topic. Then call "
+      "as the user's note (the same fact, so studying one covers the other), not just the same topic. Start from "
+      "the answers (your_answer, anking_answer: the cloze answers or Back field): the same answer in other words "
+      "(synonym, abbreviation, generic vs brand name, a drug vs its class) counts as the same; a different answer, "
+      "or the opposite direction (increased vs decreased), is a different fact even on the same topic. When the "
+      "AnKing note clozes another part of the same fact, it still matches. answer_match (0-1) is an offline "
+      "word-and-synonym score, a hint only: judge the meaning yourself. Then call "
       "anking_matches_prune with the pairs that don't match, and done=true on the last call. Paged: pass "
       "next_offset to get more.",
       {"offset": I("Item to start at (default 0)."), "limit": I("Items per page (default 50, max 100).")})

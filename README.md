@@ -69,14 +69,27 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
 2. Optionally tick the systems it covers (Cardio, Renal, ...) in the **Hints** list. Leave them all unticked and
    each card is routed to its likely systems by itself.
-3. Click **Find matches**. You get the AnKing systems that fit the deck best and, for each of your cards, the
-   closest AnKing card with a score. **Show in Browser** opens the matched AnKing cards; **Copy results** copies
+3. Click **Find matches**. Matching runs in two passes:
+   - **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords
+     and medical terms anywhere on the card).
+   - **Answer:** the answer check (`anking_answer.py`) then compares what each pair actually asks you to recall:
+     the cloze answers (each cloze number on its own), the **Back** field of a basic card, or the second field of
+     other note types. Different wordings of one concept count as the same: synonyms and abbreviations from the
+     AnKing lexicon and a built-in table (MCD, MI, Na+), vitamin numbers and names (B12, cobalamin), organ words
+     (renal, kidney), a drug and its class (lisinopril, ACE inhibitors), and direction (hyperkalemia means raised
+     potassium). It also counts AnKing clozing *another part of the same fact*. Pairs whose answers are about
+     something else are dropped, and so are opposite answers (increased vs decreased). The best 3 left per card
+     are kept. A card with no answer to compare keeps its topic matches.
+
+   You get the AnKing systems that fit the deck best and, for each of your cards, the closest AnKing card with
+   its topic **Score** and **Answer match** (0-1). **Show in Browser** opens the matched AnKing cards; **Copy results** copies
    the table. Every pair of (your note, matched AnKing note) is saved to a small match cache
-   (`user_files/anking_matches.json`), each side labelled as yours or AnKing.
+   (`user_files/anking_matches.json`), each side labelled as yours or AnKing, with each side's answer.
 4. The add-on then asks the AI for you: it opens the **AI sidebar** (the AI you chose in **AIConnector > AI sidebar
    settings...**) and sends one short request, with no card text in it. The AI, connected to Anki (see above),
    pulls the pairs from the cache (`anking_matches` tool, short plain text, grouped so each of your notes is sent
-   once), judges whether each AnKing note tests the *same concept* as your note, and removes the ones that don't
+   once, with both answers and the answer score), judges whether each AnKing note tests the *same concept* as
+   your note, starting from the answers, and removes the ones that don't
    (`anking_matches_prune`). It only changes the cache, never your cards. If the sidebar can't send the request
    (for example you aren't signed in there yet), the window says why; you can also say **"Check my AnKing
    matches"** to ChatGPT or Claude yourself.
@@ -92,8 +105,12 @@ Finding matches only reads your collection (it writes the match cache); moving c
 deck. `tests/test_anking_isolation.py`
 checks that the collection (byte for byte, apart from the moved cards' deck), Anki's hooks and menus, the config,
 the add-on's other tools and other add-ons' modules are untouched, and that undo restores everything. It runs offline on the bundled index in `anking_bundle/` (from the
-AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
-is an untuned default.
+AnKing_Step1_v12 matcher; ~0.4 s to load, ~5 ms a card) plus the answer check (up to ~10 ms a card). Topic scores
+below 0.35 count as "no close match", and answer scores below 0.25 drop the pair. Both cutoffs are untuned
+defaults (the answer cutoff was set on hand-made pairs in `tests/test_anking_answer.py`, not labelled AnKing data).
+The answer check works from words and synonym tables, not a language model. A pair with the same answer but a
+different fact ("spironolactone causes hyperkalemia" vs "insulin treats hyperkalemia") gets through, and the AI
+check is what catches it.
 
 ## AI sidebar: Explain
 
@@ -258,7 +275,8 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Check my connection: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
-- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_cache.py` is the match cache the AI
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_answer.py` is its second pass, the
+  answer check (stdlib only, no Anki). `anking_cache.py` is the match cache the AI
   checks through the `anking_matches` / `anking_matches_prune` tools (in `tools.py`). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
@@ -297,7 +315,7 @@ To build locally without Anki: `python scripts/package.py` (output in `dist/`). 
 requests`; `tests/test_remote.py` also starts the relay with `npx wrangler dev` (needs Node), or uses `$RELAY_URL`.
 
 All test suites (`tests/test_*.py`, including the edge-case and safety checks in `test_edge.py` and the AnKing
-finder's `test_anking.py` and `test_anking_isolation.py`) also run every day at 04:00 US Central time
+finder's `test_anking.py`, `test_anking_isolation.py` and `test_anking_answer.py`) also run every day at 04:00 US Central time
 (`.github/workflows/daily-tests.yml`); every file in `tests/` is picked up automatically. Start a run by hand from
 the Actions tab.
 

@@ -76,7 +76,7 @@ jobs:
           done
           echo "Ran:$ran"
           # The AnKing finder suites must always be part of the daily run.
-          for must in test_anking test_anking_isolation; do
+          for must in test_anking test_anking_isolation test_anking_answer; do
             case " $ran " in *" $must "*) ;; *) echo "::error::$must.py did not run"; status=1 ;; esac
           done
           exit $status

@@ -21,6 +21,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
   with `anking_matches_prune`. The window reloads by itself as the AI works (**Reload** does it by hand), and
   **Move to subdeck** moves those into a new AnKing subdeck named like your deck (asks
   first, one undo step); cards already in a subdeck, for example from an overlapping deck, stay where they are.
+- **Find matching AnKing cards: answer check.** A second matching pass compares the *answers* of each pair (cloze
+  answers, or the Back field) and drops AnKing cards on the same topic that ask for something else, so there's
+  much less to prune. Synonyms, abbreviations, vitamin names, organ words, drug classes and up/down direction are
+  understood, and AnKing clozing another part of the same fact still counts. The results show an **Answer match**
+  column, and the AI check now sees both answers and is asked to compare them first.
 
 ## 0.1.0
 

@@ -41,8 +41,8 @@ check("cloze note: matches its Text field", af.note_text([("Text", "{{c1::Digoxi
 check("basic note: Front plus Back", af.note_text([("Front", "Q?"), ("Back", "A")]) == "Q? A")
 check("other note types: first two fields", af.note_text([("Term", "t"), ("Def", "d"), ("X", "x")]) == "t d")
 check("plain text for the table", af.plain("<b>{{c1::Lithium::drug}}</b>&nbsp;causes") == "Lithium causes")
-check("copy has a header and no stray tabs", af.results_tsv([("a\tb", "c", "0.50", "Renal", "Same concept (1)")]).splitlines()
-      == ["Your card\tBest AnKing match\tScore\tSystem\tAI check", "a b\tc\t0.50\tRenal\tSame concept (1)"])
+check("copy has a header and no stray tabs", af.results_tsv([("a\tb", "c", "0.50", "0.90", "Renal", "Same concept (1)")]).splitlines()
+      == ["Your card\tBest AnKing match\tScore\tAnswer match\tSystem\tAI check", "a b\tc\t0.50\t0.90\tRenal\tSame concept (1)"])
 
 print("== the match cache")
 cache = cache_mod.build("Pharm", "/c.anki2", [
@@ -61,10 +61,10 @@ r = cache_mod.prune(cache, [2, 3, 99])
 check("pruning removes pairs, reports unknown numbers, isn't finished yet",
       r == {"removed": [2, 3], "unknown": [99], "pairs_left": 1, "checked": False})
 check("rows show what's left; a note of yours with nothing left says so", cache_mod.rows(cache) == [
-      ("mine A", "ak 11", "0.60", "Renal", "Not checked yet (1)"),
-      ("mine B" * 50, "No match left after the AI check", "", "", "Not the same concept")])
+      ("mine A", "ak 11", "0.60", "", "Renal", "Not checked yet (1)"),
+      ("mine B" * 50, "No match left after the AI check", "", "", "", "Not the same concept")])
 cache_mod.prune(cache, [], done=True)
-check("done marks it checked", cache["checked"] and cache_mod.rows(cache)[0][4] == "Same concept (1)")
+check("done marks it checked", cache["checked"] and cache_mod.rows(cache)[0][5] == "Same concept (1)")
 check("kept AnKing notes, once each", cache_mod.kept_anking_ids(cache) == [11])
 cache_mod.save(cache)
 check("saved and loaded for the same collection only", cache_mod.load("/c.anki2") == cache and cache_mod.load("/other.anki2") is None)
@@ -179,7 +179,7 @@ def drive():
                 hints.item(i).setCheckState(Qt.CheckState.Checked)
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() == 4)
-        seen["hinted_systems"] = {table.item(r, 3).text() for r in range(4)} - {""}
+        seen["hinted_systems"] = {table.item(r, 4).text() for r in range(4)} - {""}
     finally:
         d.accept()
 
@@ -235,7 +235,7 @@ def drive_move(deck, answer, remove_anking=(), by_hand=False):
             else:         # nothing to click: the window reloads by itself once the AI is done
                 pump(lambda: "The AI checked the matches" in " ".join(l.text() for l in d.findChildren(QLabel)), 15)
             seen["reload_headline"] = " ".join(l.text() for l in d.findChildren(QLabel))
-            seen["reload_rows"] = [[table.item(r, c).text() for c in range(5)] for r in range(table.rowCount())]
+            seen["reload_rows"] = [[table.item(r, c).text() for c in range(6)] for r in range(table.rowCount())]
             af.ask_move = lambda text: (asked.append(text), answer)[1]
             seen["move_enabled"] = buttons["Move to subdeck"].isEnabled()
             buttons["Move to subdeck"].click()
@@ -259,7 +259,7 @@ check("the request names the deck and the tools, and carries no card text", 'dec
       and "nephrotic" not in requests[-1].lower() and "minimal change" not in requests[-1].lower())
 check("once the AI is done, the window reloads by itself and Move turns on",
       "The AI checked the matches from Peds and kept 1 of 1 pairs" in seen["reload_headline"]
-      and seen["reload_rows"][0][4] == "Same concept (1)" and seen["move_enabled"])
+      and seen["reload_rows"][0][5] == "Same concept (1)" and seen["move_enabled"])
 check("it asks first, naming the new subdeck", asked and 'into "AnKing Step Deck::Peds"?' in asked[-1]
       and "Edit > Undo" in asked[-1])
 check("answering No moves nothing", {nid: deck_of(nid) for nid in before} == before
@@ -275,7 +275,7 @@ check("one Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
 drive_move("My Step 1 deck", True, remove_anking={lithium_best})
 check("a match the AI removed is never moved", deck_of(lithium_best) == ["AnKing Step Deck"]
       and "Nothing to move." in seen["move_headline"]
-      and any(r[4] == "Not the same concept" for r in seen["reload_rows"]))
+      and any(r[5] == "Not the same concept" for r in seen["reload_rows"]))
 
 drive_move("My Step 1 deck", True)
 check("overlapping deck: the card already in a subdeck stays where it is", deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
