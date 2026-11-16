@@ -8,7 +8,11 @@ It keeps nothing: no card text or result is stored or logged.
     POST /match   {"queries": [str], "candidates": [str], "shortlist": [[candidate index, ...] per query] (optional:
                    omitted = every candidate), "top_k": int (default 5)}
                -> {"model": str, "results": [[[candidate index, score], ...best first] per query]}
-    GET  /health  -> {"ok": true, "model": str}
+    POST /match   {"queries": [str], "search": "anking", "top_k": int}: compare with EVERY AnKing note, using the
+                   AnKing vectors built once by build_index.py (no AnKing text is kept, only note ids and vectors)
+               -> {"model": str, "index": str, "results": [[[AnKing note id, score], ...best first] per query]}
+                   409 if this server has no AnKing index (the add-on then sends a shortlist instead)
+    GET  /health  -> {"ok": true, "model": str, "anking_notes": int (0 = no index)}
 
 Auth: if SAPBERT_KEY is set, requests need "Authorization: Bearer <SAPBERT_KEY>" (the relay adds it); unset = open,
 for local testing only. Runs with: python app.py (PORT, default 8080; MODEL_DIR, default ./model).
@@ -34,6 +38,37 @@ MAX_TEXT_CHARS = 1000
 MAX_TOKENS = 128          # cards are sentences, not just entity names (SapBERT itself was trained at 25)
 BATCH = 32
 MAX_TOP_K = 50
+INDEX_FILE = os.environ.get("ANKING_INDEX", os.path.join(os.path.dirname(os.path.abspath(__file__)), "index",
+                                                         "anking_index.npz"))
+
+
+class NoIndex(Exception):
+    pass
+
+
+class AnkingIndex:
+    """Unit-length SapBERT vectors of every AnKing note (float16 on disk, float32 in memory), with their note ids."""
+
+    def __init__(self, ids: np.ndarray, vecs: np.ndarray, name: str = "") -> None:
+        self.ids, self.vecs, self.name = ids.astype(np.int64), vecs.astype(np.float32), name
+
+    @classmethod
+    def load(cls, path: str) -> "AnkingIndex | None":
+        if not os.path.exists(path):
+            return None
+        with np.load(path) as z:
+            return cls(z["ids"], z["vecs"], str(z["name"]) if "name" in z else "")
+
+    def search(self, qv: np.ndarray, top_k: int) -> list[list[list]]:
+        out = []
+        for start in range(0, len(qv), 256):
+            sims = qv[start:start + 256] @ self.vecs.T
+            k = min(top_k, sims.shape[1])
+            part = np.argpartition(-sims, k - 1, axis=1)[:, :k]
+            for row, cand in zip(sims, part):
+                order = cand[np.argsort(-row[cand], kind="stable")]
+                out.append([[int(self.ids[j]), round(float(row[j]), 4)] for j in order])
+        return out
 
 
 class BadRequest(ValueError):
@@ -71,11 +106,14 @@ def parse(body: Any) -> tuple[list[str], list[str], list[list[int]], int]:
     return [clean(t) for t in q], [clean(t) for t in c], sl, top_k
 
 
-def rank(qv: np.ndarray, cv: np.ndarray, shortlist: list[list[int]], top_k: int) -> list[list[list]]:
-    """Cosine scores (vectors are already unit length) of each query against its shortlisted candidates."""
+def rank(qv: np.ndarray, cv: np.ndarray, shortlist: list[list[int]], top_k: int,
+         q_empty: list[bool] | None = None, empty: list[bool] | None = None) -> list[list[list]]:
+    """Cosine scores (vectors are already unit length) of each query against its shortlisted candidates. Texts that
+    are empty after cleaning (image-only cards) never match anything."""
     out = []
     for i, row in enumerate(shortlist):
-        if not row:
+        row = [j for j in row if empty is None or not empty[j]]
+        if not row or (q_empty is not None and q_empty[i]):
             out.append([])
             continue
         idx = np.asarray(sorted(set(row)), dtype=np.int64)
@@ -85,8 +123,18 @@ def rank(qv: np.ndarray, cv: np.ndarray, shortlist: list[list[int]], top_k: int)
     return out
 
 
-def match(body: Any, embed: Callable[[list[str]], np.ndarray]) -> dict:
-    """The whole /match: only the candidates some query needs are embedded."""
+def match(body: Any, embed: Callable[[list[str]], np.ndarray], index: "AnkingIndex | None" = None) -> dict:
+    """The whole /match: only the candidates some query needs are embedded (or none, with the stored AnKing index)."""
+    if isinstance(body, dict) and body.get("search") == "anking":
+        if index is None:
+            raise NoIndex()
+        queries, _, _, top_k = parse({**body, "candidates": [], "shortlist": [[] for _ in body.get("queries") or []]
+                                      if isinstance(body.get("queries"), list) else None})
+        qv = embed(queries) if queries else np.zeros((0, index.vecs.shape[1]), dtype=np.float32)
+        found = index.search(qv, top_k)
+        # a card with no text (image only) has nothing to compare
+        return {"model": MODEL_NAME, "index": index.name,
+                "results": [row if q else [] for q, row in zip(queries, found)]}
     queries, candidates, shortlist, top_k = parse(body)
     needed = sorted({i for row in shortlist for i in row})
     cv = np.zeros((len(candidates), 1), dtype=np.float32)
@@ -95,7 +143,8 @@ def match(body: Any, embed: Callable[[list[str]], np.ndarray]) -> dict:
         vecs = embed([candidates[i] for i in needed])
         cv = np.zeros((len(candidates), vecs.shape[1]), dtype=np.float32)
         cv[needed] = vecs
-    return {"model": MODEL_NAME, "results": rank(qv, cv, shortlist, top_k)}
+    return {"model": MODEL_NAME, "results": rank(qv, cv, shortlist, top_k, [not q for q in queries],
+                                                 [not c for c in candidates])}
 
 
 class Embedder:
@@ -134,7 +183,7 @@ class Embedder:
         return result.astype(np.float32)
 
 
-def make_handler(embed: Callable[[list[str]], np.ndarray], key: str) -> type:
+def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "AnkingIndex | None" = None) -> type:
     class Handler(BaseHTTPRequestHandler):
         server_version = "SapBERTMatch"
 
@@ -157,7 +206,8 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str) -> type:
 
         def do_GET(self) -> None:
             if self.path.rstrip("/") in ("", "/health"):
-                return self._reply(200, {"ok": True, "model": MODEL_NAME})
+                return self._reply(200, {"ok": True, "model": MODEL_NAME,
+                                         "anking_notes": 0 if index is None else len(index.ids)})
             self._reply(404, {"error": "not found"})
 
         def do_POST(self) -> None:
@@ -173,7 +223,9 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str) -> type:
                 return self._reply(413, {"error": f"body must be 1..{MAX_BODY} bytes"})
             try:
                 body = json.loads(self.rfile.read(length))
-                self._reply(200, match(body, embed))
+                self._reply(200, match(body, embed, index))
+            except NoIndex:
+                self._reply(409, {"error": "this server has no AnKing index; send a shortlist"})
             except (BadRequest, ValueError) as e:
                 self._reply(400, {"error": str(e)})
             except Exception:  # noqa: BLE001 - never echo internals (or card text) back
@@ -185,8 +237,10 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str) -> type:
 def main() -> None:
     embed = Embedder(os.environ.get("MODEL_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "model")))
     port = int(os.environ.get("PORT", "8080"))
-    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(embed, os.environ.get("SAPBERT_KEY", "")))
-    print(f"SapBERT matcher listening on :{port}", flush=True)
+    index = AnkingIndex.load(INDEX_FILE)
+    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(embed, os.environ.get("SAPBERT_KEY", ""), index))
+    print(f"SapBERT matcher listening on :{port}; AnKing index: "
+          f"{'none' if index is None else f'{len(index.ids)} notes ({index.name})'}", flush=True)
     server.serve_forever()
 
 

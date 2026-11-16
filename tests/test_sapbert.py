@@ -81,6 +81,9 @@ calls = []
 app.match({"queries": ["a"], "candidates": ["b", "c", "d"], "shortlist": [[2]]},
           lambda t: (calls.append(list(t)), fake_embed(t))[1])
 check("only the candidates some query needs are embedded", calls == [["a"], ["d"]])
+check("image-only cards (no text) never match, not even other image-only notes",
+      app.match({"queries": ["<img src=a.png>", "x"], "candidates": ["<img src=b.png>", "x"]}, fake_embed)["results"]
+      == [[], [[1, 1.0]]])
 check("a card with an empty shortlist gets no matches",
       app.match({"queries": ["a"], "candidates": ["b"], "shortlist": [[]]}, fake_embed)["results"] == [[]])
 
@@ -135,7 +138,13 @@ check("one request; each AnKing note sent once; notes missing from the AnKing de
 check("the bookkeeping isn't sent", set(json.loads(sc.wire(bodies[0]))) == {"queries", "candidates", "shortlist",
                                                                               "top_k"})
 sent = []
-out = sc.run(your, lexical, anking_text, lambda b: (sent.append(b), app.match(json.loads(sc.wire(b)), fake_embed))[1])
+def no_index_service(b):  # a service without an AnKing index: 409 for whole-AnKing search, like the real one
+    if b.get("search") == "anking":
+        raise sc.SapbertError("no index", 409)
+    sent.append(b)
+    return app.match(json.loads(sc.wire(b)), fake_embed)
+out = sc.run(your, anking_text, no_index_service, lambda: lexical)
+check("no AnKing index on the service: falls back to the shortlist", out["mode"] == "shortlist" and len(sent) == 1)
 r = out["results"]
 check("SapBERT's ranking replaces the lexical one", [m["note_id"] for m in r[1]["matches"]] == [12, 11])
 check("each match keeps its system and lexical score",
@@ -144,7 +153,56 @@ check("the card with nothing to compare stays unmatched", r[2]["matches"] == [] 
 check("selection uses SapBERT scores", out["selection"]["per_card"][0][:1] == [11]
       and set(out["selection"]["note_ids"]) <= {11, 12})
 check("no request at all when no card has a shortlist",
-      sc.run(["x"], [{"matches": []}], {}, lambda b: 1 / 0)["results"][0]["matches"] == [])
+      sc.run(["x"], {}, lambda b: (_ for _ in ()).throw(sc.SapbertError("x", 409)) if b.get("search") else 1 / 0,
+             lambda: [{"matches": []}])["results"][0]["matches"] == [])
+try:
+    sc.run(["x"], {}, lambda b: (_ for _ in ()).throw(sc.SapbertError("refused", 401)), lambda: 1 / 0)
+    check("other errors are reported, not hidden by the fallback", False)
+except sc.SapbertError as e:
+    check("other errors are reported, not hidden by the fallback", e.status == 401)
+
+print("== whole-AnKing search (stored AnKing vectors)")
+ak_ids = [11, 12, 13, 99]
+ak_texts = ["digoxin inhibits the na k atpase pump", "lithium causes nephrogenic diabetes insipidus",
+            "krebs cycle happens in mitochondria", "lithium causes nephrogenic diabetes insipidus in adults"]
+index = app.AnkingIndex(np.array(ak_ids), fake_embed(ak_texts).astype(np.float16), "test index")
+srv2 = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(fake_embed, "", index))
+threading.Thread(target=srv2.serve_forever, daemon=True).start()
+url2 = f"http://127.0.0.1:{srv2.server_address[1]}"
+with urllib.request.urlopen(url2 + "/health") as r:
+    check("health says how many AnKing notes it holds", json.loads(r.read())["anking_notes"] == 4)
+calls = []
+emb = lambda t: (calls.append(list(t)), fake_embed(t))[1]  # noqa: E731
+calls.clear()
+res = app.match({"queries": ["lithium nephrogenic diabetes insipidus"], "search": "anking", "top_k": 2}, emb, index)
+check("whole-AnKing: an image-only card gets no matches",
+      app.match({"queries": ["<img src=a.png>"], "search": "anking"}, fake_embed, index)["results"] == [[]])
+check("only the user's cards are embedded; AnKing comes from the stored vectors",
+      calls == [["lithium nephrogenic diabetes insipidus"]])
+check("compares with every AnKing note and returns note ids, best first",
+      [r[0] for r in res["results"][0]] in ([12, 99], [99, 12]) and res["index"] == "test index")
+try:
+    app.match({"queries": ["a"], "search": "anking"}, fake_embed, None)
+    check("a server without an index says so", False)
+except app.NoIndex:
+    check("a server without an index says so", True)
+try:
+    srv3, url3 = serve("")
+    sc.post(url3, "", {"queries": ["a"], "search": "anking", "top_k": 3})
+    check("... as HTTP 409, which the add-on recognises", False)
+except sc.SapbertError as e:
+    check("... as HTTP 409, which the add-on recognises", e.status == 409)
+shortlist_used = []
+out = sc.run(your, anking_text, lambda b: sc.post(url2, "", b), lambda: shortlist_used.append(1) or lexical,
+             {11: "Cardio", 12: "Renal"})
+r = out["results"]
+check("whole-AnKing mode is used when the service has an index (no keyword shortlist needed)",
+      out["mode"] == "all" and not shortlist_used)
+check("AnKing notes missing from the user's AnKing deck are dropped (99 isn't there)",
+      all(m["note_id"] != 99 for x in r for m in x["matches"]) and r[1]["matches"][0]["note_id"] == 12)
+check("systems come from the bundled index", r[0]["matches"][0]["system"] == "Cardio")
+check("big decks go in batches", len(sc.search_requests(["x"] * (sc.MAX_QUERIES + 1))) == 2)
+srv2.shutdown()
 try:
     sc.apply(lexical, bodies, [{"results": [[[7, 0.9]], [], []]}])
     check("an answer naming a candidate that wasn't sent is refused", False)

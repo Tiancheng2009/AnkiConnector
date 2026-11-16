@@ -1765,6 +1765,16 @@ def _sapbert_service() -> tuple[str, str]:
     return url, str(config.get("sapbert_key") or "")
 
 
+def _anking_first_fields(col, deck_ids: list[int]) -> dict[int, str]:
+    """{note id: first field} of every note with a card in the AnKing deck (read only)."""
+    if not deck_ids:
+        return {}
+    dids = ",".join(str(int(d)) for d in deck_ids)
+    rows = col.db.all(f"select id, flds from notes where id in (select nid from cards where did in ({dids}) "
+                      f"or odid in ({dids}))")
+    return {int(nid): flds.split("\x1f", 1)[0] for nid, flds in rows}
+
+
 @tool("anking_sapbert_match", "Find the AnKing Step 1 notes that best match each card of one of the user's decks, "
       "using SapBERT (a biomedical meaning model) in the cloud. Starts the job and returns at once; then call "
       "anking_sapbert_status (about every 20 s; the first run after a quiet spell can take a minute) for each "
@@ -1799,11 +1809,10 @@ def anking_sapbert_match(col, a):
     idx = af.load_index()
     systems = [str(s) for s in (a.get("systems") or [])] or None
     try:
-        lexical = idx.match_cards(texts, systems=systems, top_k=sc.SHORTLIST)
+        idx._mask(systems)
     except ValueError as e:
         raise ToolError(str(e)) from None
-    wanted = sorted({m["note_id"] for r in lexical for m in r["matches"]})
-    lookup = af._anking_lookup(col, wanted, af._anking_deck_ids(col, anking))
+    lookup = _anking_first_fields(col, af._anking_deck_ids(col, anking))  # the AnKing notes in the user's deck
     collection = col.path
 
     _sapbert_job.clear()
@@ -1811,11 +1820,14 @@ def anking_sapbert_match(col, a):
 
     def work() -> None:
         try:
-            out = sc.run(texts, lexical, lookup, lambda b: sc.post(url, key, b),
+            gi = idx.gi
+            systems_of = {int(gi.ids[d]): idx.systems[gi.sysc[d]] for d in range(len(gi.ids)) if gi.sysc[d] >= 0}
+            out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
+                         lambda: idx.match_cards(texts, systems=systems, top_k=sc.SHORTLIST), systems_of,
                          progress=lambda i, n: _sapbert_job.update(done_batches=i, batches=n))
             pairs = af.cache_cards(nids, texts, out["results"], out["selection"]["per_card"], lookup)
             anking_cache.save(anking_cache.build(deck, collection, pairs))
-            _sapbert_job.update(status="done", seconds=out["seconds"], texts=texts, lookup=lookup,
+            _sapbert_job.update(status="done", seconds=out["seconds"], mode=out["mode"], texts=texts, lookup=lookup,
                                 results=out["results"], selection=out["selection"])
         except sc.SapbertError as e:
             _sapbert_job.update(status="error", error=str(e))
@@ -1846,4 +1858,5 @@ def anking_sapbert_status(col, a):
     limit = max(1, min(int(a.get("limit") or 50), 100))
     out = sc.summary(job["texts"], job["results"], job["selection"], job["lookup"], af.plain, limit,
                      max(0, int(a.get("offset") or 0)))
-    return {"status": "done", "deck": job["deck"], "seconds": job["seconds"], **out}
+    return {"status": "done", "deck": job["deck"], "seconds": job["seconds"],
+            "compared_with": "all of AnKing" if job.get("mode") == "all" else "a keyword shortlist", **out}

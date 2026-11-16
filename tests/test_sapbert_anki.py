@@ -55,7 +55,11 @@ else:
     srv = ThreadingHTTPServer(("127.0.0.1", 0), service.make_handler(embed, KEY))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     URL = f"http://127.0.0.1:{srv.server_address[1]}"
-print(f"(service: {URL}, {'real SapBERT' if real else 'stand-in embedder'})")
+import urllib.request
+with urllib.request.urlopen(URL + "/health") as _r:
+    has_index = json.loads(_r.read()).get("anking_notes", 0) > 0
+print(f"(service: {URL}, {'real SapBERT' if real else 'stand-in embedder'}, "
+      f"{'compares with all of AnKing (stored index)' if has_index else 'no AnKing index: re-ranks shortlists'})")
 
 
 # ---------------------------------------------------------------- a collection with an AnKing deck
@@ -183,15 +187,23 @@ check("the service is called off Anki's main thread, which keeps running meanwhi
 items = done.get("items", [])
 best = [it["best_anking"][0]["note_id"] if it["best_anking"] else None for it in items]
 print("    best:", best, "scores:", [it["best_anking"][0]["score"] if it["best_anking"] else None for it in items])
-check("digoxin card: the reworded AnKing card wins over keyword look-alikes ranked above it", best[0] == digoxin_true)
-check("lithium card: same", best[1] == lithium_true)
+in_deck = {digoxin_true, lithium_true, dig[0], dig[1], lit[0], lit[1], lit[2]}
+check("says what it compared with", done["compared_with"] == ("all of AnKing" if has_index else "a keyword shortlist"))
+if has_index:
+    # The index holds the REAL AnKing text of these note ids, not this test's stand-in text, so only check the rules.
+    check("whole-AnKing: every match is an AnKing note that's in the user's AnKing deck",
+          all(m["note_id"] in in_deck for it in items for m in it["best_anking"]) and best[0] and best[1])
+else:
+    check("digoxin card: the reworded AnKing card wins over keyword look-alikes ranked above it", best[0] == digoxin_true)
+    check("lithium card: same", best[1] == lithium_true)
 check("the nonsense card has nothing to compare (or nothing picked)",
       not items[2]["best_anking"] or not any(m["picked"] for m in items[2]["best_anking"]))
 check("notes outside the AnKing deck are never offered",
       all(m["note_id"] != dig[3] for it in items for m in it["best_anking"]))
 cache = cache_mod.load(col.path)
 check("the matches went to the AnKing match cache for the finder window / Move to subdeck",
-      cache and cache["your_deck"] == "Pharm" and digoxin_true in cache_mod.kept_anking_ids(cache))
+      cache and cache["your_deck"] == "Pharm"
+      and (has_index and real or digoxin_true in cache_mod.kept_anking_ids(cache)))
 r, view = call_tool("anking_matches", {})
 check("and the AI can check them with anking_matches", not r["isError"] and view["pairs_left"] >= 2)
 check("the collection is unchanged", snapshot() == before)

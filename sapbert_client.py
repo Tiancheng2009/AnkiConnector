@@ -2,15 +2,14 @@
 
 The heavy work runs on the SapBERT service (sapbert_server/), not on the user's computer:
 
-1. In Anki (offline, fast): the bundled AnKing finder makes a wide shortlist of AnKing notes for each of the user's
-   cards (SHORTLIST per card, any score), and the AnKing notes' text is read from the user's own AnKing deck.
-2. In the cloud: the service embeds the user's cards and the shortlisted AnKing notes with SapBERT and ranks each
-   card's shortlist by cosine similarity.
-3. Back in Anki: the ranking becomes the finder's usual results (best AnKing notes per card, with SapBERT scores),
-   saved to the AnKing match cache, so the Find matching window, Check with AI and Move to subdeck all work as before.
+1. Whole-AnKing search (the normal case): the add-on sends only the user's cards. The service holds SapBERT vectors
+   of every AnKing note (built once, build_index.py), embeds the cards and compares each with all of AnKing.
+   Results are kept only for AnKing notes that are in the user's own AnKing deck.
+2. Shortlist (fallback, when the service has no AnKing index, answering 409): the bundled AnKing finder shortlists
+   SHORTLIST AnKing notes per card (offline), and their text from the user's AnKing deck goes along to be re-ranked.
 
-Only card text goes to the service, and it keeps nothing. Cards with no shortlist (the finder found nothing to
-compare with) stay unmatched.
+Either way the ranking becomes the finder's usual results (best AnKing notes per card, with SapBERT scores), saved
+to the AnKing match cache, so Check with AI and Move to subdeck work as before. The service keeps nothing.
 """
 
 from __future__ import annotations
@@ -21,7 +20,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable
 
-SHORTLIST = 20          # AnKing candidates per card that SapBERT re-ranks
+SHORTLIST = 20          # AnKing candidates per card that SapBERT re-ranks (fallback mode)
+SEARCH_K = 30           # whole-AnKing mode: matches asked for per card, before dropping notes not in the user's deck
 TOP_K = 5               # ranked candidates kept per card
 MIN_SCORE = 0.80        # SapBERT cosine for "this AnKing note fits". From hand-judging 48 matches on 3 real decks
                         # (6,818 cards): ~0/12 same concept at 0.55-0.65, ~2/12 at 0.65-0.75, ~7/12 at 0.75-0.85, ~12/12 above
@@ -34,6 +34,10 @@ MAX_CANDIDATES = 40000
 
 class SapbertError(Exception):
     """A message for the user or the AI: the service can't be reached, refused, or answered nonsense."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def build_requests(your_texts: list[str], lexical: list[dict], anking_text: dict[int, str]) -> list[dict]:
@@ -124,7 +128,7 @@ def post(url: str, key: str, body: dict, timeout: float = TIMEOUT) -> dict:
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             raise SapbertError("The SapBERT service refused the add-on (sign-in problem).") from None
-        raise SapbertError(f"The SapBERT service answered with an error ({e.code}).") from None
+        raise SapbertError(f"The SapBERT service answered with an error ({e.code}).", e.code) from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise SapbertError(f"Couldn't reach the SapBERT service ({getattr(e, 'reason', e)}). "
                            "It needs an internet connection.") from None
@@ -132,20 +136,58 @@ def post(url: str, key: str, body: dict, timeout: float = TIMEOUT) -> dict:
         raise SapbertError("The SapBERT service sent back something that isn't JSON.") from None
 
 
-def run(your_texts: list[str], lexical: list[dict], anking_text: dict[int, str],
-        send: Callable[[dict], dict], progress: Callable[[int, int], None] | None = None) -> dict:
-    """Shortlist -> SapBERT -> selection. send(body) posts one request (post() bound to the URL and key; tests pass a
-    stand-in). Safe to run off Anki's main thread: touches nothing but its arguments.
-    Returns {"results", "selection", "seconds"}."""
+def search_requests(your_texts: list[str]) -> list[dict]:
+    """Whole-AnKing mode request bodies: just the user's cards, in batches."""
+    return [{"queries": your_texts[i:i + MAX_QUERIES], "search": "anking", "top_k": SEARCH_K,
+             "_cards": list(range(i, min(i + MAX_QUERIES, len(your_texts))))}
+            for i in range(0, len(your_texts), MAX_QUERIES)]
+
+
+def apply_search(n_cards: int, bodies: list[dict], responses: list[dict], anking_text: dict[int, str],
+                 systems_of: dict[int, str]) -> list[dict]:
+    """Whole-AnKing results in the finder's shape, keeping only AnKing notes present in the user's AnKing deck."""
+    out = [{"matches": [], "ranker": "sapbert-all"} for _ in range(n_cards)]
+    for body, resp in zip(bodies, responses):
+        ranked = resp.get("results") if isinstance(resp, dict) else None
+        if not isinstance(ranked, list) or len(ranked) != len(body["_cards"]):
+            raise SapbertError("The SapBERT service sent back an answer that doesn't fit the request.")
+        for card, row in zip(body["_cards"], ranked):
+            out[card]["matches"] = [{"note_id": int(nid), "score": round(float(score), 3), "lexical": None,
+                                     "system": systems_of.get(int(nid), "Unassigned"), "tagged": False}
+                                    for nid, score in row if int(nid) in anking_text][:TOP_K]
+    return out
+
+
+def run(your_texts: list[str], anking_text: dict[int, str], send: Callable[[dict], dict],
+        shortlist: Callable[[], list[dict]], systems_of: dict[int, str] | None = None,
+        progress: Callable[[int, int], None] | None = None) -> dict:
+    """Match the user's cards. Tries whole-AnKing search; if the service has no AnKing index (409), falls back to
+    re-ranking the finder's shortlist (shortlist() = AnKingIndex.match_cards(..., top_k=SHORTLIST), only called then).
+    send(body) posts one request (post() bound to the URL and key; tests pass a stand-in). Safe off Anki's main
+    thread: touches nothing but its arguments. Returns {"results", "selection", "seconds", "mode"}."""
     start = time.monotonic()
-    bodies = build_requests(your_texts, lexical, anking_text)
-    responses = []
-    for i, b in enumerate(bodies):
-        responses.append(send(b) if any(b["shortlist"]) else {"results": [[] for _ in b["_cards"]]})
-        if progress:
-            progress(i + 1, len(bodies))
-    results = apply(lexical, bodies, responses)
-    return {"results": results, "selection": select(results), "seconds": round(time.monotonic() - start, 1)}
+    bodies = search_requests(your_texts)
+    responses: list[dict] = []
+    mode = "all"
+    try:
+        for i, b in enumerate(bodies):
+            responses.append(send(b))
+            if progress:
+                progress(i + 1, len(bodies))
+        results = apply_search(len(your_texts), bodies, responses, anking_text, systems_of or {})
+    except SapbertError as e:
+        if e.status != 409:
+            raise
+        mode = "shortlist"
+        lexical = shortlist()
+        bodies, responses = build_requests(your_texts, lexical, anking_text), []
+        for i, b in enumerate(bodies):
+            responses.append(send(b) if any(b["shortlist"]) else {"results": [[] for _ in b["_cards"]]})
+            if progress:
+                progress(i + 1, len(bodies))
+        results = apply(lexical, bodies, responses)
+    return {"results": results, "selection": select(results), "seconds": round(time.monotonic() - start, 1),
+            "mode": mode}
 
 
 def summary(your_texts: list[str], results: list[dict], selection: dict, anking_text: dict[int, str],
