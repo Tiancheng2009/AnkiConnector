@@ -14,7 +14,10 @@ once, and again for a new AnKing version:
 python sapbert_server/build_index.py <model dir> anking_notes.json sapbert_server/index/anking_index.npz "AnKing Step 1 v12"
 ```
 
-`anking_notes.json` is `[[note id, first field], ...]` read from an AnKing deck. The index is not in git.
+`anking_notes.json` is `[[note id, first field], ...]` read from an AnKing deck (`export_anking_notes.py` reads it
+from a copy of a collection; `merge_sql_pages.py` merges pages read through the AnkiConnector tools). The index is
+not in git. **For a new AnKing version, ask Claude to "update the AnKing index"** (or `/update-anking-index`): the
+steps are in `.claude/skills/update-anking-index/SKILL.md`.
 
 Not part of the add-on: `build.py` / `scripts/package.py` only pack top-level files and `anking_bundle/`.
 
