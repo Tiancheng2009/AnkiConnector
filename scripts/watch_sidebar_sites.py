@@ -317,6 +317,9 @@ def trace_sign_in(context, out_dir: str, url: str = "https://claude.ai/login") -
     and any pop-up go (addresses without queries), and whether the pop-up closes itself. Lets the add-on's sign-in
     rules (sidebar_sites.SIGN_IN_HOSTS) be checked against what the site really does."""
     results = []
+    context.set_default_timeout(15_000)
+    context.on("dialog", lambda d: d.dismiss())
+    print("Tracing sign-in at", url, flush=True)
     page = context.new_page()
     page.goto(url, wait_until="domcontentloaded", timeout=60_000)
     time.sleep(6)
@@ -325,8 +328,10 @@ def trace_sign_in(context, out_dir: str, url: str = "https://claude.ai/login") -
     frames = [_addr(f.url) for f in page.frames]
     print("Login page buttons:", labels, "frames:", frames, flush=True)
     results.append({"page": _addr(page.url), "title": page.title(), "buttons": labels, "frames": frames})
+    print("Buttons to press:", flush=True)
     wanted = [t for t in dict.fromkeys(labels) if re.search(r"continue with|sign in with|log in with|sso", t, re.I)
               and not re.search(r"email", t, re.I)]
+    print("   ", wanted, flush=True)
     page.close()
     for label in wanted:
         page = context.new_page()
@@ -339,6 +344,7 @@ def trace_sign_in(context, out_dir: str, url: str = "https://claude.ai/login") -
             pp.on("close", lambda: events.append(["popup closed itself", ""]))
             pp.on("console", lambda m: m.type in ("error", "warning") and events.append(["popup console", m.text[:200]]))
         context.on("page", popup)
+        print(f"Pressing {label!r}...", flush=True)
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=60_000)
             time.sleep(5)
@@ -354,8 +360,8 @@ def trace_sign_in(context, out_dir: str, url: str = "https://claude.ai/login") -
             time.sleep(12)
             for pp in context.pages:
                 if pp is not page and not pp.is_closed():
-                    events.append(["popup still open at", _addr(pp.url) + " | " + (pp.title() or "")[:80]])
-                    pp.close()
+                    events.append(["popup still open at", _addr(pp.url)])
+                    pp.close(run_before_unload=False)
         except Exception as e:  # noqa: BLE001 - record and go on
             events.append(["error", f"{type(e).__name__}: {str(e)[:200]}"])
         context.remove_listener("page", popup)
@@ -363,7 +369,7 @@ def trace_sign_in(context, out_dir: str, url: str = "https://claude.ai/login") -
         for e in events:
             print("   ", *e, flush=True)
         results.append({"button": label, "events": events})
-        page.close()
+        page.close(run_before_unload=False)
     with open(os.path.join(out_dir, "sign_in_trace.json"), "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
     return results

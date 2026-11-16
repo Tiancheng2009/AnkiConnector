@@ -60,6 +60,7 @@ jobs:
           sudo apt-get install -y -q xvfb
 
       - name: Check the sites (signed out)
+        timeout-minutes: 10
         env:
           SITES: ${{ inputs.sites || 'chatgpt,claude,gemini' }}
           TRACE: ${{ inputs.trace_sign_in && '--trace-sign-in' || '' }}
