@@ -154,7 +154,7 @@ Lets **ChatGPT** and **Claude** chats use your Anki cards.
 
 1. **Install:** **Tools > Add-ons > Install from file...**, pick **ai_assistant_connector.ankiaddon**, then restart
    Anki.
-2. **Turn on:** **AIConnector > Connect ChatGPT or Claude...**, tick the switch, and click **Copy** to copy your
+2. **Turn on:** **AIConnector > Connect to AI...**, tick the switch, and click **Copy** to copy your
    address.
 
 ### Then, for Claude
@@ -192,7 +192,7 @@ Lets **ChatGPT** and **Claude** chats use your Anki cards.
 
 ### Good to know
 
-Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my connection**.
+Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection Status**.
 
 <details>
 <summary>More details</summary>
@@ -200,7 +200,7 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
 - **Menus look different?** ChatGPT and Claude rename their menus from time to time. Look for "connector" or
   "custom MCP server".
 - **Work or school account?** An admin may have to allow custom connectors.
-- **Check my connection** checks everything by itself and says what to do. **Copy report** gives a summary to send
+- **Connection Status** checks everything by itself and says what to do. **Copy report** gives a summary to send
   for help (no passwords included).
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
 </details>

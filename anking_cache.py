@@ -1,4 +1,4 @@
-"""The AnKing match cache: what Find matching AnKing cards found, for the AI to check (no Anki, no Qt).
+"""The AnKing match cache: what Find matching AnKing cards found, for an optional AI check (no Anki, no Qt).
 
 Find matches writes one cache for the collection: every pair of (your note, matched AnKing note), each side clearly
 labelled, with each side's answer (cloze answers or Back field) and the answer check's score when Find had them
@@ -141,7 +141,8 @@ def rows(cache: dict) -> list[tuple[str, str, str, str, str, str]]:
         left = [kept[i] for i in card["pairs"] if i in kept]
         if left:
             best = left[0]
-            verdict = ("Same concept" if cache.get("checked") else "Not checked yet") + f" ({len(left)})"
+            verdict = ("Same concept" if cache.get("checked") else
+                       "Checking..." if cache.get("ai_requested") else "Not checked") + f" ({len(left)})"
             answer = "" if best.get("answer_match") is None else f"{float(best['answer_match']):.2f}"
             out.append((card["your_note"]["text"], best["anking_note"]["text"],
                         f"{float(best.get('score') or 0):.2f}", answer, best.get("system", ""), verdict))

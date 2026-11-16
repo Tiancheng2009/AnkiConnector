@@ -10,22 +10,27 @@ Each version's section becomes the "What's new" part of its GitHub release.
   when the chat sites change their pages, and fixes ship in add-on releases. Sign-in is locked down: the panel only shows the AI's own
   site and its official sign-in pages (with their address), never runs the add-on's script on them, and can't read
   your clipboard. Only what's visible on the card is sent, never hidden text or images.
+  Explain asks for the 3 main things to look for on histology images, uses your lecture PDFs first (add a ChatGPT
+  project, Claude project or Gemini Gem in the settings) and otherwise searches the web for at most 3 main points.
   **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in, and **Keep me signed in** can be turned off
   so nothing about it is stored.
 - **Find matching AnKing cards:** AIConnector > Find matching AnKing cards... picks one of your own decks, lets you
   tick the systems it covers as hints, and finds the AnKing Step 1 v12 cards that fit each card best, plus the
   AnKing systems that fit the deck. Matches always resolve into your AnKing deck ("AnKing Step Deck",
-  "AnKingMed" or "AnKing"). Finding matches is read-only and offline; the matched pairs go into a match cache.
-  The add-on then asks the AI in the AI sidebar for you (one short request, no card text): the AI, connected to
-  Anki, reads the pairs through the new `anking_matches` tool and removes the ones that aren't the same concept
-  with `anking_matches_prune`. The window reloads by itself as the AI works (**Reload** does it by hand), and
-  **Move to subdeck** moves those into a new AnKing subdeck named like your deck (asks
-  first, one undo step); cards already in a subdeck, for example from an overlapping deck, stay where they are.
-- **Find matching AnKing cards: answer check.** A second matching pass compares the *answers* of each pair (cloze
-  answers, or the Back field) and drops AnKing cards on the same topic that ask for something else, so there's
-  much less to prune. Synonyms, abbreviations, vitamin names, organ words, drug classes and up/down direction are
-  understood, and AnKing clozing another part of the same fact still counts. The results show an **Answer match**
-  column, and the AI check now sees both answers and is asked to compare them first.
+  "AnKingMed" or "AnKing"). **Move to subdeck** moves the matched cards into a new AnKing subdeck named like
+  your deck (asks first, one undo step); cards already in a subdeck, for example from an overlapping deck, stay
+  where they are. Finding and moving work fully offline.
+  Optional, with internet: **Check with AI** sends one short request (no card text) to the AI in the AI sidebar;
+  the AI, connected to Anki, reads the matched pairs from a match cache through the new `anking_matches` tool and
+  removes the ones that aren't the same concept with `anking_matches_prune`. The window reloads by itself as the
+  AI works (**Reload** does it by hand), and Move to subdeck then moves only what's left.
+  The deck dropdown is a collapsible deck tree like Anki's deck list, with a filter box: type part of a deck's
+  name and press Enter.
+- **Find matching AnKing cards: answer check.** A second offline matching pass compares the *answers* of each pair
+  (cloze answers, or the Back field) and drops AnKing cards on the same topic that ask for something else, so
+  there's much less to prune. Synonyms, abbreviations, vitamin names, organ words, drug classes and up/down
+  direction are understood, and AnKing clozing another part of the same fact still counts. The results show an
+  **Answer match** column, and Check with AI now sees both answers and is asked to compare them first.
 
 ## 0.1.0
 

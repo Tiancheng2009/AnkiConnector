@@ -2,25 +2,25 @@
 body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
-Matching runs in two passes, offline (no network), and never changes the collection:
+Works fully offline: Find matches runs in two passes on the bundled data (no network) and never changes the
+collection:
   1. the bundled index finds up to CANDIDATES AnKing notes on the same topic as each of your cards (keywords and
      lexicon entities across the whole card);
   2. the answer check (anking_answer.py) compares what each pair actually asks you to recall, the cloze answers or
      the Back field, with synonyms, abbreviations, drug classes and up/down direction normalised. Pairs whose answers
      are about different things are dropped; the best TOP_K left per card are kept.
-It saves every
-(your note, matched AnKing note) pair to the match cache (anking_cache.py), each side labelled, and then asks the AI
-chosen in AIConnector > AI sidebar settings for you: one short request goes into the AI sidebar's chat (no card
-text). The AI, connected to Anki, reads the pairs from the cache with the add-on's anking_matches tool, judges
-whether each tests the same concept, and removes the ones that don't with anking_matches_prune. The window watches
-the cache and reloads by itself whenever it changes ("Reload" does the same by hand).
+"Move to subdeck" (shows up once Find matches has been clicked) can move the matches straight away, so AnKing
+subdecks can be made with no internet. It asks first and is one Edit > Undo step, and moves the matched AnKing cards
+into a new subdeck of the AnKing deck with the same name as your deck: matches for "Pharm" go to
+"AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in a subdeck under it
+(for example moved there for another of your decks that overlaps) stays where it is.
 
-"Show in Browser" opens the matched (after Reload: the kept) AnKing notes in Anki's Browser. "Move to subdeck" shows
-up once Find matches has been clicked and turns on once the AI has finished its check and Reload has been clicked.
-It (asks first, one Edit > Undo step) moves the kept AnKing cards into a new subdeck of the AnKing deck with the
-same name as your deck: matches for "Pharm" go to "AnKing Step Deck::Pharm". Only cards sitting directly in the
-AnKing deck move; a card already in a subdeck under it (for example moved there for another of your decks that
-overlaps) stays where it is.
+Optional AI check (needs internet): Find matches also saves every (your note, matched AnKing note) pair to the match
+cache (anking_cache.py), each side labelled. "Check with AI" sends one short request (no card text) into the AI
+sidebar's chat for the AI chosen in AIConnector > AI sidebar settings. The AI, connected to Anki, reads the pairs
+with the add-on's anking_matches tool and removes the ones that aren't the same concept with anking_matches_prune.
+The window watches the cache and reloads by itself whenever it changes ("Reload" does the same by hand); Move then
+moves only what's left. Nothing goes to the AI unless "Check with AI" is clicked (or the user asks their AI).
 
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
 """
@@ -67,6 +67,32 @@ def anking_decks(names: list[str]) -> list[str]:
 def deck_choices(names: list[str]) -> list[str]:
     """The decks to offer: every deck that isn't an AnKing deck, sorted like Anki's deck list."""
     return sorted((n for n in names if not is_anking_deck(n)), key=lambda n: n.lower().split("::"))
+
+
+def deck_tree(names: list[str]) -> list[dict]:
+    """Nest deck names the way Anki's deck list does: one node per "::" level, each
+    {"label": last part, "name": full name, "pickable": whether it's one of names, "children": [...]}.
+    A parent missing from names (e.g. an AnKing parent left out of the picker) is still shown, but not pickable."""
+    picks = set(names)
+    roots: list[dict] = []
+    nodes: dict[str, dict] = {}
+    for full in sorted(names, key=lambda n: n.lower().split("::")):
+        siblings, path = roots, []
+        for part in full.split("::"):
+            path.append(part)
+            key = "::".join(path)
+            node = nodes.get(key)
+            if node is None:
+                node = nodes[key] = {"label": part, "name": key, "pickable": key in picks, "children": []}
+                siblings.append(node)
+            siblings = node["children"]
+    return roots
+
+
+def deck_matches_filter(name: str, text: str) -> bool:
+    """The deck picker's filter: every word typed appears somewhere in the deck's full name (any case)."""
+    hay = name.casefold()
+    return all(w in hay for w in text.casefold().split())
 
 
 def note_text(fields: list[tuple[str, str]]) -> str:
@@ -385,9 +411,12 @@ def cache_cards(nids: list[int], texts: list[str], results: list[dict], per_card
 def reload_text(cache: dict, n_kept_notes: int) -> str:
     """The headline after Reload."""
     left, total = len(cache["pairs"]), sum(len(c["pairs"]) for c in cache["cards"])
+    if not cache.get("checked") and not cache.get("ai_requested"):
+        return (f"Matches from {cache['your_deck']}: {n_kept_notes} AnKing note{'s' if n_kept_notes != 1 else ''} "
+                "(not checked by an AI). Move to subdeck moves them; Check with AI is optional.")
     if not cache.get("checked"):
         return (f"The AI is checking the matches from {cache['your_deck']} ({left} of {total} pairs left so far). "
-                "This window updates by itself when it's done.")
+                "This window updates by itself when it's done; Move to subdeck moves what's left now.")
     if not n_kept_notes:
         return f"The AI checked the matches from {cache['your_deck']}: none test the same concept. Nothing to move."
     return (f"The AI checked the matches from {cache['your_deck']} and kept {left} of {total} pairs "
@@ -439,9 +468,137 @@ def _refresh_anki(mw: Any) -> None:
                 pass
 
 
+def _deck_picker(names: list[str]):
+    """A QComboBox of the full deck names (so currentText()/findText()/setCurrentText() keep working) whose dropdown
+    is a collapsible deck tree with a filter box, like Anki's deck list, instead of one long flat list."""
+    from aqt.qt import QComboBox, QFrame, QKeyEvent, QLineEdit, QPoint, Qt, QTreeWidget, QTreeWidgetItem, QVBoxLayout
+
+    role = Qt.ItemDataRole.UserRole
+
+    class DeckPicker(QComboBox):
+        def __init__(self) -> None:
+            super().__init__()
+            self.addItems(names)
+            self._tree_data = deck_tree(names)
+            self._popup: Any = None
+
+        def showPopup(self) -> None:  # noqa: N802 (Qt override)
+            popup = QFrame(self, Qt.WindowType.Popup)
+            popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            popup.setFrameShape(QFrame.Shape.StyledPanel)
+            layout = QVBoxLayout(popup)
+            layout.setContentsMargins(4, 4, 4, 4)
+            search = QLineEdit()
+            search.setPlaceholderText("Filter decks")
+            search.setClearButtonEnabled(True)
+            layout.addWidget(search)
+            tree = QTreeWidget()
+            tree.setHeaderHidden(True)
+            tree.setUniformRowHeights(True)
+            layout.addWidget(tree)
+            items: list[Any] = []
+            current = self.currentText()
+            current_item = None
+
+            def add(parent: Any, node: dict) -> None:
+                nonlocal current_item
+                item = QTreeWidgetItem(parent, [node["label"]])
+                item.setData(0, role, node["name"])
+                item.setToolTip(0, node["name"])
+                if not node["pickable"]:
+                    item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                    font = item.font(0)
+                    font.setItalic(True)
+                    item.setFont(0, font)
+                if node["name"] == current:
+                    current_item = item
+                items.append(item)
+                for child in node["children"]:
+                    add(item, child)
+
+            for node in self._tree_data:
+                add(tree, node)
+            if current_item is not None:
+                parent = current_item.parent()
+                while parent is not None:
+                    parent.setExpanded(True)
+                    parent = parent.parent()
+                tree.setCurrentItem(current_item)
+
+            def pick(item: Any) -> None:
+                if item is None:
+                    return
+                if not item.flags() & Qt.ItemFlag.ItemIsSelectable:
+                    item.setExpanded(not item.isExpanded())
+                    return
+                i = self.findText(item.data(0, role))
+                if i >= 0:
+                    self.setCurrentIndex(i)
+                popup.close()
+
+            def apply_filter(text: str) -> None:
+                if not text.strip():
+                    for item in items:
+                        item.setHidden(False)
+                    tree.collapseAll()
+                    if current_item is not None:
+                        tree.setCurrentItem(current_item)
+                        tree.scrollToItem(current_item)
+                    return
+                for item in reversed(items):  # children before parents: a parent stays to show a matching child
+                    shown = deck_matches_filter(item.data(0, role), text) or any(
+                        not item.child(k).isHidden() for k in range(item.childCount()))
+                    item.setHidden(not shown)
+                tree.expandAll()
+                first = next((it for it in items if not it.isHidden() and it.flags() & Qt.ItemFlag.ItemIsSelectable
+                              and deck_matches_filter(it.data(0, role), text)), None)
+                if first is not None:
+                    tree.setCurrentItem(first)
+                    tree.scrollToItem(first)
+
+            def search_keys(event: QKeyEvent) -> None:
+                if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    pick(tree.currentItem())
+                elif event.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_PageDown, Qt.Key.Key_PageUp):
+                    tree.setFocus()
+                    tree.keyPressEvent(event)
+                else:
+                    QLineEdit.keyPressEvent(search, event)
+
+            search.keyPressEvent = search_keys
+            search.textChanged.connect(apply_filter)
+            tree.itemClicked.connect(lambda item, _col: pick(item))
+            tree.itemActivated.connect(lambda item, _col: pick(item))
+            def forget(*_: Any, mine: Any = popup) -> None:  # only if no newer dropdown has opened since
+                if self._popup is mine:
+                    self._popup = None
+
+            popup.destroyed.connect(forget)
+            self._popup = popup
+
+            screen = self.screen().availableGeometry()
+            width = max(self.width(), 360)
+            height = min(460, max(200, screen.height() // 2))
+            pos = self.mapToGlobal(QPoint(0, self.height()))
+            if pos.y() + height > screen.bottom():
+                pos = self.mapToGlobal(QPoint(0, -height))
+            popup.setGeometry(pos.x(), max(screen.top(), pos.y()), width, height)
+            popup.show()
+            search.setFocus()
+            if current_item is not None:
+                tree.scrollToItem(current_item)
+
+        def hidePopup(self) -> None:  # noqa: N802 (Qt override)
+            if self._popup is not None:
+                self._popup.close()
+            super().hidePopup()
+
+    return DeckPicker()
+
+
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QApplication, QComboBox, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
+    from aqt.qt import (QAbstractItemView, QApplication, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
                         QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
                         QTableWidgetItem, QTimer, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning, tooltip
@@ -461,17 +618,16 @@ def show_window() -> None:
     layout = QVBoxLayout(dialog)
 
     intro = QLabel("Pick one of your own decks. Each of its cards is compared with AnKing Step 1 v12 to find the "
-                   "AnKing cards on the same topic, and then their answers are compared to keep the ones that ask "
-                   "for the same thing. Then the AI you chose for the AI sidebar (connected to Anki) "
-                   "is asked to remove the matches that aren't the same concept; this window updates by itself. "
-                   "Move to subdeck moves what it kept.")
+                   "AnKing cards on the same topic, offline, and then their answers are compared to keep the ones "
+                   "that ask for the same thing. Move to subdeck puts them into a subdeck of AnKing named like your "
+                   "deck. Optional, with internet: Check with AI has the AI you chose for the AI sidebar remove the "
+                   "matches that aren't the same concept first.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
 
     deck_row = QHBoxLayout()
     deck_row.addWidget(QLabel("Your deck:"))
-    deck_box = QComboBox()
-    deck_box.addItems(decks)
+    deck_box = _deck_picker(decks)
     deck_box.setMinimumWidth(320)
     deck_row.addWidget(deck_box, 1)
     deck_count = QLabel()
@@ -529,6 +685,11 @@ def show_window() -> None:
     buttons = QHBoxLayout()
     find = QPushButton("Find matches")
     find.setDefault(True)
+    check_ai = QPushButton("Check with AI")
+    check_ai.setToolTip("Optional, needs internet: the AI in the AI sidebar (connected to Anki) removes the matches "
+                        "that aren't the same concept. Move to subdeck works without it.")
+    check_ai.hide()   # shows up once Find matches has been clicked
+    check_ai.setEnabled(False)
     reload_button = QPushButton("Reload")
     reload_button.setToolTip("Show the matches the AI kept (read from the match cache)")
     browse = QPushButton("Show in Browser")
@@ -542,6 +703,7 @@ def show_window() -> None:
     copy.setEnabled(False)
     reload_button.setEnabled(anking_cache.load(mw.col.path) is not None)
     buttons.addWidget(find)
+    buttons.addWidget(check_ai)
     buttons.addWidget(reload_button)
     buttons.addWidget(browse)
     buttons.addWidget(move)
@@ -633,12 +795,14 @@ def show_window() -> None:
             except OSError as e:
                 text += f"\nCouldn't save the matches for the AI check: {e}"
                 cache = None
+        if state["present"]:
+            text += ("\nClick Move to subdeck to put the matched AnKing cards into a subdeck named like your deck "
+                     "(works offline). Optional: Check with AI first, to keep only the same-concept matches.")
         state["summary"] = text
         headline.setText(text)
-        if cache is not None:
-            ask_ai(cache)
         browse.setEnabled(bool(state["present"]))
-        move.setEnabled(False)   # on once the AI has checked the matches and they're reloaded
+        move.setEnabled(bool(state["present"]))
+        check_ai.setEnabled(cache is not None)
         copy.setEnabled(bool(rows))
 
     def run() -> None:
@@ -653,6 +817,8 @@ def show_window() -> None:
         browse.setEnabled(False)
         move.show()
         move.setEnabled(False)
+        check_ai.show()
+        check_ai.setEnabled(False)
         copy.setEnabled(False)
         if not texts:
             headline.setText(summary_text([], 0, 0, 0, 0))
@@ -723,6 +889,25 @@ def show_window() -> None:
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
 
+    def check_with_ai() -> None:
+        if state["running"] or mw.col is None:
+            return
+        cache = anking_cache.load(mw.col.path)
+        if cache is None or not cache["pairs"]:
+            headline.setText("There are no matches to check. Click Find matches first.")
+            return
+        state.setdefault("summary", f"Matches from {cache['your_deck']}.")
+        cache["ai_requested"] = True
+        try:
+            anking_cache.save(cache)
+            state["mtime"] = _cache_mtime()
+        except OSError as e:
+            headline.setText(f"Couldn't save the matches for the AI check: {e}")
+            return
+        fill_table(anking_cache.rows(cache))
+        check_ai.setEnabled(False)
+        ask_ai(cache)
+
     def ask_ai(cache: dict) -> None:
         name = _ai_name()
         n = len(cache["pairs"])
@@ -730,13 +915,15 @@ def show_window() -> None:
                    "updates by itself.")
 
         def sent(ok: bool, message: str) -> None:
-            if not ok and state.get("summary") is not None:
-                headline.setText(f"{state['summary']}\nCouldn't ask {name} in the AI sidebar: {message}\n{by_hand}")
+            if not ok:
+                check_ai.setEnabled(True)
+                headline.setText(f"{state['summary']}\nCouldn't ask {name} in the AI sidebar: {message}\n{by_hand}\n"
+                                 "Move to subdeck works without it.")
 
         headline.setText(f"{state['summary']}\nAsking {name} in the AI sidebar to check the {n} match pair"
                          f"{'s' if n != 1 else ''} (it reads them from Anki itself). This window updates by itself "
                          f"when it's done. If {name} can't reach Anki, connect it first (AIConnector > Connect "
-                         "ChatGPT or Claude...).")
+                         "to AI...).")
         try:
             started = _ask_ai(ai_request(cache["your_deck"], n), sent)
         except Exception as e:  # noqa: BLE001 - never crash Anki
@@ -771,7 +958,9 @@ def show_window() -> None:
         browse.setEnabled(bool(state["present"]))
         copy.setEnabled(bool(state["rows"]))
         move.show()
-        move.setEnabled(bool(cache.get("checked")) and bool(state["present"]))
+        move.setEnabled(bool(state["present"]))
+        check_ai.show()
+        check_ai.setEnabled(not cache.get("checked") and not cache.get("ai_requested") and bool(cache["pairs"]))
 
     def copy_results() -> None:
         QApplication.clipboard().setText(results_tsv(state["rows"]))
@@ -783,6 +972,7 @@ def show_window() -> None:
     browse.clicked.connect(show_in_browser)
     move.clicked.connect(move_to_subdeck)
     reload_button.clicked.connect(reload_cache)
+    check_ai.clicked.connect(check_with_ai)
     copy.clicked.connect(copy_results)
 
     # The list of systems comes from the index; load it in the background so the window opens at once.
