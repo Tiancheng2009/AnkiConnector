@@ -179,8 +179,9 @@ def _make_profile(parent: Any) -> Any:
         profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
     else:
         profile = QWebEngineProfile(parent)  # off the record: memory only
-    # Some sign-in pages turn away browsers that name themselves "QtWebEngine"; it is Chromium underneath.
-    profile.setHttpUserAgent(re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent()))
+    # The browser keeps its own name ("... QtWebEngine/... Chrome/..."). Passing it off as plain Chrome made Google
+    # sign-in pick methods only real Chrome has, then give up and close its window (AnkiTerminator, whose Google
+    # sign-in works, leaves the name alone too).
     profile.downloadRequested.connect(lambda item: item.cancel())  # nothing is ever saved to the computer
     return profile
 
@@ -232,33 +233,46 @@ def _page_class() -> type:
         (sidebar_sites.allowed_in_panel). Anything else opens in the user's own browser instead, so a look-alike
         sign-in page can never appear here, where there is no address bar to check."""
 
-        def __init__(self, profile: Any, parent: Any, site_key: Callable[[], str]) -> None:
+        def __init__(self, profile: Any, parent: Any, site_key: Callable[[], str],
+                     on_blocked: Callable[[str], None] | None = None) -> None:
             super().__init__(profile, parent)
             self.site_key = site_key
+            self.on_blocked = on_blocked  # set in a sign-in window: say a page was blocked, keep the window
             self.navigated = False
+            self.trail: list[str] = []  # where a sign-in window went (no queries), for the note if it closes
             _lock_down(self)
 
         def acceptNavigationRequest(self, url: Any, kind: Any, is_main_frame: bool) -> bool:
             if not is_main_frame:
                 return True  # frames inside an allowed page (e.g. a bot check); they can't change the address
+            ok = self._allowed(url, kind)
+            self.trail = (self.trail + [("" if ok else "blocked ") + _short_address(url.toString())])[-6:]
+            if not ok:
+                if self.on_blocked:
+                    self.on_blocked(url.toString())
+                else:
+                    _open_outside(url)
+            return ok
+
+        def _allowed(self, url: Any, kind: Any) -> bool:
             first, self.navigated = not self.navigated, True
-            if url.scheme() == "about" and first:
-                return True  # a fresh page starts blank; never later (a blank page can be written into by others)
+            if url.scheme() == "about" and (first or self.on_blocked):
+                # a fresh page starts blank. In the panel, never later (a blank page can be written into by others);
+                # a sign-in window may pass through one, and its address bar then warns not to type anything.
+                return True
             if url.scheme() == "data" and kind == QWebEnginePage.NavigationType.NavigationTypeTyped:
                 return True  # setHtml(), never from a link
-            if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
-                return True
-            _open_outside(url)
-            return False
+            return sidebar_sites.allowed_in_panel(url.toString(), self.site_key())
 
         def createWindow(self, kind: Any) -> Any:
             tabs = (QWebEnginePage.WebWindowType.WebBrowserTab, QWebEnginePage.WebWindowType.WebBrowserBackgroundTab)
             if kind in tabs:
                 return ExternalLink(self.profile(), self)
-            # Sign-in pop-ups (Google, Apple, Microsoft) stay inside, so the session lands in this profile. They
-            # follow the same rules, and show their address with a lock. The window only appears once it has
-            # reached an allowed sign-in page: a pop-up that stays blank (which its opener could write a fake
-            # sign-in into) or goes anywhere else is never shown, and is thrown away.
+            # Sign-in pop-ups (Google, Apple) stay inside, so the session lands in this profile. Like a normal
+            # browser (and AnkiTerminator), the window opens at once and stays open until the page closes it or the
+            # user does. It follows the same rules as the panel: only the AI's own site and its official sign-in
+            # pages, never anything else. Its address bar shows the real address with a lock, or a warning on any
+            # other page; a page that isn't on the list is blocked and named, so it can be added if it should be.
             popup = QDialog(mw)
             popup.setWindowTitle("Sign in")
             popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -266,26 +280,83 @@ def _page_class() -> type:
             layout = QVBoxLayout(popup)
             layout.setContentsMargins(0, 0, 0, 0)
             address = _address_label(popup)
+            address.setWordWrap(True)
             layout.addWidget(address)
             view = QWebEngineView(popup)
             page = Page(self.profile(), view, self.site_key)
             view.setPage(page)
             layout.addWidget(view)
+            key = self.site_key
+
+            def warn(text: str) -> None:
+                address.setText(text)
+                address.setStyleSheet("color: #c0392b;")
+                address.show()
 
             def url_changed(url: Any) -> None:
-                if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
-                    _show_address(address, url.toString(), self.site_key(), True)
-                    if not popup.isVisible():
-                        popup.show()
-                elif popup.isVisible():
-                    popup.close()
+                text = url.toString()
+                if sidebar_sites.allowed_in_panel(text, key()):
+                    address.setStyleSheet("")
+                    _show_address(address, text, key(), True)
+                elif url.scheme() == "about" or not text:
+                    warn("\u26A0 Blank page: not a sign-in page. Don't type anything here.")
+                else:
+                    warn(f"\u26A0 Not a sign-in page: {_short_address(text)}")
 
+            def blocked(url: str) -> None:
+                note = _sign_in_blocked_note(url)
+                warn(note)
+                if _dock is not None:
+                    _dock.say(note, error=True)
+                    _dock.sign_in_note = True
+
+            def load_finished(ok: bool) -> None:
+                if not ok:
+                    page.trail = (page.trail + ["couldn't load"])[-6:]
+
+            def close_requested() -> None:
+                """The page closed its window: normal once signing in is done. If the panel still isn't on the
+                chat a moment later, say so, with where the window went."""
+                steps = " \u2192 ".join(page.trail) or "none"
+                popup.close()
+
+                def check() -> None:
+                    if _dock is not None and _dock.site_key == key() and not _dock.on_chat_page():
+                        _dock.say(f"{_sign_in_closed_note()}\nSteps: {steps}", error=True)
+                        _dock.sign_in_note = True
+                QTimer.singleShot(4000, check)
+
+            page.on_blocked = blocked
             view.urlChanged.connect(url_changed)
-            page.windowCloseRequested.connect(popup.close)
-            QTimer.singleShot(30000, lambda: None if popup.isVisible() else popup.close())
+            view.loadFinished.connect(load_finished)
+            page.windowCloseRequested.connect(close_requested)
+            warn("Opening the sign-in page\u2026")
+            address.setStyleSheet("color: palette(mid);")
+            QTimer.singleShot(0, popup.show)
             return page
 
     return Page
+
+
+def _short_address(url: str) -> str:
+    """An address without its query or fragment (those can hold one-time sign-in codes), kept short."""
+    head = re.split(r"[?#]", url, 1)[0]
+    return head[:90] + ("…" if len(head) > 90 else "")
+
+
+def _sign_in_blocked_note(url: str) -> str:
+    """A sign-in window tried to open a page that isn't on the sidebar's list."""
+    host = sidebar_sites.host_of(url)
+    where = host or _short_address(url) or "a page"
+    extra = "" if host else " (not a secure https page)"
+    return (f"\u26A0 Blocked: {where}{extra} isn't on the sidebar's list of sign-in pages, so sign-in stopped "
+            "there. If you trust it, ask for it to be added to the list.")
+
+
+def _sign_in_closed_note() -> str:
+    """The sign-in page closed its own window, but the sidebar still isn't signed in."""
+    return ("The sign-in window closed, but the sidebar still isn't signed in. Press the sign-in button again; if "
+            "this keeps happening, copy this note (including the steps) and send it along.")
 
 
 def _address_label(parent: Any) -> QLabel:
@@ -321,6 +392,7 @@ class SidebarDock(QDockWidget):
         layout.addWidget(self.address)
         self.status = QLabel("", body)
         self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)  # so it can be copied
         self.status.hide()
         layout.addWidget(self.status)
         self.view = QWebEngineView(body)
@@ -333,11 +405,25 @@ class SidebarDock(QDockWidget):
         self.loaded = False
         self.sender: Any = None  # the search in progress (or a note that the card is being read)
         self.view.loadStarted.connect(lambda: setattr(self, "loaded", False))
-        self.view.loadFinished.connect(lambda _ok: setattr(self, "loaded", True))
-        self.view.urlChanged.connect(lambda url: _show_address(self.address, url.toString(), self.site_key))
+        self.view.loadFinished.connect(self._load_finished)
+        self.sign_in_note = False  # a note about the sign-in window, cleared once the chat page is reached
+        self.view.urlChanged.connect(self._url_changed)
         self.open_site(chosen_site())
         self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
         self.visibilityChanged.connect(_sync_menu)
+
+    def _url_changed(self, url: Any) -> None:
+        _show_address(self.address, url.toString(), self.site_key)
+        self._clear_sign_in_note()
+
+    def _load_finished(self, _ok: bool) -> None:
+        self.loaded = True
+        self._clear_sign_in_note()
+
+    def _clear_sign_in_note(self) -> None:
+        if self.sign_in_note and self.on_chat_page():
+            self.sign_in_note = False
+            self.say("")
 
     def open_site(self, key: str) -> None:
         """Open the chosen AI: the user's project with their lecture PDFs if they set one, else a new chat."""
