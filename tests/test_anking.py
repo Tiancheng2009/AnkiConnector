@@ -197,6 +197,12 @@ def drive():
         app.processEvents()
         seen["clicked"] = box.currentText()
         seen["closed"] = box._popup is None
+        # Close and reopen at once: the old dropdown's cleanup must not wipe out the new one.
+        box.showPopup(); app.processEvents(); box.hidePopup(); box.showPopup()
+        for _ in range(5):
+            app.processEvents()
+        seen["reopened"] = box._popup is not None and box._popup.isVisible()
+        box.hidePopup(); app.processEvents()
         # Type to filter, Enter picks the first match.
         box.showPopup(); app.processEvents()
         QTest.keyClicks(app.focusWidget(), "step 1")
@@ -232,6 +238,7 @@ check("deck dropdown is a tree: top-level decks only, subdecks nested and collap
       "Peds" in seen["tree_tops"] and "Peds::Renal" not in seen["tree_tops"] and seen["nested"] == ["Renal"] and seen["collapsed"])
 check("clicking a subdeck in the tree picks it (full name) and closes the dropdown",
       seen["clicked"] == "Peds::Renal" and seen["closed"])
+check("closing and at once reopening the dropdown keeps the new one open", seen["reopened"])
 check("typing in the dropdown filters it; Enter picks the match", seen["filtered"] == "My Step 1 deck")
 check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing Step Deck</b>" in seen["target"])
 check("hint list: the 14 systems, each tickable", len(seen["hints"]) == 14 and "Cardio" in seen["hints"] and seen["checkable"])
