@@ -207,7 +207,12 @@ def scenario():
     yield from search("5 code-looking card: shortcut, Claude", shortcut)
     results.append({"step": "no alert ran in the chat page", "alerted": (yield ("js", m._dock.view, "window.alerted"))})
 
-    # 6. Sign out
+    # 6. Histology card (tagged "histology", a drawing of tissue): the note about histology goes with it
+    next_card()
+    yield ("sleep", 3.5)
+    yield from search("6 histology card")
+
+    # 7. Sign out
     folder = os.path.join(os.path.dirname(m.__file__), "user_files", "sidebar_browser")
     existed = os.path.isdir(folder)
     m.sign_out(False)

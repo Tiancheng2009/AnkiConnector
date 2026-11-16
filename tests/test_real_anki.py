@@ -81,16 +81,26 @@ def run_anki(mode, width=0):
 print("the worth-trying list, in real Anki")
 steps, raw, log = run_anki("scenario")
 check("Anki ran the whole list", "sign out" in steps and "CRASH" not in steps, (steps.get("CRASH"), log[-1500:]))
-PROMPT = "Help me understand this Anki flashcard:\n\n"
+import ast, re
+_src = open(os.path.join(ROOT, "sidebar.py"), encoding="utf-8").read()
+DEFAULT_PROMPT = ast.literal_eval(re.search(r"^DEFAULT_PROMPT = (\(.*?\n\))", _src, re.S | re.M).group(1))
+def flat(text):
+    """The stand-in chat page shows each pasted line as its own paragraph: compare text without blank lines."""
+    return re.sub(r"\n+", "\n", text or "").strip()
+DEFAULT_PROMPT = flat(DEFAULT_PROMPT)
+PROMPT = DEFAULT_PROMPT + "\nThe card:\n"
 def sent(name):
-    return ((steps.get(name) or {}).get("last_sent") or {})
+    r = dict((steps.get(name) or {}).get("last_sent") or {})
+    if "text" in r:
+        r["text"] = flat(r["text"])
+    return r
 check("Explain is in the bottom bar, right after Edit",
       (steps.get("button in the bottom bar") or {}).get("result") == {"text": "Explain", "nextToEdit": True})
 check("plain card sent", sent("1 plain card: button").get("text") == PROMPT + "What does the mitral valve prevent?")
 check("answer showing: only the front is sent (Basic)",
       sent("1b plain card: answer showing").get("text") == PROMPT + "What does the mitral valve prevent?")
 check("picture card: text and the picture", sent("2 picture card") ==
-      {"text": PROMPT + "[image 1]\n\nName the valve marked in red.", "files": 1}, sent("2 picture card"))
+      {"text": PROMPT + "[image 1]\nName the valve marked in red.", "files": 1}, sent("2 picture card"))
 check("cloze: the blank, not the answer",
       sent("3 cloze: question").get("text") == PROMPT + "The [...] is the heart's natural pacemaker.")
 check("answer showing: only the front is sent (Cloze, whose back doesn't repeat the front)",
@@ -112,6 +122,11 @@ check("the user's clipboard is back after every search",
       all(r.get("clipboard_after") == "my own clipboard text" for r in raw if "clipboard_after" in r))
 check("no step shows an error", not [r for r in raw if r.get("status") and r["step"] != "4a draft in the box"],
       [(r["step"], r.get("status")) for r in raw if r.get("status")])
+histo = sent("6 histology card")
+check("histology card: the picture, with a note that it's histology, under the standard instructions",
+      histo.get("files") == 1 and histo.get("text", "").startswith(DEFAULT_PROMPT)
+      and "This card is from my histology studies." in histo.get("text", "")
+      and histo.get("text", "").endswith("Identify this tissue."), histo)
 so = steps.get("sign out") or {}
 check("sign out deletes the saved sign-in and closes the sidebar",
       so.get("folder_existed") and so.get("folder_gone") and so.get("sidebar_closed") and so.get("menu_tick") is False, so)

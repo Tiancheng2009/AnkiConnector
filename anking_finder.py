@@ -2,19 +2,19 @@
 body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
-Finding matches never changes the collection, and runs offline on the bundled index (no network). It saves every
-(your note, matched AnKing note) pair to the match cache (anking_cache.py), each side labelled, and then asks the AI
-chosen in AIConnector > AI sidebar settings for you: one short request goes into the AI sidebar's chat (no card
-text). The AI, connected to Anki, reads the pairs from the cache with the add-on's anking_matches tool, judges
-whether each tests the same concept, and removes the ones that don't with anking_matches_prune. The window watches
-the cache and reloads by itself whenever it changes ("Reload" does the same by hand).
+Works fully offline: Find matches runs on the bundled index (no network) and never changes the collection, and
+"Move to subdeck" (shows up once Find matches has been clicked) can move the matches straight away, so AnKing
+subdecks can be made with no internet. It asks first and is one Edit > Undo step, and moves the matched AnKing cards
+into a new subdeck of the AnKing deck with the same name as your deck: matches for "Pharm" go to
+"AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in a subdeck under it
+(for example moved there for another of your decks that overlaps) stays where it is.
 
-"Show in Browser" opens the matched (after Reload: the kept) AnKing notes in Anki's Browser. "Move to subdeck" shows
-up once Find matches has been clicked and turns on once the AI has finished its check and Reload has been clicked.
-It (asks first, one Edit > Undo step) moves the kept AnKing cards into a new subdeck of the AnKing deck with the
-same name as your deck: matches for "Pharm" go to "AnKing Step Deck::Pharm". Only cards sitting directly in the
-AnKing deck move; a card already in a subdeck under it (for example moved there for another of your decks that
-overlaps) stays where it is.
+Optional AI check (needs internet): Find matches also saves every (your note, matched AnKing note) pair to the match
+cache (anking_cache.py), each side labelled. "Check with AI" sends one short request (no card text) into the AI
+sidebar's chat for the AI chosen in AIConnector > AI sidebar settings. The AI, connected to Anki, reads the pairs
+with the add-on's anking_matches tool and removes the ones that aren't the same concept with anking_matches_prune.
+The window watches the cache and reloads by itself whenever it changes ("Reload" does the same by hand); Move then
+moves only what's left. Nothing goes to the AI unless "Check with AI" is clicked (or the user asks their AI).
 
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
 """
@@ -330,9 +330,12 @@ def cache_cards(nids: list[int], texts: list[str], results: list[dict], per_card
 def reload_text(cache: dict, n_kept_notes: int) -> str:
     """The headline after Reload."""
     left, total = len(cache["pairs"]), sum(len(c["pairs"]) for c in cache["cards"])
+    if not cache.get("checked") and not cache.get("ai_requested"):
+        return (f"Matches from {cache['your_deck']}: {n_kept_notes} AnKing note{'s' if n_kept_notes != 1 else ''} "
+                "(not checked by an AI). Move to subdeck moves them; Check with AI is optional.")
     if not cache.get("checked"):
         return (f"The AI is checking the matches from {cache['your_deck']} ({left} of {total} pairs left so far). "
-                "This window updates by itself when it's done.")
+                "This window updates by itself when it's done; Move to subdeck moves what's left now.")
     if not n_kept_notes:
         return f"The AI checked the matches from {cache['your_deck']}: none test the same concept. Nothing to move."
     return (f"The AI checked the matches from {cache['your_deck']} and kept {left} of {total} pairs "
@@ -534,9 +537,9 @@ def show_window() -> None:
     layout = QVBoxLayout(dialog)
 
     intro = QLabel("Pick one of your own decks. Each of its cards is compared with AnKing Step 1 v12 to find the "
-                   "AnKing cards that fit it best. Then the AI you chose for the AI sidebar (connected to Anki) "
-                   "is asked to remove the matches that aren't the same concept; this window updates by itself. "
-                   "Move to subdeck moves what it kept.")
+                      "AnKing cards that fit it best, offline. Move to subdeck puts them into a subdeck of AnKing "
+                   "named like your deck. Optional, with internet: Check with AI has the AI you chose for the AI "
+                   "sidebar remove the matches that aren't the same concept first.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
 
@@ -599,6 +602,11 @@ def show_window() -> None:
     buttons = QHBoxLayout()
     find = QPushButton("Find matches")
     find.setDefault(True)
+    check_ai = QPushButton("Check with AI")
+    check_ai.setToolTip("Optional, needs internet: the AI in the AI sidebar (connected to Anki) removes the matches "
+                        "that aren't the same concept. Move to subdeck works without it.")
+    check_ai.hide()   # shows up once Find matches has been clicked
+    check_ai.setEnabled(False)
     reload_button = QPushButton("Reload")
     reload_button.setToolTip("Show the matches the AI kept (read from the match cache)")
     browse = QPushButton("Show in Browser")
@@ -612,6 +620,7 @@ def show_window() -> None:
     copy.setEnabled(False)
     reload_button.setEnabled(anking_cache.load(mw.col.path) is not None)
     buttons.addWidget(find)
+    buttons.addWidget(check_ai)
     buttons.addWidget(reload_button)
     buttons.addWidget(browse)
     buttons.addWidget(move)
@@ -699,12 +708,14 @@ def show_window() -> None:
             except OSError as e:
                 text += f"\nCouldn't save the matches for the AI check: {e}"
                 cache = None
+        if state["present"]:
+            text += ("\nClick Move to subdeck to put the matched AnKing cards into a subdeck named like your deck "
+                     "(works offline). Optional: Check with AI first, to keep only the same-concept matches.")
         state["summary"] = text
         headline.setText(text)
-        if cache is not None:
-            ask_ai(cache)
         browse.setEnabled(bool(state["present"]))
-        move.setEnabled(False)   # on once the AI has checked the matches and they're reloaded
+        move.setEnabled(bool(state["present"]))
+        check_ai.setEnabled(cache is not None)
         copy.setEnabled(bool(rows))
 
     def run() -> None:
@@ -719,6 +730,8 @@ def show_window() -> None:
         browse.setEnabled(False)
         move.show()
         move.setEnabled(False)
+        check_ai.show()
+        check_ai.setEnabled(False)
         copy.setEnabled(False)
         if not texts:
             headline.setText(summary_text([], 0, 0, 0, 0))
@@ -766,6 +779,25 @@ def show_window() -> None:
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
 
+    def check_with_ai() -> None:
+        if state["running"] or mw.col is None:
+            return
+        cache = anking_cache.load(mw.col.path)
+        if cache is None or not cache["pairs"]:
+            headline.setText("There are no matches to check. Click Find matches first.")
+            return
+        state.setdefault("summary", f"Matches from {cache['your_deck']}.")
+        cache["ai_requested"] = True
+        try:
+            anking_cache.save(cache)
+            state["mtime"] = _cache_mtime()
+        except OSError as e:
+            headline.setText(f"Couldn't save the matches for the AI check: {e}")
+            return
+        fill_table(anking_cache.rows(cache))
+        check_ai.setEnabled(False)
+        ask_ai(cache)
+
     def ask_ai(cache: dict) -> None:
         name = _ai_name()
         n = len(cache["pairs"])
@@ -773,13 +805,15 @@ def show_window() -> None:
                    "updates by itself.")
 
         def sent(ok: bool, message: str) -> None:
-            if not ok and state.get("summary") is not None:
-                headline.setText(f"{state['summary']}\nCouldn't ask {name} in the AI sidebar: {message}\n{by_hand}")
+            if not ok:
+                check_ai.setEnabled(True)
+                headline.setText(f"{state['summary']}\nCouldn't ask {name} in the AI sidebar: {message}\n{by_hand}\n"
+                                 "Move to subdeck works without it.")
 
         headline.setText(f"{state['summary']}\nAsking {name} in the AI sidebar to check the {n} match pair"
                          f"{'s' if n != 1 else ''} (it reads them from Anki itself). This window updates by itself "
                          f"when it's done. If {name} can't reach Anki, connect it first (AIConnector > Connect "
-                         "ChatGPT or Claude...).")
+                         "to AI...).")
         try:
             started = _ask_ai(ai_request(cache["your_deck"], n), sent)
         except Exception as e:  # noqa: BLE001 - never crash Anki
@@ -814,7 +848,9 @@ def show_window() -> None:
         browse.setEnabled(bool(state["present"]))
         copy.setEnabled(bool(state["rows"]))
         move.show()
-        move.setEnabled(bool(cache.get("checked")) and bool(state["present"]))
+        move.setEnabled(bool(state["present"]))
+        check_ai.show()
+        check_ai.setEnabled(not cache.get("checked") and not cache.get("ai_requested") and bool(cache["pairs"]))
 
     def copy_results() -> None:
         QApplication.clipboard().setText(results_tsv(state["rows"]))
@@ -826,6 +862,7 @@ def show_window() -> None:
     browse.clicked.connect(show_in_browser)
     move.clicked.connect(move_to_subdeck)
     reload_button.clicked.connect(reload_cache)
+    check_ai.clicked.connect(check_with_ai)
     copy.clicked.connect(copy_results)
 
     # The list of systems comes from the index; load it in the background so the window opens at once.

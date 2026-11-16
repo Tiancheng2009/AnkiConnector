@@ -272,7 +272,7 @@ try:
                                                       headers=H2).status_code == 200)
     client = second
 
-    print("== Check my connection, for real")
+    print("== Connection Status, for real")
     diag = load("diagnostics")
     denv = diag.Env(config=lambda: {"remote_access": True, "relay_url": RELAY}, collection_open=lambda: True,
                     call_mcp=server.handle, remote=remote, client=lambda: client, restart_client=client.start,

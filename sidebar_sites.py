@@ -64,14 +64,45 @@ CHAT_PATHS: dict[str, re.Pattern] = {
 }
 
 
-def is_chat_page(url: str, key: str) -> bool:
-    """An https page of the chosen AI's own site where the user chats with it themselves."""
+# The user's own project with their lecture PDFs (set in AI sidebar settings): a ChatGPT project, a Claude project
+# or a Gemini Gem. Gems share their address pattern with other people's Gems, so a Gem only counts as the user's own
+# when it is exactly the one they set.
+PROJECT_PATHS: dict[str, re.Pattern] = {
+    "chatgpt": re.compile(r"^/g/g-p-[\w-]+(/project)?/?$"),
+    "claude": re.compile(r"^/project/[\w-]+/?$"),
+    "gemini": re.compile(r"^/gem/[\w-]+/?$"),
+}
+
+
+def project_path(url: str, key: str) -> str | None:
+    """The path of the user's project address for this AI, or None if it isn't one (wrong site, not https, not a
+    project/Gem address)."""
+    if not isinstance(url, str) or len(url) > 300 or _host(url.strip()) not in CHAT_HOSTS.get(key, set()):
+        return None
+    try:
+        path = urlsplit(url.strip()).path
+    except ValueError:
+        return None
+    return path.rstrip("/") if PROJECT_PATHS[key].match(path) else None
+
+
+def project_url(url: str, key: str) -> str | None:
+    """The address to open for the user's project (https, the AI's own host, no query or fragment), or None."""
+    path = project_path(url, key)
+    return f"https://{_host(url.strip())}{path}" if path else None
+
+
+def is_chat_page(url: str, key: str, project: str | None = None) -> bool:
+    """An https page of the chosen AI's own site where the user chats with it themselves: their own chats, or chats
+    in the project they set (`project`, a path from project_path)."""
     if _host(url) not in CHAT_HOSTS.get(key, set()):
         return False
     try:
         path = urlsplit(url).path or "/"
     except ValueError:
         return False
+    if project and (path.rstrip("/") == project or path.startswith(project + "/")):
+        return True
     return bool(CHAT_PATHS[key].match(path))
 
 

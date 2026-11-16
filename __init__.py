@@ -1,6 +1,6 @@
 """AI Assistant Connector: lets ChatGPT and Claude chats use the open Anki collection over MCP.
 
-- Remote access (off by default; AIConnector > Connect ChatGPT or Claude...): a stable address through the
+- Remote access (off by default; AIConnector > Connect to AI...): a stable address through the
   AIConnector relay, with sign-in approved in Anki. See remote.py.
 - AI sidebar: an "Explain" button in the reviewer opens ChatGPT, Claude or Gemini beside the card and asks
   about it. See sidebar.py.

@@ -1,10 +1,10 @@
 """The AIConnector menu in Anki's menu bar (next to Help, like AnkiHub's), for people who aren't developers.
 
-"Connect ChatGPT or Claude...": turn on remote access, copy your own address into ChatGPT or Claude as a
+"Connect to AI...": turn on remote access, copy your own address into ChatGPT or Claude as a
 custom connector, approve it in Anki, and see or remove connected apps. The Claude desktop app can also use the
 anki-plus.mcpb extension instead, which works without the internet.
 
-"Check my connection": one click, no questions; runs every check (diagnostics.py) and explains what to do.
+"Connection Status": one click, no questions; runs every check (diagnostics.py) and explains what to do.
 
 "Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
 (anking_finder.py).
@@ -118,7 +118,7 @@ def approval_text(name: str, host: str, known: bool) -> tuple[str, str]:
         return (f"Allow {name} to use your Anki?",
                 f"{name} ({host}) is asking to use your Anki.\n\n"
                 f"It will be able to read your cards and make changes, within your AIConnector settings. "
-                f"You can remove it later in AIConnector > Connect ChatGPT or Claude.\n\n"
+                f"You can remove it later in AIConnector > Connect to AI.\n\n"
                 f"Only allow this if you just added the connector in {name} yourself.")
     return ("Unknown app wants to use your Anki",
             f"An app at {host} (it calls itself \"{name}\") is asking to use your Anki.\n\n"
@@ -192,7 +192,7 @@ def show_connect_window() -> None:
 
     global _dialog
     dialog = QDialog(mw)
-    dialog.setWindowTitle("AIConnector: Connect ChatGPT or Claude")
+    dialog.setWindowTitle("AIConnector: Connect to AI")
     layout = QVBoxLayout(dialog)
 
     switch = QCheckBox("Let my ChatGPT and Claude chats use Anki")
@@ -370,7 +370,7 @@ def _refresh_dialog() -> None:
         _dialog.refresh()
 
 
-# ---------------------------------------------------------------- Check my connection
+# ---------------------------------------------------------------- Connection Status
 
 def _diagnostics_env() -> diagnostics.Env:
     from . import server
@@ -399,7 +399,7 @@ def show_check_window() -> None:
     from aqt.utils import tooltip
 
     dialog = QDialog(mw)
-    dialog.setWindowTitle("AIConnector: Check my connection")
+    dialog.setWindowTitle("AIConnector: Connection Status")
     layout = QVBoxLayout(dialog)
     headline = QLabel()
     headline.setWordWrap(True)
@@ -493,7 +493,7 @@ def _show_anking_window() -> None:
 
 
 def update_menu() -> None:
-    """"Check my connection" only makes sense once ChatGPT/Claude access has been turned on."""
+    """"Connection Status" only makes sense once ChatGPT/Claude access has been turned on."""
     if _check_action is not None:
         _check_action.setVisible(remote_on())
 
@@ -505,10 +505,10 @@ def add_menu() -> QMenu:
         return existing
     menu = QMenu(MENU_TITLE, mw)
     global _check_action
-    connect_action = QAction("Connect ChatGPT or Claude...", menu)
+    connect_action = QAction("Connect to AI...", menu)
     connect_action.triggered.connect(show_connect_window)
     menu.addAction(connect_action)
-    _check_action = QAction("Check my connection", menu)
+    _check_action = QAction("Connection Status", menu)
     _check_action.triggered.connect(show_check_window)
     menu.addAction(_check_action)
     menu.addSeparator()
