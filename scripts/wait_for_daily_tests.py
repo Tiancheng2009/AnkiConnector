@@ -38,8 +38,16 @@ def runs_for(sha, branch):
 def tests_ran(run):
     """A run counts only if its test job ran (scheduled runs can skip it and still say success)."""
     jobs = get(f"/actions/runs/{run['id']}/jobs").get("jobs", [])
-    test = [j for j in jobs if j["name"] == "test"]
-    return bool(test) and test[0].get("conclusion") != "skipped", jobs
+    test = [j for j in jobs if is_test_job(j)]
+    return any(j.get("conclusion") != "skipped" for j in test), jobs
+
+
+def is_test_job(job, ref=None):
+    """The test job: "test", or one of the matrix jobs "test (main)", "test (beta-dev)"... (for `ref` if given)."""
+    name = job["name"]
+    if ref is not None and name.startswith("test ("):
+        return name == f"test ({ref})"
+    return name == "test" or name.startswith("test (")
 
 
 def main():

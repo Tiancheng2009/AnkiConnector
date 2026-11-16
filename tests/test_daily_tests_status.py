@@ -67,5 +67,39 @@ older = dict(run(2, 23, conclusion="failure"), jobs=[])
 check("a stale result is shown as older, not as the answer", "don't act on it" in dts.text(dts.report("stale", None, older)))
 check("--json output is JSON", json.loads(json.dumps(dts.report("passed", dict(r, jobs=[]), None)))["state"] == "passed")
 
+print("matrix runs (a scheduled run tests main and beta-dev as test (main) and test (beta-dev))")
+from wait_for_daily_tests import is_test_job, tests_ran
+def matrix(i, hours_ago, main="success", beta="success", conclusion=None):
+    r = run(i, hours_ago, conclusion=conclusion or ("success" if main == beta == "success" else "failure"))
+    jobs = [{"id": i * 10, "name": "preflight", "conclusion": "success"},
+            {"id": i * 10 + 1, "name": "test (main)", "conclusion": main},
+            {"id": i * 10 + 2, "name": "test (beta-dev)", "conclusion": beta}]
+    return r, jobs
+r1, j1 = matrix(1, 2, main="success", beta="failure")
+state, r, _ = dts.pick([r1], lambda r: (True, j1), NOW, 20, "main")
+check("main is judged by test (main): passes even when beta-dev's job failed", state == "passed", state)
+state, r, _ = dts.pick([r1], lambda r: (True, j1), NOW, 20, "beta-dev")
+check("and beta-dev by test (beta-dev)", state == "failed", state)
+r2, j2 = matrix(2, 2, main="failure", beta="success")
+check("main failing in a matrix run is a failure for main", dts.pick([r2], lambda r: (True, j2), NOW, 20, "main")[0] == "failed")
+ann = {21: [{"annotation_level": "failure", "title": "", "message": "main broke"}],
+       22: [{"annotation_level": "failure", "title": "", "message": "beta broke"}]}
+check("only the judged branch's errors are listed", dts.hints(j2, lambda jid: ann.get(jid, []), "main")[1]
+      == ["test (main): main broke"], dts.hints(j2, lambda jid: ann.get(jid, []), "main"))
+check("matrix test jobs count as the test job (wait_for_daily_tests.py)",
+      is_test_job({"name": "test (main)"}) and is_test_job({"name": "test"}) and not is_test_job({"name": "preflight"})
+      and is_test_job({"name": "test (main)"}, "main") and not is_test_job({"name": "test (beta-dev)"}, "main"))
+fake_get = lambda jobs: (lambda path: {"jobs": jobs})
+import wait_for_daily_tests as wfd
+real_get = wfd.get
+try:
+    wfd.get = fake_get([{"name": "test (main)", "conclusion": "success"}, {"name": "test (beta-dev)", "conclusion": "skipped"}])
+    ran_matrix = wfd.tests_ran({"id": 1})[0]
+    wfd.get = fake_get([{"name": "test (main)", "conclusion": "skipped"}])
+    skipped_matrix = wfd.tests_ran({"id": 1})[0]
+finally:
+    wfd.get = real_get
+check("a matrix run whose tests ran isn't mistaken for the skipped twin", ran_matrix and not skipped_matrix)
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

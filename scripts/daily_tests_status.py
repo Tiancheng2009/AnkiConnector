@@ -18,7 +18,7 @@ Read-only, no token needed (it sends GITHUB_TOKEN if set, for a higher rate limi
 import argparse, datetime as dt, json, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wait_for_daily_tests import get, tests_ran  # noqa: E402
+from wait_for_daily_tests import get, is_test_job, tests_ran  # noqa: E402
 
 ENVIRONMENT = ("network", "github", "runner", "browser")
 
@@ -27,7 +27,16 @@ def parse_time(s):
     return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
-def pick(runs, ran_of, now, within_hours):
+def outcome(run, ref):
+    """success/failure for `ref`: a scheduled run tests main and beta-dev in matrix jobs "test (main)" and
+    "test (beta-dev)", so judge only the ref's own job when there is one; otherwise the whole run."""
+    own = [j for j in run.get("jobs") or [] if j["name"] == f"test ({ref})"]
+    if own:
+        return own[0].get("conclusion")
+    return run["conclusion"]
+
+
+def pick(runs, ran_of, now, within_hours, ref=None):
     """(state, run, older): state is passed/failed/running/stale/none. ran_of(run) -> (tests_ran, jobs)."""
     older = None
     for r in sorted(runs, key=lambda r: r["created_at"], reverse=True):
@@ -40,14 +49,17 @@ def pick(runs, ran_of, now, within_hours):
         if now - parse_time(r["created_at"]) > dt.timedelta(hours=within_hours):
             older = r
             break
-        return ("passed" if r["conclusion"] == "success" else "failed"), r, None
+        return ("passed" if outcome(r, ref or r.get("head_branch")) == "success" else "failed"), r, None
     return ("stale" if older else "none"), None, older
 
 
-def hints(jobs, annotations_of):
-    """Pre-flight's warnings (environment) and the failed jobs' errors, from the run's annotations."""
+def hints(jobs, annotations_of, ref=None):
+    """Pre-flight's warnings (environment) and the failed jobs' errors, from the run's annotations (for a matrix run,
+    only the ref's own test job's errors)."""
     env, errors = [], []
     for j in jobs or []:
+        if is_test_job(j) and not is_test_job(j, ref):
+            continue
         for a in annotations_of(j["id"]):
             title, msg = a.get("title") or "", (a.get("message") or "").strip()
             if j["name"] == "preflight" and a.get("annotation_level") == "warning":
@@ -100,13 +112,16 @@ EXIT = {"passed": 0, "failed": 1, "running": 2, "stale": 2, "none": 2}
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--branch", default="main")
+    ap.add_argument("--ref", help="for a run that tests several branches (test (main), test (beta-dev)), the one to "
+                                  "judge; default: --branch")
     ap.add_argument("--within-hours", type=float, default=20)
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     try:
         runs = get(f"/actions/workflows/daily-tests.yml/runs?branch={a.branch}&per_page=30").get("workflow_runs", [])
-        state, run, older = pick(runs, tests_ran, dt.datetime.now(dt.timezone.utc), a.within_hours)
-        env, errors = (hints(run["jobs"], lambda jid: get(f"/check-runs/{jid}/annotations"))
+        ref = a.ref or a.branch
+        state, run, older = pick(runs, tests_ran, dt.datetime.now(dt.timezone.utc), a.within_hours, ref)
+        env, errors = (hints(run["jobs"], lambda jid: get(f"/check-runs/{jid}/annotations"), ref)
                        if state == "failed" else ((), ()))
     except (OSError, ValueError, KeyError) as e:
         print(f"ERROR: could not read GitHub's API: {e}")
