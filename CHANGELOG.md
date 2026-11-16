@@ -4,6 +4,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: the sign-in window no longer just vanishes.** If it closes before you're signed in (for
+  example Google closing it), the sidebar now says why and suggests "Continue with email", which works in the panel.
 - **AI sidebar: Explain.** A **Explain** button in the review screen opens ChatGPT, Claude or Gemini in a
   panel beside the card, pastes the front of the card (text and images) into the chat and sends it. No API key:
   you sign in once inside the panel. Choose the AI in **AIConnector > AI sidebar settings...**. A daily check spots it

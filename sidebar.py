@@ -272,20 +272,64 @@ def _page_class() -> type:
             view.setPage(page)
             layout.addWidget(view)
 
+            seen = {"host": ""}  # the sign-in page it last showed, for the note below
+
+            def closed_because(why: str) -> None:
+                """Say in the sidebar why the sign-in window went away, so it never just vanishes."""
+                if popup.isVisible():
+                    popup.close()
+                    if _dock is not None:
+                        _dock.say(why, error=True)
+                        _dock.sign_in_note = True
+
             def url_changed(url: Any) -> None:
-                if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
-                    _show_address(address, url.toString(), self.site_key(), True)
+                text = url.toString()
+                if sidebar_sites.allowed_in_panel(text, self.site_key()):
+                    seen["host"] = sidebar_sites.host_of(text)
+                    _show_address(address, text, self.site_key(), True)
                     if not popup.isVisible():
                         popup.show()
-                elif popup.isVisible():
-                    popup.close()
+                        if _dock is not None:
+                            _dock.say("")
+                else:
+                    closed_because(_sign_in_left_note(text, seen["host"]))
+
+            def close_requested() -> None:
+                closed_because(_sign_in_closed_note(seen["host"]))
 
             view.urlChanged.connect(url_changed)
-            page.windowCloseRequested.connect(popup.close)
+            page.windowCloseRequested.connect(close_requested)
             QTimer.singleShot(30000, lambda: None if popup.isVisible() else popup.close())
             return page
 
     return Page
+
+
+_EMAIL_TIP = ("If Google sign-in keeps closing, use \"Continue with email\" on the login page instead: it works "
+              "inside the sidebar.")
+
+
+def _sign_in_left_note(url: str, last_host: str) -> str:
+    """The sign-in window moved to a page the sidebar doesn't show (a blank page, an error page, or another site)."""
+    scheme = url.split(":", 1)[0].lower() if ":" in url else ""
+    host = sidebar_sites.host_of(url)
+    if host:
+        where = f"to {host} (which the sidebar doesn't show)"
+    elif scheme in ("about", "data", "blob"):
+        where = "to a blank page"
+    elif scheme == "chrome-error" or not url:
+        where = "to an error page (it couldn't load)"
+    else:
+        where = f"to a {scheme}: page"
+    after = f" after {last_host}" if last_host else ""
+    return f"The sign-in window closed: it went {where}{after}. {_EMAIL_TIP}"
+
+
+def _sign_in_closed_note(last_host: str) -> str:
+    """The sign-in page closed its own window (it finished, or gave up)."""
+    at = f" ({last_host})" if last_host else ""
+    return (f"The sign-in page{at} closed its own window. If you're now signed in, you can ignore this. "
+            + _EMAIL_TIP)
 
 
 def _address_label(parent: Any) -> QLabel:
@@ -333,11 +377,25 @@ class SidebarDock(QDockWidget):
         self.loaded = False
         self.sender: Any = None  # the search in progress (or a note that the card is being read)
         self.view.loadStarted.connect(lambda: setattr(self, "loaded", False))
-        self.view.loadFinished.connect(lambda _ok: setattr(self, "loaded", True))
-        self.view.urlChanged.connect(lambda url: _show_address(self.address, url.toString(), self.site_key))
+        self.view.loadFinished.connect(self._load_finished)
+        self.sign_in_note = False  # a note about the sign-in window, cleared once the chat page is reached
+        self.view.urlChanged.connect(self._url_changed)
         self.open_site(chosen_site())
         self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
         self.visibilityChanged.connect(_sync_menu)
+
+    def _url_changed(self, url: Any) -> None:
+        _show_address(self.address, url.toString(), self.site_key)
+        self._clear_sign_in_note()
+
+    def _load_finished(self, _ok: bool) -> None:
+        self.loaded = True
+        self._clear_sign_in_note()
+
+    def _clear_sign_in_note(self) -> None:
+        if self.sign_in_note and self.on_chat_page():
+            self.sign_in_note = False
+            self.say("")
 
     def open_site(self, key: str) -> None:
         """Open the chosen AI: the user's project with their lecture PDFs if they set one, else a new chat."""

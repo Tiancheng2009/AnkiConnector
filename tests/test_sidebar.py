@@ -396,6 +396,27 @@ wait_until(lambda: "https://example.com/article" in opened, 5)
 check("links the user clicks that open a new tab go to the user's browser",
       opened[-1:] == ["https://example.com/article"] and dock.on_chat_page(), opened)
 
+print("signing in: the sign-in window never just vanishes")
+before = {id(w) for w in QApplication.topLevelWidgets()}
+open_page(chat_page() + "<button id=g onclick=\"window.open('https://accounts.google.com/gsi/select','g',"
+          "'popup,width=500,height=600')\" style='position:absolute;top:20px;left:20px;font-size:30px'>Google</button>")
+QTest.mouseClick(dock.view.focusProxy(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(40, 35))
+popups = lambda: [w for w in QApplication.topLevelWidgets()
+                  if id(w) not in before and isinstance(w, QDialog) and w.isVisible()]
+wait_until(popups, 10)
+check("a Google sign-in pop-up from a click is shown", len(popups()) == 1, popups())
+if popups():
+    from aqt.qt import QWebEngineView as _View
+    popups()[0].findChild(_View).page().windowCloseRequested.emit()  # what Google's window.close() sends
+    wait_until(lambda: not popups(), 5)
+    check("when the sign-in page closes its window, the sidebar says so",
+          not popups() and dock.status.isVisible() and "closed its own window" in dock.status.text()
+          and "accounts.google.com" in dock.status.text() and "Continue with email" in dock.status.text(),
+          dock.status.text())
+    open_page(chat_page())
+    wait_until(lambda: not dock.status.isVisible(), 5)
+    check("the note goes away once the chat page is reached", not dock.status.isVisible(), dock.status.text())
+
 print("signing in: the real address is shown while signing in, hidden on the chat")
 open_page("<html><body><form><input type=email><input type=password></form></body></html>",
           "https://accounts.google.com/signin")
