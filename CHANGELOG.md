@@ -6,13 +6,15 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## 0.2.0
 
-- **SapBERT matching to AnKing (new, needs internet).** Ask ChatGPT or Claude something like "Use SapBERT to find the
-  AnKing cards that match my Pharm deck". SapBERT, a biomedical meaning model, compares every card of that deck
-  with all of AnKing Step 1 (v12) and reports each card's best AnKing notes with a score (0.80 and up = the same
-  fact). It runs in the cloud, not on your computer: nothing to install or set up, and about a minute for a
-  2,400-card deck. Only your deck's card text is sent, to the add-on's own SapBERT service through the same relay as
-  remote access; it keeps nothing. It only reads: no AnKing card is ever changed. The matches also go to the AnKing
-  match list, so **Check with AI** and **Move to subdeck** in **Find matching AnKing cards** work on them.
+- **SapBERT matching to AnKing (new, with internet).** In **AIConnector > Find matching AnKing cards**, **Find
+  matches** now uses SapBERT, a biomedical meaning model, whenever you're online: every card of your deck is compared
+  with *all* of AnKing Step 1 (v12), and the Score column is SapBERT's (0.80 and up = the same fact; about a minute
+  for a 2,400-card deck). A banner at the top of the window always says which way it matches: **Online** (SapBERT
+  in the cloud; your deck's card text is sent to the add-on's own SapBERT service, which keeps nothing),
+  **Offline** (nothing leaves your computer), or **Offline because SapBERT couldn't be reached** (with the reason;
+  the results then come from the offline matcher). Untick **Use SapBERT in the cloud** to match offline. Nothing to
+  install or set up. You can also ask ChatGPT or Claude: "Use SapBERT to find the AnKing cards that match my Pharm
+  deck". Either way it only reads: no AnKing card is ever changed.
 - **AI sidebar: signing out** now keeps deleting the saved sign-in until it's really gone.
 - **AI sidebar: Explain.** A **Explain** button in the review screen opens ChatGPT, Claude or Gemini in a
   panel beside the card, pastes the front of the card (text and images) into the chat and sends it. No API key:
@@ -34,6 +36,13 @@ Each version's section becomes the "What's new" part of its GitHub release.
   the AI, connected to Anki, reads the matched pairs from a match cache through the new `anking_matches` tool and
   removes the ones that aren't the same concept with `anking_matches_prune`. The window reloads by itself as the
   AI works (**Reload** does it by hand), and Move to subdeck then moves only what's left.
+  The deck dropdown is a collapsible deck tree like Anki's deck list, with a filter box: type part of a deck's
+  name and press Enter.
+- **Find matching AnKing cards: concept check.** A second offline matching pass scores each match with two
+  medical text-embedding models that ship with the add-on (PubMedBERT and SapBERT) and drops AnKing cards on the
+  same topic that test something else, so there's much less to prune. On held-out real cards the matches to review
+  fell from 152 to 85 and the share that really match rose from 24% to 42%, with as many cards still finding their
+  true match. The results show a **Concept match** column, and Check with AI now also sees both cards' answers.
 
 ## 0.1.0
 

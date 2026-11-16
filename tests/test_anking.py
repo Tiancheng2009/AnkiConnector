@@ -36,14 +36,22 @@ names = ["AnKing Step Deck", "AnKing Step Deck::Cardio", "ankingmed", "AnKing::R
          "Pharm::AnKing extras", "Default", "bio::Cells"]
 check("the AnKing deck (any of its download names, any case) and its subdecks are left out of the picker",
       af.deck_choices(names) == ["bio::Cells", "Default", "My AnKing notes", "Pharm::AnKing extras"])
+tree = af.deck_tree(["Anatomy::Clark", "Anatomy", "Default", "Anatomy::Clark::Upper limb", "bio::Cells"])
+check("deck picker nests decks like Anki's deck list",
+      [(n["label"], [c["label"] for c in n["children"]]) for n in tree] == [("Anatomy", ["Clark"]), ("bio", ["Cells"]), ("Default", [])]
+      and tree[0]["children"][0]["children"][0]["name"] == "Anatomy::Clark::Upper limb")
+check("a parent that isn't offered is shown but can't be picked",
+      tree[1]["pickable"] is False and tree[1]["children"][0]["pickable"] is True and tree[0]["pickable"] is True)
+check("deck filter: every word, any case, anywhere in the full name",
+      af.deck_matches_filter("Anatomy::Clark::Upper limb", "clark LIMB") and not af.deck_matches_filter("Anatomy::Clark", "limb"))
 check("the AnKing deck is found under each download name", af.anking_decks(names) == ["AnKing Step Deck", "ankingmed"])
 check("no AnKing deck: nothing to match to", af.anking_decks(["Default", "My AnKing notes"]) == [])
 check("cloze note: matches its Text field", af.note_text([("Text", "{{c1::Digoxin}} x"), ("Extra", "e")]) == "{{c1::Digoxin}} x")
 check("basic note: Front plus Back", af.note_text([("Front", "Q?"), ("Back", "A")]) == "Q? A")
 check("other note types: first two fields", af.note_text([("Term", "t"), ("Def", "d"), ("X", "x")]) == "t d")
 check("plain text for the table", af.plain("<b>{{c1::Lithium::drug}}</b>&nbsp;causes") == "Lithium causes")
-check("copy has a header and no stray tabs", af.results_tsv([("a\tb", "c", "0.50", "Renal", "Same concept (1)")]).splitlines()
-      == ["Your card\tBest AnKing match\tScore\tSystem\tAI check", "a b\tc\t0.50\tRenal\tSame concept (1)"])
+check("copy has a header and no stray tabs", af.results_tsv([("a\tb", "c", "0.50", "0.90", "Renal", "Same concept (1)")]).splitlines()
+      == ["Your card\tBest AnKing match\tScore\tConcept match\tSystem\tAI check", "a b\tc\t0.50\t0.90\tRenal\tSame concept (1)"])
 
 print("== the match cache")
 cache = cache_mod.build("Pharm", "/c.anki2", [
@@ -62,10 +70,10 @@ r = cache_mod.prune(cache, [2, 3, 99])
 check("pruning removes pairs, reports unknown numbers, isn't finished yet",
       r == {"removed": [2, 3], "unknown": [99], "pairs_left": 1, "checked": False})
 check("rows show what's left; a note of yours with nothing left says so", cache_mod.rows(cache) == [
-      ("mine A", "ak 11", "0.60", "Renal", "Not checked (1)"),
-      ("mine B" * 50, "No match left after the AI check", "", "", "Not the same concept")])
+      ("mine A", "ak 11", "0.60", "", "Renal", "Not checked (1)"),
+      ("mine B" * 50, "No match left after the AI check", "", "", "", "Not the same concept")])
 cache_mod.prune(cache, [], done=True)
-check("done marks it checked", cache["checked"] and cache_mod.rows(cache)[0][4] == "Same concept (1)")
+check("done marks it checked", cache["checked"] and cache_mod.rows(cache)[0][5] == "Same concept (1)")
 check("kept AnKing notes, once each", cache_mod.kept_anking_ids(cache) == [11])
 cache_mod.save(cache)
 check("saved and loaded for the same collection only", cache_mod.load("/c.anki2") == cache and cache_mod.load("/other.anki2") is None)
@@ -77,7 +85,7 @@ check("Reload headline, no AI used: the matches can be moved as they are",
       "(not checked by an AI). Move to subdeck moves them" in af.reload_text(fresh, 1))
 fresh["ai_requested"] = True
 check("Reload headline, AI still checking: Move moves what's left now", "The AI is checking" in af.reload_text(fresh, 1)
-      and "moves what's left now" in af.reload_text(fresh, 1) and cache_mod.rows(fresh)[0][4] == "Checking... (1)")
+      and "moves what's left now" in af.reload_text(fresh, 1) and cache_mod.rows(fresh)[0][5] == "Checking... (1)")
 fresh["checked"] = True
 check("Reload headline, AI done", "The AI checked the matches from Pharm and kept 1 of 1 pairs" in af.reload_text(fresh, 1))
 
@@ -120,6 +128,7 @@ lithium_best = found["results"][2]["matches"][0]["note_id"]
 as_anking_note("{{c1::Lithium}} causes {{c2::nephrogenic DI}}", lithium_best)
 # A second deck of yours that overlaps with the first: only the nephrotic card.
 peds = col.decks.id("Peds")
+col.decks.id("Peds::Renal")  # nested, for the deck picker's tree
 n = col.new_note(cloze); n["Text"] = cards[1]; col.add_note(n, peds)
 # The digoxin card's best match exists in the collection, but in another deck: it must not count as a match.
 digoxin_best = found["results"][0]["matches"][0]["note_id"]
@@ -172,7 +181,34 @@ def drive():
         pump(lambda: buttons["Find matches"].isEnabled())
         seen["hints"] = [hints.item(i).data(Qt.ItemDataRole.UserRole) for i in range(hints.count())]
         seen["checkable"] = all(hints.item(i).flags() & Qt.ItemFlag.ItemIsUserCheckable for i in range(hints.count()))
-        box.setCurrentText("My Step 1 deck")
+        # The dropdown is a deck tree: Peds::Renal sits under Peds, collapsed; click it there.
+        from aqt.qt import QTreeWidget
+        from PyQt6.QtTest import QTest
+        box.showPopup(); app.processEvents()
+        tree = box._popup.findChild(QTreeWidget)
+        tops = {tree.topLevelItem(i).text(0): tree.topLevelItem(i) for i in range(tree.topLevelItemCount())}
+        seen["tree_tops"] = sorted(tops)
+        peds_item = tops["Peds"]
+        seen["nested"] = [peds_item.child(i).text(0) for i in range(peds_item.childCount())]
+        seen["collapsed"] = not peds_item.isExpanded()
+        peds_item.setExpanded(True); app.processEvents()
+        renal = peds_item.child(0)
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualItemRect(renal).center())
+        app.processEvents()
+        seen["clicked"] = box.currentText()
+        seen["closed"] = box._popup is None
+        # Close and reopen at once: the old dropdown's cleanup must not wipe out the new one.
+        box.showPopup(); app.processEvents(); box.hidePopup(); box.showPopup()
+        for _ in range(5):
+            app.processEvents()
+        seen["reopened"] = box._popup is not None and box._popup.isVisible()
+        box.hidePopup(); app.processEvents()
+        # Type to filter, Enter picks the first match.
+        box.showPopup(); app.processEvents()
+        QTest.keyClicks(app.focusWidget(), "step 1")
+        QTest.keyClick(app.focusWidget(), Qt.Key.Key_Return)
+        app.processEvents()
+        seen["filtered"] = box.currentText()
         labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
         seen["count"] = "4 notes" in labels()
         buttons["Find matches"].click()
@@ -189,7 +225,7 @@ def drive():
                 hints.item(i).setCheckState(Qt.CheckState.Checked)
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() == 4)
-        seen["hinted_systems"] = {table.item(r, 3).text() for r in range(4)} - {""}
+        seen["hinted_systems"] = {table.item(r, 4).text() for r in range(4)} - {""}
     finally:
         d.accept()
 
@@ -198,6 +234,12 @@ af.show_window()
 
 check("window title", seen.get("title") == "AIConnector: Find matching AnKing cards")
 check("deck list leaves out the AnKing deck", "My Step 1 deck" in seen["decks"] and not any("AnKing" in x for x in seen["decks"]))
+check("deck dropdown is a tree: top-level decks only, subdecks nested and collapsed",
+      "Peds" in seen["tree_tops"] and "Peds::Renal" not in seen["tree_tops"] and seen["nested"] == ["Renal"] and seen["collapsed"])
+check("clicking a subdeck in the tree picks it (full name) and closes the dropdown",
+      seen["clicked"] == "Peds::Renal" and seen["closed"])
+check("closing and at once reopening the dropdown keeps the new one open", seen["reopened"])
+check("typing in the dropdown filters it; Enter picks the match", seen["filtered"] == "My Step 1 deck")
 check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing Step Deck</b>" in seen["target"])
 check("hint list: the 14 systems, each tickable", len(seen["hints"]) == 14 and "Cardio" in seen["hints"] and seen["checkable"])
 check("shows how many notes the deck has", seen["count"])
@@ -254,7 +296,7 @@ def drive_move(deck, answer, remove_anking=(), ai="off"):
                 buttons["Reload"].click()
             pump(lambda: False, 0.2)
             seen["reload_headline"] = labels()
-            seen["reload_rows"] = [[table.item(r, c).text() for c in range(5)] for r in range(table.rowCount())]
+            seen["reload_rows"] = [[table.item(r, c).text() for c in range(6)] for r in range(table.rowCount())]
             af.ask_move = lambda text: (asked.append(text), answer)[1]
             seen["move_enabled"] = buttons["Move to subdeck"].isEnabled()
             buttons["Move to subdeck"].click()
@@ -291,7 +333,7 @@ check("Check with AI (optional) sends one request, with no card text", len(reque
 check("the AI reads the pairs from the cache, each side labelled", seen["ai_saw"]["your_deck"] == "My Step 1 deck"
       and all("your_note" in i and "anking_notes" in i for i in seen["ai_saw"]["items"]))
 check("once the AI is done, the window reloads by itself", "The AI checked the matches from My Step 1 deck"
-      in seen["reload_headline"] and any(r[4] == "Not the same concept" for r in seen["reload_rows"]))
+      in seen["reload_headline"] and any(r[5] == "Not the same concept" for r in seen["reload_rows"]))
 check("a match the AI removed is never moved", deck_of(lithium_best) == ["AnKing Step Deck"]
       and "Nothing to move." in seen["move_headline"])
 

@@ -363,14 +363,16 @@ earlier = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.py",
            "config.json", "config.md", "manifest.json", "remote.py", "server.py", "setup.py", "tools.py"]
 check("every earlier file is still in the release", all(f in names for f in earlier))
 check("the feature and its index are in the release", all(f in names for f in [
-      "anking_finder.py", "anking_cache.py", "anking_bundle/__init__.py", "anking_bundle/anking_match.py",
-      "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz"]))
+      "anking_finder.py", "anking_cache.py", "anking_concept.py", "anking_embed.py", "anking_bundle/__init__.py",
+      "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz",
+      "anking_bundle/embed_pubmedbert.bin.gz", "anking_bundle/embed_sapbert.bin.gz", "anking_bundle/EMBEDDINGS_NOTICE.txt"]))
 installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))
 code = ("import sys, types, importlib; pkg = types.ModuleType('addon_1234'); pkg.__path__ = [sys.argv[1]]; "
         "sys.modules['addon_1234'] = pkg; af = importlib.import_module('addon_1234.anking_finder'); "
         "r = af.find_matches(['{{c1::Lithium}} can cause nephrogenic diabetes insipidus'], None); "
-        "print(len(r['selection']['note_ids']) > 0, 'cardbreakdown' in sys.modules)")
+        "a = af.concept_matcher().score('{{c1::Lithium}} causes nephrogenic DI', 'Lithium causes nephrogenic DI', 0.5); "
+        "print(len(r['selection']['note_ids']) > 0 and a['score'] > 0.9, 'cardbreakdown' in sys.modules)")
 out = subprocess.run([sys.executable, "-c", code, os.path.join(installed, "addon_1234")], capture_output=True, text=True)
 check("the installed copy works under Anki's numeric add-on folder name", out.stdout.split() == ["True", "False"])
 if out.returncode:

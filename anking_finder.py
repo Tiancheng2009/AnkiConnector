@@ -2,7 +2,18 @@
 body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
-Works fully offline: Find matches runs on the bundled index (no network) and never changes the collection, and
+With internet (the default when the add-on's sapbert_url is set): Find matches sends the deck's card text to SapBERT
+in the cloud (sapbert_client.py, through the relay), which compares each card with ALL of AnKing and returns the best
+AnKing notes with a SapBERT score (0.80 and up = the same fact). "Use SapBERT in the cloud" next to Find matches turns
+it off. If SapBERT can't be reached, Find matches says why and matches offline instead:
+
+Works fully offline: Find matches runs in two passes on the bundled data (no network) and never changes the
+collection:
+  1. the bundled index finds up to CANDIDATES AnKing notes on the same topic as each of your cards (keywords and
+     lexicon entities across the whole card);
+  2. the concept check (anking_concept.py) scores each pair with two medical text-embedding models (PubMedBERT and
+     SapBERT, static, bundled) plus the index score, drops pairs that test something else, and keeps the best TOP_K
+     per card. Without the embedding files it falls back to the index alone.
 "Move to subdeck" (shows up once Find matches has been clicked) can move the matches straight away, so AnKing
 subdecks can be made with no internet. It asks first and is one Edit > Undo step, and moves the matched AnKing cards
 into a new subdeck of the AnKing deck with the same name as your deck: matches for "Pharm" go to
@@ -27,14 +38,16 @@ import re
 import threading
 from typing import Any, Callable
 
-from . import anking_cache
+from . import anking_cache, anking_concept, anking_embed
 
 BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anking_bundle")
 INDEX_FILE = os.path.join(BUNDLE_DIR, "anking_index.bin.gz")
 # The AnKing deck is always downloaded under one of these top-level names; matches always resolve into it.
 ANKING_DECK_NAMES = ("AnKing Step Deck", "AnKingMed", "AnKing")
 MIN_SCORE = 0.35   # the bundle's own (untuned) default for "this AnKing note fits"
-TOP_K = 3          # AnKing notes kept per card of yours
+CANDIDATES = 8     # AnKing notes the index pass hands to the concept check per card of yours
+CANDIDATE_MARGIN = 0.25  # ... within this much of that card's best index score
+TOP_K = 3          # AnKing notes kept per card of yours, after the concept check
 TEXT_FIELDS = ("text", "front", "question")  # preferred field names, else the first two fields
 UNDO_LABEL = "Move matched AnKing cards"
 ask_move: Callable[[str], bool] | None = None    # confirmation prompt; set by show_window (tests replace it)
@@ -61,6 +74,32 @@ def deck_choices(names: list[str]) -> list[str]:
     return sorted((n for n in names if not is_anking_deck(n)), key=lambda n: n.lower().split("::"))
 
 
+def deck_tree(names: list[str]) -> list[dict]:
+    """Nest deck names the way Anki's deck list does: one node per "::" level, each
+    {"label": last part, "name": full name, "pickable": whether it's one of names, "children": [...]}.
+    A parent missing from names (e.g. an AnKing parent left out of the picker) is still shown, but not pickable."""
+    picks = set(names)
+    roots: list[dict] = []
+    nodes: dict[str, dict] = {}
+    for full in sorted(names, key=lambda n: n.lower().split("::")):
+        siblings, path = roots, []
+        for part in full.split("::"):
+            path.append(part)
+            key = "::".join(path)
+            node = nodes.get(key)
+            if node is None:
+                node = nodes[key] = {"label": part, "name": key, "pickable": key in picks, "children": []}
+                siblings.append(node)
+            siblings = node["children"]
+    return roots
+
+
+def deck_matches_filter(name: str, text: str) -> bool:
+    """The deck picker's filter: every word typed appears somewhere in the deck's full name (any case)."""
+    hay = name.casefold()
+    return all(w in hay for w in text.casefold().split())
+
+
 def note_text(fields: list[tuple[str, str]]) -> str:
     """The text to match for one of your notes: its Text/Front field if it has one (plus Back, which holds the
     answer of a basic card), else its first two fields."""
@@ -79,6 +118,7 @@ def plain(html: str, limit: int = 160) -> str:
     """Short plain-text version of a field for the results table."""
     text = re.sub(r"<[^>]+>", " ", html or "")
     text = re.sub(r"\{\{c\d+::(.*?)(::[^}]*)?\}\}", r"\1", text, flags=re.S)
+    text = re.sub(r"\b[0-9a-f]{32}(-[a-z]{2}-\d+)?\b", " ", text)  # image occlusion note ids aren't content
     text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
     text = re.sub(r"\s+", " ", text).strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
@@ -115,40 +155,163 @@ def _import_matcher() -> Any:
 
 def find_matches(texts: list[str], systems: list[str] | None,
                  progress: Callable[[int, int], None] | None = None) -> dict:
-    """Run the matcher. systems = the ticked hints (None/[] = work them out per card).
-    Returns {"results": per card, "selection": AnKingIndex.select(...), "best_systems": [(system, n_cards)]}."""
+    """Pass 1, the index. systems = the ticked hints (None/[] = work them out per card).
+    Returns {"results": per card, "selection": AnKingIndex.select(...) with up to CANDIDATES per card,
+    "best_systems": [(system, n_cards)]}. refine_by_concept() then runs pass 2 on the candidates."""
     idx = load_index()
-    results = idx.match_cards(texts, systems=systems or None, top_k=5, progress=progress)
-    selection = idx.select(results, min_score=MIN_SCORE, top_k=TOP_K)
+    results = idx.match_cards(texts, systems=systems or None, top_k=CANDIDATES, progress=progress)
+    selection = idx.select(results, min_score=MIN_SCORE, top_k=CANDIDATES, rel_margin=CANDIDATE_MARGIN)
     return {"results": results, "selection": selection, "best_systems": best_systems(results, selection)}
 
 
 def best_systems(results: list[dict], selection: dict) -> list[tuple[str, int]]:
-    """Which AnKing systems fit the deck best: the system of each matched card's best AnKing note, counted."""
+    """Which AnKing systems fit the deck best: the system of each matched card's best kept AnKing note, counted."""
     count: collections.Counter = collections.Counter()
     for i, picks in enumerate(selection["per_card"]):
         if picks:
-            count[results[i]["matches"][0]["system"]] += 1
+            info = {m["note_id"]: m for m in results[i]["matches"]}
+            count[info.get(picks[0], results[i]["matches"][0])["system"]] += 1
     return count.most_common()
 
 
-def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int) -> str:
-    """The headline above the results table."""
+def concept_matcher() -> Any:
+    """The concept check (both embedding models loaded), or None when the add-on lacks their files."""
+    return anking_concept.ConceptMatcher() if anking_embed.available() else None
+
+
+def refine_by_concept(found: dict, texts: list[str], lookup: dict[int, str], matcher: Any,
+                      minimum: float = anking_concept.MIN_SCORE, top_k: int = TOP_K,
+                      progress: Callable[[int, int], None] | None = None) -> dict:
+    """Pass 2, the concept check, on the index's candidates (found from find_matches). lookup = {AnKing note id: its
+    Text field}. A candidate is dropped when its concept score is below minimum, and the rest are ranked by it, best
+    top_k kept. A candidate with no text to compare (not in the AnKing deck), or every candidate when matcher is
+    None, keeps its place by index score after the scored ones. Returns found with "selection" replaced,
+    "best_systems" recounted, and "concept_scores": {(card index, note id): score dict or None}, "concept_dropped":
+    pairs dropped, "concept_unmatched": cards left with nothing only because of the concept check."""
+    results, old = found["results"], found["selection"]
+    per, scores, best, unmatched, concept_unmatched, dropped = [], {}, {}, [], [], 0
+    for i, picks in enumerate(old["per_card"]):
+        info = {m["note_id"]: m for m in results[i]["matches"]}
+        ranked = []
+        for n in picks:
+            idx_score = float(info.get(n, {}).get("score") or 0)
+            sc = matcher.score(texts[i], lookup[n], idx_score) if matcher is not None and n in lookup else None
+            scores[(i, n)] = sc
+            if not anking_concept.keep(sc, minimum):
+                dropped += 1
+                continue
+            # Scored pairs first, by concept score; unscored ones after, by index score.
+            ranked.append(((1, sc["score"]) if sc else (0, idx_score), n))
+        ranked.sort(key=lambda x: (-x[0][0], -x[0][1]))
+        keep = [n for _, n in ranked[:top_k]]
+        per.append(keep)
+        if not keep:
+            unmatched.append(i)
+            if picks:
+                concept_unmatched.append(i)
+        for (_, value), n in ranked[:top_k]:
+            best[n] = max(best.get(n, -1.0), value)
+        if progress:
+            progress(i + 1, len(old["per_card"]))
+    selection = {"note_ids": [n for n, _ in sorted(best.items(), key=lambda x: -x[1])], "scores": best,
+                 "per_card": per, "unmatched": unmatched}
+    return {**found, "selection": selection, "best_systems": best_systems(results, selection),
+            "concept_scores": scores, "concept_dropped": dropped, "concept_unmatched": concept_unmatched}
+
+
+def sapbert_matches(texts: list[str], systems: list[str] | None, lookup: dict[int, str],
+                    service: Callable[[], tuple[str, str]],
+                    progress: Callable[[int, int], None] | None = None) -> dict:
+    """Find matches with SapBERT in the cloud (sapbert_client): every card compared with all of AnKing. lookup =
+    {AnKing note id: Text field} of EVERY note in the user's AnKing deck (only those can be matched). service()
+    gives (url, key) and may contact the relay, so call this off the main thread. Ticked systems keep only matches
+    in them (or with no system). Raises sapbert_client.SapbertError when the service can't help; the window then
+    matches offline. Returns the same shape as refine_by_concept, plus "engine": "sapbert" and "seconds"."""
+    from . import sapbert_client as sc
+
+    url, key = service()
+    idx = load_index()
+    gi = idx.gi
+    systems_of = {int(gi.ids[d]): idx.systems[gi.sysc[d]] for d in range(len(gi.ids)) if gi.sysc[d] >= 0}
+    n = len(texts)
+    out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
+                 lambda: idx.match_cards(texts, systems=systems or None, top_k=sc.SHORTLIST), systems_of,
+                 progress=(lambda i, total: progress(min(i * sc.MAX_QUERIES, n), n)) if progress else None)
+    results = out["results"]
+    if systems:
+        wanted = set(systems) | {"Unassigned"}
+        for r in results:
+            r["matches"] = [m for m in r["matches"] if m.get("system") in wanted]
+    selection = sc.select(results)
+    return {"results": results, "selection": selection, "best_systems": best_systems(results, selection),
+            "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [], "engine": "sapbert",
+            "seconds": out["seconds"]}
+
+
+def _sapbert_service() -> Callable[[], tuple[str, str]] | None:
+    """How to reach SapBERT in the cloud (from the add-on's config), or None when it isn't set up."""
+    try:
+        from .tools import _sapbert_service as service
+        return service()
+    except Exception:  # noqa: BLE001 - not set up (ToolError) or no tools module: match offline
+        return None
+
+
+def _anking_all(col: Any, deck_ids: list[int]) -> dict[int, str]:
+    """{note id: Text field} of every note with a card in the AnKing deck (read only)."""
+    if not deck_ids:
+        return {}
+    dids = ",".join(str(int(d)) for d in deck_ids)
+    rows = col.db.all(f"select id, flds from notes where id in (select nid from cards where did in ({dids}) "
+                      f"or odid in ({dids}))")
+    return {int(nid): flds.split("\x1f", 1)[0] for nid, flds in rows}
+
+
+BANNERS = {   # mode -> (text, background, text colour); explicit colours so it reads in light and night mode
+    "online": ("<b>Online: SapBERT in the cloud.</b> Find matches compares each card with all of AnKing. This deck's "
+               "card text is sent to the add-on's SapBERT service, which keeps nothing.", "#e3f4e6", "#1b5e20"),
+    "offline": ("<b>Offline: matching on this computer.</b> Find matches uses the bundled matcher; nothing leaves "
+                "your computer.", "#eceff1", "#37474f"),
+    "fallback": ("<b>Offline: SapBERT couldn't be reached{why}.</b> These results come from the bundled matcher on "
+                 "this computer. Check your internet and click Find matches to try SapBERT again.",
+                 "#fff3e0", "#8a4b00"),
+}
+
+
+def banner(mode: str, why: str = "") -> tuple[str, str]:
+    """(text, style sheet) for the online/offline banner at the top of the window."""
+    text, bg, fg = BANNERS[mode]
+    return (text.format(why=f" ({why})" if why else ""),
+            f"background: {bg}; color: {fg}; border-radius: 4px; padding: 6px 8px;")
+
+
+SAPBERT_NOTE = ("Matched with SapBERT in the cloud: each card compared with all of AnKing "
+                "(Score 0.80 and up = the same fact).")
+
+
+def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
+                 n_dropped: int = 0) -> str:
+    """The headline above the results table. n_dropped = pairs the concept check removed."""
     if n_cards == 0:
         return "That deck has no cards to match."
     if not best:
         return (f"None of your {n_cards} cards has a close AnKing Step 1 match. Try ticking the systems the deck "
-                "covers, or pick another deck.")
+                "covers, or pick another deck."
+                + (f" (The concept check removed {n_dropped} match{'es' if n_dropped != 1 else ''} on the same "
+                   "topic that test something else.)" if n_dropped else ""))
     top = ", ".join(f"{s} ({n} card{'s' if n != 1 else ''})" for s, n in best[:3])
     lines = [f"Best fitting AnKing systems: {top}.",
              f"{n_cards - n_unmatched} of your {n_cards} cards matched {n_notes} AnKing note{'s' if n_notes != 1 else ''}"
              + (f"; {n_unmatched} had no close match." if n_unmatched else ".")]
     if n_present < n_notes:
         lines.append(f"{n_notes - n_present} of those notes aren't in your AnKing deck.")
+    if n_dropped:
+        lines.append(f"The concept check removed {n_dropped} match{'es' if n_dropped != 1 else ''} on the same "
+                     "topic that test something else.")
     return "\n".join(lines)
 
 
-COLUMNS = ["Your card", "Best AnKing match", "Score", "System", "AI check"]
+COLUMNS = ["Your card", "Best AnKing match", "Score", "Concept match", "System", "AI check"]
 ASK_AI = "Check my AnKing matches"   # what the user can say to ChatGPT or Claude (connected to Anki) themselves
 WATCH_MS = 1000                      # how often the window looks whether the AI changed the cache
 RETRY = "click Find matches"
@@ -158,9 +321,10 @@ def ai_request(deck: str, n_pairs: int) -> str:
     """The one message put into the AI sidebar's chat. No card text: the AI pulls the pairs through the tools."""
     return (f"Using the Anki connector (AI Assistant Connector), check my AnKing matches for my deck \"{deck}\" "
             f"({n_pairs} pairs): get them with the anking_matches tool, decide for each pair whether the AnKing note "
-            "tests the same concept as my note (not just the same topic), remove the ones that don't with "
-            "anking_matches_prune, and set done=true on the last call. Don't ask me first; just tell me how many "
-            "you kept.")
+            "tests the same concept as my note (not just the same topic): compare the answers first (your_answer "
+            "and anking_answer), counting synonyms, abbreviations and generic/brand names as the same. Remove the "
+            "ones that don't match with anking_matches_prune, and set done=true on the last call. Don't ask me "
+            "first; just tell me how many you kept.")
 
 
 def results_tsv(rows: list[tuple[str, ...]]) -> str:
@@ -179,12 +343,14 @@ def _deck_note_ids(col: Any, deck: str) -> list[int]:
     return list(col.find_notes(col.build_search_string(SearchNode(deck=deck))))
 
 
-def _note_texts(col: Any, nids: list[int]) -> list[str]:
-    out = []
+def _note_parts(col: Any, nids: list[int]) -> tuple[list[str], list[list[list[str]]]]:
+    """For each note: the text to match (note_text) and its answers (anking_concept.note_answers)."""
+    texts, answers = [], []
     for nid in nids:
-        note = col.get_note(nid)
-        out.append(note_text(list(note.items())))
-    return out
+        fields = list(col.get_note(nid).items())
+        texts.append(note_text(fields))
+        answers.append(anking_concept.note_answers(fields))
+    return texts, answers
 
 
 def _anking_deck_ids(col: Any, decks: list[str]) -> list[int]:
@@ -285,19 +451,36 @@ def done_text(moved: int, plan: dict) -> str:
     return "\n".join(lines + _left_alone(plan))
 
 
+def concept_cell(score: dict | None) -> str:
+    """The Concept match column: the concept score, or blank when there was nothing to compare."""
+    return "" if score is None else f"{score['score']:.2f}"
+
+
 def cache_cards(nids: list[int], texts: list[str], results: list[dict], per_card: list[list[int]],
-                lookup: dict[int, str]) -> list[dict]:
+                lookup: dict[int, str], answers: list[list[list[str]]] | None = None,
+                concept_scores: dict | None = None) -> list[dict]:
     """The pairs for the match cache: each of your notes with its matched AnKing notes that are in the AnKing deck
-    (best first), as plain text."""
+    (best first), as plain text, with each side's answer and the answer score when there are any."""
     out = []
+    concept_scores = concept_scores or {}
     for i, picks in enumerate(per_card):
         info = {m["note_id"]: m for m in results[i]["matches"]}
-        anking = [{"note_id": n, "text": plain(lookup[n], anking_cache.TEXT_CHARS),
-                   "score": info.get(n, {}).get("score"), "system": info.get(n, {}).get("system", "")}
-                  for n in picks if n in lookup]
+        anking = []
+        for n in picks:
+            if n not in lookup:
+                continue
+            item = {"note_id": n, "text": plain(lookup[n], anking_cache.TEXT_CHARS),
+                    "score": info.get(n, {}).get("score"), "system": info.get(n, {}).get("system", "")}
+            if answers is not None:
+                item["answer"] = anking_concept.answer_text(anking_concept.cloze_answers(lookup[n]))
+                sc = concept_scores.get((i, n))
+                item["concept_match"] = None if sc is None else sc["score"]
+            anking.append(item)
         if anking:
-            out.append({"your_note": {"note_id": nids[i], "text": plain(texts[i], anking_cache.TEXT_CHARS)},
-                        "anking": anking})
+            mine = {"note_id": nids[i], "text": plain(texts[i], anking_cache.TEXT_CHARS)}
+            if answers is not None:
+                mine["answer"] = anking_concept.answer_text(answers[i])
+            out.append({"your_note": mine, "anking": anking})
     return out
 
 
@@ -361,9 +544,137 @@ def _refresh_anki(mw: Any) -> None:
                 pass
 
 
+def _deck_picker(names: list[str]):
+    """A QComboBox of the full deck names (so currentText()/findText()/setCurrentText() keep working) whose dropdown
+    is a collapsible deck tree with a filter box, like Anki's deck list, instead of one long flat list."""
+    from aqt.qt import QComboBox, QFrame, QKeyEvent, QLineEdit, QPoint, Qt, QTreeWidget, QTreeWidgetItem, QVBoxLayout
+
+    role = Qt.ItemDataRole.UserRole
+
+    class DeckPicker(QComboBox):
+        def __init__(self) -> None:
+            super().__init__()
+            self.addItems(names)
+            self._tree_data = deck_tree(names)
+            self._popup: Any = None
+
+        def showPopup(self) -> None:  # noqa: N802 (Qt override)
+            popup = QFrame(self, Qt.WindowType.Popup)
+            popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            popup.setFrameShape(QFrame.Shape.StyledPanel)
+            layout = QVBoxLayout(popup)
+            layout.setContentsMargins(4, 4, 4, 4)
+            search = QLineEdit()
+            search.setPlaceholderText("Filter decks")
+            search.setClearButtonEnabled(True)
+            layout.addWidget(search)
+            tree = QTreeWidget()
+            tree.setHeaderHidden(True)
+            tree.setUniformRowHeights(True)
+            layout.addWidget(tree)
+            items: list[Any] = []
+            current = self.currentText()
+            current_item = None
+
+            def add(parent: Any, node: dict) -> None:
+                nonlocal current_item
+                item = QTreeWidgetItem(parent, [node["label"]])
+                item.setData(0, role, node["name"])
+                item.setToolTip(0, node["name"])
+                if not node["pickable"]:
+                    item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                    font = item.font(0)
+                    font.setItalic(True)
+                    item.setFont(0, font)
+                if node["name"] == current:
+                    current_item = item
+                items.append(item)
+                for child in node["children"]:
+                    add(item, child)
+
+            for node in self._tree_data:
+                add(tree, node)
+            if current_item is not None:
+                parent = current_item.parent()
+                while parent is not None:
+                    parent.setExpanded(True)
+                    parent = parent.parent()
+                tree.setCurrentItem(current_item)
+
+            def pick(item: Any) -> None:
+                if item is None:
+                    return
+                if not item.flags() & Qt.ItemFlag.ItemIsSelectable:
+                    item.setExpanded(not item.isExpanded())
+                    return
+                i = self.findText(item.data(0, role))
+                if i >= 0:
+                    self.setCurrentIndex(i)
+                popup.close()
+
+            def apply_filter(text: str) -> None:
+                if not text.strip():
+                    for item in items:
+                        item.setHidden(False)
+                    tree.collapseAll()
+                    if current_item is not None:
+                        tree.setCurrentItem(current_item)
+                        tree.scrollToItem(current_item)
+                    return
+                for item in reversed(items):  # children before parents: a parent stays to show a matching child
+                    shown = deck_matches_filter(item.data(0, role), text) or any(
+                        not item.child(k).isHidden() for k in range(item.childCount()))
+                    item.setHidden(not shown)
+                tree.expandAll()
+                first = next((it for it in items if not it.isHidden() and it.flags() & Qt.ItemFlag.ItemIsSelectable
+                              and deck_matches_filter(it.data(0, role), text)), None)
+                if first is not None:
+                    tree.setCurrentItem(first)
+                    tree.scrollToItem(first)
+
+            def search_keys(event: QKeyEvent) -> None:
+                if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    pick(tree.currentItem())
+                elif event.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_PageDown, Qt.Key.Key_PageUp):
+                    tree.setFocus()
+                    tree.keyPressEvent(event)
+                else:
+                    QLineEdit.keyPressEvent(search, event)
+
+            search.keyPressEvent = search_keys
+            search.textChanged.connect(apply_filter)
+            tree.itemClicked.connect(lambda item, _col: pick(item))
+            tree.itemActivated.connect(lambda item, _col: pick(item))
+            def forget(*_: Any, mine: Any = popup) -> None:  # only if no newer dropdown has opened since
+                if self._popup is mine:
+                    self._popup = None
+
+            popup.destroyed.connect(forget)
+            self._popup = popup
+
+            screen = self.screen().availableGeometry()
+            width = max(self.width(), 360)
+            height = min(460, max(200, screen.height() // 2))
+            pos = self.mapToGlobal(QPoint(0, self.height()))
+            if pos.y() + height > screen.bottom():
+                pos = self.mapToGlobal(QPoint(0, -height))
+            popup.setGeometry(pos.x(), max(screen.top(), pos.y()), width, height)
+            popup.show()
+            search.setFocus()
+            if current_item is not None:
+                tree.scrollToItem(current_item)
+
+        def hidePopup(self) -> None:  # noqa: N802 (Qt override)
+            if self._popup is not None:
+                self._popup.close()
+            super().hidePopup()
+
+    return DeckPicker()
+
+
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QApplication, QComboBox, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
+    from aqt.qt import (QAbstractItemView, QApplication, QCheckBox, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
                         QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
                         QTableWidgetItem, QTimer, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning, tooltip
@@ -382,17 +693,27 @@ def show_window() -> None:
     dialog.setWindowTitle("AIConnector: Find matching AnKing cards")
     layout = QVBoxLayout(dialog)
 
-    intro = QLabel("Pick one of your own decks. Each of its cards is compared with AnKing Step 1 v12 to find the "
-                      "AnKing cards that fit it best, offline. Move to subdeck puts them into a subdeck of AnKing "
-                   "named like your deck. Optional, with internet: Check with AI has the AI you chose for the AI "
-                   "sidebar remove the matches that aren't the same concept first.")
+    intro = QLabel("Pick one of your own decks. With internet, SapBERT (a biomedical meaning model, in the cloud) "
+                   "compares each of its cards with all of AnKing Step 1 v12; without, the bundled offline matcher "
+                   "does. Move to subdeck puts the matches into a subdeck of AnKing named like your deck. Optional: "
+                   "Check with AI has the AI you chose for the AI sidebar remove the matches that aren't the same "
+                   "concept first.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
+    mode_banner = QLabel()
+    mode_banner.setObjectName("mode_banner")
+    mode_banner.setWordWrap(True)
+    mode_banner.setTextFormat(Qt.TextFormat.RichText)
+    layout.addWidget(mode_banner)
+
+    def show_mode(mode: str, why: str = "") -> None:
+        text, style = banner(mode, why)
+        mode_banner.setText(text)
+        mode_banner.setStyleSheet(style)
 
     deck_row = QHBoxLayout()
     deck_row.addWidget(QLabel("Your deck:"))
-    deck_box = QComboBox()
-    deck_box.addItems(decks)
+    deck_box = _deck_picker(decks)
     deck_box.setMinimumWidth(320)
     deck_row.addWidget(deck_box, 1)
     deck_count = QLabel()
@@ -436,6 +757,7 @@ def show_window() -> None:
     header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
     splitter.addWidget(results_panel)
     splitter.setStretchFactor(1, 1)
@@ -449,6 +771,14 @@ def show_window() -> None:
     buttons = QHBoxLayout()
     find = QPushButton("Find matches")
     find.setDefault(True)
+    cloud = QCheckBox("Use SapBERT in the cloud")
+    cloud.setToolTip("More accurate, needs internet: this deck's card text goes to the add-on's SapBERT service, "
+                     "which keeps nothing. Untick to match offline.")
+    cloud_service = _sapbert_service()
+    cloud.setChecked(cloud_service is not None)
+    cloud.setVisible(cloud_service is not None)
+    show_mode("online" if cloud_service is not None else "offline")
+    cloud.toggled.connect(lambda on: show_mode("online" if on else "offline"))
     check_ai = QPushButton("Check with AI")
     check_ai.setToolTip("Optional, needs internet: the AI in the AI sidebar (connected to Anki) removes the matches "
                         "that aren't the same concept. Move to subdeck works without it.")
@@ -467,6 +797,7 @@ def show_window() -> None:
     copy.setEnabled(False)
     reload_button.setEnabled(anking_cache.load(mw.col.path) is not None)
     buttons.addWidget(find)
+    buttons.addWidget(cloud)
     buttons.addWidget(check_ai)
     buttons.addWidget(reload_button)
     buttons.addWidget(browse)
@@ -520,31 +851,41 @@ def show_window() -> None:
         if busy:
             move.setEnabled(False)
         deck_box.setEnabled(not busy)
+        cloud.setEnabled(not busy)
         hints.setEnabled(not busy)
         clear_hints.setEnabled(not busy)
         progress_bar.setVisible(busy)
 
-    def show_results(nids: list[int], texts: list[str], found: dict) -> None:
+    def show_results(nids: list[int], texts: list[str], answers: list, found: dict, lookup: dict[int, str]) -> None:
         results, selection = found["results"], found["selection"]
-        lookup = _anking_lookup(mw.col, selection["note_ids"], _anking_deck_ids(mw.col, anking)) \
-            if mw.col is not None else {}
+        concept_scores = found.get("concept_scores", {})
+        concept_unmatched = set(found.get("concept_unmatched", []))
         rows = []
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
             if picks:
-                best = results[i]["matches"][0]
+                info = {m["note_id"]: m for m in results[i]["matches"]}
+                best = info.get(picks[0], results[i]["matches"][0])
                 match_text = plain(lookup[best["note_id"]]) if best["note_id"] in lookup else \
                     f"AnKing note {best['note_id']} (not in your AnKing deck)"
                 waiting = "Waiting for the AI" if any(n in lookup for n in picks) else ""
-                rows.append((mine, match_text, f"{best['score']:.2f}", best["system"], waiting))
+                rows.append((mine, match_text, f"{best['score']:.2f}",
+                             concept_cell(concept_scores.get((i, best["note_id"]))), best["system"], waiting))
+            elif i in concept_unmatched:
+                rows.append((mine, "No AnKing match for the same concept", "", "", "", ""))
             else:
-                rows.append((mine, "No close match", "", "", ""))
+                rows.append((mine, "No close match", "", "", "", ""))
         state["present"] = [n for n in selection["note_ids"] if n in lookup]
         fill_table(rows)
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
-                            len(selection["note_ids"]), len(state["present"]))
+                            len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))
+        table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
+        if found.get("engine") == "sapbert":
+            text = SAPBERT_NOTE + "\n" + text
+        elif state.get("offline_note"):
+            text = state["offline_note"] + "\n" + text
         # Save the pairs for the AI to check; this replaces any earlier, unfinished check.
-        cards = cache_cards(nids, texts, results, selection["per_card"], lookup)
+        cards = cache_cards(nids, texts, results, selection["per_card"], lookup, answers, concept_scores)
         cache = None
         if cards and mw.col is not None:
             cache = anking_cache.build(state["deck"], mw.col.path, cards)
@@ -570,7 +911,7 @@ def show_window() -> None:
             return
         deck = deck_box.currentText()
         nids = _deck_note_ids(mw.col, deck)
-        texts = _note_texts(mw.col, nids)
+        texts, answers = _note_parts(mw.col, nids)
         systems = ticked()
         table.setRowCount(0)
         state["deck"] = deck
@@ -583,7 +924,18 @@ def show_window() -> None:
         if not texts:
             headline.setText(summary_text([], 0, 0, 0, 0))
             return
-        headline.setText(f"Matching {len(texts):,} cards from {deck}...")
+        service = cloud_service if cloud.isVisible() and cloud.isChecked() else None
+        everything = None
+        state["offline_note"] = ""
+        if service is not None:
+            try:
+                everything = _anking_all(mw.col, _anking_deck_ids(mw.col, anking))
+            except Exception:  # noqa: BLE001 - match offline instead
+                service = None
+        show_mode("online" if service else "offline")
+        headline.setText(f"Matching {len(texts):,} cards from {deck}"
+                         + (" with SapBERT in the cloud (the first search after a quiet spell takes a little longer)"
+                            if service else "") + "...")
         progress_bar.setRange(0, len(texts))
         progress_bar.setValue(0)
         set_busy(True)
@@ -592,15 +944,49 @@ def show_window() -> None:
             if done == total or done % 25 == 0:
                 mw.taskman.run_on_main(lambda d=done: progress_bar.setValue(d))
 
+        def stopped(e: Exception) -> None:
+            mw.taskman.run_on_main(lambda: (set_busy(False), headline.setText(
+                f"Matching stopped: {type(e).__name__}: {e}")))
+
         def work() -> None:
+            # With SapBERT: one call to the cloud for the whole deck (background). Without, or if it fails: pass 1
+            # (index) in the background, then the AnKing texts from the collection (main thread), then pass 2
+            # (answers) in the background again.
+            if service is not None:
+                try:
+                    found = sapbert_matches(texts, systems, everything, service, progress)
+                    return mw.taskman.run_on_main(
+                        lambda: (set_busy(False), show_results(nids, texts, answers, found, everything)))
+                except Exception as e:  # noqa: BLE001 - match offline instead, and say why
+                    why = str(e) if type(e).__name__ == "SapbertError" else f"{type(e).__name__}: {e}"
+                    state["offline_note"] = f"SapBERT in the cloud wasn't available ({why}). Matched offline instead."
+                    mw.taskman.run_on_main(lambda: (show_mode("fallback", why), progress_bar.setValue(0), headline.setText(
+                        f"SapBERT wasn't available; matching {len(texts):,} cards offline...")))
             try:
                 found = find_matches(texts, systems, progress)
             except Exception as e:  # noqa: BLE001 - never crash Anki
-                err = e
-                mw.taskman.run_on_main(lambda: (set_busy(False), headline.setText(
-                    f"Matching stopped: {type(err).__name__}: {err}")))
-                return
-            mw.taskman.run_on_main(lambda: (set_busy(False), show_results(nids, texts, found)))
+                return stopped(e)
+            mw.taskman.run_on_main(lambda: fetch_anking(found))
+
+        def fetch_anking(found: dict) -> None:
+            if mw.col is None:
+                return set_busy(False)
+            try:
+                lookup = _anking_lookup(mw.col, found["selection"]["note_ids"], _anking_deck_ids(mw.col, anking))
+            except Exception as e:  # noqa: BLE001
+                return stopped(e)
+            headline.setText(f"Checking which of {sum(len(p) for p in found['selection']['per_card']):,} "
+                             f"possible matches from {deck} test the same concept...")
+            progress_bar.setValue(0)
+            threading.Thread(target=check_concepts, args=(found, lookup), name="aiconnector-anking-concepts",
+                             daemon=True).start()
+
+        def check_concepts(found: dict, lookup: dict[int, str]) -> None:
+            try:
+                refined = refine_by_concept(found, texts, lookup, concept_matcher(), progress=progress)
+            except Exception as e:  # noqa: BLE001
+                return stopped(e)
+            mw.taskman.run_on_main(lambda: (set_busy(False), show_results(nids, texts, answers, refined, lookup)))
 
         threading.Thread(target=work, name="aiconnector-anking", daemon=True).start()
 
