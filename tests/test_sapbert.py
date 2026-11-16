@@ -64,6 +64,9 @@ for bad in ([], {"queries": "a", "candidates": []}, {"queries": [1], "candidates
 q, c, sl, k = app.parse({"queries": ["<b>{{c1::Digoxin::drug}}</b>&nbsp;inhibits"], "candidates": ["x"]})
 check("HTML and cloze markup are cleaned before embedding", q == ["Digoxin inhibits"])
 check("no shortlist = compare with every candidate", sl == [[0]] and k == 5)
+q, *_ = app.parse({"queries": ["67d7ea8b84af44c8b7c7824dab18e57b-ao-2 Identify the parts of the lymph node."],
+                   "candidates": []})
+check("image occlusion ids aren't matched as text", q == ["Identify the parts of the lymph node."])
 
 print("== service: ranking")
 body = {"queries": ["digoxin inhibits na k atpase", "lithium nephrogenic diabetes insipidus"],

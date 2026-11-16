@@ -23,7 +23,8 @@ from typing import Any, Callable
 
 SHORTLIST = 20          # AnKing candidates per card that SapBERT re-ranks
 TOP_K = 5               # ranked candidates kept per card
-MIN_SCORE = 0.60        # SapBERT cosine for "this AnKing note fits"; PROVISIONAL (untuned) - tune on labelled pairs
+MIN_SCORE = 0.80        # SapBERT cosine for "this AnKing note fits". From hand-judging 48 matches on 3 real decks
+                        # (6,818 cards): ~0/12 same concept at 0.55-0.65, ~2/12 at 0.65-0.75, ~7/12 at 0.75-0.85, ~12/12 above
 REL_MARGIN = 0.05       # keep matches within this of the card's best (SapBERT scores sit closer together)
 KEEP = 3                # AnKing notes kept per card for the subdeck
 TIMEOUT = 120           # seconds; a sleeping cloud container needs time to start

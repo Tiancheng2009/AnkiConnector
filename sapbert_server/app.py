@@ -44,6 +44,7 @@ def clean(text: str) -> str:
     """Plain text: no HTML tags, cloze markup reduced to its answer, collapsed whitespace, capped length."""
     text = re.sub(r"<[^>]+>", " ", str(text or ""))
     text = re.sub(r"\{\{c\d+::(.*?)(::[^}]*)?\}\}", r"\1", text, flags=re.S)
+    text = re.sub(r"\b[0-9a-f]{32}(-[a-z]{2}-\d+)?\b", " ", text)  # image occlusion note ids, not content
     text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
     return re.sub(r"\s+", " ", text).strip()[:MAX_TEXT_CHARS]
 
