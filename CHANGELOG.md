@@ -26,11 +26,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
   AI works (**Reload** does it by hand), and Move to subdeck then moves only what's left.
   The deck dropdown is a collapsible deck tree like Anki's deck list, with a filter box: type part of a deck's
   name and press Enter.
-- **Find matching AnKing cards: answer check.** A second offline matching pass compares the *answers* of each pair
-  (cloze answers, or the Back field) and drops AnKing cards on the same topic that ask for something else, so
-  there's much less to prune. Synonyms, abbreviations, vitamin names, organ words, drug classes and up/down
-  direction are understood, and AnKing clozing another part of the same fact still counts. The results show an
-  **Answer match** column, and Check with AI now sees both answers and is asked to compare them first.
+- **Find matching AnKing cards: concept check.** A second offline matching pass scores each match with two
+  medical text-embedding models that ship with the add-on (PubMedBERT and SapBERT) and drops AnKing cards on the
+  same topic that test something else, so there's much less to prune. On held-out real cards the matches to review
+  fell from 152 to 85 and the share that really match rose from 24% to 42%, with as many cards still finding their
+  true match. The results show a **Concept match** column, and Check with AI now also sees both cards' answers.
 
 ## 0.1.0
 

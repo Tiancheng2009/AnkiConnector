@@ -1,0 +1,15 @@
+Embedding models bundled for the concept check of Find matching AnKing cards (anking_concept.py, anking_embed.py)
+
+embed_pubmedbert.bin.gz
+  NeuML/pubmedbert-base-embeddings-8M (https://huggingface.co/NeuML/pubmedbert-base-embeddings-8M)
+  Copyright NeuML. Licensed under the Apache License, Version 2.0.
+  Changed: vectors stored as int8 with one scale per token, and the tokenizer vocabulary as JSON.
+
+embed_sapbert.bin.gz
+  Derived from cambridgeltl/SapBERT-from-PubMedBERT-fulltext
+  (https://huggingface.co/cambridgeltl/SapBERT-from-PubMedBERT-fulltext), Liu et al., "Self-Alignment Pretraining
+  for Biomedical Entity Representations", NAACL 2021. Licensed under the Apache License, Version 2.0.
+  Changed: distilled into static token vectors with Model2Vec (https://github.com/MinishLab/model2vec, MIT),
+  reduced to 256 dimensions with PCA, stored as int8 with one scale per token.
+
+Both are made by scripts/build_concept_embeddings.py. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

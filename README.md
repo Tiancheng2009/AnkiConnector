@@ -72,17 +72,15 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
 3. Click **Find matches**. Matching runs in two passes:
    - **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords
      and medical terms anywhere on the card).
-   - **Answer:** the answer check (`anking_answer.py`) then compares what each pair actually asks you to recall:
-     the cloze answers (each cloze number on its own), the **Back** field of a basic card, or the second field of
-     other note types. Different wordings of one concept count as the same: synonyms and abbreviations from the
-     AnKing lexicon and a built-in table (MCD, MI, Na+), vitamin numbers and names (B12, cobalamin), organ words
-     (renal, kidney), a drug and its class (lisinopril, ACE inhibitors), and direction (hyperkalemia means raised
-     potassium). It also counts AnKing clozing *another part of the same fact*. Pairs whose answers are about
-     something else are dropped, and so are opposite answers (increased vs decreased). The best 3 left per card
-     are kept. A card with no answer to compare keeps its topic matches.
+   - **Concept:** the concept check (`anking_concept.py`) then scores each pair with two medical text-embedding
+     models that ship with the add-on: PubMedBERT embeddings (trained on PubMed) and SapBERT (trained to put
+     names of the same medical concept together and different ones apart), plus the topic score. Pairs that
+     share a topic but test something else are dropped, and the best 3 left per card are kept, best first.
+     The models are "static" versions (a word-vector lookup), so they run in plain Python inside Anki,
+     offline, in about a second for a deck of 1,500 notes.
 
    You get the AnKing systems that fit the deck best and, for each of your cards, the closest AnKing card with
-   its topic **Score** and **Answer match** (0-1). **Show in Browser** opens the matched AnKing cards; **Copy
+   its topic **Score** and **Concept match** (0-1, the chance they test the same concept). **Show in Browser** opens the matched AnKing cards; **Copy
    results** copies the table.
 4. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
    new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
@@ -92,12 +90,12 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
 
 Steps 1-4 need **no internet**: both matching passes run on bundled data and moving happens in Anki.
 
-**Optional, with internet: Check with AI.** Before moving, you can have an AI drop the matches the answer check
-let through (same answer, different fact). Find matches saves every pair of (your note, matched AnKing note) to a
+**Optional, with internet: Check with AI.** Before moving, you can have an AI drop the matches the concept check
+let through (related but different facts). Find matches saves every pair of (your note, matched AnKing note) to a
 small match cache (`user_files/anking_matches.json`), each side labelled as yours or AnKing, with each side's
 answer. **Check with AI** opens the **AI sidebar** (the AI you chose in **AIConnector > AI sidebar settings...**)
 and sends one short request, with no card text in it. The AI, connected to Anki (see above), pulls the pairs from
-the cache (`anking_matches` tool, short plain text, each of your notes sent once, with both answers and the answer
+the cache (`anking_matches` tool, short plain text, each of your notes sent once, with both answers and the concept
 score), judges whether each AnKing note tests the *same concept* as your note, starting from the answers, and
 removes the ones that don't (`anking_matches_prune`). It only changes the cache, never your cards. The window
 watches the cache and reloads by itself as the AI works, with its verdict in the **AI check** column (**Reload**
@@ -109,12 +107,18 @@ Finding matches only reads your collection (it writes the match cache); moving c
 deck. `tests/test_anking_isolation.py`
 checks that the collection (byte for byte, apart from the moved cards' deck), Anki's hooks and menus, the config,
 the add-on's other tools and other add-ons' modules are untouched, and that undo restores everything. It runs offline on the bundled index in `anking_bundle/` (from the
-AnKing_Step1_v12 matcher; ~0.4 s to load, ~5 ms a card) plus the answer check (up to ~10 ms a card). Topic scores
-below 0.35 count as "no close match", and answer scores below 0.25 drop the pair. Both cutoffs are untuned
-defaults (the answer cutoff was set on hand-made pairs in `tests/test_anking_answer.py`, not labelled AnKing data).
-The answer check works from words and synonym tables, not a language model. A pair with the same answer but a
-different fact ("spironolactone causes hyperkalemia" vs "insulin treats hyperkalemia") gets through, and the AI
-check is what catches it.
+AnKing_Step1_v12 matcher; ~0.4 s to load, ~5 ms a card) plus the concept check (~1 ms a pair). Topic scores
+below 0.35 count as "no close match" (an untuned default).
+
+The concept check's weights and cutoff were fitted on 246 hand-labelled pairs from real decks (SFoM) and tested
+once on 262 held-out pairs from another deck (IIH), each pair judged "studying the AnKing card covers this card's
+fact". On the held-out pairs, ranking quality (average precision) went from 0.28 with the topic score alone to
+0.62, the same as running the full SapBERT transformer. End to end, the matches to review fell from 152 to 85 and
+the share that really match rose from 24% to 42%, while as many cards (23 of 27) still had their true match.
+Comparing whole cards beat comparing answers alone, and beat word and synonym tables, which did no better than the
+topic score on real cards. Embeddings rate related but different findings (hyperkalemia vs hypokalemia) as close,
+so Check with AI is still the judge for those. Refit with `scripts/fit_concept_match.py`; the model files are made
+by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
 
 ## AI sidebar: Explain
 
@@ -290,8 +294,8 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Connection Status: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
-- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_answer.py` is its second pass, the
-  answer check (stdlib only, no Anki). `anking_cache.py` is the match cache the AI
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_concept.py` is its second pass, the
+  concept check, and `anking_embed.py` runs the two bundled embedding models (stdlib only, no Anki). `anking_cache.py` is the match cache the AI
   checks through the `anking_matches` / `anking_matches_prune` tools (in `tools.py`). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
@@ -330,7 +334,7 @@ To build locally without Anki: `python scripts/package.py` (output in `dist/`). 
 requests`; `tests/test_remote.py` also starts the relay with `npx wrangler dev` (needs Node), or uses `$RELAY_URL`.
 
 All test suites (`tests/test_*.py`, including the edge-case and safety checks in `test_edge.py` and the AnKing
-finder's `test_anking.py`, `test_anking_isolation.py` and `test_anking_answer.py`) also run every day at 04:00 US Central time
+finder's `test_anking.py`, `test_anking_isolation.py` and `test_anking_concept.py`) also run every day at 04:00 US Central time
 (`.github/workflows/daily-tests.yml`); every file in `tests/` is picked up automatically. Start a run by hand from
 the Actions tab.
 

@@ -1,8 +1,8 @@
 """The AnKing match cache: what Find matching AnKing cards found, for an optional AI check (no Anki, no Qt).
 
 Find matches writes one cache for the collection: every pair of (your note, matched AnKing note), each side clearly
-labelled, with each side's answer (cloze answers or Back field) and the answer check's score when Find had them
-(anking_answer.py). The AI assistant connected to Anki (ChatGPT or Claude, through this add-on's MCP tools anking_matches and
+labelled, with each side's answer (cloze answers or Back field) and the concept check's score when Find had them
+(anking_concept.py). The AI assistant connected to Anki (ChatGPT or Claude, through this add-on's MCP tools anking_matches and
 anking_matches_prune) reads the pairs from here, judges whether each pair tests the same concept, and removes the
 pairs that don't. The Find matching window's Reload button then rebuilds its results from what's left, and Move to
 subdeck moves only those AnKing notes. Only plain text goes in (cut to TEXT_CHARS), so reading it costs few tokens.
@@ -40,7 +40,7 @@ def _side(note: dict) -> dict:
 
 def build(your_deck: str, collection: str, cards: list[dict]) -> dict:
     """cards: [{"your_note": {"note_id", "text", "answer"?}, "anking": [{"note_id", "text", "score", "system",
-    "answer"?, "answer_match"?}, ...best first]}]. Each (your note, AnKing note) pair gets a number; every pair
+    "answer"?, "concept_match"?}, ...best first]}]. Each (your note, AnKing note) pair gets a number; every pair
     starts out kept."""
     out_cards, pairs = [], []
     for card in cards:
@@ -50,8 +50,8 @@ def build(your_deck: str, collection: str, cards: list[dict]) -> dict:
             ids.append(pair)
             item = {"pair": pair, "your_note": _side(card["your_note"]), "anking_note": _side(m),
                     "score": m.get("score"), "system": m.get("system", "")}
-            if "answer_match" in m:
-                item["answer_match"] = m["answer_match"]
+            if "concept_match" in m:
+                item["concept_match"] = m["concept_match"]
             pairs.append(item)
         if ids:
             out_cards.append({"your_note": _side(card["your_note"]), "pairs": ids})
@@ -85,7 +85,7 @@ def load(collection: str | None = None) -> dict | None:
 
 def view(cache: dict, offset: int = 0, limit: int = 50) -> dict:
     """The kept pairs for the AI, grouped by your note so each of your notes' text is sent once. Answers and the
-    answer score (0-1, from the offline answer check) are included when Find had them."""
+    concept score (0-1, from the offline concept check) are included when Find had them."""
     kept = {p["pair"]: p for p in cache["pairs"]}
     groups = []
     for card in cache["cards"]:
@@ -96,8 +96,8 @@ def view(cache: dict, offset: int = 0, limit: int = 50) -> dict:
             item: dict[str, Any] = {"pair": i, "anking_note": kept[i]["anking_note"]["text"]}
             if kept[i]["anking_note"].get("answer"):
                 item["anking_answer"] = kept[i]["anking_note"]["answer"]
-            if kept[i].get("answer_match") is not None:
-                item["answer_match"] = kept[i]["answer_match"]
+            if kept[i].get("concept_match") is not None:
+                item["concept_match"] = kept[i]["concept_match"]
             anking.append(item)
         if anking:
             group: dict[str, Any] = {"your_note": card["your_note"]["text"]}
@@ -143,7 +143,7 @@ def rows(cache: dict) -> list[tuple[str, str, str, str, str, str]]:
             best = left[0]
             verdict = ("Same concept" if cache.get("checked") else
                        "Checking..." if cache.get("ai_requested") else "Not checked") + f" ({len(left)})"
-            answer = "" if best.get("answer_match") is None else f"{float(best['answer_match']):.2f}"
+            answer = "" if best.get("concept_match") is None else f"{float(best['concept_match']):.2f}"
             out.append((card["your_note"]["text"], best["anking_note"]["text"],
                         f"{float(best.get('score') or 0):.2f}", answer, best.get("system", ""), verdict))
         else:

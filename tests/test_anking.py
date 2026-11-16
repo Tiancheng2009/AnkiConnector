@@ -51,7 +51,7 @@ check("basic note: Front plus Back", af.note_text([("Front", "Q?"), ("Back", "A"
 check("other note types: first two fields", af.note_text([("Term", "t"), ("Def", "d"), ("X", "x")]) == "t d")
 check("plain text for the table", af.plain("<b>{{c1::Lithium::drug}}</b>&nbsp;causes") == "Lithium causes")
 check("copy has a header and no stray tabs", af.results_tsv([("a\tb", "c", "0.50", "0.90", "Renal", "Same concept (1)")]).splitlines()
-      == ["Your card\tBest AnKing match\tScore\tAnswer match\tSystem\tAI check", "a b\tc\t0.50\t0.90\tRenal\tSame concept (1)"])
+      == ["Your card\tBest AnKing match\tScore\tConcept match\tSystem\tAI check", "a b\tc\t0.50\t0.90\tRenal\tSame concept (1)"])
 
 print("== the match cache")
 cache = cache_mod.build("Pharm", "/c.anki2", [
