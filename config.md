@@ -83,3 +83,9 @@ bottom of the review screen that asks the AI about the front of the card you're 
   stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
   **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).
+
+**sapbert_url** – where the add-on sends its SapBERT matching requests (tools `anking_sapbert_match` /
+`anking_sapbert_status`). Empty (default) = SapBERT matching is off. For testing, run the service from
+`sapbert_server/` and set this to its address, for example `http://localhost:8080`.
+
+**sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.
