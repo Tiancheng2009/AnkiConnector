@@ -6,6 +6,7 @@
 #            SAPBERT_KEY       a long random string; only the relay and the service know it
 #   the AnKing index: anking_index.npz on the private branch named below (built by the update-anking-index skill)
 # After the first run: set the repository VARIABLE SAPBERT_URL to the address it prints, then run "Deploy relay".
+# Step by step: sapbert_server/GO_LIVE.md. (Run it from main: GitHub only offers Run workflow for workflows on main.)
 name: Deploy SapBERT
 
 on:

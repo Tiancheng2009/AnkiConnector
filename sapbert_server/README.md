@@ -58,22 +58,7 @@ add-on --(its relay secret)--> relay /u/<id>/agent/sapbert/match --(SAPBERT_KEY)
 
 ## Go live (once)
 
-1. **Cloudflare plan:** switch the account that runs the relay to **Workers Paid** (Containers need it). Check the
-   current Containers pricing on Cloudflare's site; the service runs one `standard-2` instance (1 vCPU, 6 GiB) that
-   sleeps after 10 idle minutes (`wrangler.toml`, `worker/index.js`).
-2. **API token:** the relay's `CLOUDFLARE_API_TOKEN` must also be allowed to manage Containers. If the deploy says a
-   permission is missing, edit the token in Cloudflare and add the Containers permission.
-3. **Key:** add a repository secret `SAPBERT_KEY`: a long random string, for example the output of
-   `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-4. **AnKing index:** `anking_index.npz` must be on the private branch `sapbert-index` (the workflow's input). The
-   `update-anking-index` skill builds it.
-5. **Deploy the service:** Actions > **Deploy SapBERT** > Run workflow. It builds the image, deploys, and checks the
-   live service (key required, index loaded, a known card matches). The run summary shows the service address.
-6. **Point the relay at it:** Settings > Secrets and variables > Actions > **Variables**: `SAPBERT_URL` = that
-   address. Then run **Deploy relay** (from `main`, after this branch is merged, since it changes the live relay
-   for everyone).
-7. **Switch it on in the add-on:** set `"sapbert_url": "relay"` in `config.json` for the next release. Users then
-   just ask ChatGPT or Claude to "find the AnKing cards that match my deck"; nothing to set up.
-
-To switch SapBERT off again: delete the `SAPBERT_URL` variable and run Deploy relay (the add-on then says it isn't
-switched on), or delete the `aiconnector-sapbert` Worker in Cloudflare to stop all container costs.
+Step by step, with what to click and what to check: **[GO_LIVE.md](GO_LIVE.md)**. In short: Workers Paid plan,
+`SAPBERT_KEY` secret, merge this branch into `main` (GitHub only offers "Run workflow" for workflows on `main`),
+run **Deploy SapBERT**, set the `SAPBERT_URL` variable and run **Deploy relay**, then `"sapbert_url": "relay"` in
+the add-on's config.
