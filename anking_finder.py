@@ -660,7 +660,7 @@ def show_window() -> None:
         headline.setText(f"{state['summary']}\nAsking {name} in the AI sidebar to check the {n} match pair"
                          f"{'s' if n != 1 else ''} (it reads them from Anki itself). This window updates by itself "
                          f"when it's done. If {name} can't reach Anki, connect it first (AIConnector > Connect "
-                         "ChatGPT or Claude...).")
+                         "to AI...).")
         try:
             started = _ask_ai(ai_request(cache["your_deck"], n), sent)
         except Exception as e:  # noqa: BLE001 - never crash Anki
