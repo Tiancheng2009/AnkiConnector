@@ -51,14 +51,13 @@ add-on --(its relay secret)--> relay /u/<id>/agent/sapbert/match --(SAPBERT_KEY)
 - The add-on uses the relay when its config says `"sapbert_url": "relay"`; it signs in with the same relay address
   and secret it uses for remote access (made on first use if needed). It never holds `SAPBERT_KEY`.
 - The relay checks the add-on's secret, allows 400 requests (~40,000 cards) per install per day, and adds
-  `SAPBERT_KEY`. With `SAPBERT_URL` unset it answers "isn't switched on yet", so the relay keeps working on the free
-  plan before SapBERT is live.
+  `SAPBERT_KEY`. Its `SAPBERT_URL` / `SAPBERT_KEY` are Cloudflare secrets set by the Deploy SapBERT workflow (a new
+  random key each run, never in GitHub); without them it answers "isn't switched on yet".
 - The Worker refuses anything without `SAPBERT_KEY` before waking the container. Nothing logs request bodies.
 - Tested locally end to end (`wrangler dev` for the relay and for this Worker + container): `tests/test_sapbert_relay.py`.
 
 ## Go live (once)
 
-Step by step, with what to click and what to check: **[GO_LIVE.md](GO_LIVE.md)**. In short: Workers Paid plan,
-`SAPBERT_KEY` secret, merge this branch into `main` (GitHub only offers "Run workflow" for workflows on `main`),
-run **Deploy SapBERT**, set the `SAPBERT_URL` variable and run **Deploy relay**, then `"sapbert_url": "relay"` in
-the add-on's config.
+Step by step: **[GO_LIVE.md](GO_LIVE.md)**. In short: Workers Paid plan, merge this branch into `main` (GitHub only
+offers "Run workflow" for workflows on `main`), run **Deploy SapBERT** (deploys and switches it on in the relay),
+then `"sapbert_url": "relay"` in the add-on's config.

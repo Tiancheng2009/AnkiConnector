@@ -1,12 +1,11 @@
-# Deploys the SapBERT matching service (sapbert_server/) to Cloudflare Containers. Run by hand only (Actions >
-# Deploy SapBERT > Run workflow): Containers need the Workers Paid plan, so nothing deploys by itself.
+# Deploys the SapBERT matching service (sapbert_server/) to Cloudflare Containers and switches it on in the relay.
+# Run by hand only (Actions > Deploy SapBERT > Run workflow): Containers need the Workers Paid plan.
 #
-# Needs, once (sapbert_server/README.md, "Go live"):
-#   secrets  CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID  (the relay's; the token also needs Containers access)
-#            SAPBERT_KEY       a long random string; only the relay and the service know it
-#   the AnKing index: anking_index.npz on the private branch named below (built by the update-anking-index skill)
-# After the first run: set the repository VARIABLE SAPBERT_URL to the address it prints, then run "Deploy relay".
-# Step by step: sapbert_server/GO_LIVE.md. (Run it from main: GitHub only offers Run workflow for workflows on main.)
+# Needs: the relay's CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets (the token must also be allowed to manage
+# Containers), and anking_index.npz on the private branch named below (built by the update-anking-index skill).
+# Each run makes a NEW random key and stores it only on Cloudflare: as the service's SAPBERT_KEY secret and as the
+# relay's SAPBERT_KEY + SAPBERT_URL secrets (secrets survive relay deploys). No GitHub secret or variable to manage.
+# Step by step: sapbert_server/GO_LIVE.md.
 name: Deploy SapBERT
 
 on:
@@ -34,16 +33,19 @@ jobs:
         env:
           TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          KEY: ${{ secrets.SAPBERT_KEY }}
         run: |
           missing=""
           [ -n "$TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
           [ -n "$ACCOUNT" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
-          [ -n "$KEY" ] || missing="$missing SAPBERT_KEY"
           if [ -n "$missing" ]; then
-            echo "::error::Add these repository secrets first (sapbert_server/README.md):$missing"; exit 1
+            echo "::error::Add these repository secrets first (relay/README.md):$missing"; exit 1
           fi
-          if [ "${#KEY}" -lt 32 ]; then echo "::error::SAPBERT_KEY must be at least 32 characters."; exit 1; fi
+
+      - name: Make a new key (kept only on Cloudflare)
+        run: |
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          echo "SAPBERT_KEY=$key" >> "$GITHUB_ENV"
 
       - name: Get the AnKing index
         uses: actions/checkout@v5
@@ -74,7 +76,6 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          SAPBERT_KEY: ${{ secrets.SAPBERT_KEY }}
           WRANGLER_SEND_METRICS: "false"
         run: |
           npm install --no-audit --no-fund --silent
@@ -88,13 +89,9 @@ jobs:
             echo "### SapBERT service address"
             echo "\`${url:-see the deploy log}\`"
             echo
-            echo "Next: Settings > Secrets and variables > Actions > Variables: set **SAPBERT_URL** to this address,"
-            echo "then run **Deploy relay** so the relay starts passing SapBERT requests on."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the live service (the first request starts the container)
-        env:
-          SAPBERT_KEY: ${{ secrets.SAPBERT_KEY }}
         run: |
           [ -n "$url" ] || { echo "::warning::No address found in the deploy log; skipping the check."; exit 0; }
           code=$(curl -s -o /dev/null -w '%{http_code}' "$url/health")
@@ -110,3 +107,36 @@ jobs:
             sleep 20
           done
           echo "::error::The service didn't come up within 10 minutes."; exit 1
+
+      - name: Switch it on in the relay (its SAPBERT_URL and SAPBERT_KEY secrets)
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          secrets="$RUNNER_TEMP/relay-secrets.json"
+          (umask 077; jq -n --arg u "$url" --arg k "$SAPBERT_KEY" '{SAPBERT_URL: $u, SAPBERT_KEY: $k}' > "$secrets")
+          npx --yes wrangler@4.157.0 secret bulk "$secrets" 2>&1 | tail -n 5
+          rm -f "$secrets"
+          relay=$(jq -r .relay_url ../config.json)
+          echo "relay=$relay" >> "$GITHUB_ENV"
+          echo "Relay: $relay"
+
+      - name: Check end to end (a new install -> relay -> SapBERT)
+        run: |
+          [ -n "$relay" ] || { echo "::warning::No relay_url in config.json; skipping."; exit 0; }
+          reg=$(curl -fsS -X POST "$relay/api/register")
+          id=$(echo "$reg" | jq -r .id); secret=$(echo "$reg" | jq -r .secret)
+          echo "::add-mask::$secret"
+          for i in $(seq 1 12); do   # the relay's new secrets take a few seconds to reach every location
+            out=$(curl -sS --max-time 120 -H "Authorization: Bearer $secret" -H "content-type: application/json" \
+              -d '{"queries": ["What is the mode of inheritance of Friedreich ataxia? Autosomal recessive"], "search": "anking", "top_k": 1}' \
+              "$relay/u/$id/agent/sapbert/match" || true)
+            if echo "$out" | jq -e '.results[0][0][1] > 0.85' >/dev/null 2>&1; then
+              echo "Through the relay: $(echo "$out" | jq -c '.results[0][0]')"
+              echo "SapBERT matching is on." >> "$GITHUB_STEP_SUMMARY"; exit 0
+            fi
+            echo "not yet: $(echo "$out" | jq -c '{error, message}' 2>/dev/null || echo "$out" | head -c 200)"; sleep 15
+          done
+          echo "::error::The relay didn't pass SapBERT requests through."; exit 1
