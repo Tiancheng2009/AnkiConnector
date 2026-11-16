@@ -179,8 +179,9 @@ def _make_profile(parent: Any) -> Any:
         profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
     else:
         profile = QWebEngineProfile(parent)  # off the record: memory only
-    # Some sign-in pages turn away browsers that name themselves "QtWebEngine"; it is Chromium underneath.
-    profile.setHttpUserAgent(re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent()))
+    # The browser keeps its own name ("... QtWebEngine/... Chrome/..."). Passing it off as plain Chrome made Google
+    # sign-in pick methods only real Chrome has, then give up and close its window (AnkiTerminator, whose Google
+    # sign-in works, leaves the name alone too).
     profile.downloadRequested.connect(lambda item: item.cancel())  # nothing is ever saved to the computer
     return profile
 
@@ -232,9 +233,11 @@ def _page_class() -> type:
         (sidebar_sites.allowed_in_panel). Anything else opens in the user's own browser instead, so a look-alike
         sign-in page can never appear here, where there is no address bar to check."""
 
-        def __init__(self, profile: Any, parent: Any, site_key: Callable[[], str]) -> None:
+        def __init__(self, profile: Any, parent: Any, site_key: Callable[[], str],
+                     on_blocked: Callable[[str], None] | None = None) -> None:
             super().__init__(profile, parent)
             self.site_key = site_key
+            self.on_blocked = on_blocked  # set in a sign-in window: say a page was blocked, keep the window
             self.navigated = False
             self.trail: list[str] = []  # where a sign-in window went (no queries), for the note if it closes
             _lock_down(self)
@@ -245,13 +248,18 @@ def _page_class() -> type:
             ok = self._allowed(url, kind)
             self.trail = (self.trail + [("" if ok else "blocked ") + _short_address(url.toString())])[-6:]
             if not ok:
-                _open_outside(url)
+                if self.on_blocked:
+                    self.on_blocked(url.toString())
+                else:
+                    _open_outside(url)
             return ok
 
         def _allowed(self, url: Any, kind: Any) -> bool:
             first, self.navigated = not self.navigated, True
-            if url.scheme() == "about" and first:
-                return True  # a fresh page starts blank; never later (a blank page can be written into by others)
+            if url.scheme() == "about" and (first or self.on_blocked):
+                # a fresh page starts blank. In the panel, never later (a blank page can be written into by others);
+                # a sign-in window may pass through one, and its address bar then warns not to type anything.
+                return True
             if url.scheme() == "data" and kind == QWebEnginePage.NavigationType.NavigationTypeTyped:
                 return True  # setHtml(), never from a link
             return sidebar_sites.allowed_in_panel(url.toString(), self.site_key())
@@ -260,10 +268,11 @@ def _page_class() -> type:
             tabs = (QWebEnginePage.WebWindowType.WebBrowserTab, QWebEnginePage.WebWindowType.WebBrowserBackgroundTab)
             if kind in tabs:
                 return ExternalLink(self.profile(), self)
-            # Sign-in pop-ups (Google, Apple, Microsoft) stay inside, so the session lands in this profile. They
-            # follow the same rules, and show their address with a lock. The window only appears once it has
-            # reached an allowed sign-in page: a pop-up that stays blank (which its opener could write a fake
-            # sign-in into) or goes anywhere else is never shown, and is thrown away.
+            # Sign-in pop-ups (Google, Apple) stay inside, so the session lands in this profile. Like a normal
+            # browser (and AnkiTerminator), the window opens at once and stays open until the page closes it or the
+            # user does. It follows the same rules as the panel: only the AI's own site and its official sign-in
+            # pages, never anything else. Its address bar shows the real address with a lock, or a warning on any
+            # other page; a page that isn't on the list is blocked and named, so it can be added if it should be.
             popup = QDialog(mw)
             popup.setWindowTitle("Sign in")
             popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -271,46 +280,59 @@ def _page_class() -> type:
             layout = QVBoxLayout(popup)
             layout.setContentsMargins(0, 0, 0, 0)
             address = _address_label(popup)
+            address.setWordWrap(True)
             layout.addWidget(address)
             view = QWebEngineView(popup)
             page = Page(self.profile(), view, self.site_key)
             view.setPage(page)
             layout.addWidget(view)
+            key = self.site_key
 
-            seen = {"host": ""}  # the sign-in page it last showed, for the note below
-
-            def closed_because(why: str) -> None:
-                """Say in the sidebar why the sign-in window went away, and where it went (so one try shows what
-                the site's sign-in really does), so it never just vanishes."""
-                if popup.isVisible():
-                    popup.close()
-                    if _dock is not None:
-                        _dock.say(f"{why}\nSteps: {' → '.join(page.trail) or 'none'}", error=True)
-                        _dock.sign_in_note = True
+            def warn(text: str) -> None:
+                address.setText(text)
+                address.setStyleSheet("color: #c0392b;")
+                address.show()
 
             def url_changed(url: Any) -> None:
                 text = url.toString()
-                if sidebar_sites.allowed_in_panel(text, self.site_key()):
-                    seen["host"] = sidebar_sites.host_of(text)
-                    _show_address(address, text, self.site_key(), True)
-                    if not popup.isVisible():
-                        popup.show()
-                        if _dock is not None:
-                            _dock.say("")
+                if sidebar_sites.allowed_in_panel(text, key()):
+                    address.setStyleSheet("")
+                    _show_address(address, text, key(), True)
+                elif url.scheme() == "about" or not text:
+                    warn("\u26A0 Blank page: not a sign-in page. Don't type anything here.")
                 else:
-                    closed_because(_sign_in_left_note(text, seen["host"]))
+                    warn(f"\u26A0 Not a sign-in page: {_short_address(text)}")
 
-            def close_requested() -> None:
-                closed_because(_sign_in_closed_note(seen["host"]))
+            def blocked(url: str) -> None:
+                note = _sign_in_blocked_note(url)
+                warn(note)
+                if _dock is not None:
+                    _dock.say(note, error=True)
+                    _dock.sign_in_note = True
 
             def load_finished(ok: bool) -> None:
                 if not ok:
                     page.trail = (page.trail + ["couldn't load"])[-6:]
 
+            def close_requested() -> None:
+                """The page closed its window: normal once signing in is done. If the panel still isn't on the
+                chat a moment later, say so, with where the window went."""
+                steps = " \u2192 ".join(page.trail) or "none"
+                popup.close()
+
+                def check() -> None:
+                    if _dock is not None and _dock.site_key == key() and not _dock.on_chat_page():
+                        _dock.say(f"{_sign_in_closed_note()}\nSteps: {steps}", error=True)
+                        _dock.sign_in_note = True
+                QTimer.singleShot(4000, check)
+
+            page.on_blocked = blocked
             view.urlChanged.connect(url_changed)
             view.loadFinished.connect(load_finished)
             page.windowCloseRequested.connect(close_requested)
-            QTimer.singleShot(30000, lambda: None if popup.isVisible() else popup.close())
+            warn("Opening the sign-in page\u2026")
+            address.setStyleSheet("color: palette(mid);")
+            QTimer.singleShot(0, popup.show)
             return page
 
     return Page
@@ -322,31 +344,19 @@ def _short_address(url: str) -> str:
     return head[:90] + ("…" if len(head) > 90 else "")
 
 
-_EMAIL_TIP = ("If Google sign-in keeps closing, use \"Continue with email\" on the login page instead: it works "
-              "inside the sidebar.")
-
-
-def _sign_in_left_note(url: str, last_host: str) -> str:
-    """The sign-in window moved to a page the sidebar doesn't show (a blank page, an error page, or another site)."""
-    scheme = url.split(":", 1)[0].lower() if ":" in url else ""
+def _sign_in_blocked_note(url: str) -> str:
+    """A sign-in window tried to open a page that isn't on the sidebar's list."""
     host = sidebar_sites.host_of(url)
-    if host:
-        where = f"to {host} (which the sidebar doesn't show)"
-    elif scheme in ("about", "data", "blob"):
-        where = "to a blank page"
-    elif scheme == "chrome-error" or not url:
-        where = "to an error page (it couldn't load)"
-    else:
-        where = f"to a {scheme}: page"
-    after = f" after {last_host}" if last_host else ""
-    return f"The sign-in window closed: it went {where}{after}. {_EMAIL_TIP}"
+    where = host or _short_address(url) or "a page"
+    extra = "" if host else " (not a secure https page)"
+    return (f"\u26A0 Blocked: {where}{extra} isn't on the sidebar's list of sign-in pages, so sign-in stopped "
+            "there. If you trust it, ask for it to be added to the list.")
 
 
-def _sign_in_closed_note(last_host: str) -> str:
-    """The sign-in page closed its own window (it finished, or gave up)."""
-    at = f" ({last_host})" if last_host else ""
-    return (f"The sign-in page{at} closed its own window. If you're now signed in, you can ignore this. "
-            + _EMAIL_TIP)
+def _sign_in_closed_note() -> str:
+    """The sign-in page closed its own window, but the sidebar still isn't signed in."""
+    return ("The sign-in window closed, but the sidebar still isn't signed in. Press the sign-in button again; if "
+            "this keeps happening, copy this note (including the steps) and send it along.")
 
 
 def _address_label(parent: Any) -> QLabel:
