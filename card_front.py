@@ -43,8 +43,18 @@ def resolve(text: str, srcs: list[str], media_dir: str) -> tuple[str, list[str]]
     return re.sub(r"\[image #(\d+)\]", r"[image \1]", text), files
 
 
-def message(prompt: str, text: str, image_count: int) -> str:
-    """What goes into the chat box: the user's prompt, then the front of the card."""
+def message(prompt: str, text: str, image_count: int, context: str = "") -> str:
+    """What goes into the chat box: the user's instructions, a note about the card (e.g. that it's histology), then
+    the front of the card."""
     body = text or ("(The front of this card is only the attached image.)" if image_count else "(The front is empty.)")
-    prompt = prompt.strip()
-    return f"{prompt}\n\n{body}" if prompt else body
+    parts = [p for p in (prompt.strip(), context.strip()) if p]
+    parts.append(("The card:\n" if parts else "") + body)
+    return "\n\n".join(parts)
+
+
+_HISTOLOGY = re.compile(r"histo|micrograph|microanatomy", re.I)
+
+
+def context_note(deck: str, tags: list[str]) -> str:
+    """A note for the AI when the card's deck or tags say it's histology, so it doesn't have to guess."""
+    return "This card is from my histology studies." if _HISTOLOGY.search(" ".join([deck, *tags])) else ""

@@ -129,7 +129,14 @@ check("images numbered to match the attached files", "[image 1]" in text and "[i
 check("nothing outside the media folder", all(os.path.dirname(f) == os.path.realpath(media) for f in files))
 check("files outside the media folder, or not files, are never attached",
       card_front.resolve("[image 1] [image 2]", ["../../etc/passwd", "https://x/y.png"], media) == ("[image] [image]", []))
-check("message puts the prompt first", card_front.message("Explain:", "Q", 0) == "Explain:\n\nQ")
+check("message: instructions, then the card", card_front.message("Explain:", "Q", 0) == "Explain:\n\nThe card:\nQ")
+check("message: a note about the card goes between them",
+      card_front.message("Explain:", "Q", 0, "This card is from my histology studies.")
+      == "Explain:\n\nThis card is from my histology studies.\n\nThe card:\nQ")
+check("histology spotted from the deck or tags",
+      card_front.context_note("Med::Histology::Epithelia", []) and card_front.context_note("Pharm", ["histo_slide"])
+      and card_front.context_note("Path", ["micrograph"]))
+check("no note for other cards", card_front.context_note("Cardio::Valves", ["anatomy", "high_yield"]) == "")
 check("image-only card still has text", "image" in card_front.message("", "", 1))
 
 
@@ -291,7 +298,7 @@ QApplication.clipboard().setMimeData(user_clip)
 search()
 sent = js("window.sent")
 check("the card was sent once, with the prompt first",
-      len(sent) == 1 and sent[0]["text"].startswith("Help me understand this Anki flashcard:")
+      len(sent) == 1 and sent[0]["text"].startswith("Explain this Anki flashcard.") and "The card:" in sent[0]["text"]
       and "Frank-Starling law?" in sent[0]["text"], sent)
 check("box is empty afterwards", js("document.getElementById('prompt-textarea').innerText.trim()") == "")
 check("no error shown", dock.status.styleSheet().find("#c0392b") < 0, dock.status.text())
@@ -335,6 +342,22 @@ dock.run_js("window.__aic.candidates()", lambda r: picked.update(r))
 wait_until(lambda: picked)
 check("the site check can suggest a selector for it",
       (picked.get("guess") or {}).get("suggested") == "#brand-new-box", picked)
+
+print("sending a request for Find matching AnKing cards")
+set_site("chatgpt")
+open_page(chat_page())
+results = []
+started = sidebar.send_message("Check my AnKing matches", lambda ok, why: results.append((ok, why)), retry="click Find matches")
+check("the request is sent like Explain sends a card", started and wait_until(lambda: results, 30)
+      and results[0][0] is True and [x["text"].strip() for x in js("window.sent")] == ["Check my AnKing matches"], (results, js("window.sent")))
+check("the sidebar is free again afterwards", dock.sender is None)
+results.clear()
+open_page("<html><body>no chat box here</body></html>")
+sidebar.FIND_TRIES, saved_tries = 2, sidebar.FIND_TRIES
+sidebar.send_message("Can't be sent", lambda ok, why: results.append((ok, why)), retry="click Find matches")
+check("when it can't be sent, the reason tells the user to click Find matches, not Explain",
+      wait_until(lambda: results, 30) and results[0][0] is False and "Explain" not in results[0][1], results)
+sidebar.FIND_TRIES = saved_tries
 
 print("explain: not signed in (no chat box)")
 set_site("gemini")
@@ -460,15 +483,40 @@ check("and takes it back once free", sidebar._menu_actions["send"].shortcut().to
 # ---------------------------------------------------------------- settings window
 
 print("settings")
+from aqt.qt import QPlainTextEdit, QPushButton, QDialogButtonBox, QLabel
+check("the standard instructions ask for 3 things to look for on histology, lectures first, else the web (max 3)",
+      "histology" in sidebar.DEFAULT_PROMPT and "3 main things to look for" in sidebar.DEFAULT_PROMPT
+      and "lecture PDFs" in sidebar.DEFAULT_PROMPT and "at most 3 big main points" in sidebar.DEFAULT_PROMPT)
+config["sidebar_prompt"] = "Help me understand this Anki flashcard:"
+check("the old standard text is upgraded to the new one", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+config["sidebar_prompt"] = ""
+seen = {}
+def settings_dialog():
+    return next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()
+                and w.windowTitle() == "AI sidebar settings")
+def save_button(d):
+    return d.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save)
 def fill_settings():
-    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()
-             and w.windowTitle() == "AI sidebar settings")
+    d = settings_dialog()
     d.findChild(QComboBox).setCurrentIndex(1)  # Claude
     d.findChild(QCheckBox).setChecked(True)
-    d.findChild(QLineEdit).setText("Quiz me on this:")
-    d.accept()
+    d.findChild(QLineEdit).setText("https://claude.ai.evil.example/project/abc")  # not Claude's own site
+    save_button(d).click()
+    app.processEvents()
+    errors = [l.text() for l in d.findChildren(QLabel) if l.isVisible() and "isn't the address" in l.text()]
+    seen["refused"] = d.isVisible() and bool(errors)
+    d.findChild(QLineEdit).setText("https://claude.ai/project/0193-histology")
+    d.findChild(QPlainTextEdit).setPlainText("Quiz me on this:")
+    save_button(d).click()
 QTimer.singleShot(300, fill_settings)
 sidebar.show_settings()
+check("a wrong project address is refused, with a reason", seen.get("refused") is True, seen)
+check("the project address is saved for that AI",
+      config["sidebar_projects"] == {"claude": "https://claude.ai/project/0193-histology"}, config["sidebar_projects"])
+check("Explain opens the project with the lecture PDFs",
+      dock.site_url == "https://claude.ai/project/0193-histology", getattr(dock, "site_url", None))
+check("chats in that project count as the user's own",
+      sidebar_sites.is_chat_page("https://claude.ai/project/0193-histology", "claude", sidebar.project_path("claude")))
 check("settings saved", config["sidebar_ai"] == "claude" and config["sidebar_show_when_reviewing"] is True
       and config["sidebar_prompt"] == "Quiz me on this:", {k: v for k, v in config.items() if "sidebar" in k})
 check("sidebar switched to the chosen AI", dock.site_key == "claude" and dock.windowTitle() == "Claude",
