@@ -32,7 +32,14 @@ from . import card_front, sidebar_sites
 
 ADDON_KEY = __name__.split(".")[0]
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_PROMPT = "Help me understand this Anki flashcard:"
+# What Explain asks for, before the card. Users can change it in AI sidebar settings.
+DEFAULT_PROMPT = (
+    "Explain this Anki flashcard.\n"
+    "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
+    "- Use my lecture PDFs as the source if you have them (in this project or chat), and say which lecture. "
+    "If they don't cover it, search the web and give at most 3 big main points."
+)
+OLD_DEFAULT_PROMPTS = {"Help me understand this Anki flashcard:"}  # saved by earlier versions: upgraded
 DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
 PYCMD = "aiconnector:search_card"
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
@@ -61,6 +68,35 @@ def _save_config(**changes: Any) -> None:
     config = _config()
     config.update(changes)
     mw.addonManager.writeConfig(ADDON_KEY, config)
+
+
+def projects() -> dict[str, str]:
+    """The user's project address for each AI (AI sidebar settings), as typed."""
+    raw = _config().get("sidebar_projects") or {}
+    return {k: str(v) for k, v in raw.items() if k in sidebar_sites.SITES and v} if isinstance(raw, dict) else {}
+
+
+def project_url(key: str) -> str | None:
+    return sidebar_sites.project_url(projects().get(key, ""), key)
+
+
+def project_path(key: str) -> str | None:
+    return sidebar_sites.project_path(projects().get(key, ""), key)
+
+
+def prompt_text() -> str:
+    saved = str(_config().get("sidebar_prompt", DEFAULT_PROMPT)).strip()
+    return DEFAULT_PROMPT if not saved or saved in OLD_DEFAULT_PROMPTS else saved
+
+
+def _card_context(card: Any) -> str:
+    """A note for the AI from the card's deck and tags (e.g. that it's histology); empty if there's nothing to say."""
+    try:
+        deck = mw.col.decks.name(getattr(card, "odid", 0) or card.did)
+        tags = list(card.note().tags)
+    except Exception:  # noqa: BLE001 - no note about the card then
+        return ""
+    return card_front.context_note(deck, tags)
 
 
 def chosen_site() -> str:
@@ -123,6 +159,7 @@ def _forget_saved_sign_in() -> bool:
 
 FORGET_RETRY_MS = 500
 FORGET_RETRY_FOR_MS = 30000
+FORGET_STABLE_MS = 2000  # keep checking at least this long, even when nothing is left to wait for
 _closing_profiles = [0]  # closed sidebars whose browser profile Qt hasn't destroyed yet (it may still write files)
 
 
@@ -137,8 +174,8 @@ def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
     gone = _forget_saved_sign_in()
     if waited_ms >= FORGET_RETRY_FOR_MS:
         return
-    if gone and _closing_profiles[0] == 0 and waited_ms >= FORGET_RETRY_MS:
-        return  # gone, and the closed browser is fully shut down, so nothing can write it back
+    if gone and _closing_profiles[0] == 0 and waited_ms >= FORGET_STABLE_MS:
+        return  # gone for a while, and the closed browser is fully shut down, so nothing can write it back
     if not gone:
         _note_sign_out_pending()
     QTimer.singleShot(FORGET_RETRY_MS, lambda: _forget_saved_sign_in_soon(waited_ms + FORGET_RETRY_MS))
@@ -291,7 +328,7 @@ def _show_address(label: QLabel, url: str, key: str, always: bool = False) -> No
     """While signing in, show the real address of the page asking for the password, with a lock (https only;
     nothing else can be shown). Hidden on the chat page itself, so the chat looks like the normal one."""
     host = sidebar_sites.host_of(url)
-    if host and (always or not sidebar_sites.is_chat_page(url, key)):
+    if host and (always or not sidebar_sites.is_chat_page(url, key, project_path(key))):
         label.setText(f"\U0001F512 Signing in at <b>{host}</b>")
         label.show()
     else:
@@ -331,16 +368,18 @@ class SidebarDock(QDockWidget):
         self.visibilityChanged.connect(_sync_menu)
 
     def open_site(self, key: str) -> None:
-        if key == self.site_key:
+        """Open the chosen AI: the user's project with their lecture PDFs if they set one, else a new chat."""
+        url = project_url(key) or sidebar_sites.SITES[key]["url"]
+        if key == self.site_key and url == getattr(self, "site_url", None):
             return
-        self.site_key = key
+        self.site_key, self.site_url = key, url
         self.setWindowTitle(sidebar_sites.SITES[key]["name"])
         from aqt.qt import QUrl
 
-        self.view.setUrl(QUrl(sidebar_sites.SITES[key]["url"]))
+        self.view.setUrl(QUrl(url))
 
     def on_chat_page(self) -> bool:
-        return sidebar_sites.is_chat_page(self.view.page().url().toString(), self.site_key)
+        return sidebar_sites.is_chat_page(self.view.page().url().toString(), self.site_key, project_path(self.site_key))
 
     def say(self, text: str, error: bool = False) -> None:
         self.status.setText(text)
@@ -394,8 +433,11 @@ class _Sender:
     - whatever happens (the page reloads, a step never answers), it gives up after TIME_LIMIT_MS, and the user's
       clipboard is always put back."""
 
-    def __init__(self, dock: SidebarDock, text: str, images: list[str]) -> None:
+    def __init__(self, dock: SidebarDock, text: str, images: list[str],
+                 on_done: Callable[[bool, str], None] | None = None, retry: str = "") -> None:
         self.dock, self.text, self.images = dock, text, list(images)
+        self.on_done = on_done  # called with (sent, message) when it's over, once the sidebar is free again
+        self.retry = retry      # what the messages tell the user to do again, instead of pressing Explain
         self.site = sites()["sites"][dock.site_key]
         self.args = json.dumps(self.site["input"])
         self.clipboard = QApplication.clipboard()
@@ -568,8 +610,13 @@ class _Sender:
             self.dock.run_js("window.__aic.guard(false)", lambda _r: None)
         if self.guessed and not error:
             print("AI Assistant Connector: sidebar used a guessed message box; the site may have changed.")
+        if self.retry:
+            message = message.replace("Press Explain", self.retry[:1].upper() + self.retry[1:])
+            message = message.replace("press Explain", self.retry)
         self.dock.say(message, error)
         self.dock.sender = None
+        if self.on_done is not None:
+            self.on_done(not error, message)
 
 
 # ---------------------------------------------------------------- the front of the card, as the user sees it
@@ -646,11 +693,29 @@ def send_card() -> None:
             dock.say(why, True)
             return
         text, images = front
-        prompt = str(_config().get("sidebar_prompt", DEFAULT_PROMPT))
-        dock.sender = _Sender(dock, card_front.message(prompt, text, len(images)), images)
+        context = _card_context(getattr(mw.reviewer, "card", None))
+        dock.sender = _Sender(dock, card_front.message(prompt_text(), text, len(images), context), images)
         dock.sender.start()
 
     read_front(go)
+
+
+# ---------------------------------------------------------------- sending a request for another feature
+
+def ai_name() -> str:
+    return sidebar_sites.SITES[chosen_site()]["name"]
+
+
+def send_message(text: str, on_done: Callable[[bool, str], None], retry: str) -> bool:
+    """Open the sidebar and send `text` into the chat, exactly as Explain sends a card (same checks: only the AI's
+    own chat page, only into an empty box). on_done(sent, message) once it's over. False if the sidebar is busy.
+    `retry` replaces "press Explain" in the messages (e.g. "click Find matches")."""
+    dock = show(True)
+    if dock.sender is not None:
+        return False
+    dock.sender = _Sender(dock, text, [], on_done=on_done, retry=retry)
+    dock.sender.start()
+    return True
 
 
 # ---------------------------------------------------------------- signing out
@@ -761,6 +826,8 @@ def _shortcut() -> str:
 # ---------------------------------------------------------------- settings window
 
 def show_settings() -> None:
+    from aqt.qt import QPlainTextEdit, QPushButton
+
     dialog = QDialog(mw)
     dialog.setWindowTitle("AI sidebar settings")
     layout = QVBoxLayout(dialog)
@@ -770,6 +837,37 @@ def show_settings() -> None:
         choice.addItem(site["name"], key)
     choice.setCurrentIndex(list(sidebar_sites.SITES).index(chosen_site()))
     layout.addWidget(choice)
+
+    # The project with the user's lecture PDFs, one per AI.
+    typed = dict(projects())
+    project_label = QLabel("", dialog)
+    project_label.setWordWrap(True)
+    layout.addWidget(project_label)
+    project = QLineEdit(dialog)
+    layout.addWidget(project)
+    project_error = QLabel("", dialog)
+    project_error.setStyleSheet("color: #c0392b;")
+    project_error.setWordWrap(True)
+    project_error.hide()
+    layout.addWidget(project_error)
+    examples = {"chatgpt": ("a ChatGPT project", "https://chatgpt.com/g/g-p-.../project"),
+                "claude": ("a Claude project", "https://claude.ai/project/..."),
+                "gemini": ("a Gemini Gem", "https://gemini.google.com/gem/...")}
+    current = {"key": choice.currentData()}
+
+    def show_project(_index: int = 0) -> None:
+        typed[current["key"]] = project.text().strip()
+        key = current["key"] = choice.currentData()
+        what, example = examples[key]
+        project_label.setText(f"Your lecture PDFs (optional): upload them to {what}, then paste its address here. "
+                              "Explain will open it, so answers can use your lectures.")
+        project.setPlaceholderText(example)
+        project.setText(typed.get(key, ""))
+        project_error.hide()
+
+    show_project()
+    choice.currentIndexChanged.connect(show_project)
+
     auto = QCheckBox("Also open the sidebar whenever I start reviewing", dialog)
     auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
     layout.addWidget(auto)
@@ -777,28 +875,46 @@ def show_settings() -> None:
     keep.setToolTip("Off: nothing about your sign-in is saved on this computer, and closing Anki signs you out.")
     keep.setChecked(stay_signed_in())
     layout.addWidget(keep)
-    layout.addWidget(QLabel("Text put before the card when you press Explain:"))
-    prompt = QLineEdit(str(_config().get("sidebar_prompt", DEFAULT_PROMPT)), dialog)
+    layout.addWidget(QLabel("What Explain asks the AI (the card goes after it):"))
+    prompt = QPlainTextEdit(prompt_text(), dialog)
+    prompt.setMinimumHeight(110)
     layout.addWidget(prompt)
+    reset = QPushButton("Use the standard instructions", dialog)
+    reset.clicked.connect(lambda: prompt.setPlainText(DEFAULT_PROMPT))
+    layout.addWidget(reset)
     tip = QLabel(f"Explain ({_shortcut()}, or the button at the bottom of the review screen) opens the "
                  "sidebar and asks the AI about the front of the card you're on. Sign in to the AI inside the "
                  "sidebar the first time; it remembers you.")
     tip.setWordWrap(True)
     layout.addWidget(tip)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
-    dialog.setMinimumWidth(420)
+    dialog.setMinimumWidth(460)
+
+    def save() -> None:
+        typed[current["key"]] = project.text().strip()
+        for key, url in typed.items():
+            if url and not sidebar_sites.project_url(url, key):
+                choice.setCurrentIndex(list(sidebar_sites.SITES).index(key))
+                project_error.setText(f"That isn't the address of {examples[key][0]}. It should look like "
+                                      f"{examples[key][1]}")
+                project_error.show()
+                return
+        dialog.accept()
+
+    buttons.accepted.connect(save)
+    buttons.rejected.connect(dialog.reject)
     if dialog.exec() == QDialog.DialogCode.Accepted:
         if keep.isChecked() != stay_signed_in():
             # Switching starts a fresh browser; switching off also deletes what was saved.
             _close_browser()
             if not keep.isChecked():
                 _forget_saved_sign_in_soon()
+        text = prompt.toPlainText().strip()
         _save_config(sidebar_ai=choice.currentData(), sidebar_show_when_reviewing=auto.isChecked(),
                      sidebar_stay_signed_in=keep.isChecked(),
-                     sidebar_prompt=prompt.text().strip())
+                     sidebar_prompt=text if text and text != DEFAULT_PROMPT else "",
+                     sidebar_projects={k: sidebar_sites.project_url(v, k) for k, v in typed.items() if v})
         apply_config()
 
 

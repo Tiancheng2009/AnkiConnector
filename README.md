@@ -10,7 +10,7 @@ in the browser, or on your phone, as long as Anki is open.
 
 1. **Install:** **Tools > Add-ons > Install from file...**, pick **ai_assistant_connector.ankiaddon** (from the
    latest release), then restart Anki.
-2. **Turn on:** **AIConnector > Connect ChatGPT or Claude...**, tick the switch, and click **Copy** to copy your
+2. **Turn on:** **AIConnector > Connect to AI...**, tick the switch, and click **Copy** to copy your
    address.
 
 #### Then, for Claude
@@ -48,7 +48,7 @@ in the browser, or on your phone, as long as Anki is open.
 
 #### Good to know
 
-Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my connection**.
+Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection Status**.
 
 <details>
 <summary>More details</summary>
@@ -56,7 +56,7 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
 - **Menus look different?** ChatGPT and Claude rename their menus from time to time. Look for "connector" or
   "custom MCP server".
 - **Work or school account?** An admin may have to allow custom connectors.
-- **Check my connection** checks everything by itself and says what to do. **Copy report** gives a summary to send
+- **Connection Status** checks everything by itself and says what to do. **Copy report** gives a summary to send
   for help (no passwords included).
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
 </details>
@@ -72,9 +72,30 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Check my co
 3. Click **Find matches**. You get the AnKing systems that fit the deck best and, for each of your cards, the
    closest AnKing card with a score. **Show in Browser** opens the matched AnKing cards; **Copy results** copies
    the table.
+4. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
+   new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
+   `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. Only cards sitting directly in the
+   AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the first one stays
+   there. Cards in a filtered deck at the time are left alone.
 
-It only reads; nothing is changed (`tests/test_anking_isolation.py` checks that the collection, Anki's hooks and
-menus, the config, the add-on's other tools and other add-ons' modules are untouched). It runs offline on the bundled index in `anking_bundle/` (from the
+Steps 1-4 need **no internet**: matching runs on the bundled index and moving happens in Anki.
+
+**Optional, with internet: Check with AI.** Before moving, you can have an AI drop the matches that only share a
+topic. Find matches saves every pair of (your note, matched AnKing note) to a small match cache
+(`user_files/anking_matches.json`), each side labelled as yours or AnKing. **Check with AI** opens the **AI
+sidebar** (the AI you chose in **AIConnector > AI sidebar settings...**) and sends one short request, with no card
+text in it. The AI, connected to Anki (see above), pulls the pairs from the cache (`anking_matches` tool, short
+plain text, each of your notes sent once), judges whether each AnKing note tests the *same concept* as your note,
+and removes the ones that don't (`anking_matches_prune`). It only changes the cache, never your cards. The window
+watches the cache and reloads by itself as the AI works, with its verdict in the **AI check** column (**Reload**
+does the same by hand, also after reopening the window); **Move to subdeck** then moves only what's left. If the
+sidebar can't send the request (for example you aren't signed in there yet), the window says why; you can also say
+**"Check my AnKing matches"** to ChatGPT or Claude yourself. Nothing is sent to an AI unless you do one of these.
+
+Finding matches only reads your collection (it writes the match cache); moving changes nothing but the moved cards'
+deck. `tests/test_anking_isolation.py`
+checks that the collection (byte for byte, apart from the moved cards' deck), Anki's hooks and menus, the config,
+the add-on's other tools and other add-ons' modules are untouched, and that undo restores everything. It runs offline on the bundled index in `anking_bundle/` (from the
 AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
 is an untuned default.
 
@@ -83,7 +104,7 @@ is an untuned default.
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
 
 1. **Pick your AI:** **AIConnector > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
-   change the text put before the card (default "Help me understand this Anki flashcard:").
+   add your lecture PDFs and change what Explain asks (see below).
 2. **While reviewing, click Explain** at the bottom of the screen, next to **Edit** (or press
    **Ctrl+Shift+K**, which Anki doesn't use). The AI opens in a panel beside the card, the front of the card (text
    and images) is pasted into the chat, and it's sent.
@@ -92,6 +113,17 @@ Ask ChatGPT, Claude or Gemini about the card you're studying without typing it o
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
 press Explain. Close it with its **×** or untick **AIConnector > AI sidebar**. To have it open every time you
 start reviewing, tick that box in the settings.
+
+**What Explain asks for** (you can change it in the settings):
+
+- For a **histology** image or diagram: the **3 main things to look for** to recognise it.
+- **Your lecture PDFs first:** the answer uses your lectures when they cover the card, and says which lecture.
+  Otherwise the AI searches the web and gives **at most 3 big main points**.
+- If the card's deck or tags mention histology, the AI is told so.
+
+**Your lecture PDFs:** upload them once to a ChatGPT project, a Claude project or a Gemini Gem, then paste its
+address into **AI sidebar settings...** under that AI. Explain then opens your project, so every card is answered
+with your lectures at hand. Only that exact address is used: someone else's custom GPT or Gem is still kept out.
 
 Good to know:
 
@@ -235,13 +267,14 @@ The setting is ignored on Windows and Linux.
 - `bridge.ps1` (Windows) / `bridge.sh` (macOS, Linux; needs only `/bin/sh` and `curl`) – the stdio bridge the
   Claude desktop app launches. The same scripts ship inside `anki-plus.mcpb`; from there they find this add-on in Anki's default
   add-ons folder (override with the `ANKI_MCP_ADDON_DIR` environment variable).
-- `setup.py` – the AIConnector menu and its "Connect ChatGPT or Claude" window (turn remote access on or off,
+- `setup.py` – the AIConnector menu and its "Connect to AI" window (turn remote access on or off,
   your address, connected apps, and the Allow/Deny prompt).
 - `remote.py` – remote access: the connection to the relay and the OAuth sign-in.
-- `diagnostics.py` – AIConnector > Check my connection: every check, in plain words, with what to do.
+- `diagnostics.py` – AIConnector > Connection Status: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
-- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_bundle/` holds the vendored AnKing Step 1
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_cache.py` is the match cache the AI
+  checks through the `anking_matches` / `anking_matches_prune` tools (in `tools.py`). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
 - `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front

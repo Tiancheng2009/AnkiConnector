@@ -44,12 +44,12 @@ you can list:
 - note types: `create_note_type`, `update_note_type`, `note_type_fields`, `delete_note_type`
 - tags: `add_tags`, `remove_tags`, `rename_tag`, `clear_unused_tags`
 - media: `store_media`, `delete_media`, `check_media`
-- other: `undo`, `sync`, `run_python`, `sql_execute`
+- other: `undo`, `sync`, `run_python`, `sql_execute`, `anking_matches_prune` (changes only the AnKing match list)
 
 Example, grammar fixes and quizzing only: `"restrict_edits": true, "allowed_edit_tools": ["grammar_fix_words",
 "answer_card", "gui_answer"]`.
 
-**remote_access** – `false` (default). Turned on and off in **AIConnector > Connect ChatGPT or Claude...**. When
+**remote_access** – `false` (default). Turned on and off in **AIConnector > Connect to AI...**. When
 `true`, regular ChatGPT and Claude chats can use Anki through your own address on the AIConnector relay, after you
 approve each app in Anki. Only works while Anki is open.
 
@@ -71,7 +71,12 @@ bottom of the review screen that asks the AI about the front of the card you're 
 **AIConnector > AI sidebar settings...**.
 
 - **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
-- **sidebar_prompt** – text put before the card (default `"Help me understand this Anki flashcard:"`).
+- **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions: for a
+  histology image or diagram, the 3 main things to look for; use your lecture PDFs if the AI has them (and say which
+  lecture), otherwise search the web for at most 3 big main points.
+- **sidebar_projects** – your project with your lecture PDFs, per AI, e.g.
+  `{"claude": "https://claude.ai/project/..."}` (a ChatGPT project, Claude project or Gemini Gem address). Explain
+  opens it. Easiest to set in **AI sidebar settings...**.
 - **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Explain. `true`:
   it also opens whenever you start reviewing.
 - **sidebar_stay_signed_in** – `true` (default): the AI's sign-in cookie is kept (in a private folder) so you

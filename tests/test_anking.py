@@ -1,5 +1,6 @@
-"""AIConnector > Find matching AnKing cards: the helpers, the bundled matcher, and the real window (Anki's Qt, no
-screen) against a real collection. Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1.
+"""AIConnector > Find matching AnKing cards: the helpers, the match cache, the bundled matcher, and the real window
+(Anki's Qt, no screen) against a real collection. The main path is offline (Find matches, then Move to subdeck,
+never asking an AI); the optional Check with AI is driven with a stand-in AI that works through the match cache. Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1.
 Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -27,6 +28,8 @@ def check(label, cond):
 pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
 spec = importlib.util.spec_from_file_location("claude_anki_mcp.anking_finder", os.path.join(ROOT, "anking_finder.py"))
 af = importlib.util.module_from_spec(spec); sys.modules[spec.name] = af; spec.loader.exec_module(af)
+cache_mod = sys.modules["claude_anki_mcp.anking_cache"]
+cache_mod.PATH = os.path.join(tempfile.mkdtemp(), "anking_matches.json")  # not the repo's user_files
 
 print("== helpers")
 names = ["AnKing Step Deck", "AnKing Step Deck::Cardio", "ankingmed", "AnKing::Renal", "My AnKing notes",
@@ -39,8 +42,45 @@ check("cloze note: matches its Text field", af.note_text([("Text", "{{c1::Digoxi
 check("basic note: Front plus Back", af.note_text([("Front", "Q?"), ("Back", "A")]) == "Q? A")
 check("other note types: first two fields", af.note_text([("Term", "t"), ("Def", "d"), ("X", "x")]) == "t d")
 check("plain text for the table", af.plain("<b>{{c1::Lithium::drug}}</b>&nbsp;causes") == "Lithium causes")
-check("copy has a header and no stray tabs", af.results_tsv([("a\tb", "c", "0.50", "Renal")]).splitlines()
-      == ["Your card\tBest AnKing match\tScore\tSystem", "a b\tc\t0.50\tRenal"])
+check("copy has a header and no stray tabs", af.results_tsv([("a\tb", "c", "0.50", "Renal", "Same concept (1)")]).splitlines()
+      == ["Your card\tBest AnKing match\tScore\tSystem\tAI check", "a b\tc\t0.50\tRenal\tSame concept (1)"])
+
+print("== the match cache")
+cache = cache_mod.build("Pharm", "/c.anki2", [
+    {"your_note": {"note_id": 1, "text": "mine A"}, "anking": [{"note_id": 11, "text": "ak 11", "score": 0.6, "system": "Renal"},
+                                                              {"note_id": 12, "text": "ak 12", "score": 0.5, "system": "Renal"}]},
+    {"your_note": {"note_id": 2, "text": "mine B" * 100}, "anking": [{"note_id": 11, "text": "ak 11", "score": 0.4, "system": "Renal"}]}])
+check("each pair labels which note is yours and which is AnKing", cache["pairs"][0]["your_note"]["note_id"] == 1
+      and cache["pairs"][0]["anking_note"]["note_id"] == 11 and [p["pair"] for p in cache["pairs"]] == [1, 2, 3])
+check("text is cut short so reading it costs few tokens", len(cache["pairs"][2]["your_note"]["text"]) == cache_mod.TEXT_CHARS)
+v = cache_mod.view(cache)
+check("the AI's view sends each of your notes once, with its AnKing notes and pair numbers",
+      v["items"][0] == {"your_note": "mine A", "anking_notes": [{"pair": 1, "anking_note": "ak 11"}, {"pair": 2, "anking_note": "ak 12"}]}
+      and v["pairs_left"] == 3 and "next_offset" not in v)
+check("the view is paged", cache_mod.view(cache, 0, 1)["next_offset"] == 1 and cache_mod.view(cache, 1, 1)["items"][0]["your_note"].startswith("mine B"))
+r = cache_mod.prune(cache, [2, 3, 99])
+check("pruning removes pairs, reports unknown numbers, isn't finished yet",
+      r == {"removed": [2, 3], "unknown": [99], "pairs_left": 1, "checked": False})
+check("rows show what's left; a note of yours with nothing left says so", cache_mod.rows(cache) == [
+      ("mine A", "ak 11", "0.60", "Renal", "Not checked (1)"),
+      ("mine B" * 50, "No match left after the AI check", "", "", "Not the same concept")])
+cache_mod.prune(cache, [], done=True)
+check("done marks it checked", cache["checked"] and cache_mod.rows(cache)[0][4] == "Same concept (1)")
+check("kept AnKing notes, once each", cache_mod.kept_anking_ids(cache) == [11])
+cache_mod.save(cache)
+check("saved and loaded for the same collection only", cache_mod.load("/c.anki2") == cache and cache_mod.load("/other.anki2") is None)
+os.remove(cache_mod.PATH)
+check("no cache: nothing to load", cache_mod.load("/c.anki2") is None)
+fresh = cache_mod.build("Pharm", "/c.anki2", [{"your_note": {"note_id": 1, "text": "a"},
+                                              "anking": [{"note_id": 11, "text": "b", "score": 0.5}]}])
+check("Reload headline, no AI used: the matches can be moved as they are",
+      "(not checked by an AI). Move to subdeck moves them" in af.reload_text(fresh, 1))
+fresh["ai_requested"] = True
+check("Reload headline, AI still checking: Move moves what's left now", "The AI is checking" in af.reload_text(fresh, 1)
+      and "moves what's left now" in af.reload_text(fresh, 1) and cache_mod.rows(fresh)[0][4] == "Checking... (1)")
+fresh["checked"] = True
+check("Reload headline, AI done", "The AI checked the matches from Pharm and kept 1 of 1 pairs" in af.reload_text(fresh, 1))
+
 check("summary for an empty deck", "no cards" in af.summary_text([], 0, 0, 0, 0))
 
 print("== the bundled matcher")
@@ -66,13 +106,21 @@ basic, cloze = col.models.by_name("Basic"), col.models.by_name("Cloze")
 mine = col.decks.id("My Step 1 deck")
 for text in cards:
     n = col.new_note(cloze); n["Text"] = text; col.add_note(n, mine)
-ak = col.decks.id("AnKing Step Deck::Renal")
+ak = col.decks.id("AnKing Step Deck")
+def as_anking_note(text, nid, deck=ak):
+    """Add an AnKing note (cloze) with the given note id, as if it came from the AnKing download."""
+    n = col.new_note(cloze); n["Text"] = text; col.add_note(n, deck)
+    col.db.execute("update notes set id=? where id=?", nid, n.id)
+    col.db.execute("update cards set nid=? where nid=?", nid, n.id)
 # One AnKing note with the id the matcher returns for the nephrotic card, so the Browser button has something to open.
 nephro_best = found["results"][1]["matches"][0]["note_id"]
-n = col.new_note(cloze); n["Text"] = "{{c1::Minimal change disease}} is the top cause of nephrotic syndrome in kids"
-col.add_note(n, ak)
-col.db.execute("update notes set id=? where id=?", nephro_best, n.id)
-col.db.execute("update cards set nid=? where nid=?", nephro_best, n.id)
+as_anking_note("{{c1::Minimal change disease}} is the top cause of nephrotic syndrome in kids", nephro_best)
+# The lithium card's match, with two cards (cloze siblings), so moving takes every card of a note.
+lithium_best = found["results"][2]["matches"][0]["note_id"]
+as_anking_note("{{c1::Lithium}} causes {{c2::nephrogenic DI}}", lithium_best)
+# A second deck of yours that overlaps with the first: only the nephrotic card.
+peds = col.decks.id("Peds")
+n = col.new_note(cloze); n["Text"] = cards[1]; col.add_note(n, peds)
 # The digoxin card's best match exists in the collection, but in another deck: it must not count as a match.
 digoxin_best = found["results"][0]["matches"][0]["note_id"]
 other = col.decks.id("Someone else's copy")
@@ -92,6 +140,18 @@ def _timer(delay, func, repeat, *args, **kwargs):  # what tooltip() uses
     t = QTimer(app); t.setSingleShot(not repeat); t.timeout.connect(func); t.start(delay); return t
 mw.progress = types.SimpleNamespace(timer=_timer)
 aqt.mw = mw
+# The AI in the sidebar, stood in for: it gets the one-line request, then (a moment later, like a real AI using the
+# Anki tools) reads the pairs from the cache and removes the ones in ai_plan["remove"].
+ai_plan = {"remove": set(), "answer": True}
+requests = []
+def fake_ai(text, on_done):
+    requests.append(text)
+    on_done(True, "")
+    if ai_plan["answer"]:
+        QTimer.singleShot(800, lambda: ai_check(ai_plan["remove"]))
+    return True
+af._ask_ai = fake_ai
+af._ai_name = lambda: "ChatGPT"
 opened = []
 aqt.dialogs = types.SimpleNamespace(open=lambda name, parent, **kw: opened.append((name, kw)))
 
@@ -149,11 +209,137 @@ check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing 
       for r in seen["rows"]) and not any(r[1].startswith("Digoxin copy") for r in seen["rows"]))
 check("headline names the best fitting systems", "Best fitting AnKing systems: Cardio (1 card), Renal (1 card)" in seen["headline"]
       and "3 of your 4 cards matched" in seen["headline"])
-check("Show in Browser opens the matched AnKing note", seen["browse"] and len(opened) == 1 and opened[0][0] == "Browser"
-      and list(col.find_notes(opened[0][1]["search"][0])) == [nephro_best])
+check("Show in Browser opens the matched AnKing notes", seen["browse"] and len(opened) == 1 and opened[0][0] == "Browser"
+      and sorted(col.find_notes(opened[0][1]["search"][0])) == sorted([nephro_best, lithium_best]))
 check("Copy results gives a table", seen["clip"].startswith("Your card\tBest AnKing match") and len(seen["clip"].splitlines()) == 5)
 check("with Cardio ticked, matches come only from Cardio", seen["hinted_systems"] <= {"Cardio", "Unassigned"} and seen["hinted_systems"])
-check("the collection was not changed by matching", col.note_count() == 6)
+check("the collection was not changed by matching", col.note_count() == 8)
+print("== moving matches to a subdeck")
+def deck_of(nid):
+    return sorted({col.decks.name(col.get_card(c).did) for c in col.get_note(nid).card_ids()})
+asked = []
+def ai_check(remove_anking=()):
+    """Stand-in for ChatGPT/Claude: read the cache, remove the pairs whose AnKing note is in remove_anking, finish."""
+    cache = cache_mod.load(col.path)
+    seen["ai_saw"] = cache_mod.view(cache)
+    cache_mod.prune(cache, [p["pair"] for p in cache["pairs"] if p["anking_note"]["note_id"] in remove_anking], done=True)
+    cache_mod.save(cache)
+
+def drive_move(deck, answer, remove_anking=(), ai="off"):
+    """ai: "off" (no internet: Find, then Move), "button" (Check with AI; the window reloads by itself) or
+    "by_hand" (the user asked their AI themselves, then clicks Reload)."""
+    ai_plan.update(remove=set(remove_anking), answer=True)
+    def go():
+        d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+        try:
+            box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
+            buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+            labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
+            pump(lambda: buttons["Find matches"].isEnabled())
+            seen["hidden_before"] = buttons["Move to subdeck"].isHidden() and buttons["Check with AI"].isHidden()
+            box.setCurrentText(deck)
+            n_requests = len(requests)
+            buttons["Find matches"].click()
+            pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+            seen["find_headline"] = labels()
+            seen["after_find"] = (not buttons["Move to subdeck"].isHidden(), buttons["Move to subdeck"].isEnabled(),
+                                  buttons["Check with AI"].isEnabled())
+            seen["ai_asked_by_find"] = len(requests) > n_requests
+            if ai == "button":
+                buttons["Check with AI"].click()
+                seen["asking_headline"] = labels()
+                pump(lambda: "The AI checked the matches" in labels(), 15)   # no clicks: it reloads by itself
+            elif ai == "by_hand":
+                ai_check(remove_anking)
+                buttons["Reload"].click()
+            pump(lambda: False, 0.2)
+            seen["reload_headline"] = labels()
+            seen["reload_rows"] = [[table.item(r, c).text() for c in range(5)] for r in range(table.rowCount())]
+            af.ask_move = lambda text: (asked.append(text), answer)[1]
+            seen["move_enabled"] = buttons["Move to subdeck"].isEnabled()
+            buttons["Move to subdeck"].click()
+            seen["move_after"] = buttons["Move to subdeck"].isEnabled()
+            seen["move_headline"] = labels()
+        finally:
+            d.accept()
+    QTimer.singleShot(50, go)
+    af.show_window()
+
+before = {nid: deck_of(nid) for nid in (nephro_best, lithium_best)}
+drive_move("Peds", False)
+check("Move to subdeck and Check with AI are hidden until Find matches is clicked", seen["hidden_before"])
+check("no internet needed: right after Find, Move to subdeck is on, and the AI isn't asked",
+      seen["after_find"] == (True, True, True) and not seen["ai_asked_by_find"] and not requests
+      and "works offline" in seen["find_headline"])
+check("it asks first, naming the new subdeck", asked and 'into "AnKing Step Deck::Peds"?' in asked[-1]
+      and "Edit > Undo" in asked[-1])
+check("answering No moves nothing", {nid: deck_of(nid) for nid in before} == before
+      and col.decks.id_for_name("AnKing Step Deck::Peds") is None)
+
+drive_move("Peds", True)
+check("answering Yes moves the match into a new subdeck named like your deck (offline, no AI)",
+      deck_of(nephro_best) == ["AnKing Step Deck::Peds"] and deck_of(lithium_best) == ["AnKing Step Deck"] and not requests)
+check("the window says what moved, and the button turns off", "Moved 1 card into AnKing Step Deck::Peds" in
+      seen["move_headline"] and seen["move_after"] is False)
+check("one Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
+
+drive_move("My Step 1 deck", True, remove_anking={lithium_best}, ai="button")
+check("Check with AI (optional) sends one request, with no card text", len(requests) == 1
+      and 'deck "My Step 1 deck"' in requests[-1] and "anking_matches tool" in requests[-1]
+      and "anking_matches_prune" in requests[-1] and "lithium" not in requests[-1].lower()
+      and "Asking ChatGPT in the AI sidebar to check" in seen["asking_headline"])
+check("the AI reads the pairs from the cache, each side labelled", seen["ai_saw"]["your_deck"] == "My Step 1 deck"
+      and all("your_note" in i and "anking_notes" in i for i in seen["ai_saw"]["items"]))
+check("once the AI is done, the window reloads by itself", "The AI checked the matches from My Step 1 deck"
+      in seen["reload_headline"] and any(r[4] == "Not the same concept" for r in seen["reload_rows"]))
+check("a match the AI removed is never moved", deck_of(lithium_best) == ["AnKing Step Deck"]
+      and "Nothing to move." in seen["move_headline"])
+
+drive_move("My Step 1 deck", True)
+check("overlapping deck: the card already in a subdeck stays where it is", deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
+check("overlapping deck: the new match moves, with all its cards",
+      deck_of(lithium_best) == ["AnKing Step Deck::My Step 1 deck"] and len(col.get_note(lithium_best).card_ids()) == 2)
+check("it says which cards stay", "1 card is already in a subdeck of the AnKing deck" in asked[-1]
+      and "already in a subdeck" in seen["move_headline"])
+check("cards outside the AnKing deck are never moved", deck_of(digoxin_best) == ["Someone else's copy"])
+check("your own decks are never touched", {col.decks.name(col.get_card(c).did) for nid in col.find_notes('"deck:My Step 1 deck"')
+      for c in col.get_note(nid).card_ids()} == {"My Step 1 deck"})
+
+drive_move("My Step 1 deck", True, ai="by_hand")
+check("Reload by hand still works (and nothing new: nothing to move)", "The AI checked the matches" in seen["reload_headline"]
+      and "Nothing to move." in seen["move_headline"]
+      and deck_of(lithium_best) == ["AnKing Step Deck::My Step 1 deck"])
+
+col.undo()
+check("undo puts the cards back", deck_of(lithium_best) == ["AnKing Step Deck"]
+      and col.decks.id_for_name("AnKing Step Deck::My Step 1 deck") is None
+      and deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
+af.ask_move = None
+
+print("== the AI sidebar can't send the request")
+af._ask_ai = lambda text, on_done: (on_done(False, "Finish signing in to ChatGPT here, then click Find matches again."), True)[1]
+def drive_unsent():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    try:
+        box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        pump(lambda: buttons["Find matches"].isEnabled())
+        box.setCurrentText("Peds")
+        buttons["Find matches"].click()
+        pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        buttons["Check with AI"].click()
+        seen["unsent"] = " ".join(l.text() for l in d.findChildren(QLabel))
+        seen["unsent_buttons"] = (buttons["Check with AI"].isEnabled(), buttons["Move to subdeck"].isEnabled())
+    finally:
+        d.accept()
+QTimer.singleShot(50, drive_unsent)
+af.show_window()
+check("it says why and what to ask the AI by hand", "Couldn't ask ChatGPT in the AI sidebar: Finish signing in" in seen["unsent"]
+      and '"Check my AnKing matches"' in seen["unsent"])
+check("and Move to subdeck still works without it; Check with AI can be tried again", seen["unsent_buttons"] == (True, True)
+      and "Move to subdeck works without it" in seen["unsent"])
+af._ask_ai = fake_ai
+
 print("== no AnKing deck downloaded")
 col.decks.remove([col.decks.id_for_name("AnKing Step Deck")])
 def drive_none():

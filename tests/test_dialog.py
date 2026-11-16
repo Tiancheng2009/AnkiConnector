@@ -1,4 +1,4 @@
-"""Real-GUI test of the AIConnector menu and its "Connect ChatGPT or Claude" window, using Anki's own Qt package
+"""Real-GUI test of the AIConnector menu and its "Connect to AI" window, using Anki's own Qt package
 (aqt) without a screen. Needs `pip install aqt==<Anki version>` (brings PyQt6) and, on Linux, libegl1.
 Run from the repo root."""
 import os
@@ -116,7 +116,7 @@ menu = mw.form.menuAIConnector
 check("AIConnector has its own menu, between Tools and Help", [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
 visible = lambda: [a.text() for a in menu.actions() if a.isVisible() and not a.isSeparator()]
 SIDEBAR_ITEMS = ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."]
-check("before turning on, only Connect, the AnKing finder and the AI sidebar are in the menu", visible() == ["Connect ChatGPT or Claude...", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
+check("before turning on, only Connect, the AnKing finder and the AI sidebar are in the menu", visible() == ["Connect to AI...", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
 check("nothing for developers in the menu", not any(w in a.text() for a in menu.actions() for w in ("Code", "Codex", "token", "details")))
 setup.add_menu()
 check("adding it twice doesn't duplicate the menu", [a.text() for a in bar.actions()].count("AIConnector") == 1)
@@ -128,7 +128,7 @@ def off_view(d):
     seen.update(title=d.windowTitle(), checked=switch.isChecked(), switch_text=switch.text(), labels=labels,
                 address_shown=address.isVisibleTo(d))
 with_window(off_view)
-check("window title", seen["title"] == "AIConnector: Connect ChatGPT or Claude")
+check("window title", seen["title"] == "AIConnector: Connect to AI")
 check("switch is off, with a plain label", not seen["checked"] and seen["switch_text"] == "Let my ChatGPT and Claude chats use Anki")
 check("no address shown while off", not seen["address_shown"])
 check("status says Off", "Off" in seen["labels"])
@@ -161,7 +161,7 @@ def turn_on(d):
     buttons["More help ▸"].click(); pump(); seen["exact"] = parts(d)[3]
 with_window(turn_on)
 check("setting saved as on", config["remote_access"] is True)
-check("after turning on, Check my connection appears in the menu", visible() == ["Connect ChatGPT or Claude...", "Check my connection", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
+check("after turning on, Connection Status appears in the menu", visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
 check("your own address appears", seen["shown"] and seen["address"] == "https://relay.example/u/install00000000000000001/mcp")
 import re as _re
 check("status says it's connected, with the exact local time",
@@ -234,9 +234,9 @@ def turn_off(d):
 with_window(turn_off)
 check("setting saved as off, address hidden, status Off", seen["saved"] is False and not seen["shown"] and "Off" in seen["labels"])
 check("background connection stopped", setup._client.status == "off")
-check("after turning off, Check my connection is hidden again", visible() == ["Connect ChatGPT or Claude...", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
+check("after turning off, Connection Status is hidden again", visible() == ["Connect to AI...", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
 
-print("== Check my connection")
+print("== Connection Status")
 diag = sys.modules["claude_anki_mcp.diagnostics"]
 calls = {"n": 0}
 def fake_env():
@@ -273,7 +273,7 @@ QTimer.singleShot(50, lambda: None)
 with_window_check = lambda drv: (QTimer.singleShot(50, lambda: (lambda d: (drv(d), d.accept()))(
     next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()))), setup.show_check_window())
 with_window_check(check_view)
-check("window title", seen["title"] == "AIConnector: Check my connection")
+check("window title", seen["title"] == "AIConnector: Connection Status")
 check("runs straight away with no input, and finishes", seen["head"].startswith("Found") and calls["n"] >= 1)
 check("shows each result with what to do", "The internet can reach the relay" in seen["texts"] and "What to do:" in seen["texts"])
 check("Copy report copies a plain report without secrets", seen["report"].startswith("AIConnector check") and "secret-token" not in seen["report"])
