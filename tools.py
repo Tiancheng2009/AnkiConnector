@@ -52,7 +52,8 @@ class Tool:
 
 
 # These change the collection but must not be wrapped in an undo step of their own.
-EDITS_WITHOUT_UNDO_STEP = {"undo", "gui_answer", "sync"}
+# anking_matches_prune changes only the add-on's AnKing match cache, not the collection.
+EDITS_WITHOUT_UNDO_STEP = {"undo", "gui_answer", "sync", "anking_matches_prune"}
 
 
 TOOLS: dict[str, Tool] = {}
@@ -1702,3 +1703,44 @@ def sync(col, a):
     _require_gui()
     mw.on_sync_button_clicked()
     return "Sync started."
+
+
+# ---------------------------------------------------------------- AnKing match check (anking_cache.py)
+
+def _anking_cache(col) -> tuple[Any, dict]:
+    from . import anking_cache
+
+    cache = anking_cache.load(col.path)
+    if cache is None:
+        raise ToolError("There are no AnKing matches to check. In Anki, open AIConnector > Find matching AnKing "
+                        "cards, pick a deck and click Find matches first.")
+    return anking_cache, cache
+
+
+@tool("anking_matches", "The AnKing matches waiting for your check, from AIConnector > Find matching AnKing cards. "
+      "Each item is one of the user's notes (your_note) with the AnKing notes a keyword search matched to it "
+      "(anking_notes, each with a pair number). Decide for each pair whether the AnKing note tests the SAME concept "
+      "as the user's note (the same fact, so studying one covers the other), not just the same topic. Then call "
+      "anking_matches_prune with the pairs that don't match, and done=true on the last call. Paged: pass "
+      "next_offset to get more.",
+      {"offset": I("Item to start at (default 0)."), "limit": I("Items per page (default 50, max 100).")})
+def anking_matches(col, a):
+    cache_mod, cache = _anking_cache(col)
+    limit = max(1, min(int(a.get("limit") or 50), 100))
+    return cache_mod.view(cache, max(0, int(a.get("offset") or 0)), limit)
+
+
+@tool("anking_matches_prune", "Remove AnKing match pairs that don't test the same concept as the user's note (pair "
+      "numbers from anking_matches), and mark the check finished with done=true once every pair has been judged. "
+      "Changes only the add-on's match list, never the user's cards; Anki's Find matching AnKing cards window "
+      "updates by itself.",
+      {"remove_pairs": IDS("Pair numbers to remove (may be empty)."),
+       "done": B("true once you've judged every pair (on the last call).")})
+def anking_matches_prune(col, a):
+    cache_mod, cache = _anking_cache(col)
+    result = cache_mod.prune(cache, list(a.get("remove_pairs") or []), bool(a.get("done")))
+    cache_mod.save(cache)
+    if result["checked"]:
+        result["next"] = ("Done. The Find matching AnKing cards window in Anki updates by itself; tell the user "
+                          "how many matches you kept and that Move to subdeck there moves them.")
+    return result
