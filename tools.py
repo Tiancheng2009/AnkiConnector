@@ -70,6 +70,8 @@ def tool(name: str, description: str, properties: dict | None = None, required: 
 
 # Tools that run arbitrary code or unchecked SQL. Off unless the user sets enable_raw_access in the add-on config.
 RAW_TOOLS = {"run_python", "sql_execute"}
+# SapBERT matching in the cloud: hidden until the add-on's config names the service (sapbert_url).
+SAPBERT_TOOLS = {"anking_sapbert_match", "anking_sapbert_status"}
 ADDON_KEY = __name__.split(".")[0]
 
 
@@ -104,6 +106,9 @@ def _blocked_reason(t: Tool) -> str | None:
     if t.name in RAW_TOOLS and not raw_access_enabled():
         return (f"{t.name} is disabled. The user can enable it in Tools > Add-ons > AI Assistant Connector > Config "
                 "(enable_raw_access). Use the dedicated tools instead.")
+    if t.name in SAPBERT_TOOLS and not str((_config() or {}).get("sapbert_url") or "").strip():
+        return ("SapBERT matching isn't set up (no sapbert_url in the add-on's config). Use AIConnector > Find "
+                "matching AnKing cards instead.")
     if t.name in GRAMMAR_TOOLS and not grammar_check_enabled():
         return ("Grammar check is off. The user can turn it on in Tools > Add-ons > AI Assistant Connector > Config "
                 "(grammar_check).")
@@ -1749,3 +1754,141 @@ def anking_matches_prune(col, a):
         result["next"] = ("Done. The Find matching AnKing cards window in Anki updates by itself; tell the user "
                           "how many matches you kept and that Move to subdeck there moves them.")
     return result
+
+
+# ---------------------------------------------------------------- SapBERT matching in the cloud (sapbert_client.py)
+
+_sapbert_job: dict = {}   # the one running/finished job: {"status", "deck", ...}; read by anking_sapbert_status
+
+
+def _sapbert_service() -> Callable[[], tuple[str, str]]:
+    """How to reach the SapBERT service, as a function to call OFF the main thread (it may contact the relay).
+    sapbert_url "relay": through this install's relay address (relay_url), signed in with its relay secret; the
+    relay adds the service's key, so the add-on never holds it. Any other sapbert_url: that service directly, with
+    sapbert_key (for testing a service of your own)."""
+    config = _config() or {}
+    url = str(config.get("sapbert_url") or "").strip()
+    if not url:
+        raise ToolError("SapBERT matching isn't set up in this version of the add-on (no sapbert_url in its "
+                        "config). Use AIConnector > Find matching AnKing cards instead.")
+    if url.lower() != "relay":
+        key = str(config.get("sapbert_key") or "")
+        return lambda: (url, key)
+    relay = str(config.get("relay_url") or "").strip().rstrip("/")
+    if not relay:
+        raise ToolError("SapBERT matching goes through the relay, but this add-on has no relay_url in its config.")
+
+    def through_relay() -> tuple[str, str]:
+        from . import remote
+
+        state = remote.load_state()
+        if not state.get("id") or state.get("relay") != relay:
+            import requests  # bundled with Anki
+
+            from . import sapbert_client as sc
+            try:  # the relay address this install also uses for remote access (created once, kept)
+                state = remote.register(relay, requests.Session())
+            except Exception as e:  # noqa: BLE001 - reported through anking_sapbert_status
+                raise sc.SapbertError(f"Couldn't sign in to the relay for SapBERT matching ({e}). It needs an "
+                                      "internet connection.") from None
+        return f"{relay}/u/{state['id']}/agent/sapbert", state["secret"]
+
+    return through_relay
+
+
+def _anking_first_fields(col, deck_ids: list[int]) -> dict[int, str]:
+    """{note id: first field} of every note with a card in the AnKing deck (read only)."""
+    if not deck_ids:
+        return {}
+    dids = ",".join(str(int(d)) for d in deck_ids)
+    rows = col.db.all(f"select id, flds from notes where id in (select nid from cards where did in ({dids}) "
+                      f"or odid in ({dids}))")
+    return {int(nid): flds.split("\x1f", 1)[0] for nid, flds in rows}
+
+
+@tool("anking_sapbert_match", "Find the AnKing Step 1 notes that best match each card of one of the user's decks, "
+      "using SapBERT (a biomedical meaning model) in the cloud. Starts the job and returns at once; then call "
+      "anking_sapbert_status (about every 20 s; the first run after a quiet spell can take a minute) for each "
+      "card's best AnKing notes with scores. Needs the user's AnKing deck in Anki. Reads only; the results also go "
+      "to the AnKing match list, so anking_matches/anking_matches_prune and the Find matching AnKing cards "
+      "window's Move to subdeck work on them.",
+      {"deck": S("The user's deck to match (not the AnKing deck)."),
+       "systems": STRS("Optional AnKing systems the deck covers (e.g. ['Cardio', 'Renal']); default: each card "
+                       "is routed by itself.")}, required=("deck",))
+def anking_sapbert_match(col, a):
+    import threading
+
+    from . import anking_cache, anking_finder as af, sapbert_client as sc
+
+    if _sapbert_job.get("status") == "running":
+        return {"status": "running", "deck": _sapbert_job["deck"],
+                "next": "A SapBERT job is already running; call anking_sapbert_status."}
+    service = _sapbert_service()
+    deck = str(a.get("deck") or "").strip()
+    names = [d.name for d in col.decks.all_names_and_ids()]
+    if deck not in names:
+        raise ToolError(f"No deck named {deck!r}. Use list_decks to see the deck names.")
+    if af.is_anking_deck(deck):
+        raise ToolError("That's the AnKing deck itself; pick one of the user's own decks.")
+    anking = af.anking_decks(names)
+    if not anking:
+        raise ToolError(f"There's no AnKing deck in this collection (looked for {', '.join(af.ANKING_DECK_NAMES)}).")
+    nids = af._deck_note_ids(col, deck)
+    if not nids:
+        raise ToolError(f"The deck {deck!r} has no cards.")
+    texts = af._note_texts(col, nids)
+    idx = af.load_index()
+    systems = [str(s) for s in (a.get("systems") or [])] or None
+    try:
+        idx._mask(systems)
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+    lookup = _anking_first_fields(col, af._anking_deck_ids(col, anking))  # the AnKing notes in the user's deck
+    collection = col.path
+
+    _sapbert_job.clear()
+    _sapbert_job.update(status="running", deck=deck, cards=len(texts), done_batches=0)
+
+    def work() -> None:
+        try:
+            gi = idx.gi
+            systems_of = {int(gi.ids[d]): idx.systems[gi.sysc[d]] for d in range(len(gi.ids)) if gi.sysc[d] >= 0}
+            url, key = service()
+            out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
+                         lambda: idx.match_cards(texts, systems=systems, top_k=sc.SHORTLIST), systems_of,
+                         progress=lambda i, n: _sapbert_job.update(done_batches=i, batches=n))
+            pairs = af.cache_cards(nids, texts, out["results"], out["selection"]["per_card"], lookup)
+            anking_cache.save(anking_cache.build(deck, collection, pairs))
+            _sapbert_job.update(status="done", seconds=out["seconds"], mode=out["mode"], texts=texts, lookup=lookup,
+                                results=out["results"], selection=out["selection"])
+        except sc.SapbertError as e:
+            _sapbert_job.update(status="error", error=str(e))
+        except Exception as e:  # noqa: BLE001 - reported through anking_sapbert_status
+            _sapbert_job.update(status="error", error=f"{type(e).__name__}: {e}")
+
+    threading.Thread(target=work, name="aiconnector-sapbert", daemon=True).start()
+    return {"status": "running", "deck": deck, "cards": len(texts),
+            "next": "Call anking_sapbert_status in about 20 seconds."}
+
+
+@tool("anking_sapbert_status", "Progress, then results, of the job anking_sapbert_match started: for each of the "
+      "user's cards, its best AnKing notes (SapBERT cosine score, 1 = same meaning; picked = above the cutoff and "
+      "kept for Move to subdeck). Paged: pass next_offset for more cards.",
+      {"offset": I("Card to start at (default 0)."), "limit": I("Cards per page (default 50, max 100).")})
+def anking_sapbert_status(col, a):
+    from . import anking_finder as af, sapbert_client as sc
+
+    job = _sapbert_job
+    if not job:
+        raise ToolError("No SapBERT job yet; start one with anking_sapbert_match.")
+    if job["status"] == "running":
+        return {"status": "running", "deck": job["deck"], "cards": job["cards"],
+                "batches_done": job.get("done_batches", 0), "batches": job.get("batches"),
+                "next": "Still working; call anking_sapbert_status again in about 20 seconds."}
+    if job["status"] == "error":
+        return {"status": "error", "deck": job["deck"], "error": job["error"]}
+    limit = max(1, min(int(a.get("limit") or 50), 100))
+    out = sc.summary(job["texts"], job["results"], job["selection"], job["lookup"], af.plain, limit,
+                     max(0, int(a.get("offset") or 0)))
+    return {"status": "done", "deck": job["deck"], "seconds": job["seconds"],
+            "compared_with": "all of AnKing" if job.get("mode") == "all" else "a keyword shortlist", **out}

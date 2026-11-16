@@ -4,6 +4,16 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+## 0.2.0
+
+- **SapBERT matching to AnKing (new, needs internet).** Ask ChatGPT or Claude something like "Use SapBERT to find the
+  AnKing cards that match my Pharm deck". SapBERT, a biomedical meaning model, compares every card of that deck
+  with all of AnKing Step 1 (v12) and reports each card's best AnKing notes with a score (0.80 and up = the same
+  fact). It runs in the cloud, not on your computer: nothing to install or set up, and about a minute for a
+  2,400-card deck. Only your deck's card text is sent, to the add-on's own SapBERT service through the same relay as
+  remote access; it keeps nothing. It only reads: no AnKing card is ever changed. The matches also go to the AnKing
+  match list, so **Check with AI** and **Move to subdeck** in **Find matching AnKing cards** work on them.
+- **AI sidebar: signing out** now keeps deleting the saved sign-in until it's really gone.
 - **AI sidebar: Explain.** A **Explain** button in the review screen opens ChatGPT, Claude or Gemini in a
   panel beside the card, pastes the front of the card (text and images) into the chat and sends it. No API key:
   you sign in once inside the panel. Choose the AI in **AIConnector > AI sidebar settings...**. A daily check spots it

@@ -113,7 +113,7 @@ H = server.Handler.__new__(server.Handler); server._token = "tok"
 H.headers = {"Host": "127.0.0.1:8767", "Authorization": "Bearer tok"}
 H.client_address = ("127.0.0.1", 5000); check("loopback peer accepted", lambda: H._authorized() or 1/0)
 H.client_address = ("10.0.0.5", 5000); check("remote peer rejected", lambda: (not H._authorized()) or 1/0)
-check("tool list has 66 tools when packaging", lambda: len(tools.all_specs()) == 66 or 1/0)
+check("tool list has 68 tools when packaging", lambda: len(tools.all_specs()) == 68 or 1/0)
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

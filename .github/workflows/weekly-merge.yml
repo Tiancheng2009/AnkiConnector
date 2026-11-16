@@ -65,6 +65,36 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
           pip install anki==26.9.3 aqt==26.9.3 requests
 
+      - name: Wait for the fix branches' own Daily tests
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # The daily weird-workflow run pushes its fixes to these branches, and each push starts Daily tests there. If
+        # that run is still going, wait for it (up to 20 min) so this merge doesn't race it. Its result is only shown:
+        # the merge's own tests below still decide.
+        run: |
+          git fetch -q origin
+          for b in claude/weird-workflows-daily claude/happy-darwin; do
+            sha=$(git rev-parse -q --verify "origin/$b") || continue
+            git merge-base --is-ancestor "$sha" origin/main && continue
+            if ! python -c "import sys; sys.path.insert(0, 'scripts'); from wait_for_daily_tests import runs_for; sys.exit(0 if runs_for('$sha', '$b') else 1)"; then
+              echo "$b: no Daily tests run for ${sha:0:12}"; continue
+            fi
+            r=0; python scripts/wait_for_daily_tests.py --sha "$sha" --branch "$b" --minutes 20 || r=$?
+            case $r in
+              0) echo "::notice::$b passed its own Daily tests" ;;
+              1) echo "::warning::$b failed its own Daily tests on GitHub; the tests below decide whether it merges" ;;
+              2) echo "::warning::$b's own Daily tests were still running after 20 min" ;;
+              *) echo "::warning::couldn't read $b's Daily tests from GitHub" ;;
+            esac
+          done
+
+      - name: Pre-flight (waits up to 30 min for a healthy environment)
+        id: preflight
+        # Checks network, GitHub's status, runner speed first (scripts/preflight.py). If something is off, it waits and
+        # checks again (up to 30 min), so the tests below don't fail because of the environment and drop the merge for
+        # nothing. It never blocks the merge's own tests and never fails the run.
+        run: python scripts/preflight.py --skip upstream,browser --wait-healthy 30
+
       - name: Merge the fix branches
         run: |
           git config user.name "github-actions[bot]"
@@ -141,3 +171,9 @@ jobs:
             echo "::error::$skipped branch(es) were skipped; see the run summary."
             exit 1
           fi
+
+      - name: What pre-flight saw
+        if: failure()
+        env:
+          NOTES: ${{ steps.preflight.outputs.notes || 'Pre-flight did not report.' }}
+        run: echo "::error title=Merge failed. Pre-flight saw::$NOTES"

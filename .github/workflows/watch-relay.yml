@@ -1,7 +1,7 @@
 # Shows the live relay's traffic for a few minutes, to find out why an app (e.g. claude.ai) can't connect.
 # Run it from the Actions tab, then try connecting in ChatGPT/Claude while it's running.
 # It shows only the time, method, path (with the private part of each address hidden), status and the app's
-# user agent. Message contents are never shown.
+# user agent. Message contents are never shown. It uses main's copy of relay/, whichever branch it's started from.
 name: Watch relay traffic
 
 on:
@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main
 
       - name: Watch (try connecting in ChatGPT or Claude now)
         working-directory: relay

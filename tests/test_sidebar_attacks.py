@@ -27,7 +27,7 @@ import glob, importlib.util, json, sys, tempfile, time, traceback, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
-from aqt.qt import (QApplication, QCoreApplication, QDialog, QImage, QMainWindow, QMimeData, QObject, Qt, QUrl,
+from aqt.qt import (QApplication, QCoreApplication, QDialog, QEvent, QImage, QMainWindow, QMimeData, QObject, Qt, QUrl,
                     pyqtSignal)
 from aqt.qt import QWebEngineView  # noqa: F401 - must load before the QApplication exists
 
@@ -414,6 +414,49 @@ pump(0.3)
 os.makedirs(os.path.join(folder, "written back"))  # as Chromium does while it clears cookies and cache
 wait_until(lambda: not os.path.exists(folder), 5)
 check("a folder written back after sign-out's first delete is deleted too", not os.path.exists(folder))
+
+# A slow machine (GitHub's runner): Chromium keeps writing to the folder for seconds after the sidebar closes, so
+# deletes fail for a while, and the folder can come back once right after a delete that worked. Sign out must keep
+# trying until it is gone and stays gone (it used to try once more after 2 s and give up).
+import shutil as _shutil
+_real_rmtree = _shutil.rmtree
+os.makedirs(os.path.join(folder, "Local Storage"), exist_ok=True)
+_slow = {"until": time.time() + 3.0, "came_back": False}
+def _slow_rmtree(path, *a, **k):
+    if time.time() < _slow["until"]:
+        raise OSError(39, "Directory not empty (Chromium still writing)")
+    _real_rmtree(path, *a, **k)
+    if not _slow["came_back"]:
+        _slow["came_back"] = True
+        os.makedirs(os.path.join(path, "Session Storage"))  # Chromium writes once more after the delete
+_shutil.rmtree = _slow_rmtree
+try:
+    sidebar._forget_saved_sign_in_soon()
+    check("slow Chromium: the first delete fails and is noted for next time",
+          os.path.exists(folder) and os.path.exists(sidebar._sign_out_marker()))
+    wait_until(lambda: _slow["came_back"] and not os.path.exists(folder), 8)
+    pump(1.5)
+    check("slow Chromium: sign out keeps trying until the folder is gone and stays gone",
+          _slow["came_back"] and not os.path.exists(folder), (_slow, os.path.exists(folder)))
+    check("slow Chromium: nothing is left to delete next time", not os.path.exists(sidebar._sign_out_marker()))
+    # Opening the sidebar again stops the retries: the new browser owns the folder now.
+    _slow["until"] = time.time() + 60
+    os.makedirs(folder)
+    sidebar._forget_saved_sign_in_soon()
+    _slow["until"] = 0
+    _dock_again = sidebar.show(True)
+    pump(1.5)
+    check("retries stop once the sidebar is opened again", os.path.isdir(folder))
+    sidebar._close_browser()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # Anki's event loop does this by itself
+    pump(0.5)
+finally:
+    _shutil.rmtree = _real_rmtree
+sidebar._forget_saved_sign_in_soon()
+wait_until(lambda: not os.path.exists(folder), 8)
+pump(1.0)
+check("the closed browser is fully shut down before sign out stops trying", sidebar._closing_profiles[0] == 0,
+      sidebar._closing_profiles)
 config["sidebar_stay_signed_in"] = False
 dock = sidebar.show(True)
 pump(1.0)
