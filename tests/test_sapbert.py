@@ -97,6 +97,15 @@ def serve(key):
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
 
+seen_agents = []
+_orig_handler = app.make_handler
+def _watching_handler(embed, key, index=None):
+    H = _orig_handler(embed, key, index)
+    class W(H):
+        def do_POST(self):
+            seen_agents.append(self.headers.get("User-Agent")); super().do_POST()
+    return W
+app.make_handler = _watching_handler
 srv, url = serve("s3cret")
 with urllib.request.urlopen(url + "/health") as r:
     check("health check answers without a key", json.loads(r.read())["ok"] is True)
@@ -111,6 +120,8 @@ try:
 except sc.SapbertError:
     check("wrong key: refused", True)
 check("right key: answered", sc.post(url, "s3cret", body)["results"] == res)
+check("the add-on says who it is (Cloudflare refuses urllib's default agent, error 1010)",
+      seen_agents and all(a == "AIConnector-Anki" for a in seen_agents))
 try:
     sc.post(url, "s3cret", {"queries": ["a"], "candidates": [], "shortlist": [[3]]})
     check("bad request: a 400 the add-on reports", False)

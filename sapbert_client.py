@@ -32,6 +32,9 @@ MAX_QUERIES = 100       # cards per request (the service allows 2000): ~15 s eac
 MAX_CANDIDATES = 40000
 
 
+USER_AGENT = "AIConnector-Anki"
+
+
 class SapbertError(Exception):
     """A message for the user or the AI: the service can't be reached, refused, or answered nonsense."""
 
@@ -118,8 +121,10 @@ def select(results: list[dict]) -> dict:
 
 def post(url: str, key: str, body: dict, timeout: float = TIMEOUT) -> dict:
     """POST one request to <url>/match. Raises SapbertError with a message a person can act on."""
+    # Cloudflare (in front of the relay) refuses urllib's default "Python-urllib/x" agent (error 1010), so say who we
+    # are, like the rest of the add-on (setup.py, remote.py).
     req = urllib.request.Request(url.rstrip("/") + "/match", data=wire(body), method="POST",
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
     if key:
         req.add_header("Authorization", f"Bearer {key}")
     try:
