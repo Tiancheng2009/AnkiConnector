@@ -4,6 +4,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Connecting Claude or ChatGPT is faster and doesn't fail on retries.** The Allow/Deny prompt in Anki now
+  stays on top of your browser, and clicking Connect again replaces a prompt you missed instead of waiting behind it
+  (before, Allow answered the old attempt Claude had already given up on). After your computer sleeps or the Wi-Fi
+  changes, Anki reconnects within seconds, and requests sent in that moment are passed on or answered at once
+  instead of hanging for up to 5 minutes.
 - **AI sidebar: Explain.** A **Explain** button in the review screen opens ChatGPT, Claude or Gemini in a
   panel beside the card, pastes the front of the card (text and images) into the chat and sends it. No API key:
   you sign in once inside the panel. Choose the AI in **AIConnector > AI sidebar settings...**. A daily check spots it

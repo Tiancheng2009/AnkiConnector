@@ -125,28 +125,51 @@ def approval_text(name: str, host: str, known: bool) -> tuple[str, str]:
             f"This is NOT ChatGPT or Claude. Don't allow it unless you set it up yourself and trust it.")
 
 
-def ask_approval(name: str, host: str, known: bool) -> bool:
-    """Ask the person at the computer; called from a background thread. No answer in time means Deny."""
-    from aqt.qt import QMessageBox
+_open_prompt: dict = {}   # the Allow/Deny prompt on screen now, if any (main thread only)
 
-    done, answer, box_ref = threading.Event(), {"allowed": False}, {}
+
+def ask_approval(name: str, host: str, known: bool) -> bool:
+    """Ask the person at the computer; called from a background thread. No answer in time means Deny.
+
+    The prompt is kept on top of other windows, because the person is usually looking at their browser when it
+    appears. A newer sign-in attempt replaces a prompt that is still open: that older attempt was abandoned (the
+    person clicked Connect again), so answering it would only fail the attempt they're actually waiting on."""
+    from aqt.qt import QApplication, QMessageBox, Qt
+
+    done, answer, mine = threading.Event(), {"allowed": False}, {}
+
+    def finished(box, allow) -> None:
+        answer["allowed"] = box.clickedButton() is allow
+        if _open_prompt.get("box") is box:
+            _open_prompt.clear()
+        done.set()
 
     def show() -> None:
+        old = _open_prompt.get("box")
+        if old is not None:
+            old.reject()                      # the older attempt gets Deny; its browser tab is no longer used
         title, text = approval_text(name, host, known)
         box = QMessageBox(QMessageBox.Icon.Question if known else QMessageBox.Icon.Warning, title, text,
                           parent=mw)
         allow = box.addButton("Allow", QMessageBox.ButtonRole.AcceptRole)
         deny = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(deny)
-        box_ref["box"] = box
-        mw.activateWindow()
-        box.exec()
-        answer["allowed"] = box.clickedButton() is allow
-        done.set()
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        box.finished.connect(lambda _result: finished(box, allow))
+        _open_prompt["box"] = mine["box"] = box
+        if mw.isMinimized():
+            mw.showNormal()
+        box.open()                            # not exec(): a second prompt mustn't nest inside the first
+        box.raise_()
+        box.activateWindow()
+        QApplication.alert(mw)                # flash the taskbar/Dock icon in case the window can't come forward
 
     mw.taskman.run_on_main(show)
     if not done.wait(remote.APPROVAL_WAIT):
-        mw.taskman.run_on_main(lambda: box_ref.get("box") and box_ref["box"].reject())
+        def close() -> None:
+            if mine.get("box") is not None and not done.is_set():
+                mine["box"].reject()          # only this attempt's prompt, never a newer one
+        mw.taskman.run_on_main(close)
         return False
     return answer["allowed"]
 
