@@ -230,6 +230,12 @@ s = sc.summary(your, r, out["selection"], anking_text, lambda t, n: t[:n], limit
 check("summary: per-card best notes, paged", len(s["items"]) == 2 and s["next_offset"] == 2
       and s["items"][0]["best_anking"][0]["note_id"] == 11)
 
+print("== release")
+import re as _re
+_files = _re.search(r"ADDON_FILES = \[(.*?)\]", open(os.path.join(ROOT, "scripts", "package.py")).read(), _re.S).group(1)
+check("the release build includes sapbert_client.py (tools.py imports it)", '"sapbert_client.py"' in _files)
+check("the server (Cloudflare only) stays out of the add-on", "sapbert_server" not in _files)
+
 model_dir = os.environ.get("SAPBERT_MODEL_DIR")
 if model_dir:
     print("== real SapBERT")
