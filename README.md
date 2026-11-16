@@ -71,22 +71,26 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
    each card is routed to its likely systems by itself.
 3. Click **Find matches**. You get the AnKing systems that fit the deck best and, for each of your cards, the
    closest AnKing card with a score. **Show in Browser** opens the matched AnKing cards; **Copy results** copies
-   the table. Every pair of (your note, matched AnKing note) is saved to a small match cache
-   (`user_files/anking_matches.json`), each side labelled as yours or AnKing.
-4. The add-on then asks the AI for you: it opens the **AI sidebar** (the AI you chose in **AIConnector > AI sidebar
-   settings...**) and sends one short request, with no card text in it. The AI, connected to Anki (see above),
-   pulls the pairs from the cache (`anking_matches` tool, short plain text, grouped so each of your notes is sent
-   once), judges whether each AnKing note tests the *same concept* as your note, and removes the ones that don't
-   (`anking_matches_prune`). It only changes the cache, never your cards. If the sidebar can't send the request
-   (for example you aren't signed in there yet), the window says why; you can also say **"Check my AnKing
-   matches"** to ChatGPT or Claude yourself.
-5. The window watches the cache and reloads by itself whenever the AI changes it, with the AI's verdict in the
-   **AI check** column. **Reload** does the same by hand (also after closing and reopening the window).
-6. **Move to subdeck** (shows up once you click Find matches; on once the AI has finished)
-   moves the kept AnKing cards into a new subdeck of the AnKing deck with the same name as your deck: matches for
-   `Pharm` go to `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. Only cards sitting
-   directly in the AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the
-   first one stays there. Cards in a filtered deck at the time are left alone.
+   the table.
+4. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
+   new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
+   `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. Only cards sitting directly in the
+   AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the first one stays
+   there. Cards in a filtered deck at the time are left alone.
+
+Steps 1-4 need **no internet**: matching runs on the bundled index and moving happens in Anki.
+
+**Optional, with internet: Check with AI.** Before moving, you can have an AI drop the matches that only share a
+topic. Find matches saves every pair of (your note, matched AnKing note) to a small match cache
+(`user_files/anking_matches.json`), each side labelled as yours or AnKing. **Check with AI** opens the **AI
+sidebar** (the AI you chose in **AIConnector > AI sidebar settings...**) and sends one short request, with no card
+text in it. The AI, connected to Anki (see above), pulls the pairs from the cache (`anking_matches` tool, short
+plain text, each of your notes sent once), judges whether each AnKing note tests the *same concept* as your note,
+and removes the ones that don't (`anking_matches_prune`). It only changes the cache, never your cards. The window
+watches the cache and reloads by itself as the AI works, with its verdict in the **AI check** column (**Reload**
+does the same by hand, also after reopening the window); **Move to subdeck** then moves only what's left. If the
+sidebar can't send the request (for example you aren't signed in there yet), the window says why; you can also say
+**"Check my AnKing matches"** to ChatGPT or Claude yourself. Nothing is sent to an AI unless you do one of these.
 
 Finding matches only reads your collection (it writes the match cache); moving changes nothing but the moved cards'
 deck. `tests/test_anking_isolation.py`

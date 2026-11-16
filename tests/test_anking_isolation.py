@@ -7,6 +7,8 @@ feature end to end, and checks that nothing else moved:
 - startup: nothing is imported or loaded until the menu item is used
 - collection access only on the main thread; no network; no files written; no threads left running
 - the add-on's MCP tools: same list and same answers before and after
+- Move to subdeck works offline right after Find matches (no AI asked, no network) and changes only the moved
+  cards' deck; the optional AI check's tools (anking_matches, anking_matches_prune) change only the match cache
 - the release .ankiaddon: still has every earlier file, and the feature works from the installed copy
 
 Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
@@ -265,17 +267,13 @@ before_full = snapshot()
 hooks_before, path_before, writes_before = hook_sizes(), list(sys.path), len(config_writes)
 asked = []
 af.ask_move = lambda text: (asked.append(text), True)[1]
-# The AI, stood in for: it gets the request, then uses the add-on's real MCP tools to read the pairs and finish.
-def fake_ai(text, on_done):
-    seen["request"] = text
-    on_done(True, "")
-    def answer():
-        seen["ai_read"] = call_tool("anking_matches", {})
-        seen["ai_prune"] = call_tool("anking_matches_prune", {"remove_pairs": [], "done": True})
-    QTimer.singleShot(300, answer)
-    return True
-af._ask_ai = fake_ai
+# Offline: Find matches, then Move. The AI must never be asked, and nothing may touch the network.
+ai_requests = []
+af._ask_ai = lambda text, on_done: (ai_requests.append(text), True)[1]
 af._ai_name = lambda: "Claude"
+offline = []
+socket.socket.connect = lambda self, addr, *a: (offline.append(addr), real_connect(self, addr, *a))[1]
+socket.create_connection = lambda addr, *a, **k: (offline.append(addr), real_create(addr, *a, **k))[1]
 def drive_move():
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     try:
@@ -285,9 +283,7 @@ def drive_move():
         box.setCurrentText("Pharm::Cardio")
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
-        seen["move_before_ai"] = buttons["Move to subdeck"].isEnabled()
-        # No clicks: the AI is asked for the user, and the window reloads by itself once it's done.
-        pump(lambda: buttons["Move to subdeck"].isEnabled(), 20)
+        seen["move_right_away"] = buttons["Move to subdeck"].isEnabled()
         buttons["Move to subdeck"].click()
     finally:
         d.accept()
@@ -295,16 +291,11 @@ QTimer.singleShot(50, drive_move)
 menu_action.trigger()
 pump(lambda: not any(t.name.startswith("aiconnector-anking") for t in threading.enumerate()), 30)
 af.ask_move = None
+socket.socket.connect, socket.create_connection = real_connect, real_create
 
 target = "AnKing Step Deck::Pharm::Cardio"
-ai_read = json.loads(seen["ai_read"]["content"][0]["text"]) if not seen["ai_read"]["isError"] else {}
-check("Move stays off until the AI has checked the matches", seen["move_before_ai"] is False)
-check("the AI was asked for the user, without any card text", 'deck "Pharm::Cardio"' in seen.get("request", "")
-      and "lithium" not in seen["request"].lower())
-check("the AI reads the pairs from the cache, your note and the AnKing note labelled", ai_read.get("your_deck") == "Pharm::Cardio"
-      and ai_read["items"][0]["your_note"].startswith("Lithium can cause")
-      and ai_read["items"][0]["anking_notes"][0]["anking_note"].startswith("Lithium causes"))
-check("the AI's prune call only touches the cache", not seen["ai_prune"]["isError"] and os.path.exists(cache_mod.PATH))
+check("offline: Move works right after Find matches, without asking the AI or using the network",
+      seen["move_right_away"] and ai_requests == [] and offline == [])
 check("asked before moving", len(asked) == 1 and target in asked[0])
 check("the matched AnKing cards moved to the new subdeck",
       {col.decks.name(col.get_card(c).did) for c in moved_ids} == {target})
@@ -331,6 +322,19 @@ check("a single Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
 col.undo()
 check("undo puts every table back exactly", snapshot()[0] == before_full[0])
 check("no errors in the move", not slot_errors)
+
+print("== the optional AI check: the add-on's MCP tools")
+state_before_tools = snapshot()
+ai_read = call_tool("anking_matches", {})
+ai_read = json.loads(ai_read["content"][0]["text"]) if not ai_read["isError"] else {}
+check("the AI reads the pairs from the cache, your note and the AnKing note labelled", ai_read.get("your_deck") == "Pharm::Cardio"
+      and ai_read["items"][0]["your_note"].startswith("Lithium can cause")
+      and ai_read["items"][0]["anking_notes"][0]["anking_note"].startswith("Lithium causes"))
+pair = ai_read["items"][0]["anking_notes"][0]["pair"]
+pruned = call_tool("anking_matches_prune", {"remove_pairs": [pair], "done": True})
+check("the AI's prune call works", not pruned["isError"] and cache_mod.load(col.path)["checked"]
+      and pair not in [p["pair"] for p in cache_mod.load(col.path)["pairs"]])
+check("reading and pruning change only the cache, never the collection", snapshot() == state_before_tools)
 
 print("== the rest of the add-on and Anki still work")
 check("MCP tool list unchanged", json.dumps(mcp("tools/list")["result"], sort_keys=True) == tool_list_before)
