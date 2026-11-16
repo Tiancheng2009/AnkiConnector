@@ -15,5 +15,11 @@ class_name = "Limits"
 tag = "v1"
 new_sqlite_classes = ["Mailbox", "Limits"]
 
+# SapBERT matching (optional): where the SapBERT service is. Empty = off (the add-on is told it isn't switched on).
+# Its key is a secret: `wrangler secret put SAPBERT_KEY` (the deploy workflow does this from the SAPBERT_KEY
+# repository secret).
+[vars]
+SAPBERT_URL = ""
+
 [observability]
 enabled = false   # don't keep request logs

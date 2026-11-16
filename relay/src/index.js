@@ -7,6 +7,8 @@
 //   Public (ChatGPT / Claude):  https://<relay>/u/<id>/...  and  /.well-known/<kind>/u/<id>/...
 //   Anki add-on:                POST /api/register  ->  {id, secret}
 //                               GET  /u/<id>/agent/connect  (WebSocket; requests go down it, answers come back)
+//                               POST /u/<id>/agent/sapbert/match  (SapBERT matching: passed to the SapBERT service
+//                                    with the relay's own SAPBERT_KEY, which the add-on never sees; see sapbert_server/)
 //
 // Cost: the add-on's connection uses Durable Object WebSocket hibernation, so an idle connection isn't billed for
 // waiting. The add-on's once-a-minute "ping" is answered by Cloudflare itself (auto-response) without waking the
@@ -18,6 +20,9 @@ const ANSWER_TIMEOUT_MS = 330_000;    // matches the add-on's own limit for slow
 const MAX_BODY = 1_000_000;           // bytes, each way
 const PUBLIC_PER_MINUTE = 120;        // requests per install per minute from the internet
 const REGISTRATIONS_PER_HOUR = 10;    // new addresses per IP per hour
+const SAPBERT_PER_DAY = 400;          // SapBERT requests per install per day (100 cards each: ~40,000 cards)
+const SAPBERT_MAX_BODY = 2_000_000;   // bytes; a whole-AnKing request of 100 cards is ~30 KB
+const SAPBERT_TIMEOUT_MS = 300_000;   // a sleeping container has to start first
 const FORWARD_REQUEST_HEADERS = ["content-type", "accept", "authorization", "mcp-protocol-version",
   "mcp-session-id", "last-event-id", "user-agent"];
 const FORWARD_RESPONSE_HEADERS = ["content-type", "www-authenticate", "location", "mcp-session-id",
@@ -106,8 +111,9 @@ export default {
 
 // One per install: passes requests from ChatGPT/Claude down the add-on's WebSocket and waits for the answers.
 export class Mailbox {
-  constructor(state) {
+  constructor(state, env) {
     this.state = state;
+    this.env = env;
     this.pending = new Map(); // rid -> resolve(answer from the add-on); only while a request is in flight
     this.recent = [];         // public request times, for rate limiting
     // Answered by Cloudflare without waking this object (not billed as duration).
@@ -143,6 +149,7 @@ export class Mailbox {
       const auth = request.headers.get("authorization") || "";
       const given = auth.startsWith("Bearer ") ? await sha256(auth.slice(7)) : "";
       if (!timingSafeEqual(given, secretHash)) return json({ error: "unauthorized" }, 401);
+      if (inner === "/agent/sapbert/match") return this.sapbert(request);
       if (inner !== "/agent/connect") return json({ error: "not found" }, 404);
       if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
         return json({ error: "expected a WebSocket" }, 426);
@@ -156,6 +163,38 @@ export class Mailbox {
       return new Response(null, { status: 101, webSocket: client });
     }
     return this.fromPublic(inner, request);
+  }
+
+  // SapBERT matching for this install's add-on: a daily limit, then on to the SapBERT service with the relay's key.
+  // The relay keeps nothing: no card text or result is stored or logged.
+  async sapbert(request) {
+    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    const target = (this.env.SAPBERT_URL || "").replace(/\/+$/, "");
+    if (!target || !this.env.SAPBERT_KEY) {
+      return json({ error: "sapbert_off", message: "SapBERT matching isn't switched on for this relay yet." }, 503);
+    }
+    const now = Date.now();
+    const hits = ((await this.state.storage.get("sapbertHits")) || []).filter((t) => now - t < 86_400_000);
+    if (hits.length >= SAPBERT_PER_DAY) {
+      return json({ error: "sapbert_limit", message: "Daily SapBERT limit reached for this Anki; try again tomorrow." },
+        429, { "retry-after": "3600" });
+    }
+    hits.push(now);
+    await this.state.storage.put("sapbertHits", hits);
+    const body = await request.arrayBuffer();
+    if (body.byteLength > SAPBERT_MAX_BODY) return json({ error: "request too large" }, 413);
+    try {
+      const r = await fetch(target + "/match", {
+        method: "POST", body,
+        headers: { "content-type": "application/json", authorization: `Bearer ${this.env.SAPBERT_KEY}` },
+        signal: AbortSignal.timeout(SAPBERT_TIMEOUT_MS),
+      });
+      // The service's own key problems are the operator's, not the add-on's: don't pass a 401 on as if it were.
+      const status = r.status === 401 || r.status === 403 ? 502 : r.status;
+      return new Response(r.body, { status, headers: { "content-type": "application/json" } });
+    } catch {
+      return json({ error: "sapbert_unreachable", message: "The SapBERT service didn't answer." }, 504);
+    }
   }
 
   // An answer from the add-on.

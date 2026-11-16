@@ -126,9 +126,13 @@ def post(url: str, key: str, body: dict, timeout: float = TIMEOUT) -> dict:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - https URL from the add-on config
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
+        try:  # the relay explains itself ("isn't switched on yet", "daily limit reached")
+            said = json.loads(e.read() or b"{}").get("message") or ""
+        except (ValueError, AttributeError, OSError):
+            said = ""
         if e.code in (401, 403):
-            raise SapbertError("The SapBERT service refused the add-on (sign-in problem).") from None
-        raise SapbertError(f"The SapBERT service answered with an error ({e.code}).", e.code) from None
+            raise SapbertError("The SapBERT service refused the add-on (sign-in problem).", e.code) from None
+        raise SapbertError(said or f"The SapBERT service answered with an error ({e.code}).", e.code) from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise SapbertError(f"Couldn't reach the SapBERT service ({getattr(e, 'reason', e)}). "
                            "It needs an internet connection.") from None

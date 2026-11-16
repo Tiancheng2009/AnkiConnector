@@ -1,0 +1,111 @@
+# Deploys the SapBERT matching service (sapbert_server/) to Cloudflare Containers. Run by hand only (Actions >
+# Deploy SapBERT > Run workflow): Containers need the Workers Paid plan, so nothing deploys by itself.
+#
+# Needs, once (sapbert_server/README.md, "Go live"):
+#   secrets  CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID  (the relay's; the token also needs Containers access)
+#            SAPBERT_KEY       a long random string; only the relay and the service know it
+#   the AnKing index: anking_index.npz on the private branch named below (built by the update-anking-index skill)
+# After the first run: set the repository VARIABLE SAPBERT_URL to the address it prints, then run "Deploy relay".
+name: Deploy SapBERT
+
+on:
+  workflow_dispatch:
+    inputs:
+      index_branch:
+        description: "Branch holding anking_index.npz"
+        default: "sapbert-index"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-sapbert
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the secrets are set
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          KEY: ${{ secrets.SAPBERT_KEY }}
+        run: |
+          missing=""
+          [ -n "$TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$ACCOUNT" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -n "$KEY" ] || missing="$missing SAPBERT_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Add these repository secrets first (sapbert_server/README.md):$missing"; exit 1
+          fi
+          if [ "${#KEY}" -lt 32 ]; then echo "::error::SAPBERT_KEY must be at least 32 characters."; exit 1; fi
+
+      - name: Get the AnKing index
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.index_branch }}
+          path: index-data
+          sparse-checkout: anking_index.npz
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Check the index
+        run: |
+          cp index-data/anking_index.npz sapbert_server/index/anking_index.npz
+          pip install -q numpy
+          python - <<'PY'
+          import numpy as np
+          z = np.load("sapbert_server/index/anking_index.npz")
+          n, dim = z["vecs"].shape
+          assert len(z["ids"]) == n and dim == 768 and n > 20000, (len(z["ids"]), n, dim)
+          print(f"AnKing index: {n} notes ({z['name']})")
+          PY
+
+      - name: Deploy to Cloudflare (builds the image, which downloads SapBERT and exports it to ONNX)
+        working-directory: sapbert_server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SAPBERT_KEY: ${{ secrets.SAPBERT_KEY }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npm install --no-audit --no-fund --silent
+          secrets="$RUNNER_TEMP/sapbert-secrets.json"
+          (umask 077; jq -n --arg k "$SAPBERT_KEY" '{SAPBERT_KEY: $k}' > "$secrets")
+          npx --yes wrangler@4.157.0 deploy --secrets-file "$secrets" 2>&1 | tee deploy.log
+          rm -f "$secrets"
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -n 1)
+          echo "url=$url" >> "$GITHUB_ENV"
+          {
+            echo "### SapBERT service address"
+            echo "\`${url:-see the deploy log}\`"
+            echo
+            echo "Next: Settings > Secrets and variables > Actions > Variables: set **SAPBERT_URL** to this address,"
+            echo "then run **Deploy relay** so the relay starts passing SapBERT requests on."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the live service (the first request starts the container)
+        env:
+          SAPBERT_KEY: ${{ secrets.SAPBERT_KEY }}
+        run: |
+          [ -n "$url" ] || { echo "::warning::No address found in the deploy log; skipping the check."; exit 0; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$url/health")
+          [ "$code" = "401" ] || { echo "::error::Without the key the service must refuse (got $code)."; exit 1; }
+          for i in $(seq 1 30); do   # a fresh deploy can take a few minutes to roll out
+            if out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" "$url/health"); then
+              echo "$out"; echo "$out" | grep -q '"anking_notes": [1-9]' || { echo "::error::Service has no AnKing index"; exit 1; }
+              out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" -H "content-type: application/json" \
+                -d '{"queries": ["How is cystic fibrosis inherited? Autosomal recessive"], "search": "anking", "top_k": 1}' "$url/match")
+              echo "$out" | python3 -c "import json,sys; r=json.load(sys.stdin)['results'][0][0]; print('match', r); assert r[1] > 0.85"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::The service didn't come up within 10 minutes."; exit 1

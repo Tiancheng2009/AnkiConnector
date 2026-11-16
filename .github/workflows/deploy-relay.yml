@@ -6,6 +6,7 @@
 #   CLOUDFLARE_ACCOUNT_ID  - your Cloudflare account ID
 # Then run this workflow from the Actions tab. It also runs whenever relay/ or the add-on's remote code changes on
 # main, and after deploying it runs the full end-to-end test (tests/test_remote.py) against the live relay.
+# Optional SapBERT matching: also set the SAPBERT_KEY secret and the SAPBERT_URL variable (sapbert_server/README.md).
 name: Deploy relay
 
 on:
@@ -43,8 +44,22 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
+          # SapBERT matching (optional; see sapbert_server/README.md): the service's address (a repository
+          # variable, from the "Deploy SapBERT" run) and its key (the same SAPBERT_KEY secret). Either missing = off.
+          SAPBERT_URL: ${{ vars.SAPBERT_URL }}
+          SAPBERT_KEY: ${{ secrets.SAPBERT_KEY }}
         run: |
-          npx --yes wrangler@4.157.0 deploy 2>&1 | tee deploy.log
+          extra=()
+          if [ -n "$SAPBERT_URL" ] && [ -n "$SAPBERT_KEY" ]; then
+            secrets="$RUNNER_TEMP/relay-secrets.json"
+            (umask 077; jq -n --arg k "$SAPBERT_KEY" '{SAPBERT_KEY: $k}' > "$secrets")
+            extra=(--var "SAPBERT_URL:$SAPBERT_URL" --secrets-file "$secrets")
+            echo "SapBERT matching: on ($SAPBERT_URL)"
+          else
+            echo "SapBERT matching: off (set the SAPBERT_URL variable and SAPBERT_KEY secret to switch it on)"
+          fi
+          npx --yes wrangler@4.157.0 deploy "${extra[@]}" 2>&1 | tee deploy.log
+          rm -f "$RUNNER_TEMP/relay-secrets.json"
           url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -n 1)
           echo "Relay address: ${url:-(see the log above)}"
           echo "### Relay address" >> "$GITHUB_STEP_SUMMARY"

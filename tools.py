@@ -1756,13 +1756,39 @@ def anking_matches_prune(col, a):
 _sapbert_job: dict = {}   # the one running/finished job: {"status", "deck", ...}; read by anking_sapbert_status
 
 
-def _sapbert_service() -> tuple[str, str]:
+def _sapbert_service() -> Callable[[], tuple[str, str]]:
+    """How to reach the SapBERT service, as a function to call OFF the main thread (it may contact the relay).
+    sapbert_url "relay": through this install's relay address (relay_url), signed in with its relay secret; the
+    relay adds the service's key, so the add-on never holds it. Any other sapbert_url: that service directly, with
+    sapbert_key (for testing a service of your own)."""
     config = _config() or {}
     url = str(config.get("sapbert_url") or "").strip()
     if not url:
         raise ToolError("SapBERT matching isn't set up in this version of the add-on (no sapbert_url in its "
                         "config). Use AIConnector > Find matching AnKing cards instead.")
-    return url, str(config.get("sapbert_key") or "")
+    if url.lower() != "relay":
+        key = str(config.get("sapbert_key") or "")
+        return lambda: (url, key)
+    relay = str(config.get("relay_url") or "").strip().rstrip("/")
+    if not relay:
+        raise ToolError("SapBERT matching goes through the relay, but this add-on has no relay_url in its config.")
+
+    def through_relay() -> tuple[str, str]:
+        from . import remote
+
+        state = remote.load_state()
+        if not state.get("id") or state.get("relay") != relay:
+            import requests  # bundled with Anki
+
+            from . import sapbert_client as sc
+            try:  # the relay address this install also uses for remote access (created once, kept)
+                state = remote.register(relay, requests.Session())
+            except Exception as e:  # noqa: BLE001 - reported through anking_sapbert_status
+                raise sc.SapbertError(f"Couldn't sign in to the relay for SapBERT matching ({e}). It needs an "
+                                      "internet connection.") from None
+        return f"{relay}/u/{state['id']}/agent/sapbert", state["secret"]
+
+    return through_relay
 
 
 def _anking_first_fields(col, deck_ids: list[int]) -> dict[int, str]:
@@ -1792,7 +1818,7 @@ def anking_sapbert_match(col, a):
     if _sapbert_job.get("status") == "running":
         return {"status": "running", "deck": _sapbert_job["deck"],
                 "next": "A SapBERT job is already running; call anking_sapbert_status."}
-    url, key = _sapbert_service()
+    service = _sapbert_service()
     deck = str(a.get("deck") or "").strip()
     names = [d.name for d in col.decks.all_names_and_ids()]
     if deck not in names:
@@ -1822,6 +1848,7 @@ def anking_sapbert_match(col, a):
         try:
             gi = idx.gi
             systems_of = {int(gi.ids[d]): idx.systems[gi.sysc[d]] for d in range(len(gi.ids)) if gi.sysc[d] >= 0}
+            url, key = service()
             out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
                          lambda: idx.match_cards(texts, systems=systems, top_k=sc.SHORTLIST), systems_of,
                          progress=lambda i, n: _sapbert_job.update(done_batches=i, batches=n))

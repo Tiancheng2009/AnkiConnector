@@ -163,6 +163,23 @@ config.update(sapbert_url=URL, sapbert_key=KEY)
 check("with sapbert_url: both are offered, marked read-only", tools.SAPBERT_TOOLS <= listed() and all(
       t["annotations"]["readOnlyHint"] for t in mcp("tools/list")["result"]["tools"] if t["name"] in tools.SAPBERT_TOOLS))
 
+print("== through the relay (sapbert_url: relay)")
+remote = load("remote")
+real_load = remote.load_state
+saved = dict(config)
+config.update(sapbert_url="relay", relay_url="https://relay.example/")
+remote.load_state = lambda: {"relay": "https://relay.example", "id": "abc123", "secret": "my-relay-secret"}
+check("uses this install's relay address and relay secret (the service's own key is never in the add-on)",
+      tools._sapbert_service()() == ("https://relay.example/u/abc123/agent/sapbert", "my-relay-secret"))
+config.update(relay_url="")
+try:
+    tools._sapbert_service()
+    check("relay mode without a relay_url is refused", False)
+except tools.ToolError:
+    check("relay mode without a relay_url is refused", True)
+remote.load_state = real_load
+config.clear(); config.update(saved)
+
 print("== bad requests")
 for args, want in [({"deck": "Nope"}, "No deck named"), ({"deck": "AnKing Step Deck"}, "AnKing deck itself"),
                    ({"deck": "Pharm", "systems": ["Astrology"]}, "unknown systems")]:
