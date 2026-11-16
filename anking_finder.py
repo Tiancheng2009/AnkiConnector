@@ -61,6 +61,32 @@ def deck_choices(names: list[str]) -> list[str]:
     return sorted((n for n in names if not is_anking_deck(n)), key=lambda n: n.lower().split("::"))
 
 
+def deck_tree(names: list[str]) -> list[dict]:
+    """Nest deck names the way Anki's deck list does: one node per "::" level, each
+    {"label": last part, "name": full name, "pickable": whether it's one of names, "children": [...]}.
+    A parent missing from names (e.g. an AnKing parent left out of the picker) is still shown, but not pickable."""
+    picks = set(names)
+    roots: list[dict] = []
+    nodes: dict[str, dict] = {}
+    for full in sorted(names, key=lambda n: n.lower().split("::")):
+        siblings, path = roots, []
+        for part in full.split("::"):
+            path.append(part)
+            key = "::".join(path)
+            node = nodes.get(key)
+            if node is None:
+                node = nodes[key] = {"label": part, "name": key, "pickable": key in picks, "children": []}
+                siblings.append(node)
+            siblings = node["children"]
+    return roots
+
+
+def deck_matches_filter(name: str, text: str) -> bool:
+    """The deck picker's filter: every word typed appears somewhere in the deck's full name (any case)."""
+    hay = name.casefold()
+    return all(w in hay for w in text.casefold().split())
+
+
 def note_text(fields: list[tuple[str, str]]) -> str:
     """The text to match for one of your notes: its Text/Front field if it has one (plus Back, which holds the
     answer of a basic card), else its first two fields."""
@@ -358,9 +384,137 @@ def _refresh_anki(mw: Any) -> None:
                 pass
 
 
+def _deck_picker(names: list[str]):
+    """A QComboBox of the full deck names (so currentText()/findText()/setCurrentText() keep working) whose dropdown
+    is a collapsible deck tree with a filter box, like Anki's deck list, instead of one long flat list."""
+    from aqt.qt import QComboBox, QFrame, QKeyEvent, QLineEdit, QPoint, Qt, QTreeWidget, QTreeWidgetItem, QVBoxLayout
+
+    role = Qt.ItemDataRole.UserRole
+
+    class DeckPicker(QComboBox):
+        def __init__(self) -> None:
+            super().__init__()
+            self.addItems(names)
+            self._tree_data = deck_tree(names)
+            self._popup: Any = None
+
+        def showPopup(self) -> None:  # noqa: N802 (Qt override)
+            popup = QFrame(self, Qt.WindowType.Popup)
+            popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            popup.setFrameShape(QFrame.Shape.StyledPanel)
+            layout = QVBoxLayout(popup)
+            layout.setContentsMargins(4, 4, 4, 4)
+            search = QLineEdit()
+            search.setPlaceholderText("Filter decks")
+            search.setClearButtonEnabled(True)
+            layout.addWidget(search)
+            tree = QTreeWidget()
+            tree.setHeaderHidden(True)
+            tree.setUniformRowHeights(True)
+            layout.addWidget(tree)
+            items: list[Any] = []
+            current = self.currentText()
+            current_item = None
+
+            def add(parent: Any, node: dict) -> None:
+                nonlocal current_item
+                item = QTreeWidgetItem(parent, [node["label"]])
+                item.setData(0, role, node["name"])
+                item.setToolTip(0, node["name"])
+                if not node["pickable"]:
+                    item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                    font = item.font(0)
+                    font.setItalic(True)
+                    item.setFont(0, font)
+                if node["name"] == current:
+                    current_item = item
+                items.append(item)
+                for child in node["children"]:
+                    add(item, child)
+
+            for node in self._tree_data:
+                add(tree, node)
+            if current_item is not None:
+                parent = current_item.parent()
+                while parent is not None:
+                    parent.setExpanded(True)
+                    parent = parent.parent()
+                tree.setCurrentItem(current_item)
+
+            def pick(item: Any) -> None:
+                if item is None:
+                    return
+                if not item.flags() & Qt.ItemFlag.ItemIsSelectable:
+                    item.setExpanded(not item.isExpanded())
+                    return
+                i = self.findText(item.data(0, role))
+                if i >= 0:
+                    self.setCurrentIndex(i)
+                popup.close()
+
+            def apply_filter(text: str) -> None:
+                if not text.strip():
+                    for item in items:
+                        item.setHidden(False)
+                    tree.collapseAll()
+                    if current_item is not None:
+                        tree.setCurrentItem(current_item)
+                        tree.scrollToItem(current_item)
+                    return
+                for item in reversed(items):  # children before parents: a parent stays to show a matching child
+                    shown = deck_matches_filter(item.data(0, role), text) or any(
+                        not item.child(k).isHidden() for k in range(item.childCount()))
+                    item.setHidden(not shown)
+                tree.expandAll()
+                first = next((it for it in items if not it.isHidden() and it.flags() & Qt.ItemFlag.ItemIsSelectable
+                              and deck_matches_filter(it.data(0, role), text)), None)
+                if first is not None:
+                    tree.setCurrentItem(first)
+                    tree.scrollToItem(first)
+
+            def search_keys(event: QKeyEvent) -> None:
+                if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    pick(tree.currentItem())
+                elif event.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_PageDown, Qt.Key.Key_PageUp):
+                    tree.setFocus()
+                    tree.keyPressEvent(event)
+                else:
+                    QLineEdit.keyPressEvent(search, event)
+
+            search.keyPressEvent = search_keys
+            search.textChanged.connect(apply_filter)
+            tree.itemClicked.connect(lambda item, _col: pick(item))
+            tree.itemActivated.connect(lambda item, _col: pick(item))
+            def forget(*_: Any, mine: Any = popup) -> None:  # only if no newer dropdown has opened since
+                if self._popup is mine:
+                    self._popup = None
+
+            popup.destroyed.connect(forget)
+            self._popup = popup
+
+            screen = self.screen().availableGeometry()
+            width = max(self.width(), 360)
+            height = min(460, max(200, screen.height() // 2))
+            pos = self.mapToGlobal(QPoint(0, self.height()))
+            if pos.y() + height > screen.bottom():
+                pos = self.mapToGlobal(QPoint(0, -height))
+            popup.setGeometry(pos.x(), max(screen.top(), pos.y()), width, height)
+            popup.show()
+            search.setFocus()
+            if current_item is not None:
+                tree.scrollToItem(current_item)
+
+        def hidePopup(self) -> None:  # noqa: N802 (Qt override)
+            if self._popup is not None:
+                self._popup.close()
+            super().hidePopup()
+
+    return DeckPicker()
+
+
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QApplication, QComboBox, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
+    from aqt.qt import (QAbstractItemView, QApplication, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
                         QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
                         QTableWidgetItem, QTimer, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning, tooltip
@@ -388,8 +542,7 @@ def show_window() -> None:
 
     deck_row = QHBoxLayout()
     deck_row.addWidget(QLabel("Your deck:"))
-    deck_box = QComboBox()
-    deck_box.addItems(decks)
+    deck_box = _deck_picker(decks)
     deck_box.setMinimumWidth(320)
     deck_row.addWidget(deck_box, 1)
     deck_count = QLabel()

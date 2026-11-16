@@ -21,6 +21,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
   with `anking_matches_prune`. The window reloads by itself as the AI works (**Reload** does it by hand), and
   **Move to subdeck** moves those into a new AnKing subdeck named like your deck (asks
   first, one undo step); cards already in a subdeck, for example from an overlapping deck, stay where they are.
+  The deck dropdown is a collapsible deck tree like Anki's deck list, with a filter box: type part of a deck's
+  name and press Enter.
 
 ## 0.1.0
 
