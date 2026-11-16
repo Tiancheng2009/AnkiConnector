@@ -6,7 +6,7 @@ relay Worker run locally by `npx wrangler dev` (needs Node) and a SapBERT servic
 - a relay with SapBERT not switched on says so, in words the add-on shows; a service that refuses the relay's key
   is the operator's problem (502), not reported to the add-on as a sign-in problem
 Needs numpy and requests. Run from the repo root."""
-import hashlib, importlib.util, json, os, socket, subprocess, sys, threading, time
+import hashlib, importlib.util, json, os, socket, subprocess, sys, tempfile, threading, time
 from http.server import ThreadingHTTPServer
 
 import numpy as np
@@ -53,7 +53,9 @@ def free_port():
 procs = []
 def relay(vars_):
     port = free_port()
-    cmd = ["npx", "--yes", "wrangler@4.157.0", "dev", "--port", str(port), "--ip", "127.0.0.1"]
+    # A fresh state folder each time, so earlier runs' registrations don't count against the per-IP limit.
+    cmd = ["npx", "--yes", "wrangler@4.157.0", "dev", "--port", str(port), "--ip", "127.0.0.1",
+           "--persist-to", tempfile.mkdtemp()]
     for k, v in vars_.items():
         cmd += ["--var", f"{k}:{v}"]
     env = {**os.environ, "WRANGLER_SEND_METRICS": "false", "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
