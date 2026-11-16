@@ -1,0 +1,146 @@
+# Deploys the SapBERT matching service (sapbert_server/) to Cloudflare Containers and switches it on in the relay.
+# Run by hand only (Actions > Deploy SapBERT > Run workflow): Containers need the Workers Paid plan.
+#
+# Needs: the relay's CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets (the token must also be allowed to manage
+# Containers), and anking_index.npz on the private branch named below (built by the update-anking-index skill).
+# Each run makes a NEW random key and stores it only on Cloudflare: as the service's SAPBERT_KEY secret and as the
+# relay's SAPBERT_KEY + SAPBERT_URL secrets (secrets survive relay deploys). No GitHub secret or variable to manage.
+# Step by step: sapbert_server/GO_LIVE.md.
+name: Deploy SapBERT
+
+on:
+  workflow_dispatch:
+    inputs:
+      index_branch:
+        description: "Branch holding anking_index.npz"
+        default: "sapbert-index"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-sapbert
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the secrets are set
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=""
+          [ -n "$TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$ACCOUNT" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Add these repository secrets first (relay/README.md):$missing"; exit 1
+          fi
+
+      - name: Make a new key (kept only on Cloudflare)
+        run: |
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          echo "SAPBERT_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Get the AnKing index
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.index_branch || 'sapbert-index' }}
+          path: index-data
+          sparse-checkout: anking_index.npz
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Check the index
+        run: |
+          cp index-data/anking_index.npz sapbert_server/index/anking_index.npz
+          pip install -q numpy
+          python - <<'PY'
+          import numpy as np
+          z = np.load("sapbert_server/index/anking_index.npz")
+          n, dim = z["vecs"].shape
+          assert len(z["ids"]) == n and dim == 768 and n > 20000, (len(z["ids"]), n, dim)
+          print(f"AnKing index: {n} notes ({z['name']})")
+          PY
+
+      - name: Deploy to Cloudflare (builds the image, which downloads SapBERT and exports it to ONNX)
+        working-directory: sapbert_server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npm install --no-audit --no-fund --silent
+          secrets="$RUNNER_TEMP/sapbert-secrets.json"
+          (umask 077; jq -n --arg k "$SAPBERT_KEY" '{SAPBERT_KEY: $k}' > "$secrets")
+          npx --yes wrangler@4.157.0 deploy --secrets-file "$secrets" 2>&1 | tee deploy.log
+          rm -f "$secrets"
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -n 1)
+          echo "url=$url" >> "$GITHUB_ENV"
+          {
+            echo "### SapBERT service address"
+            echo "\`${url:-see the deploy log}\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the live service (the first request starts the container)
+        run: |
+          [ -n "$url" ] || { echo "::warning::No address found in the deploy log; skipping the check."; exit 0; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$url/health")
+          [ "$code" = "401" ] || { echo "::error::Without the key the service must refuse (got $code)."; exit 1; }
+          for i in $(seq 1 30); do   # a fresh deploy can take a few minutes to roll out
+            if out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" "$url/health"); then
+              echo "$out"; echo "$out" | grep -q '"anking_notes": [1-9]' || { echo "::error::Service has no AnKing index"; exit 1; }
+              out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" -H "content-type: application/json" \
+                -d '{"queries": ["How is cystic fibrosis inherited? Autosomal recessive"], "search": "anking", "top_k": 1}' "$url/match")
+              echo "$out" | python3 -c "import json,sys; r=json.load(sys.stdin)['results'][0][0]; print('match', r); assert r[1] > 0.85"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::The service didn't come up within 10 minutes."; exit 1
+
+      - name: Switch it on in the relay (its SAPBERT_URL and SAPBERT_KEY secrets)
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          secrets="$RUNNER_TEMP/relay-secrets.json"
+          (umask 077; jq -n --arg u "$url" --arg k "$SAPBERT_KEY" '{SAPBERT_URL: $u, SAPBERT_KEY: $k}' > "$secrets")
+          npx --yes wrangler@4.157.0 secret bulk "$secrets" 2>&1 | tail -n 5
+          rm -f "$secrets"
+          relay=$(jq -r .relay_url ../config.json)
+          echo "relay=$relay" >> "$GITHUB_ENV"
+          echo "Relay: $relay"
+
+      - name: Check end to end (a new install -> relay -> SapBERT)
+        run: |
+          [ -n "$relay" ] || { echo "::warning::No relay_url in config.json; skipping."; exit 0; }
+          reg=$(curl -fsS -X POST "$relay/api/register")
+          id=$(echo "$reg" | jq -r .id); secret=$(echo "$reg" | jq -r .secret)
+          echo "::add-mask::$secret"
+          for i in $(seq 1 12); do   # the relay's new secrets take a few seconds to reach every location
+            out=$(curl -sS --max-time 120 -H "Authorization: Bearer $secret" -H "content-type: application/json" \
+              -d '{"queries": ["What is the mode of inheritance of Friedreich ataxia? Autosomal recessive"], "search": "anking", "top_k": 1}' \
+              "$relay/u/$id/agent/sapbert/match" || true)
+            if [ "$(echo "$out" | jq -r '.error? // empty' 2>/dev/null)" = "not found" ]; then
+              echo "::warning::The live relay doesn't have the SapBERT route yet (its code comes with the merge into main). The service is deployed and the relay's secrets are set; SapBERT starts working once the relay is redeployed from main."
+              echo "Service deployed; waiting for the relay update from main." >> "$GITHUB_STEP_SUMMARY"; exit 0
+            fi
+            if echo "$out" | jq -e '.results[0][0][1] > 0.85' >/dev/null 2>&1; then
+              echo "Through the relay: $(echo "$out" | jq -c '.results[0][0]')"
+              echo "SapBERT matching is on." >> "$GITHUB_STEP_SUMMARY"; exit 0
+            fi
+            echo "not yet: $(echo "$out" | jq -c '{error, message}' 2>/dev/null || echo "$out" | head -c 200)"; sleep 15
+          done
+          echo "::error::The relay didn't pass SapBERT requests through."; exit 1

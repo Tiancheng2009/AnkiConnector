@@ -1,0 +1,24 @@
+# SapBERT matching service on Cloudflare Containers (needs the Workers Paid plan). Deployed by
+# .github/workflows/deploy-sapbert.yml; see README.md. Only the relay calls it (with SAPBERT_KEY).
+name = "aiconnector-sapbert"
+main = "worker/index.js"
+compatibility_date = "2026-10-01"
+
+[[containers]]
+class_name = "SapbertContainer"
+image = "./Dockerfile"
+# standard-2: 1 vCPU, 6 GiB (the service uses ~650 MB). ~40 cards/s; a 2,400-card deck in about a minute.
+# standard-3 (2 vCPU) halves that at a higher price. basic (1 GiB) is too tight.
+instance_type = "standard-2"
+max_instances = 2
+
+[[durable_objects.bindings]]
+name = "SAPBERT"
+class_name = "SapbertContainer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SapbertContainer"]
+
+[observability]
+enabled = false   # requests carry card text: no request logs
