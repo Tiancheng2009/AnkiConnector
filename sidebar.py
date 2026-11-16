@@ -895,7 +895,14 @@ BUTTON_JS = """
   var edit = document.querySelector("button[onclick*=\\"pycmd('edit')\\"]");
   var cell = edit ? edit.parentNode : document.querySelector("td.stat");
   if (!cell) return;
-  if (edit) cell.insertBefore(b, edit.nextSibling); else cell.appendChild(b);
+  // The button sits in a zero-width wrapper and is positioned out of the flow, so it takes no room: Edit, the
+  // answer buttons and More stay exactly where Anki puts them (the bar's three cells stay centred).
+  var wrap = document.createElement("span");
+  wrap.id = "aic-search-wrap";
+  wrap.style.cssText = "display:inline-block;position:relative;width:0;height:0;vertical-align:top;white-space:nowrap";
+  b.style.cssText = "position:absolute;left:4px;top:0";
+  wrap.appendChild(b);
+  if (edit) cell.insertBefore(wrap, edit.nextSibling); else cell.appendChild(wrap);
   // Below 584px Anki hides the bar's side cells (Edit, More, and this button with them): then a small copy shows
   // at the bottom left instead, so Explain stays reachable when the sidebar makes the review area narrow.
   var small = b.cloneNode(true);

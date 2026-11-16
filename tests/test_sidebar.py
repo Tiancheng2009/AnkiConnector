@@ -188,6 +188,24 @@ sidebar._bottom_bar_button(content, ReviewerBottomBar(fake_reviewer))
 other = types.SimpleNamespace(body="x")
 sidebar._bottom_bar_button(other, object())
 check("only the reviewer's bottom bar gets the button", other.body == "x")
+def bottom_layout(html):
+    """Where Anki's own bottom-bar pieces sit (the left cell, the answer buttons, the right cell)."""
+    view = QWebEngineView()
+    view.resize(900, 200)
+    view.setHtml("<html><body><script>function pycmd(c){}</script>" + html + "</body></html>")
+    done = []
+    view.loadFinished.connect(lambda ok: done.append(ok))
+    wait_until(lambda: done)
+    out = {}
+    view.page().runJavaScript(
+        "JSON.stringify([...document.querySelectorAll('td')].map(t => {var r=t.getBoundingClientRect();"
+        " return [Math.round(r.left), Math.round(r.width)]}).concat([...document.querySelectorAll('button')]"
+        ".filter(b => !b.id.startsWith('aic-')).map(b => {var r=b.getBoundingClientRect();"
+        " return [Math.round(r.left), Math.round(r.width)]})))", lambda r: out.update(v=json.loads(r)))
+    wait_until(lambda: out)
+    return out["v"]
+check("Explain doesn't move Edit, the answer buttons or More",
+      bottom_layout(bottom_html) == bottom_layout(content.body), (bottom_layout(bottom_html), bottom_layout(content.body)))
 bottom = QWebEngineView()
 bottom.setHtml("<html><body><script>window.calls=[];function pycmd(c){calls.push(c)}</script>" + content.body
                + "</body></html>")
@@ -196,7 +214,7 @@ bottom.loadFinished.connect(lambda ok: loaded.append(ok))
 wait_until(lambda: loaded)
 result = {}
 bottom.page().runJavaScript(
-    "var b=document.getElementById('aic-search-card'); var e=b&&b.previousElementSibling; b&&b.click();"
+    "var b=document.getElementById('aic-search-card'); var e=b&&b.parentNode.previousElementSibling; b&&b.click();"
     "JSON.stringify({text:b&&b.textContent, afterEdit:!!e&&e.getAttribute('onclick').indexOf('edit')>=0,"
     " calls:window.calls})", lambda r: result.update(json.loads(r)))
 wait_until(lambda: result)
