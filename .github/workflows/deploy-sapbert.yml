@@ -81,7 +81,8 @@ jobs:
           npm install --no-audit --no-fund --silent
           secrets="$RUNNER_TEMP/sapbert-secrets.json"
           (umask 077; jq -n --arg k "$SAPBERT_KEY" '{SAPBERT_KEY: $k}' > "$secrets")
-          npx --yes wrangler@4.157.0 deploy --secrets-file "$secrets" 2>&1 | tee deploy.log
+          set -o pipefail
+          npx --yes wrangler@4.157.0 deploy --secrets-file "$secrets" 2>&1 | tee deploy.log || { rm -f "$secrets"; exit 1; }
           rm -f "$secrets"
           url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -n 1)
           echo "url=$url" >> "$GITHUB_ENV"
@@ -94,7 +95,12 @@ jobs:
       - name: Check the live service (the first request starts the container)
         run: |
           [ -n "$url" ] || { echo "::warning::No address found in the deploy log; skipping the check."; exit 0; }
-          code=$(curl -s -o /dev/null -w '%{http_code}' "$url/health")
+          # A new workers.dev address answers 404 for a minute or so until Cloudflare has rolled it out.
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url/health")
+            [ "$code" = "404" ] || break
+            echo "address not live yet ($code); waiting"; sleep 10
+          done
           [ "$code" = "401" ] || { echo "::error::Without the key the service must refuse (got $code)."; exit 1; }
           for i in $(seq 1 30); do   # a fresh deploy can take a few minutes to roll out
             if out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" "$url/health"); then
@@ -117,7 +123,8 @@ jobs:
         run: |
           secrets="$RUNNER_TEMP/relay-secrets.json"
           (umask 077; jq -n --arg u "$url" --arg k "$SAPBERT_KEY" '{SAPBERT_URL: $u, SAPBERT_KEY: $k}' > "$secrets")
-          npx --yes wrangler@4.157.0 secret bulk "$secrets" 2>&1 | tail -n 5
+          set -o pipefail
+          npx --yes wrangler@4.157.0 secret bulk "$secrets" 2>&1 | tail -n 5 || { rm -f "$secrets"; exit 1; }
           rm -f "$secrets"
           relay=$(jq -r .relay_url ../config.json)
           echo "relay=$relay" >> "$GITHUB_ENV"
