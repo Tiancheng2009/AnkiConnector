@@ -18,7 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 import aqt
 from anki.collection import Collection
-from aqt.qt import (QApplication, QCheckBox, QComboBox, QDialog, QLabel, QListWidget, QMainWindow, QObject, QPushButton,
+from aqt.qt import (QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QLabel, QListWidget, QMainWindow, QObject, QPushButton,
                     QTableWidget, QTimer, Qt, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
@@ -40,7 +40,6 @@ af = importlib.import_module("claude_anki_mcp.anking_finder")
 cache_mod = sys.modules["claude_anki_mcp.anking_cache"]
 cache_mod.PATH = os.path.join(tempfile.mkdtemp(), "anking_matches.json")
 sc = importlib.import_module("claude_anki_mcp.sapbert_client")
-sc.MIN_SCORE = 0.5   # the stand-in model's word-overlap scores run lower than SapBERT's
 spec = importlib.util.spec_from_file_location("sapbert_app", os.path.join(ROOT, "sapbert_server", "app.py"))
 service = importlib.util.module_from_spec(spec); spec.loader.exec_module(service)
 
@@ -104,7 +103,7 @@ invoker = Invoker()
 config = {"sapbert_url": URL, "sapbert_key": "k3y"}
 mw = QMainWindow(); mw.col = col
 mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f))
-mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config))
+mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config), writeConfig=lambda k, c: config.update(c))
 def _timer(delay, func, repeat, *args, **kwargs):
     t = QTimer(app); t.setSingleShot(not repeat); t.timeout.connect(func); t.start(delay); return t
 mw.progress = types.SimpleNamespace(timer=_timer)
@@ -120,6 +119,7 @@ def open_window(steps):
         try:
             parts = {"dialog": d, "table": d.findChild(QTableWidget), "hints": d.findChild(QListWidget),
                      "cloud": d.findChild(QCheckBox), "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
+                     "cutoff": d.findChild(QDoubleSpinBox, "sapbert_cutoff"),
                      "headline": lambda: " ".join(l.text() for l in d.findChildren(QLabel)),
                      "banner": lambda: d.findChild(QLabel, "mode_banner").text()}
             pump(lambda: parts["buttons"]["Find matches"].isEnabled())
@@ -143,6 +143,9 @@ before = snapshot()
 print("== SapBERT in the cloud (default when set up)")
 def with_sapbert(p, seen):
     seen["cloud_shown"] = p["cloud"] is not None and p["cloud"].isVisible() and p["cloud"].isChecked()
+    seen["cutoff_shown"] = p["cutoff"].isVisible()
+    seen["cutoff_default"] = p["cutoff"].value()
+    p["cutoff"].setValue(0.5)   # the stand-in model's word-overlap scores run lower than SapBERT's
     seen["banner_before"] = p["banner"]()
     p["cloud"].setChecked(False); seen["banner_unticked"] = p["banner"]()
     p["cloud"].setChecked(True); seen["banner_reticked"] = p["banner"]()
@@ -153,6 +156,16 @@ def with_sapbert(p, seen):
     seen["rows"] = [(t.item(r, 0).text(), t.item(r, 1).text(), t.item(r, 2).text()) for r in range(t.rowCount())]
     seen["headline"] = p["headline"]()
     seen["move"] = p["buttons"]["Move to subdeck"].isEnabled()
+    # Raise the cutoff: matches drop out at once, with no new request to SapBERT; lower it: they come back.
+    n = len(requests_seen)
+    p["cutoff"].setValue(0.99); app.processEvents()
+    seen["high"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
+    seen["high_headline"] = p["headline"]()
+    seen["high_move"] = p["buttons"]["Move to subdeck"].isEnabled()
+    p["cutoff"].setValue(0.5); app.processEvents()
+    seen["low"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
+    seen["requests_for_cutoff"] = len(requests_seen) - n
+    seen["saved"] = config.get("sapbert_min_score")
     c = cache_mod.load(col.path)
     seen["cached"] = set(cache_mod.kept_anking_ids(c)) if c else set()
     # Tick a system none of the matches is in: SapBERT's matches are filtered by it.
@@ -164,6 +177,7 @@ def with_sapbert(p, seen):
     seen["cardio_rows"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
 seen = open_window(with_sapbert)
 check("'Use SapBERT in the cloud' shows next to Find matches, ticked", seen["cloud_shown"])
+check("the Cutoff box shows next to it, at 0.80 by default", seen["cutoff_shown"] and seen["cutoff_default"] == 0.80)
 check("banner: Online, SapBERT in the cloud, and says card text is sent",
       seen["banner_before"].startswith("<b>Online") and "card text is sent" in seen["banner_before"])
 check("banner switches to Offline as soon as the box is unticked, and back when ticked",
@@ -171,13 +185,20 @@ check("banner switches to Offline as soon as the box is unticked, and back when 
       and seen["banner_reticked"].startswith("<b>Online"))
 check("banner still says Online after a SapBERT search", seen["banner_after"].startswith("<b>Online"))
 check("the offline-only Concept match column is hidden for SapBERT results", seen["concept_hidden"])
+check("cutoff 0.99: the matches drop out at once and there's nothing to move",
+      all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
+      and not seen["high_move"] and "Score 0.99 and up" in seen["high_headline"])
+check("cutoff back to 0.50: they come back", seen["low"][0] == af.plain(anking_text[digoxin_true])
+      and seen["low"][1] == af.plain(anking_text[lithium_true]))
+check("changing the cutoff doesn't ask SapBERT again", seen["requests_for_cutoff"] == 0)
+check("the cutoff is remembered in the add-on's config", seen["saved"] == 0.5)
 check("image occlusion ids aren't shown as card text",
       af.plain("804ebe4b7bdc446089cd6ca5c1e1e32b-ao-1 Lymph Node - Paracortex") == "Lymph Node - Paracortex")
 check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
 check("the headline says SapBERT compared each card with all of AnKing", af.SAPBERT_NOTE in seen["headline"])
 rows = seen["rows"]
 check("digoxin card: its AnKing card, with a SapBERT score",
-      rows[0][1] == af.plain(anking_text[digoxin_true]) and float(rows[0][2]) >= sc.MIN_SCORE)
+      rows[0][1] == af.plain(anking_text[digoxin_true]) and float(rows[0][2]) >= 0.5)
 check("lithium card: its AnKing card", rows[1][1] == af.plain(anking_text[lithium_true]))
 check("the nonsense card has no match", rows[2][1] in ("No close match", "No AnKing match for the same concept"))
 check("matches saved to the match cache (for Check with AI / Move to subdeck)",
@@ -189,7 +210,9 @@ check("finding matches didn't change the collection", snapshot() == before)
 
 print("== unticked: offline")
 def unticked(p, seen):
+    seen["cutoff_reopened"] = p["cutoff"].value()
     p["cloud"].setChecked(False)
+    seen["cutoff_hidden"] = not p["cutoff"].isVisible()
     n = len(requests_seen)
     find(p)
     seen["calls"] = len(requests_seen) - n
@@ -198,6 +221,8 @@ def unticked(p, seen):
     seen["banner"] = p["banner"]()
 seen = open_window(unticked)
 check("no request to SapBERT", seen["calls"] == 0)
+check("reopening the window keeps the saved cutoff", seen["cutoff_reopened"] == 0.5)
+check("the Cutoff box hides when SapBERT is unticked", seen["cutoff_hidden"])
 check("offline results show the Concept match column again", not seen["concept_hidden"])
 check("banner: Offline, nothing leaves the computer", seen["banner"].startswith("<b>Offline: matching on this computer")
       and "nothing leaves" in seen["banner"])
@@ -249,6 +274,9 @@ def not_set_up(p, seen):
     seen["headline"] = p["headline"]()
 seen = open_window(not_set_up)
 check("no SapBERT checkbox", not seen["cloud_shown"])
+check("the window's default cutoff is SapBERT's", af.DEFAULT_CUTOFF == sc.MIN_SCORE)
+check("saved cutoffs are kept in range", (af.clamp_cutoff("abc"), af.clamp_cutoff(2), af.clamp_cutoff(0.1),
+      af.clamp_cutoff(float("nan")), af.clamp_cutoff(0.856)) == (0.8, 0.99, 0.5, 0.8, 0.86))
 check("banner: Offline", seen["banner"].startswith("<b>Offline: matching on this computer"))
 check("offline results", af.SAPBERT_NOTE not in seen["headline"] and "wasn't available" not in seen["headline"])
 check("the collection is still unchanged", snapshot() == before)

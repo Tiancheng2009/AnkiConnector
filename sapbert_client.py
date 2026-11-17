@@ -100,18 +100,20 @@ def apply(lexical: list[dict], bodies: list[dict], responses: list[dict]) -> lis
     return out
 
 
-def select(results: list[dict]) -> dict:
-    """Like AnKingIndex.select, with SapBERT's (provisional) thresholds."""
+def select(results: list[dict], min_score: float | None = None) -> dict:
+    """Like AnKingIndex.select, with SapBERT's thresholds. min_score = the cutoff (default MIN_SCORE; the Find window
+    lets the user change it)."""
+    cutoff = MIN_SCORE if min_score is None else float(min_score)
     best: dict[int, float] = {}
     per, unmatched = [], []
     for i, r in enumerate(results):
         ms = r["matches"]
-        if not ms or ms[0]["score"] < MIN_SCORE:
+        if not ms or ms[0]["score"] < cutoff:
             unmatched.append(i)
             per.append([])
             continue
         top = ms[0]["score"]
-        keep = [m for m in ms if m["score"] >= MIN_SCORE and m["score"] >= top - REL_MARGIN][:KEEP]
+        keep = [m for m in ms if m["score"] >= cutoff and m["score"] >= top - REL_MARGIN][:KEEP]
         per.append([m["note_id"] for m in keep])
         for m in keep:
             best[m["note_id"]] = max(best.get(m["note_id"], -1.0), m["score"])
