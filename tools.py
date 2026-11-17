@@ -967,7 +967,9 @@ def answer_card(col, a):
       "retention, plus collection card counts by state.",
       {"days": I("Window in days ending today (default 1 = today)."), "query": S("Limit to cards matching a search.")})
 def study_stats(col, a):
-    days = int(a.get("days") or 1)
+    days = int(a.get("days") or 0) or 1   # "0" and 0 both mean the default
+    if days < 0:
+        raise ToolError("days must be 1 or more.")
     since = (col.sched.day_cutoff - 86400 * days) * 1000
     where = ""
     if a.get("query"):
