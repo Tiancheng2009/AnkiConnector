@@ -19,7 +19,8 @@ subdecks can be made with no internet. It asks first and is one Edit > Undo step
 into a new subdeck of the AnKing deck with the same name as your deck: matches for "Pharm" go to
 "AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in a subdeck under it
 (for example moved there for another of your decks that overlaps) stays where it is.
-Each result row whose match is already in a subdeck also gets a "Move to subdeck" checkbox (unchecked by default;
+A card with several AnKing matches gets one table row per match (its text only on the first row, the rest blank
+and shaded), so every row stands for exactly one AnKing note. Each result row whose match is already in a subdeck also gets a "Move to subdeck" checkbox (unchecked by default;
 rows whose match is not in a subdeck have none). Ticking it moves that match out of its subdeck into the target
 subdeck at once (one Edit > Undo step); unticking puts it back.
 
@@ -582,14 +583,6 @@ def done_text(moved: int, plan: dict) -> str:
     return "\n".join(lines + _left_alone(plan))
 
 
-def more_matches_text(scores: list[float]) -> str:
-    """The note under a card's best match when it matched more AnKing cards: "+2 more AnKing cards (0.86, 0.82)"."""
-    if not scores:
-        return ""
-    shown = ", ".join(f"{s:.2f}" for s in scores[:8]) + (", ..." if len(scores) > 8 else "")
-    return f"+{len(scores)} more AnKing card{'s' if len(scores) != 1 else ''} ({shown})"
-
-
 def concept_cell(score: dict | None) -> str:
     """The Concept match column: the concept score, or blank when there was nothing to compare."""
     return "" if score is None else f"{score['score']:.2f}"
@@ -747,7 +740,7 @@ def _deck_picker(names: list[str]):
 
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
+    from aqt.qt import (QAbstractItemView, QApplication, QCheckBox, QColor, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
                         QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
                         QTableWidgetItem, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning, tooltip
@@ -889,7 +882,7 @@ def show_window() -> None:
     layout.addLayout(buttons)
     close.clicked.connect(dialog.reject)
 
-    state: dict[str, Any] = {"running": False, "rows": [], "row_moves": [], "present": [], "deck": "",
+    state: dict[str, Any] = {"running": False, "rows": [], "row_moves": [], "row_notes": [], "present": [], "deck": "",
                              "last_sapbert": None}
     cutoff_label.setVisible(cloud_service is not None)
     cutoff.setVisible(cloud_service is not None)
@@ -911,6 +904,8 @@ def show_window() -> None:
                 item = QTableWidgetItem(value)
                 if c < 2:
                     item.setToolTip(value)
+                if r > 0 and not row[0] and state["row_notes"][r] is not None:   # another match of the card above
+                    item.setBackground(QColor(128, 128, 128, 40))
                 table.setItem(r, c, item)
             box = QTableWidgetItem("")
             entries = state["row_moves"][r] if r < len(state["row_moves"]) else []
@@ -964,33 +959,36 @@ def show_window() -> None:
         results, selection = found["results"], found["selection"]
         concept_scores = found.get("concept_scores", {})
         concept_unmatched = set(found.get("concept_unmatched", []))
-        rows = []
-        for i, picks in enumerate(selection["per_card"]):
-            mine = plain(texts[i])
-            if picks:
-                info = {m["note_id"]: m for m in results[i]["matches"]}
-                best = info.get(picks[0], results[i]["matches"][0])
-                match_text = plain(lookup[best["note_id"]]) if best["note_id"] in lookup else \
-                    f"AnKing note {best['note_id']} (not in your AnKing deck)"
-                # The others this card matched (all kept, all moved): their score is SapBERT's, or the concept score.
-                others = []
-                for n in picks[1:]:
-                    sc = concept_scores.get((i, n))
-                    others.append(sc["score"] if sc else float(info.get(n, {}).get("score") or 0))
-                if others:
-                    match_text += "\n" + more_matches_text(others)
-                rows.append((mine, match_text, f"{best['score']:.2f}",
-                             concept_cell(concept_scores.get((i, best["note_id"]))), best["system"]))
-            elif i in concept_unmatched:
-                rows.append((mine, "No AnKing match for the same concept", "", "", ""))
-            else:
-                rows.append((mine, "No close match", "", "", ""))
+        # One table row per AnKing note: a card with several matches gets one row each (the card's text only on the
+        # first; the rest are blank filler), so a row always stands for exactly one note and its checkbox.
+        rows: list[tuple[str, ...]] = []
+        row_notes: list[int | None] = []
         state["present"] = [n for n in selection["note_ids"] if n in lookup]
         try:
             by_note = plan_subdeck_moves(mw.col, state["deck"], anking, state["present"])
         except Exception:  # noqa: BLE001 - no checkboxes rather than a crash
             by_note = {}
-        state["row_moves"] = [[by_note[n] for n in picks if n in by_note] for picks in selection["per_card"]]
+        row_moves: list[list[dict]] = []
+        for i, picks in enumerate(selection["per_card"]):
+            mine = plain(texts[i])
+            if picks:
+                info = {m["note_id"]: m for m in results[i]["matches"]}
+                for k, n in enumerate(picks):
+                    m = info.get(n) or {"note_id": n, "score": 0.0, "system": ""}
+                    sc = concept_scores.get((i, n))
+                    match_text = plain(lookup[n]) if n in lookup else f"AnKing note {n} (not in your AnKing deck)"
+                    score = float(m.get("score") or 0) if m.get("score") is not None else 0.0
+                    rows.append((mine if k == 0 else "", match_text, f"{score:.2f}", concept_cell(sc),
+                                 m.get("system") or ""))
+                    row_notes.append(n)
+                    row_moves.append([by_note[n]] if n in by_note else [])
+            else:
+                rows.append((mine, "No AnKing match for the same concept" if i in concept_unmatched
+                             else "No close match", "", "", ""))
+                row_notes.append(None)
+                row_moves.append([])
+        state["row_moves"] = row_moves
+        state["row_notes"] = row_notes
         fill_table(rows)
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
                             len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))

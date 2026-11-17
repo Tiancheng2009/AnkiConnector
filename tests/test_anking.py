@@ -162,8 +162,9 @@ def drive():
         labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
         seen["count"] = "4 notes" in labels()
         buttons["Find matches"].click()
-        pump(lambda: table.rowCount() == 4 and buttons["Find matches"].isEnabled())
+        pump(lambda: table.rowCount() >= 4 and buttons["Find matches"].isEnabled())
         seen["rows"] = [[table.item(r, c).text() for c in range(4)] for r in range(table.rowCount())]
+        seen["nrows"] = table.rowCount()
         seen["headline"] = labels()
         seen["browse"] = buttons["Show in Browser"].isEnabled()
         buttons["Show in Browser"].click()
@@ -193,7 +194,10 @@ check("typing in the dropdown filters it; Enter picks the match", seen["filtered
 check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing Step Deck</b>" in seen["target"])
 check("hint list: the 14 systems, each tickable", len(seen["hints"]) == 14 and "Cardio" in seen["hints"] and seen["checkable"])
 check("shows how many notes the deck has", seen["count"])
-check("one row per card of the deck", len(seen["rows"]) == 4)
+check("every card of the deck has a row (a card with several matches has one row per match)",
+      sum(1 for r in seen["rows"] if r[0]) == 4 and len(seen["rows"]) >= 4)
+check("rows with a blank card cell are extra matches of the card above, each with its own AnKing note",
+      all(r[1] and r[1] != "No close match" for r in seen["rows"] if not r[0]) and seen["rows"][0][0] != "")
 check("the nonsense card says no close match", any(r[1] == "No close match" for r in seen["rows"]))
 check("the matched AnKing note's text is shown when it's in the AnKing deck",
       any(r[1].startswith("Minimal change disease is the top cause") for r in seen["rows"]))
@@ -203,7 +207,7 @@ check("headline names the best fitting systems", "Best fitting AnKing systems: C
       and "3 of your 4 cards matched" in seen["headline"])
 check("Show in Browser opens the matched AnKing notes", seen["browse"] and len(opened) == 1 and opened[0][0] == "Browser"
       and sorted(col.find_notes(opened[0][1]["search"][0])) == sorted([nephro_best, lithium_best]))
-check("Copy results gives a table", seen["clip"].startswith("Your card\tBest AnKing match") and len(seen["clip"].splitlines()) == 5)
+check("Copy results gives a table", seen["clip"].startswith("Your card\tBest AnKing match") and len(seen["clip"].splitlines()) == seen["nrows"] + 1)
 check("with Cardio ticked, matches come only from Cardio", seen["hinted_systems"] <= {"Cardio", "Unassigned"} and seen["hinted_systems"])
 check("the collection was not changed by matching", col.note_count() == 8)
 print("== moving matches to a subdeck")
