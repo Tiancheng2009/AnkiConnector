@@ -35,24 +35,19 @@ Each version's section becomes the "What's new" part of its GitHub release.
   "AnKingMed" or "AnKing"). **Move to subdeck** moves the matched cards into a new AnKing subdeck named like
   your deck (asks first, one undo step); cards already in a subdeck, for example from an overlapping deck, stay
   where they are. Finding and moving work fully offline.
-  Optional, with internet: **Check with AI** sends one short request (no card text) to the AI in the AI sidebar;
-  the AI, connected to Anki, reads the matched pairs from a match cache through the new `anking_matches` tool and
-  removes the ones that aren't the same concept with `anking_matches_prune`. The window reloads by itself as the
-  AI works (**Reload** does it by hand), and Move to subdeck then moves only what's left.
   The deck dropdown is a collapsible deck tree like Anki's deck list, with a filter box: type part of a deck's
   name and press Enter.
 - **Find matching AnKing cards: concept check.** A second offline matching pass scores each match with two
   medical text-embedding models that ship with the add-on (PubMedBERT and SapBERT) and drops AnKing cards on the
   same topic that test something else, so there's much less to prune. On held-out real cards the matches to review
   fell from 152 to 85 and the share that really match rose from 24% to 42%, with as many cards still finding their
-  true match. The results show a **Concept match** column, and Check with AI now also sees both cards' answers.
+  true match. The results show a **Concept match** column.
 - **Find AnKing cards for a PDF:** AIConnector > Find AnKing cards for a PDF... reads a PDF (lecture slides,
   notes), cuts it into card-sized passages, and finds the Step 1 tagged AnKing cards in your AnKing deck that fit
   it best. Matching uses **SapBERT in the cloud** (the same service as Find matching AnKing cards, through your
   relay, so there is no token to set): each passage is compared with all of AnKing. SapBERT needs internet, so with
   no connection Find matches doesn't run and says to connect to Wi-Fi (unlike the deck window, there is no offline
-  fallback). A **Cutoff** box (shared with the deck window) sets the score a match needs. Finding matches never opens
-  the AI sidebar; the optional **Check with AI** button asks the AI to check the matches the same way. **Move to
+  fallback). A **Cutoff** box (shared with the deck window) sets the score a match needs. **Move to
   subdeck** moves the matches into a new AnKing subdeck named after the PDF. PDFs are read with a bundled copy of pypdf (BSD license).
 
 ## 0.1.0

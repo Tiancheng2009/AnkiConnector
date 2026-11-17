@@ -16,7 +16,7 @@ held-out pairs from an IIH deck.
   - At MIN_SCORE, end to end (keep the best TOP_K per card), the held-out matches to review fell from 152 to 85,
     precision rose from 24% to 42%, and as many cards (23 of 27) still had their true match.
 The fit is a logistic regression: score = sigmoid(BIAS + sum of WEIGHTS x feature). Embeddings rate related but
-different concepts (hyper- vs hypokalemia) as close, so this ranks and filters; the optional AI check still judges.
+different concepts (hyper- vs hypokalemia) as close, so this ranks and filters.
 """
 
 from __future__ import annotations

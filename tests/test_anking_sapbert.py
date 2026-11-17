@@ -3,7 +3,7 @@ collection, against a SapBERT service on this computer that holds an AnKing inde
 
 - With sapbert_url set, "Use SapBERT in the cloud" shows next to Find matches, ticked; Find matches then sends the
   deck to SapBERT (whole-AnKing search), shows SapBERT's matches and scores, says so, and saves them to the match
-  cache, so Move to subdeck / Check with AI work on them. Ticked system hints filter SapBERT's matches.
+  cache, so Move to subdeck works on them. Ticked system hints filter SapBERT's matches.
 - Unticked: matches offline, with no request to the service.
 - Service down: says why and matches offline instead.
 - No sapbert_url: no checkbox, offline as before.
@@ -37,8 +37,6 @@ def pump(until, seconds=60):
 # ---------------------------------------------------------------- the add-on, loaded the way Anki loads it
 pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
 af = importlib.import_module("claude_anki_mcp.anking_finder")
-cache_mod = sys.modules["claude_anki_mcp.anking_cache"]
-cache_mod.PATH = os.path.join(tempfile.mkdtemp(), "anking_matches.json")
 sc = importlib.import_module("claude_anki_mcp.sapbert_client")
 spec = importlib.util.spec_from_file_location("sapbert_app", os.path.join(ROOT, "sapbert_server", "app.py"))
 service = importlib.util.module_from_spec(spec); spec.loader.exec_module(service)
@@ -110,9 +108,11 @@ def _timer(delay, func, repeat, *args, **kwargs):
     t = QTimer(app); t.setSingleShot(not repeat); t.timeout.connect(func); t.start(delay); return t
 mw.progress = types.SimpleNamespace(timer=_timer)
 aqt.mw = mw
-af._ask_ai = lambda text, on_done: True
-af._ai_name = lambda: "ChatGPT"
 aqt.dialogs = types.SimpleNamespace(open=lambda name, parent, **kw: None)
+to_move = []   # what Move to subdeck is handed; its question is answered No, so nothing moves
+_plan_move = af.plan_move
+af.plan_move = lambda col_, src, anking, note_ids: (to_move.append(list(note_ids)), _plan_move(col_, src, anking, note_ids))[1]
+af.ask_move = lambda text: False
 
 def open_window(steps):
     seen = {}
@@ -168,10 +168,10 @@ def with_sapbert(p, seen):
     seen["low"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
     seen["requests_for_cutoff"] = len(requests_seen) - n
     seen["saved"] = config.get("sapbert_min_score")
-    c = cache_mod.load(col.path)
-    seen["cached"] = set(cache_mod.kept_anking_ids(c)) if c else set()
-    mine0 = next((x for x in (c or {}).get("cards", []) if "Digoxin" in x["your_note"]["text"]), None)
-    seen["digoxin_pairs"] = {p["anking_note"]["note_id"] for p in c["pairs"] if mine0 and p["pair"] in mine0["pairs"]} if c else set()
+    # What Move to subdeck would move (answering No to its question, so nothing moves).
+    to_move.clear()
+    p["buttons"]["Move to subdeck"].click(); app.processEvents()
+    seen["to_move"] = set(to_move[-1]) if to_move else set()
     # Tick a system none of the matches is in: SapBERT's matches are filtered by it.
     h = p["hints"]
     for i in range(h.count()):
@@ -205,10 +205,8 @@ check("digoxin card: its AnKing card, with a SapBERT score",
       rows[0][1].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and float(rows[0][2]) >= 0.5)
 check("lithium card: its AnKing card", rows[1][1].split("\n")[0] == af.plain(anking_text[lithium_true]))
 check("the nonsense card has no match", rows[2][1] in ("No close match", "No AnKing match for the same concept"))
-check("matches saved to the match cache (for Check with AI / Move to subdeck)",
-      seen["cached"] >= {digoxin_true, lithium_true})
-check("one card, many AnKing cards: the digoxin card keeps both digoxin AnKing cards (both cached, so both move)",
-      seen["cached"] >= {digoxin_true, digoxin_also} and seen["digoxin_pairs"] >= {digoxin_true, digoxin_also})
+check("one card, many AnKing cards: Move to subdeck would move both digoxin AnKing cards (and the lithium one)",
+      seen["to_move"] >= {digoxin_true, digoxin_also, lithium_true})
 check("... and its row says so under the best match", "+1 more AnKing card (" in rows[0][1]
       or "+2 more AnKing cards (" in rows[0][1])
 check("the '+N more' note", (af.more_matches_text([0.86, 0.82]), af.more_matches_text([0.9]), af.more_matches_text([]))

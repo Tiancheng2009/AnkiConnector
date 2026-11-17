@@ -433,11 +433,8 @@ class _Sender:
     - whatever happens (the page reloads, a step never answers), it gives up after TIME_LIMIT_MS, and the user's
       clipboard is always put back."""
 
-    def __init__(self, dock: SidebarDock, text: str, images: list[str],
-                 on_done: Callable[[bool, str], None] | None = None, retry: str = "") -> None:
+    def __init__(self, dock: SidebarDock, text: str, images: list[str]) -> None:
         self.dock, self.text, self.images = dock, text, list(images)
-        self.on_done = on_done  # called with (sent, message) when it's over, once the sidebar is free again
-        self.retry = retry      # what the messages tell the user to do again, instead of pressing Explain
         self.site = sites()["sites"][dock.site_key]
         self.args = json.dumps(self.site["input"])
         self.clipboard = QApplication.clipboard()
@@ -610,13 +607,8 @@ class _Sender:
             self.dock.run_js("window.__aic.guard(false)", lambda _r: None)
         if self.guessed and not error:
             print("AI Assistant Connector: sidebar used a guessed message box; the site may have changed.")
-        if self.retry:
-            message = message.replace("Press Explain", self.retry[:1].upper() + self.retry[1:])
-            message = message.replace("press Explain", self.retry)
         self.dock.say(message, error)
         self.dock.sender = None
-        if self.on_done is not None:
-            self.on_done(not error, message)
 
 
 # ---------------------------------------------------------------- the front of the card, as the user sees it
@@ -698,24 +690,6 @@ def send_card() -> None:
         dock.sender.start()
 
     read_front(go)
-
-
-# ---------------------------------------------------------------- sending a request for another feature
-
-def ai_name() -> str:
-    return sidebar_sites.SITES[chosen_site()]["name"]
-
-
-def send_message(text: str, on_done: Callable[[bool, str], None], retry: str) -> bool:
-    """Open the sidebar and send `text` into the chat, exactly as Explain sends a card (same checks: only the AI's
-    own chat page, only into an empty box). on_done(sent, message) once it's over. False if the sidebar is busy.
-    `retry` replaces "press Explain" in the messages (e.g. "click Find matches")."""
-    dock = show(True)
-    if dock.sender is not None:
-        return False
-    dock.sender = _Sender(dock, text, [], on_done=on_done, retry=retry)
-    dock.sender.start()
-    return True
 
 
 # ---------------------------------------------------------------- signing out
