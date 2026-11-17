@@ -218,6 +218,28 @@ check("still shows results", seen["rows"] == len(cards))
 check("banner: Offline because SapBERT couldn't be reached, with the reason",
       seen["banner"].startswith("<b>Offline: SapBERT couldn't be reached (") and "internet" in seen["banner"])
 
+print("== never through chat (ChatGPT / Claude)")
+tools = importlib.import_module("claude_anki_mcp.tools"); server = importlib.import_module("claude_anki_mcp.server")
+config.update(sapbert_url=URL, sapbert_key="k3y")
+listed = {t["name"] for t in server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]}
+check("with SapBERT set up, no SapBERT tool is offered to ChatGPT/Claude",
+      not any("sapbert" in n for n in listed) and not any("sapbert" in t["name"] for t in tools.all_specs()))
+r = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "anking_sapbert_match", "arguments": {"deck": "Pharm"}}})
+check("calling it by name anyway is refused", r["result"]["isError"])
+check("tools.py has no way to reach SapBERT", "sapbert" not in open(os.path.join(ROOT, "tools.py")).read().lower())
+
+print("== relay settings (the default: sapbert_url = relay)")
+remote = importlib.import_module("claude_anki_mcp.remote")
+real_load = remote.load_state
+config.clear(); config.update(sapbert_url="relay", relay_url="https://relay.example/")
+remote.load_state = lambda: {"relay": "https://relay.example", "id": "abc123", "secret": "my-relay-secret"}
+check("uses this install's relay address and relay secret (the service's own key is never in the add-on)",
+      af._sapbert_service()() == ("https://relay.example/u/abc123/agent/sapbert", "my-relay-secret"))
+config.update(relay_url="")
+check("relay mode without a relay_url: not set up (offline)", af._sapbert_service() is None)
+remote.load_state = real_load
+
 print("== not set up: no checkbox, offline as before")
 config.clear()
 def not_set_up(p, seen):

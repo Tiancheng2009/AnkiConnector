@@ -84,8 +84,8 @@ bottom of the review screen that asks the AI about the front of the card you're 
   **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).
 
-**sapbert_url** – where SapBERT matching runs (tools `anking_sapbert_match` / `anking_sapbert_status`: "find the AnKing
-cards that match my deck"). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
+**sapbert_url** – where **Find matching AnKing cards** runs SapBERT when you're online (only that window uses it;
+ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
 as remote access (needs internet; your card text goes to the service, which keeps nothing). Empty = SapBERT matching
 off. For testing a service of your own, its address, for example `http://localhost:8080`.
 

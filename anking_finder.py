@@ -249,12 +249,42 @@ def sapbert_matches(texts: list[str], systems: list[str] | None, lookup: dict[in
 
 
 def _sapbert_service() -> Callable[[], tuple[str, str]] | None:
-    """How to reach SapBERT in the cloud (from the add-on's config), or None when it isn't set up."""
+    """How to reach SapBERT in the cloud, from the add-on's config, or None when it isn't set up. Only this window
+    uses SapBERT: it is deliberately not an MCP tool, so ChatGPT/Claude can't send card text to it.
+    sapbert_url "relay": through this install's relay address (relay_url), signed in with its relay secret; the
+    relay adds the service's key, so the add-on never holds it. Any other sapbert_url: that service directly, with
+    sapbert_key (for testing a service of your own). The returned function may contact the relay (to get this
+    install's relay address the first time), so call it off the main thread."""
     try:
-        from .tools import _sapbert_service as service
-        return service()
-    except Exception:  # noqa: BLE001 - not set up (ToolError) or no tools module: match offline
+        from aqt import mw
+
+        config = mw.addonManager.getConfig(__name__.split(".")[0]) or {}
+    except Exception:  # noqa: BLE001 - no config: match offline
         return None
+    url = str(config.get("sapbert_url") or "").strip()
+    if not url:
+        return None
+    if url.lower() != "relay":
+        key = str(config.get("sapbert_key") or "")
+        return lambda: (url, key)
+    relay = str(config.get("relay_url") or "").strip().rstrip("/")
+    if not relay:
+        return None
+
+    def through_relay() -> tuple[str, str]:
+        from . import remote, sapbert_client as sc
+
+        state = remote.load_state()
+        if not state.get("id") or state.get("relay") != relay:
+            import requests  # bundled with Anki
+
+            try:  # the relay address this install also uses for remote access (made once, kept)
+                state = remote.register(relay, requests.Session())
+            except Exception as e:  # noqa: BLE001 - shown in the banner; the window then matches offline
+                raise sc.SapbertError(f"couldn't sign in to the relay: {e}") from None
+        return f"{relay}/u/{state['id']}/agent/sapbert", state["secret"]
+
+    return through_relay
 
 
 def _anking_all(col: Any, deck_ids: list[int]) -> dict[int, str]:

@@ -14,7 +14,7 @@ check("undo/sync/gui_answer now labelled as edits", lambda: all(not s["annotatio
 print("== restrict_edits on, default allowlist")
 cfg.update(restrict_edits=True, allowed_edit_tools=["grammar_fix_words"])
 check("no edit tools listed (grammar check still off)", lambda: (not (edit_names & names())) or 1/0)
-check("every read tool still listed", lambda: (read_names - tools.GRAMMAR_TOOLS - tools.SAPBERT_TOOLS <= names()) or 1/0)
+check("every read tool still listed", lambda: (read_names - tools.GRAMMAR_TOOLS <= names()) or 1/0)
 for tname, args in [("update_notes", {"updates": [{"note_id": n.id, "fields": {"Front": "hacked"}}]}),
                     ("find_replace", {"note_ids": [n.id], "find": "q", "replace": "z"}),
                     ("add_notes", {"notes": []}), ("delete_notes", {"note_ids": [n.id]}),
