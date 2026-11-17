@@ -19,6 +19,9 @@ subdecks can be made with no internet. It asks first and is one Edit > Undo step
 into a new subdeck of the AnKing deck with the same name as your deck: matches for "Pharm" go to
 "AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in a subdeck under it
 (for example moved there for another of your decks that overlaps) stays where it is.
+Each result row whose match is already in a subdeck also gets a "Move to subdeck" checkbox (unchecked by default;
+rows whose match is not in a subdeck have none). Ticking it moves that match out of its subdeck into the target
+subdeck at once (one Edit > Undo step); unticking puts it back.
 
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
 """
@@ -386,6 +389,7 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
 
 
 COLUMNS = ["Your card", "Best AnKing match", "Score", "Concept match", "System"]
+MOVE_COLUMN = "Move to subdeck"   # extra column (not copied): a checkbox only on rows whose match is in a subdeck
 def results_tsv(rows: list[tuple[str, ...]]) -> str:
     """Tab-separated copy of the results table, with a header row."""
     clean = lambda s: str(s).replace("\t", " ").replace("\n", " ")  # noqa: E731
@@ -466,6 +470,50 @@ def plan_move(col: Any, source_deck: str, anking: list[str], note_ids: list[int]
     # A target that already exists (Anki ignores letter case in deck names) is reused, never duplicated.
     plan["existing"] = [t for t in plan["move"] if col.decks.id_for_name(t)]
     return plan
+
+
+def plan_subdeck_moves(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> dict[int, dict]:
+    """For the per-row "Move" checkbox: {note id: {"target": "<AnKing deck>::<source deck>", "cards": {card id: the
+    subdeck it is in now}}} for matched AnKing notes whose cards sit in a subdeck under the AnKing deck (and not in the
+    target already, nor in a filtered deck). Notes with nothing like that are left out, so they get no checkbox."""
+    out: dict[int, dict] = {}
+    tops = {int(did): name for name in anking if (did := col.decks.id_for_name(name))}
+    if not tops or not note_ids:
+        return out
+    subdecks: dict[int, int] = {}                    # subdeck id -> its top-level AnKing deck id
+    for top in tops:
+        for _, child in col.decks.children(top):
+            subdecks[int(child)] = top
+    for start in range(0, len(note_ids), 500):
+        chunk = ",".join(str(int(n)) for n in note_ids[start:start + 500])
+        for nid, cid, did, odid in col.db.all(f"select nid, id, did, odid from cards where nid in ({chunk}) order by id"):
+            home = int(odid or did)
+            if odid or home not in subdecks:
+                continue
+            target = f"{tops[subdecks[home]]}::{source_deck}"
+            if col.decks.name(home).lower() == target.lower():
+                continue                             # already where the checkbox would put it
+            entry = out.setdefault(int(nid), {"target": target, "cards": {}})
+            entry["cards"][int(cid)] = home
+    return out
+
+
+def move_note_cards(col: Any, entry: dict, back: bool = False) -> int:
+    """Move one row's cards into its target subdeck (creating it if missing), or back to where they were. One undo step."""
+    pos = col.add_custom_undo_entry(UNDO_LABEL)
+    try:
+        if back:
+            by_deck: dict[int, list[int]] = {}
+            for cid, did in entry["cards"].items():
+                by_deck.setdefault(did, []).append(cid)
+            for did, cids in by_deck.items():
+                col.set_deck(cids, did)
+        else:
+            did = col.decks.id_for_name(entry["target"]) or col.decks.id(entry["target"])
+            col.set_deck(list(entry["cards"]), int(did))
+    finally:
+        col.merge_undo_entries(pos)
+    return len(entry["cards"])
 
 
 def move_text(plan: dict) -> str:
@@ -770,8 +818,8 @@ def show_window() -> None:
     headline.setWordWrap(True)
     headline.setStyleSheet("font-weight: bold")
     results_layout.addWidget(headline)
-    table = QTableWidget(0, len(COLUMNS))
-    table.setHorizontalHeaderLabels(COLUMNS)
+    table = QTableWidget(0, len(COLUMNS) + 1)
+    table.setHorizontalHeaderLabels(COLUMNS + [MOVE_COLUMN])
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setWordWrap(True)
     header = table.horizontalHeader()
@@ -780,6 +828,7 @@ def show_window() -> None:
     header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
     splitter.addWidget(results_panel)
     splitter.setStretchFactor(1, 1)
@@ -840,7 +889,7 @@ def show_window() -> None:
     layout.addLayout(buttons)
     close.clicked.connect(dialog.reject)
 
-    state: dict[str, Any] = {"running": False, "rows": [], "present": [], "deck": "",
+    state: dict[str, Any] = {"running": False, "rows": [], "row_moves": [], "present": [], "deck": "",
                              "last_sapbert": None}
     cutoff_label.setVisible(cloud_service is not None)
     cutoff.setVisible(cloud_service is not None)
@@ -855,6 +904,7 @@ def show_window() -> None:
 
     def fill_table(rows: list[tuple[str, ...]]) -> None:
         state["rows"] = rows
+        table.blockSignals(True)
         table.setRowCount(len(rows))
         for r, row in enumerate(rows):
             for c, value in enumerate(row):
@@ -862,6 +912,17 @@ def show_window() -> None:
                 if c < 2:
                     item.setToolTip(value)
                 table.setItem(r, c, item)
+            box = QTableWidgetItem("")
+            entries = state["row_moves"][r] if r < len(state["row_moves"]) else []
+            if entries:                              # only matches already sitting in a subdeck get a checkbox
+                box.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                box.setCheckState(Qt.CheckState.Unchecked)
+                box.setToolTip("Tick to move this match from its subdeck into " + ", ".join(
+                    f'"{t}"' for t in dict.fromkeys(e["target"] for e in entries)) + ". Untick to put it back.")
+            else:
+                box.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            table.setItem(r, len(COLUMNS), box)
+        table.blockSignals(False)
         table.resizeRowsToContents()
 
     def fill_hints(systems: list[tuple[str, int]]) -> None:
@@ -925,6 +986,11 @@ def show_window() -> None:
             else:
                 rows.append((mine, "No close match", "", "", ""))
         state["present"] = [n for n in selection["note_ids"] if n in lookup]
+        try:
+            by_note = plan_subdeck_moves(mw.col, state["deck"], anking, state["present"])
+        except Exception:  # noqa: BLE001 - no checkboxes rather than a crash
+            by_note = {}
+        state["row_moves"] = [[by_note[n] for n in picks if n in by_note] for picks in selection["per_card"]]
         fill_table(rows)
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
                             len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))
@@ -1025,6 +1091,29 @@ def show_window() -> None:
 
         threading.Thread(target=work, name="aiconnector-anking", daemon=True).start()
 
+    def move_row(item: Any) -> None:
+        r = item.row()
+        if item.column() != len(COLUMNS) or state["running"] or mw.col is None or r >= len(state["row_moves"]):
+            return
+        entries = state["row_moves"][r]
+        if not entries or not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            return
+        back = item.checkState() != Qt.CheckState.Checked
+        try:
+            for entry in entries:
+                move_note_cards(mw.col, entry, back=back)
+        except Exception as e:  # noqa: BLE001 - say so and put the box back
+            table.blockSignals(True)
+            item.setCheckState(Qt.CheckState.Unchecked if not back else Qt.CheckState.Checked)
+            table.blockSignals(False)
+            headline.setText(f"Couldn't move the cards: {type(e).__name__}: {e}")
+            return
+        _refresh_anki(mw)
+        n = sum(len(e["cards"]) for e in entries)
+        where = ", ".join(f'"{t}"' for t in dict.fromkeys(e["target"] for e in entries))
+        tooltip(f"Moved {n} card{'s' if n != 1 else ''} into {where}" if not back
+                else f"Put {n} card{'s' if n != 1 else ''} back", parent=dialog)
+
     def show_in_browser() -> None:
         import aqt
 
@@ -1056,6 +1145,7 @@ def show_window() -> None:
     find.clicked.connect(run)
     browse.clicked.connect(show_in_browser)
     move.clicked.connect(move_to_subdeck)
+    table.itemChanged.connect(move_row)
     copy.clicked.connect(copy_results)
 
     # The list of systems comes from the index; load it in the background so the window opens at once.

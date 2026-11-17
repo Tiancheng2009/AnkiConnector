@@ -4,6 +4,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Per-row "Move to subdeck" checkbox** in Find matching AnKing cards: a match that already sits in an AnKing subdeck
+  gets an unchecked checkbox; ticking it moves the card into the subdeck named like your deck (unticking puts it back).
+
 ## 0.2.0
 
 - **SapBERT matching to AnKing (new, with internet).** In **AIConnector > Find matching AnKing cards**, **Find

@@ -313,6 +313,23 @@ check("a differently-cased name is the same deck (no duplicate)", low == existin
 other = af.plan_move(mcol, "Peds", ["AnKing Step Deck"], mn[2:3])
 check("a mix of existing and new subdecks is described",
       "New subdecks" not in af.move_text(other) and "A new subdeck will be created" in af.move_text(other))
+# Per-row checkbox: only for matches already in a subdeck; moves them into <AnKing>::<deck>.
+mcol2_notes = mn[:3]
+sub = int(mcol.decks.id("AnKing Step Deck::Cardio"))
+top = int(mcol.decks.id_for_name("AnKing Step Deck"))
+mcol.set_deck(list(mcol.get_note(mn[2]).card_ids()), sub)
+mcol.set_deck(list(mcol.get_note(mn[1]).card_ids()), top)
+rm = af.plan_subdeck_moves(mcol, "Peds", ["AnKing Step Deck"], mn[:3])
+check("checkbox only for notes whose cards are in a subdeck", mn[2] in rm and mn[1] not in rm)
+ent = rm[mn[2]]
+check("target is the AnKing deck's subdeck named like the deck", ent["target"] == "AnKing Step Deck::Peds"
+      and set(ent["cards"].values()) == {sub})
+af.move_note_cards(mcol, ent)
+check("checking moves from the old subdeck to the target",
+      {mcol.get_card(c).did for c in ent["cards"]} == {int(mcol.decks.id_for_name("AnKing Step Deck::Peds"))})
+check("already in the target: no checkbox", mn[2] not in af.plan_subdeck_moves(mcol, "Peds", ["AnKing Step Deck"], mn[:3]))
+af.move_note_cards(mcol, ent, back=True)
+check("unchecking puts them back", {mcol.get_card(c).did for c in ent["cards"]} == {sub})
 mcol.close()
 
 check("no errors inside the window", not slot_errors)
