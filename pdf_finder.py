@@ -10,9 +10,11 @@ How it works:
   AND carry a Step 1 tag (for example #AK_Step1_v12::...) count as matches. SapBERT needs internet, and unlike the
   deck window there is no offline fallback: with no connection (or no SapBERT service set up) Find matches stops and
   says so. Only the PDF's passages are sent, never your own decks.
-- The pairs (passage, AnKing note) go into the same match cache, marked as coming from a PDF, and the AI chosen in
-  AIConnector > AI sidebar settings is asked to remove the pairs where the AnKing note doesn't test something the
-  passage teaches. The window reloads by itself when the AI is done.
+- The pairs (passage, AnKing note) go into the same match cache, marked as coming from a PDF. A Cutoff box (shared
+  with the deck window) sets the SapBERT score a match needs; changing it updates the results at once. Finding
+  matches never opens the AI sidebar: only the optional "Check with AI" button asks the AI chosen in AIConnector >
+  AI sidebar settings to remove the pairs where the AnKing note doesn't test something the passage teaches, and the
+  window then reloads by itself.
 - "Move to subdeck" (asks first, one Edit > Undo step) moves the kept AnKing cards into a new subdeck of the AnKing
   deck named after the PDF: matches for "Cardio lecture 3.pdf" go to "AnKing Step Deck::Cardio lecture 3". As with
   the deck version, only cards sitting directly in the AnKing deck move.
@@ -164,9 +166,12 @@ def reload_text(cache: dict, n_kept_notes: int) -> str:
     """The headline after Reload."""
     left, total = len(cache["pairs"]), sum(len(c["pairs"]) for c in cache["cards"])
     name = cache["your_deck"]
+    if not cache.get("checked") and not cache.get("ai_requested"):
+        return (f"Matches for {name}: {n_kept_notes} AnKing note{'s' if n_kept_notes != 1 else ''} "
+                "(not checked by an AI). Move to subdeck moves them; Check with AI is optional.")
     if not cache.get("checked"):
         return (f"The AI is checking the matches for {name} ({left} of {total} pairs left so far). "
-                "This window updates by itself when it's done.")
+                "This window updates by itself when it's done; Move to subdeck moves what's left now.")
     if not n_kept_notes:
         return f"The AI checked the matches for {name}: none test what the PDF teaches. Nothing to move."
     return (f"The AI checked the matches for {name} and kept {left} of {total} pairs "
@@ -298,7 +303,7 @@ def _pick_file(parent: Any) -> str:
 
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QApplication, QDialog, QEventLoop, QHBoxLayout, QHeaderView, QLabel,
+    from aqt.qt import (QAbstractItemView, QApplication, QDialog, QDoubleSpinBox, QEventLoop, QHBoxLayout, QHeaderView, QLabel,
                         QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
                         QTableWidgetItem, QTimer, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning, tooltip
@@ -313,11 +318,10 @@ def show_window() -> None:
     layout = QVBoxLayout(dialog)
 
     intro = QLabel("Choose a PDF (lecture slides, notes, a chapter). Its text is cut into short passages and each is "
-                   "compared with AnKing Step 1 v12 and ranked with SapBERT in the cloud (needs internet) to find the Step 1 "
-                   "tagged AnKing cards that fit it best. Then the "
-                   "AI you chose for the AI sidebar (connected to Anki) is asked to remove the matches that don't "
-                   "test what the PDF teaches; this window updates by itself. Move to subdeck moves what it kept "
-                   "into a subdeck named after the PDF.")
+                   "compared with AnKing Step 1 v12 by SapBERT in the cloud (needs internet) to find the Step 1 "
+                   "tagged AnKing cards that fit it best; the Cutoff sets how close a match must be. Move to subdeck moves "
+                   "the matches into a subdeck named after the PDF. Optional: Check with AI has the AI you chose for "
+                   "the AI sidebar (connected to Anki) remove the matches that don't test what the PDF teaches.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
 
@@ -377,6 +381,23 @@ def show_window() -> None:
     buttons = QHBoxLayout()
     find = QPushButton("Find matches")
     find.setDefault(True)
+    cutoff_label = QLabel("Cutoff:")
+    cutoff = QDoubleSpinBox()
+    cutoff.setObjectName("sapbert_cutoff")
+    cutoff.setRange(*af.CUTOFF_RANGE)
+    cutoff.setSingleStep(0.01)
+    cutoff.setDecimals(2)
+    cutoff.setValue(af.clamp_cutoff(af._addon_config().get(af.CUTOFF_CONFIG, af.DEFAULT_CUTOFF)))
+    tip = ("SapBERT score a match needs to be kept (and moved by Move to subdeck). Higher = fewer, surer matches; "
+           "lower = more matches to check. 0.80 is the tested default. Changing it updates the results at once, "
+           "without asking SapBERT again. Shared with Find matching AnKing cards.")
+    cutoff.setToolTip(tip)
+    cutoff_label.setToolTip(tip)
+    check_ai = QPushButton("Check with AI")
+    check_ai.setToolTip("Optional, needs internet: the AI in the AI sidebar (connected to Anki) removes the matches "
+                        "that don't test what the PDF teaches. Move to subdeck works without it.")
+    check_ai.hide()   # shows up once Find matches has been clicked
+    check_ai.setEnabled(False)
     reload_button = QPushButton("Reload")
     reload_button.setToolTip("Show the matches the AI kept (read from the match cache)")
     browse = QPushButton("Show in Browser")
@@ -388,7 +409,7 @@ def show_window() -> None:
     for b in (find, browse, move, copy):
         b.setEnabled(False)
     reload_button.setEnabled(_pdf_cache(mw.col.path) is not None)
-    for b in (find, reload_button, browse, move, copy):
+    for b in (find, cutoff_label, cutoff, check_ai, reload_button, browse, move, copy):
         buttons.addWidget(b)
     buttons.addStretch()
     buttons.addWidget(close)
@@ -396,7 +417,7 @@ def show_window() -> None:
     close.clicked.connect(dialog.reject)
 
     state: dict[str, Any] = {"running": False, "rows": [], "present": [], "name": "", "passages": [], "pages": 0,
-                             "index_ready": False, "mtime": af._cache_mtime()}
+                             "index_ready": False, "mtime": af._cache_mtime(), "last": None}
 
     def fill_table(rows: list[tuple[str, ...]]) -> None:
         state["rows"] = rows
@@ -417,6 +438,12 @@ def show_window() -> None:
         for i in range(hints.count()):
             hints.item(i).setCheckState(Qt.CheckState.Unchecked)
 
+    def cutoff_changed(value: float) -> None:
+        af._save_cutoff(round(value, 2))
+        if state["last"] and not state["running"]:
+            show_results(af.reselect(state["last"][0], value), state["last"][1])
+    cutoff.valueChanged.connect(cutoff_changed)
+
     def can_find() -> bool:
         return bool(anking) and state["index_ready"] and bool(state["passages"]) and not state["running"]
 
@@ -424,6 +451,7 @@ def show_window() -> None:
         state["running"] = busy
         find.setEnabled(can_find())
         choose.setEnabled(not busy)
+        cutoff.setEnabled(not busy)
         reload_button.setEnabled(not busy and _pdf_cache(mw.col.path) is not None if mw.col else False)
         if busy:
             move.setEnabled(False)
@@ -492,7 +520,7 @@ def show_window() -> None:
                 info = {m["note_id"]: m for m in results[i]["matches"]}
                 best = info.get(picks[0], {})
                 rows.append((af.plain(labels[i]), af.plain(lookup[picks[0]]), f"{float(best.get('score') or 0):.2f}",
-                             "", best.get("system", ""), "Waiting for the AI"))
+                             "", best.get("system", ""), "Not checked"))
             else:
                 rows.append((af.plain(labels[i]), "No close Step 1 match", "", "", "", ""))
         state["present"] = [n for n in selection["note_ids"] if n in lookup]
@@ -500,6 +528,8 @@ def show_window() -> None:
         best = af.best_systems(results, {"per_card": per_card})
         text = summary_text(best, state["name"], state["pages"], len(items), sum(1 for p in per_card if not p),
                             len(state["present"]))
+        state["last"] = (found, lookup)
+        text = af.sapbert_note(found.get("min_score", cutoff.value())) + "\n" + text
         cards = af.cache_cards(list(range(1, len(items) + 1)), labels, results, per_card, lookup)
         cache = None
         if cards and mw.col is not None:
@@ -512,12 +542,15 @@ def show_window() -> None:
             except OSError as e:
                 text += f"\nCouldn't save the matches for the AI check: {e}"
                 cache = None
+        if state["present"]:
+            text += ("\nClick Move to subdeck to put the matched AnKing cards into a subdeck named after the PDF. "
+                     "Optional: Check with AI first, to keep only the matches that test what the PDF teaches.")
         state["summary"] = text
         headline.setText(text)
-        if cache is not None:
-            ask_ai(cache)
         browse.setEnabled(bool(state["present"]))
-        move.setEnabled(False)   # on once the AI has checked the matches
+        move.setEnabled(bool(state["present"]))
+        check_ai.show()
+        check_ai.setEnabled(cache is not None)
         copy.setEnabled(bool(rows))
 
     def run() -> None:
@@ -529,14 +562,16 @@ def show_window() -> None:
         browse.setEnabled(False)
         move.show()
         move.setEnabled(False)
+        check_ai.setEnabled(False)
         copy.setEnabled(False)
+        state["last"] = None
         headline.setText(f"Matching {len(texts):,} passages from {state['name']} with SapBERT in the cloud (the first search after a quiet spell takes a little longer)...")
         progress_bar.setRange(0, len(texts))
         progress_bar.setValue(0)
         set_busy(True)
 
         service = af._sapbert_service()
-        cutoff = af.clamp_cutoff(af._addon_config().get(af.CUTOFF_CONFIG, af.DEFAULT_CUTOFF))
+        min_score = cutoff.value()
         try:
             lookup = _step1_all(mw.col, af._anking_deck_ids(mw.col, anking))
         except Exception as e:  # noqa: BLE001 - never crash Anki
@@ -561,7 +596,7 @@ def show_window() -> None:
                 problem = connection_problem()
                 if problem:
                     return mw.taskman.run_on_main(lambda: (set_busy(False), headline.setText(problem)))
-                found = af.sapbert_matches(texts, systems, lookup, service, progress, cutoff)
+                found = af.sapbert_matches(texts, systems, lookup, service, progress, min_score)
             except Exception as e:  # noqa: BLE001 - never crash Anki
                 return mw.taskman.run_on_main(lambda err=e: fail(err))
             mw.taskman.run_on_main(lambda: (set_busy(False), show_results(found, lookup)))
@@ -590,6 +625,26 @@ def show_window() -> None:
         headline.setText(af.done_text(moved, plan))
         move.setEnabled(False)
 
+    def check_with_ai() -> None:
+        """The optional AI check: only when this button is clicked does anything go to the AI sidebar."""
+        if state["running"] or mw.col is None:
+            return
+        cache = _pdf_cache(mw.col.path)
+        if cache is None or not cache["pairs"]:
+            headline.setText("There are no matches to check. Choose a PDF and click Find matches first.")
+            return
+        state.setdefault("summary", f"Matches for {cache['your_deck']}.")
+        cache["ai_requested"] = True
+        try:
+            anking_cache.save(cache)
+            state["mtime"] = af._cache_mtime()
+        except OSError as e:
+            headline.setText(f"Couldn't save the matches for the AI check: {e}")
+            return
+        fill_table(anking_cache.rows(cache))
+        check_ai.setEnabled(False)
+        ask_ai(cache)
+
     def ask_ai(cache: dict) -> None:
         name = _ai_name()
         n = len(cache["pairs"])
@@ -597,8 +652,10 @@ def show_window() -> None:
                    "updates by itself.")
 
         def sent(ok: bool, message: str) -> None:
-            if not ok and state.get("summary") is not None:
-                headline.setText(f"{state['summary']}\nCouldn't ask {name} in the AI sidebar: {message}\n{by_hand}")
+            if not ok:
+                check_ai.setEnabled(True)
+                headline.setText(f"{state.get('summary', '')}\nCouldn't ask {name} in the AI sidebar: {message}\n{by_hand}\n"
+                                 "Move to subdeck works without it.")
 
         headline.setText(f"{state['summary']}\nAsking {name} in the AI sidebar to check the {n} match pair"
                          f"{'s' if n != 1 else ''} (it reads them from Anki itself). This window updates by itself "
@@ -635,7 +692,9 @@ def show_window() -> None:
         browse.setEnabled(bool(state["present"]))
         copy.setEnabled(bool(state["rows"]))
         move.show()
-        move.setEnabled(bool(cache.get("checked")) and bool(state["present"]))
+        move.setEnabled(bool(state["present"]))
+        check_ai.show()
+        check_ai.setEnabled(not cache.get("checked") and not cache.get("ai_requested") and bool(cache["pairs"]))
 
     def copy_results() -> None:
         QApplication.clipboard().setText(results_tsv(state["rows"]))
@@ -647,6 +706,7 @@ def show_window() -> None:
     browse.clicked.connect(show_in_browser)
     move.clicked.connect(move_to_subdeck)
     reload_button.clicked.connect(reload_cache)
+    check_ai.clicked.connect(check_with_ai)
     copy.clicked.connect(copy_results)
 
     hints.addItem("Loading...")

@@ -143,10 +143,12 @@ instead of one of your decks:
    `sapbert_url` / `sapbert_min_score` settings as Find matching AnKing cards (through your relay, so there is no
    token to set). Only AnKing notes **in your AnKing deck that carry a Step 1 tag** (for example
    `#AK_Step1_v12::...`) count. The table shows each passage with its page and its best match.
-3. As with decks, the pairs go into the match cache (marked as coming from a PDF) and the AI in the AI sidebar is
-   asked to remove the ones where the AnKing note doesn't test something the passage teaches. The window reloads
-   by itself.
-4. **Move to subdeck** moves the kept AnKing cards into a new subdeck named after the PDF: matches for
+3. A **Cutoff** box (the same setting as in the deck window, `sapbert_min_score`) sets the SapBERT score a match
+   needs; changing it updates the table at once without asking SapBERT again. The pairs go into the match cache
+   (marked as coming from a PDF). Finding matches never opens the AI sidebar. Optional: **Check with AI** asks
+   the AI in the AI sidebar to remove the ones where the AnKing note doesn't test something the passage teaches,
+   and the window reloads by itself.
+4. **Move to subdeck** (on right after Find matches; it doesn't need the AI check) moves the kept AnKing cards into a new subdeck named after the PDF: matches for
    `Cardio lecture 3.pdf` go to `AnKing Step Deck::Cardio lecture 3`. It asks first and is one **Edit > Undo**
    step; the same rules as for decks apply (only cards directly in the AnKing deck move).
 
