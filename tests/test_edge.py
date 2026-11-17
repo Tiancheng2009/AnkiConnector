@@ -290,6 +290,8 @@ call("answer_card", {"card_id": e1c, "rating": 3})
 check("answer_card writes a review log entry", lambda: len(call("review_history", {"card_ids": [e1c]})) >= 1 or 1/0)
 call("cards_forget", {"card_ids": [e1c]})
 check("cards_forget resets to new", lambda: (col.get_card(e1c).type == 0) or 1/0)
+rv = mk("rv", deck=1); rvc = rv.cards()[0].id; col.db.execute("update cards set type=2, queue=2, due=?, ivl=10 where id=?", col.sched.today, rvc)
+check("cards_reposition counts only the new cards it moved", lambda: call("cards_reposition", {"card_ids": [rvc, e1c], "start": 5}) == {"repositioned": 1} or 1/0)
 
 print("== tags")
 call("rename_tag", {"old": "edge", "new": "edgy"})

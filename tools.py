@@ -887,9 +887,10 @@ def cards_forget(col, a):
       writes=True)
 def cards_reposition(col, a):
     cids = _card_ids(col, a)
-    col.sched.reposition_new_cards(card_ids=cids, starting_from=int(a.get("start") or 0), step_size=int(a.get("step") or 1),
-                                   randomize=bool(a.get("randomize")), shift_existing=bool(a.get("shift_existing")))
-    return {"repositioned": len(cids)}
+    out = col.sched.reposition_new_cards(card_ids=cids, starting_from=int(a.get("start") or 0),
+                                         step_size=int(a.get("step") or 1), randomize=bool(a.get("randomize")),
+                                         shift_existing=bool(a.get("shift_existing")))
+    return {"repositioned": getattr(out, "count", len(cids))}   # Anki only moves new cards; count those
 
 
 @tool("cards_edit", "Low-level: set raw card attributes (due, ivl, factor, reps, lapses, left, queue, type, did, "
