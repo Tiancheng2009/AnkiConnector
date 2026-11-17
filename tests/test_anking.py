@@ -273,6 +273,41 @@ check("undo puts the cards back", deck_of(lithium_best) == ["AnKing Step Deck"]
       and deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
 af.ask_move = None
 
+print("== per-row checkbox in the window")
+def drive_checkbox():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    try:
+        box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        pump(lambda: buttons["Find matches"].isEnabled())
+        box.setCurrentText("My Step 1 deck")
+        buttons["Find matches"].click()
+        pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        c = len(af.COLUMNS)
+        seen["header"] = table.horizontalHeaderItem(c).text()
+        rows = {}
+        for r in range(table.rowCount()):
+            it = table.item(r, c)
+            rows[r] = (table.item(r, 1).text(), bool(it.flags() & Qt.ItemFlag.ItemIsUserCheckable), it.checkState())
+        seen["cb_rows"] = rows
+        r = next(r for r, v in rows.items() if v[1])
+        seen["cb_before"] = deck_of(nephro_best)
+        table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        seen["cb_ticked"] = deck_of(nephro_best)
+        table.item(r, c).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
+        seen["cb_unticked"] = deck_of(nephro_best)
+    finally:
+        d.accept()
+QTimer.singleShot(50, drive_checkbox)
+af.show_window()
+boxes = [v for v in seen["cb_rows"].values() if v[1]]
+check("the checkbox column exists", seen["header"] == "Move to subdeck")
+check("only the match already in a subdeck gets a checkbox, unchecked", len(boxes) == 1
+      and boxes[0][2] == Qt.CheckState.Unchecked and boxes[0][0].startswith("Minimal change disease"))
+check("ticking moves it from its old subdeck to the target", seen["cb_before"] == ["AnKing Step Deck::Peds"]
+      and seen["cb_ticked"] == ["AnKing Step Deck::My Step 1 deck"])
+check("unticking puts it back", seen["cb_unticked"] == ["AnKing Step Deck::Peds"])
+
 print("== no AnKing deck downloaded")
 col.decks.remove([col.decks.id_for_name("AnKing Step Deck")])
 def drive_none():

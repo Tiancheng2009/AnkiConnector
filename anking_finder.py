@@ -1097,6 +1097,7 @@ def show_window() -> None:
         if not entries or not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
             return
         back = item.checkState() != Qt.CheckState.Checked
+        note = state["row_notes"][r] if r < len(state["row_notes"]) else None
         try:
             for entry in entries:
                 move_note_cards(mw.col, entry, back=back)
@@ -1106,6 +1107,14 @@ def show_window() -> None:
             table.blockSignals(False)
             headline.setText(f"Couldn't move the cards: {type(e).__name__}: {e}")
             return
+        # The same AnKing note can match several of your cards: keep its other rows' checkboxes in step.
+        table.blockSignals(True)
+        for other, other_note in enumerate(state["row_notes"]):
+            box = table.item(other, len(COLUMNS))
+            if other != r and other_note is not None and other_note == note and box is not None \
+                    and box.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                box.setCheckState(item.checkState())
+        table.blockSignals(False)
         _refresh_anki(mw)
         n = sum(len(e["cards"]) for e in entries)
         where = ", ".join(f'"{t}"' for t in dict.fromkeys(e["target"] for e in entries))
