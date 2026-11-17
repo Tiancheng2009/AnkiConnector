@@ -67,6 +67,8 @@ digoxin_true, lithium_true = dig[2], lit[3]
 as_anking_note("{{c1::Digoxin}} inhibits the sodium potassium Na+/K+ ATPase pump so intracellular calcium increases",
                digoxin_true)
 as_anking_note("{{c1::Ouabain}} is a plant toxin", dig[0])
+digoxin_also = dig[4]   # a second AnKing card on the same fact: the digoxin card must keep both
+as_anking_note("{{c1::Digoxin}} inhibits the cardiac Na+/K+ ATPase", digoxin_also)
 as_anking_note("{{c1::Lithium}} can cause nephrogenic diabetes insipidus by ADH resistance", lithium_true)
 as_anking_note("{{c1::Lithium}} is a mood stabilizer", lit[0])
 
@@ -168,6 +170,8 @@ def with_sapbert(p, seen):
     seen["saved"] = config.get("sapbert_min_score")
     c = cache_mod.load(col.path)
     seen["cached"] = set(cache_mod.kept_anking_ids(c)) if c else set()
+    mine0 = next((x for x in (c or {}).get("cards", []) if "Digoxin" in x["your_note"]["text"]), None)
+    seen["digoxin_pairs"] = {p["anking_note"]["note_id"] for p in c["pairs"] if mine0 and p["pair"] in mine0["pairs"]} if c else set()
     # Tick a system none of the matches is in: SapBERT's matches are filtered by it.
     h = p["hints"]
     for i in range(h.count()):
@@ -188,8 +192,8 @@ check("the offline-only Concept match column is hidden for SapBERT results", see
 check("cutoff 0.99: the matches drop out at once and there's nothing to move",
       all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
       and not seen["high_move"] and "Score 0.99 and up" in seen["high_headline"])
-check("cutoff back to 0.50: they come back", seen["low"][0] == af.plain(anking_text[digoxin_true])
-      and seen["low"][1] == af.plain(anking_text[lithium_true]))
+check("cutoff back to 0.50: they come back", seen["low"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])})
+      and seen["low"][1].split("\n")[0] == af.plain(anking_text[lithium_true]))
 check("changing the cutoff doesn't ask SapBERT again", seen["requests_for_cutoff"] == 0)
 check("the cutoff is remembered in the add-on's config", seen["saved"] == 0.5)
 check("image occlusion ids aren't shown as card text",
@@ -198,14 +202,20 @@ check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_s
 check("the headline says SapBERT compared each card with all of AnKing", af.SAPBERT_NOTE in seen["headline"])
 rows = seen["rows"]
 check("digoxin card: its AnKing card, with a SapBERT score",
-      rows[0][1] == af.plain(anking_text[digoxin_true]) and float(rows[0][2]) >= 0.5)
-check("lithium card: its AnKing card", rows[1][1] == af.plain(anking_text[lithium_true]))
+      rows[0][1].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and float(rows[0][2]) >= 0.5)
+check("lithium card: its AnKing card", rows[1][1].split("\n")[0] == af.plain(anking_text[lithium_true]))
 check("the nonsense card has no match", rows[2][1] in ("No close match", "No AnKing match for the same concept"))
 check("matches saved to the match cache (for Check with AI / Move to subdeck)",
       seen["cached"] >= {digoxin_true, lithium_true})
+check("one card, many AnKing cards: the digoxin card keeps both digoxin AnKing cards (both cached, so both move)",
+      seen["cached"] >= {digoxin_true, digoxin_also} and seen["digoxin_pairs"] >= {digoxin_true, digoxin_also})
+check("... and its row says so under the best match", "+1 more AnKing card (" in rows[0][1]
+      or "+2 more AnKing cards (" in rows[0][1])
+check("the '+N more' note", (af.more_matches_text([0.86, 0.82]), af.more_matches_text([0.9]), af.more_matches_text([]))
+      == ("+2 more AnKing cards (0.86, 0.82)", "+1 more AnKing card (0.90)", ""))
 check("Move to subdeck is ready", seen["move"])
 check("a ticked system hint filters SapBERT's matches (only the Cardio card keeps its match)",
-      seen["cardio_rows"][0] == af.plain(anking_text[digoxin_true]) and seen["cardio_rows"][1] == "No close match")
+      seen["cardio_rows"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and seen["cardio_rows"][1] == "No close match")
 check("finding matches didn't change the collection", snapshot() == before)
 
 print("== unticked: offline")

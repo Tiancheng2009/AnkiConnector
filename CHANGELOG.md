@@ -13,7 +13,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
   in the cloud; your deck's card text is sent to the add-on's own SapBERT service, which keeps nothing),
   **Offline** (nothing leaves your computer), or **Offline because SapBERT couldn't be reached** (with the reason;
   the results then come from the offline matcher). Untick **Use SapBERT in the cloud** to match offline. The **Cutoff** box next to it sets the score a match needs
-  (0.80 by default); changing it updates the results at once and is remembered. Nothing to
+  (0.80 by default); changing it updates the results at once and is remembered. Each of your cards keeps *every*
+  AnKing card at or above the cutoff (not just the best one); the table shows the best with "+N more" under it,
+  and Move to subdeck moves them all. Nothing to
   install or set up. SapBERT is only used by this window; ChatGPT and Claude can't send cards to it. Finding
   matches only reads: no AnKing card is changed unless you click **Move to subdeck**.
 - **AI sidebar: signing out** now keeps deleting the saved sign-in until it's really gone.

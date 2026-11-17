@@ -149,7 +149,8 @@ add_anking("{{c1::Digoxin}} (Step 2 only)", best[0], ["#AK_Step2_v12::Cardio"])
 mine = col.decks.id("My notes")
 n = col.new_note(cloze); n["Text"] = "{{c1::My own}} card"; col.add_note(n, mine)
 notes_before = col.note_count()
-answers.update({"nephrotic": [(best[1], 0.93), (best[0], 0.9)], "lithium": [(best[2], 0.9), (best[1], 0.82)],
+# lithium's second match is below the 0.80 cutoff, so it isn't kept (every match at or above the cutoff is).
+answers.update({"nephrotic": [(best[1], 0.93), (best[0], 0.9)], "lithium": [(best[2], 0.9), (best[1], 0.78)],
                 "beta": [(best[0], 0.9)], "warfarin": [(best[2], 0.5)]})
 
 

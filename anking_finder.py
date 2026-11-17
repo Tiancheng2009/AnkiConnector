@@ -532,6 +532,14 @@ def done_text(moved: int, plan: dict) -> str:
     return "\n".join(lines + _left_alone(plan))
 
 
+def more_matches_text(scores: list[float]) -> str:
+    """The note under a card's best match when it matched more AnKing cards: "+2 more AnKing cards (0.86, 0.82)"."""
+    if not scores:
+        return ""
+    shown = ", ".join(f"{s:.2f}" for s in scores[:8]) + (", ..." if len(scores) > 8 else "")
+    return f"+{len(scores)} more AnKing card{'s' if len(scores) != 1 else ''} ({shown})"
+
+
 def concept_cell(score: dict | None) -> str:
     """The Concept match column: the concept score, or blank when there was nothing to compare."""
     return "" if score is None else f"{score['score']:.2f}"
@@ -981,6 +989,13 @@ def show_window() -> None:
                 best = info.get(picks[0], results[i]["matches"][0])
                 match_text = plain(lookup[best["note_id"]]) if best["note_id"] in lookup else \
                     f"AnKing note {best['note_id']} (not in your AnKing deck)"
+                # The others this card matched (all kept, all moved): their score is SapBERT's, or the concept score.
+                others = []
+                for n in picks[1:]:
+                    sc = concept_scores.get((i, n))
+                    others.append(sc["score"] if sc else float(info.get(n, {}).get("score") or 0))
+                if others:
+                    match_text += "\n" + more_matches_text(others)
                 waiting = "Waiting for the AI" if any(n in lookup for n in picks) else ""
                 rows.append((mine, match_text, f"{best['score']:.2f}",
                              concept_cell(concept_scores.get((i, best["note_id"]))), best["system"], waiting))
