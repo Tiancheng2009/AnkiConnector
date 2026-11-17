@@ -44,7 +44,7 @@ you can list:
 - note types: `create_note_type`, `update_note_type`, `note_type_fields`, `delete_note_type`
 - tags: `add_tags`, `remove_tags`, `rename_tag`, `clear_unused_tags`
 - media: `store_media`, `delete_media`, `check_media`
-- other: `undo`, `sync`, `run_python`, `sql_execute`, `anking_matches_prune` (changes only the AnKing match list)
+- other: `undo`, `sync`, `run_python`, `sql_execute`
 
 Example, grammar fixes and quizzing only: `"restrict_edits": true, "allowed_edit_tools": ["grammar_fix_words",
 "answer_card", "gui_answer"]`.

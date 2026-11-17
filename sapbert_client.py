@@ -8,8 +8,8 @@ The heavy work runs on the SapBERT service (sapbert_server/), not on the user's 
 2. Shortlist (fallback, when the service has no AnKing index, answering 409): the bundled AnKing finder shortlists
    SHORTLIST AnKing notes per card (offline), and their text from the user's AnKing deck goes along to be re-ranked.
 
-Either way the ranking becomes the finder's usual results (best AnKing notes per card, with SapBERT scores), saved
-to the AnKing match cache, so Check with AI and Move to subdeck work as before. The service keeps nothing.
+Either way the ranking becomes the finder's usual results (best AnKing notes per card, with SapBERT scores),
+and Move to subdeck works on them as before. The service keeps nothing.
 """
 
 from __future__ import annotations

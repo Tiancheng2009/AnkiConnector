@@ -33,17 +33,13 @@ Each version's section becomes the "What's new" part of its GitHub release.
   "AnKingMed" or "AnKing"). **Move to subdeck** moves the matched cards into a new AnKing subdeck named like
   your deck (asks first, one undo step); cards already in a subdeck, for example from an overlapping deck, stay
   where they are. Finding and moving work fully offline.
-  Optional, with internet: **Check with AI** sends one short request (no card text) to the AI in the AI sidebar;
-  the AI, connected to Anki, reads the matched pairs from a match cache through the new `anking_matches` tool and
-  removes the ones that aren't the same concept with `anking_matches_prune`. The window reloads by itself as the
-  AI works (**Reload** does it by hand), and Move to subdeck then moves only what's left.
   The deck dropdown is a collapsible deck tree like Anki's deck list, with a filter box: type part of a deck's
   name and press Enter.
 - **Find matching AnKing cards: concept check.** A second offline matching pass scores each match with two
   medical text-embedding models that ship with the add-on (PubMedBERT and SapBERT) and drops AnKing cards on the
   same topic that test something else, so there's much less to prune. On held-out real cards the matches to review
   fell from 152 to 85 and the share that really match rose from 24% to 42%, with as many cards still finding their
-  true match. The results show a **Concept match** column, and Check with AI now also sees both cards' answers.
+  true match. The results show a **Concept match** column.
 
 ## 0.1.0
 

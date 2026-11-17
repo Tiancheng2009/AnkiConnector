@@ -3,7 +3,7 @@ collection, against a SapBERT service on this computer that holds an AnKing inde
 
 - With sapbert_url set, "Use SapBERT in the cloud" shows next to Find matches, ticked; Find matches then sends the
   deck to SapBERT (whole-AnKing search), shows SapBERT's matches and scores, says so, and saves them to the match
-  cache, so Move to subdeck / Check with AI work on them. Ticked system hints filter SapBERT's matches.
+  cache, so Move to subdeck works on them. Ticked system hints filter SapBERT's matches.
 - Unticked: matches offline, with no request to the service.
 - Service down: says why and matches offline instead.
 - No sapbert_url: no checkbox, offline as before.
@@ -37,8 +37,6 @@ def pump(until, seconds=60):
 # ---------------------------------------------------------------- the add-on, loaded the way Anki loads it
 pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
 af = importlib.import_module("claude_anki_mcp.anking_finder")
-cache_mod = sys.modules["claude_anki_mcp.anking_cache"]
-cache_mod.PATH = os.path.join(tempfile.mkdtemp(), "anking_matches.json")
 sc = importlib.import_module("claude_anki_mcp.sapbert_client")
 spec = importlib.util.spec_from_file_location("sapbert_app", os.path.join(ROOT, "sapbert_server", "app.py"))
 service = importlib.util.module_from_spec(spec); spec.loader.exec_module(service)
@@ -108,8 +106,6 @@ def _timer(delay, func, repeat, *args, **kwargs):
     t = QTimer(app); t.setSingleShot(not repeat); t.timeout.connect(func); t.start(delay); return t
 mw.progress = types.SimpleNamespace(timer=_timer)
 aqt.mw = mw
-af._ask_ai = lambda text, on_done: True
-af._ai_name = lambda: "ChatGPT"
 aqt.dialogs = types.SimpleNamespace(open=lambda name, parent, **kw: None)
 
 def open_window(steps):
@@ -166,8 +162,6 @@ def with_sapbert(p, seen):
     seen["low"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
     seen["requests_for_cutoff"] = len(requests_seen) - n
     seen["saved"] = config.get("sapbert_min_score")
-    c = cache_mod.load(col.path)
-    seen["cached"] = set(cache_mod.kept_anking_ids(c)) if c else set()
     # Tick a system none of the matches is in: SapBERT's matches are filtered by it.
     h = p["hints"]
     for i in range(h.count()):
@@ -201,8 +195,6 @@ check("digoxin card: its AnKing card, with a SapBERT score",
       rows[0][1] == af.plain(anking_text[digoxin_true]) and float(rows[0][2]) >= 0.5)
 check("lithium card: its AnKing card", rows[1][1] == af.plain(anking_text[lithium_true]))
 check("the nonsense card has no match", rows[2][1] in ("No close match", "No AnKing match for the same concept"))
-check("matches saved to the match cache (for Check with AI / Move to subdeck)",
-      seen["cached"] >= {digoxin_true, lithium_true})
 check("Move to subdeck is ready", seen["move"])
 check("a ticked system hint filters SapBERT's matches (only the Cardio card keeps its match)",
       seen["cardio_rows"][0] == af.plain(anking_text[digoxin_true]) and seen["cardio_rows"][1] == "No close match")

@@ -10,8 +10,6 @@ pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["c
 af = importlib.import_module("claude_anki_mcp.anking_finder")
 ac = importlib.import_module("claude_anki_mcp.anking_concept")
 ae = importlib.import_module("claude_anki_mcp.anking_embed")
-cache_mod = importlib.import_module("claude_anki_mcp.anking_cache")
-cache_mod.PATH = os.path.join(tempfile.mkdtemp(), "anking_matches.json")
 
 ok = fail = 0
 def check(label, cond):
@@ -69,7 +67,7 @@ for label, a, b, idx in DIFF:
     s = M.score(a, b, idx)
     check(f"dropped: {label} ({s['score']:.2f})", s["score"] < ac.MIN_SCORE)
 s = M.score("Spironolactone can cause {{c1::hyperkalemia}}", "Loop diuretics can cause {{c1::hypokalemia}}", 0.5)
-check(f"known limit: opposite findings look alike to embeddings ({s['score']:.2f}); the AI check judges those", 0 <= s["score"] <= 1)
+check(f"known limit: opposite findings look alike to embeddings ({s['score']:.2f})", 0 <= s["score"] <= 1)
 check("the score is the fitted logistic model", math.isclose(s["score"], 1 / (1 + math.exp(-(ac.BIAS + ac.WEIGHTS["index"] * 0.5
       + ac.WEIGHTS["pubmedbert"] * s["pubmedbert"] + ac.WEIGHTS["sapbert"] * s["sapbert"]))), abs_tol=2e-3))
 check("no score (nothing compared): the pair is kept", ac.keep(None))
@@ -105,22 +103,6 @@ check("the summary says how many the concept check removed",
       "concept check removed 2 matches" in af.summary_text([("Cardio", 1)], 3, 2, 3, 3, 2))
 check("the Concept match column", af.concept_cell(None) == "" and af.concept_cell({"score": 0.5}) == "0.50"
       and "Concept match" in af.COLUMNS)
-
-print("== the AI sees the answers and the score")
-answers = [ac.cloze_answers(t) for t in texts]
-cards = af.cache_cards([1, 2, 3], texts, results, sel["per_card"], lookup, answers, refined["concept_scores"])
-first = next(a for a in cards[0]["anking"] if a["note_id"] == 12)
-check("each side carries its answer and the pair its concept score",
-      cards[0]["your_note"]["answer"] == "Lithium" and first["answer"] == "Lithium | nephrogenic diabetes insipidus"
-      and first["concept_match"] > 0.9 and len(cards) == 1)
-cache = cache_mod.build("Pharm", "/c.anki2", cards)
-item = cache_mod.view(cache)["items"][0]
-check("the AI's view shows your answer, each AnKing answer and the score",
-      item["your_answer"] == "Lithium" and all("anking_answer" in a and "concept_match" in a for a in item["anking_notes"]))
-check("the rebuilt table shows the score", cache_mod.rows(cache)[0][3] != "")
-check("a cache from before the concept check still reads (blank column)",
-      cache_mod.rows(cache_mod.build("P", "/c", [{"your_note": {"note_id": 1, "text": "a"},
-                                                  "anking": [{"note_id": 2, "text": "b", "score": 0.5}]}]))[0][3] == "")
 
 print("== speed")
 many = [f"Card {i}: the drug lithium can cause nephrogenic diabetes insipidus by blocking ADH in the collecting duct" for i in range(300)]
