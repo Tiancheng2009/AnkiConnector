@@ -8,6 +8,8 @@
         "grammar_fix_words"
     ],
     "remote_access": false,
+    "sapbert_url": "",
+    "sapbert_token": "",
     "relay_url": "https://aiconnector-relay.tiancheng2009.workers.dev",
     "sidebar_ai": "chatgpt",
     "sidebar_prompt": "Help me understand this Anki flashcard:",

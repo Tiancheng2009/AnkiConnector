@@ -56,6 +56,11 @@ approve each app in Anki. Only works while Anki is open.
 **relay_url** – the AIConnector relay this add-on uses for remote access. Set by whoever publishes the add-on; you
 normally don't change it. Empty means remote access isn't available.
 
+**sapbert_token** / **sapbert_url** – used by AIConnector > Find AnKing cards for a PDF, which ranks matches with
+SapBERT on a server and so needs internet. `sapbert_token` is the access token (a Hugging Face token by default) and
+`sapbert_url` the embedding endpoint; leave `sapbert_url` empty for Hugging Face's SapBERT. Only PDF passages and
+AnKing note text are sent.
+
 **macos_power_saving** – macOS only; ignored on Windows and Linux.
 
 - `true` (default): normal macOS behaviour. To save power, macOS puts apps you aren't looking at to sleep

@@ -26,7 +26,7 @@ ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.
                "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_cache.py",
                "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
                "anking_bundle/__init__.py", "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py",
-               "anking_bundle/anking_index.bin.gz", "pdf_finder.py", "pdf_bundle/__init__.py"]
+               "anking_bundle/anking_index.bin.gz", "pdf_finder.py", "sapbert.py", "pdf_bundle/__init__.py"]
 # pypdf, vendored for pdf_finder.py: every file in pdf_bundle/pypdf/ (no caches).
 ADDON_FILES += sorted(os.path.relpath(os.path.join(d, f), ROOT).replace(os.sep, "/")
                       for d, _, fs in os.walk(os.path.join(ROOT, "pdf_bundle", "pypdf")) if "__pycache__" not in d

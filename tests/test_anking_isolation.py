@@ -363,7 +363,7 @@ check("the feature and its index are in the release", all(f in names for f in [
       "anking_finder.py", "anking_cache.py", "anking_bundle/__init__.py", "anking_bundle/anking_match.py",
       "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz"]))
 check("the PDF finder and its bundled pypdf are in the release", all(f in names for f in [
-      "pdf_finder.py", "pdf_bundle/__init__.py", "pdf_bundle/pypdf/__init__.py", "pdf_bundle/pypdf/LICENSE",
+      "pdf_finder.py", "sapbert.py", "pdf_bundle/__init__.py", "pdf_bundle/pypdf/__init__.py", "pdf_bundle/pypdf/LICENSE",
       "pdf_bundle/pypdf/_page.py"]) and not any("__pycache__" in f or f.endswith(".pyc") for f in names))
 installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))

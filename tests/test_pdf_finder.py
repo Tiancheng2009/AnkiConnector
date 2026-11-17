@@ -3,7 +3,7 @@
 Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import importlib.util, sys, tempfile, time, traceback, types
+import hashlib, http.server, importlib.util, json, math, sys, tempfile, threading, time, traceback, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -33,6 +33,7 @@ spec = importlib.util.spec_from_file_location("claude_anki_mcp.pdf_finder", os.p
 pf = importlib.util.module_from_spec(spec); sys.modules[spec.name] = pf; spec.loader.exec_module(pf)
 af = sys.modules["claude_anki_mcp.anking_finder"]
 cache_mod = sys.modules["claude_anki_mcp.anking_cache"]
+sb = sys.modules["claude_anki_mcp.sapbert"]
 tmp = tempfile.mkdtemp()
 cache_mod.PATH = os.path.join(tmp, "anking_matches.json")  # not the repo's user_files
 
@@ -98,6 +99,69 @@ except OSError:
 check("a missing file is an error", missing)
 scanned = make_pdf(os.path.join(tmp, "scan.pdf"), [[], []])
 check("a PDF with no text gives empty pages", pf.passages(pf.read_pdf(scanned)) == [])
+
+print("== SapBERT (the service is a local fake)")
+check("the add-on's own embedding settings default to Hugging Face's SapBERT",
+      "SapBERT-from-PubMedBERT-fulltext" in sb.endpoint() and sb.endpoint().startswith("https://"))
+check("a flat vector is used as is; per-token vectors give the [CLS] (first) one",
+      sb.cls_vector([1, 2]) == [1.0, 2.0] and sb.cls_vector([[1, 2], [9, 9]]) == [1.0, 2.0]
+      and sb.cls_vector([[[3, 4], [9, 9]]]) == [3.0, 4.0])
+check("cosine similarity", abs(sb.cosine([1, 0], [1, 1]) - math.sqrt(0.5)) < 1e-9 and sb.cosine([0, 0], [1, 1]) == 0.0)
+served = []
+class FakeService(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        served.append(body["inputs"])
+        out = [[[float(len(t)), 1.0], [0.0, 0.0]] for t in body["inputs"]]   # token-level, [CLS] first
+        data = json.dumps(out).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+    def log_message(self, *a): pass
+server = http.server.HTTPServer(("127.0.0.1", 0), FakeService)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{server.server_address[1]}/"
+sb.endpoint = lambda: url
+sb._cache.clear()
+vecs = sb.embed(["ab", "abcd", "ab"])
+check("embed sends the texts to the service and returns each one's [CLS] vector",
+      vecs == [[2.0, 1.0], [4.0, 1.0], [2.0, 1.0]] and served == [["ab", "abcd"]])
+sb.embed(["ab", "abcd"])
+check("texts already embedded aren't sent again", len(served) == 1)
+check("the service being reachable passes the connection check", sb.require_online() is None)
+server.shutdown(); server.server_close()
+sb._cache.clear()
+try:
+    sb.require_online(); down = None
+except sb.OfflineError as e:
+    down = e
+check("no connection: the check raises OfflineError", isinstance(down, sb.OfflineError))
+try:
+    sb.embed(["anything"]); down = None
+except sb.OfflineError as e:
+    down = e
+check("no connection: embedding raises OfflineError", isinstance(down, sb.OfflineError))
+r = pf.rerank([{"matches": [{"note_id": 1, "score": 0.9}, {"note_id": 2, "score": 0.5}, {"note_id": 3, "score": 0.4}]}],
+              [[1.0, 0.0]], {1: [0.0, 1.0], 2: [1.0, 0.0]})
+check("rerank re-scores with the cosine, best first, and drops notes without a vector",
+      [(m["note_id"], m["score"]) for m in r[0]["matches"]] == [(2, 1.0), (1, 0.0)])
+
+def fake_embed(texts, progress=None):
+    """Offline stand-in for SapBERT: texts that share words (5+ letters) point the same way."""
+    out = []
+    for t in texts:
+        v = [0.0] * 64
+        for w in set(x for x in "".join(c if c.isalpha() else " " for c in t.lower()).split() if len(x) > 4):
+            v[int(hashlib.md5(w.encode()).hexdigest(), 16) % 64] += 1.0
+        out.append(v)
+    if progress:
+        progress(len(texts), len(texts))
+    return out
+sb.embed = fake_embed
+pf.SAPBERT_MIN = 0.2
+online = {"up": True}
+def fake_online():
+    if not online["up"]:
+        raise sb.OfflineError("no Wi-Fi")
+sb.require_online = fake_online
 
 print("== the window")
 found = af.find_matches([p["text"] for p in lecture_passages], None)
@@ -245,6 +309,36 @@ check("your own decks are never touched", {col.decks.name(c.did) for c in
 col.undo()
 check("undo puts the cards back", deck_of(best[1]) == ["AnKing Step Deck"])
 pf.ask_move = None
+
+print("== no Wi-Fi")
+online["up"] = False
+cache_before = cache_mod.load(col.path)
+requests.clear()
+def drive_offline(path):
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
+    try:
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        table = d.findChild(QTableWidget)
+        pump(lambda: "needs an internet connection" in labels())
+        seen["offline_open"] = labels()
+        pf.choose_pdf = lambda: path
+        buttons["Choose PDF..."].click()
+        pump(lambda: "to match" in labels())
+        pump(lambda: buttons["Find matches"].isEnabled())
+        buttons["Find matches"].click()
+        pump(lambda: "Connect to Wi-Fi" in labels() and buttons["Find matches"].isEnabled(), 10)
+        seen["offline_find"] = labels()
+        seen["offline_rows"] = table.rowCount()
+    finally:
+        d.accept()
+QTimer.singleShot(50, lambda: drive_offline(pdf))
+pf.show_window()
+check("opening the window offline says matching needs internet", "needs an internet connection" in seen["offline_open"])
+check("Find matches offline stops with a Wi-Fi message and no results", "Connect to Wi-Fi" in seen["offline_find"]
+      and "no Wi-Fi" in seen["offline_find"] and seen["offline_rows"] == 0)
+check("offline, the AI isn't asked and the saved matches are untouched", not requests and cache_mod.load(col.path) == cache_before)
+online["up"] = True
 
 print("== a scanned PDF, and a broken one")
 drive(scanned)

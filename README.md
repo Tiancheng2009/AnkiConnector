@@ -103,9 +103,12 @@ instead of one of your decks:
 1. Click **Choose PDF...**. The PDF's text is read (with pypdf, bundled in `pdf_bundle/` since Anki has no PDF
    reader) and cut into card-sized passages of a sentence or two. Page numbers and headers/footers that repeat on
    most pages are left out. A scanned PDF (pictures of pages) has no text: run it through OCR first.
-2. Optionally tick the systems the PDF covers, then click **Find matches**. Each passage is matched against
-   AnKing Step 1 v12, and only AnKing notes that are **in your AnKing deck and carry a Step 1 tag** (for example
-   `#AK_Step1_v12::...`) count. The table shows each passage with its page and its best match.
+2. Optionally tick the systems the PDF covers, then click **Find matches**. **This needs internet: with no
+   Wi-Fi it stops and says so.** Each passage is first matched against AnKing Step 1 v12 to shortlist the
+   AnKing notes that share terms with it (only notes **in your AnKing deck that carry a Step 1 tag**, for example
+   `#AK_Step1_v12::...`, count). Then **SapBERT**, a biomedical language model, embeds the passage and each
+   shortlisted note and ranks them by how close their meaning is. The table shows each passage with its page and
+   its best match.
 3. As with decks, the pairs go into the match cache (marked as coming from a PDF) and the AI in the AI sidebar is
    asked to remove the ones where the AnKing note doesn't test something the passage teaches. The window reloads
    by itself.
@@ -113,8 +116,13 @@ instead of one of your decks:
    `Cardio lecture 3.pdf` go to `AnKing Step Deck::Cardio lecture 3`. It asks first and is one **Edit > Undo**
    step; the same rules as for decks apply (only cards directly in the AnKing deck move).
 
-Reading and matching never change the collection and run offline. `tests/test_pdf_finder.py` covers it end to end
-with real PDFs (written by `tests/pdf_maker.py`).
+Reading and matching never change the collection. Reading the PDF is offline; matching needs internet because
+SapBERT runs on a server (Anki's Python can't run it). Only the PDF's passages and the text of shortlisted AnKing
+notes are sent, never your own decks. By default the add-on uses Hugging Face's inference service for
+`cambridgeltl/SapBERT-from-PubMedBERT-fulltext`, which wants an access token: set `sapbert_token` (and, to use
+another server, `sapbert_url`) in the add-on's config. The similarity cutoff (0.75) is an untuned default.
+`tests/test_pdf_finder.py` covers it end to end with real PDFs (written by `tests/pdf_maker.py`) and a fake
+SapBERT service.
 
 ## AI sidebar: Explain
 

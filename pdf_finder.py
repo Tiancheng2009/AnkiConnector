@@ -1,13 +1,16 @@
 """AIConnector > Find AnKing cards for a PDF...: pick a PDF (lecture slides, notes, a review chapter), and the bundled
-AnKing Step 1 v12 matcher (anking_bundle/) finds the Step 1 tagged notes in your AnKing deck that best fit what the
-PDF teaches. It is "Find matching AnKing cards" (anking_finder.py) with a PDF in place of one of your decks, and reuses
+AnKing Step 1 v12 matcher (anking_bundle/) and SapBERT (sapbert.py) find the Step 1 tagged notes in your AnKing deck
+that best fit what the PDF teaches. It is "Find matching AnKing cards" (anking_finder.py) with a PDF in place of one of your decks, and reuses
 its matcher, match cache, AI check and move-to-subdeck code.
 
 How it works:
 - The PDF's text is read with pypdf (bundled in pdf_bundle/, since Anki has no PDF reader) and cut into short
   passages, about one or two sentences each, the size of a card. Headers and footers that repeat on most pages, and page numbers, are left out.
-- Each passage is matched like one of your cards would be. Only AnKing notes that are in your AnKing deck AND carry a
-  Step 1 tag (for example #AK_Step1_v12::...) count as matches.
+- Each passage is matched in two steps. The bundled matcher shortlists the AnKing notes that share terms with it (only
+  notes in your AnKing deck AND carrying a Step 1 tag, for example #AK_Step1_v12::..., count). Then SapBERT, a
+  biomedical language model, embeds the passage and each shortlisted note, and the notes are ranked and cut by how
+  close their embeddings are. SapBERT runs on a server (Anki can't run it), so this needs internet: with no
+  connection Find matches refuses to run. Only PDF passages and AnKing note text are sent, never your own decks.
 - The pairs (passage, AnKing note) go into the same match cache, marked as coming from a PDF, and the AI chosen in
   AIConnector > AI sidebar settings is asked to remove the pairs where the AnKing note doesn't test something the
   passage teaches. The window reloads by itself when the AI is done.
@@ -15,7 +18,7 @@ How it works:
   deck named after the PDF: matches for "Cardio lecture 3.pdf" go to "AnKing Step Deck::Cardio lecture 3". As with
   the deck version, only cards sitting directly in the AnKing deck move.
 
-Reading the PDF and matching never change the collection, and run offline.
+Reading the PDF and matching never change the collection. Reading the PDF is offline; matching needs internet.
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
 """
 
@@ -29,12 +32,18 @@ from typing import Any, Callable
 
 from . import anking_cache
 from . import anking_finder as af
+from . import sapbert as sb
 
 MIN_CHARS = 60        # a passage shorter than this is joined to the next sentence...
 SENTENCE_WORDS = 6    # ...unless it's a whole sentence of at least this many words
 MAX_CHARS = 400       # ...and one longer than this is cut, so each passage is about the size of a card
 MIN_WORDS = 4         # passages with fewer real words than this (labels, figure numbers) are dropped
 MAX_PASSAGES = 3000   # a ~300 page book; more than this would take minutes to match
+CANDIDATES = 20       # AnKing notes the term matcher shortlists per passage, for SapBERT to rank
+SAPBERT_MIN = 0.75    # cosine similarity a note needs to count as a match (untuned default, like af.MIN_SCORE)
+SAPBERT_MARGIN = 0.05 # ...and it must be within this of the passage's best note
+OFFLINE = ("Matching a PDF needs an internet connection (SapBERT runs online) and none was found: {why}. "
+           "Connect to Wi-Fi and try again.")
 SOURCE = "pdf"        # marks a match cache that came from this window
 UNDO_LABEL = af.UNDO_LABEL
 COLUMNS = ["PDF passage", "Best AnKing match", "Score", "System", "AI check"]
@@ -174,6 +183,33 @@ def results_tsv(rows: list[tuple[str, ...]]) -> str:
     return "\n".join(["\t".join(COLUMNS)] + ["\t".join(clean(c) for c in row) for row in rows])
 
 
+def rerank(results: list[dict], passage_vecs: list[list[float]], note_vecs: dict[int, list[float]]) -> list[dict]:
+    """The matcher's shortlist per passage, rescored with SapBERT: each match's score becomes the cosine similarity
+    between the passage's and the note's embedding, best first. Notes without a vector are dropped."""
+    out = []
+    for r, pv in zip(results, passage_vecs):
+        ms = [{**m, "score": round(sb.cosine(pv, note_vecs[m["note_id"]]), 3)}
+              for m in r["matches"] if m["note_id"] in note_vecs]
+        ms.sort(key=lambda m: -m["score"])
+        out.append({**r, "matches": ms})
+    return out
+
+
+def sapbert_matches(results: list[dict], passage_texts: list[str], lookup: dict[int, str],
+                    progress: Callable[[str, int, int], None] | None = None) -> dict:
+    """Rank the shortlist (results, from the term matcher) with SapBERT and pick the matches. Only notes in lookup
+    ({note id: first field}: the Step 1 notes in the AnKing deck) are embedded. Raises sb.OfflineError without
+    internet. Returns what af.find_matches does: {"results", "selection", "best_systems"}."""
+    wanted = {m["note_id"] for r in results for m in r["matches"] if m["note_id"] in lookup}
+    ids = sorted(wanted)
+    step = lambda name: (lambda d, t: progress(name, d, t)) if progress else None  # noqa: E731
+    passage_vecs = sb.embed(passage_texts, step("passages"))
+    vecs = sb.embed([af.plain(lookup[n], 400) for n in ids], step("AnKing notes"))
+    ranked = rerank(results, passage_vecs, dict(zip(ids, vecs)))
+    selection = af.load_index().select(ranked, min_score=SAPBERT_MIN, top_k=af.TOP_K, rel_margin=SAPBERT_MARGIN)
+    return {"results": ranked, "selection": selection, "best_systems": af.best_systems(ranked, selection)}
+
+
 # ---------------------------------------------------------------- reading the PDF
 
 BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_bundle")
@@ -275,7 +311,8 @@ def show_window() -> None:
     layout = QVBoxLayout(dialog)
 
     intro = QLabel("Choose a PDF (lecture slides, notes, a chapter). Its text is cut into short passages and each is "
-                   "compared with AnKing Step 1 v12 to find the Step 1 tagged AnKing cards that fit it best. Then the "
+                   "compared with AnKing Step 1 v12 and ranked with SapBERT (online: needs internet) to find the Step 1 "
+                   "tagged AnKing cards that fit it best. Then the "
                    "AI you chose for the AI sidebar (connected to Anki) is asked to remove the matches that don't "
                    "test what the PDF teaches; this window updates by itself. Move to subdeck moves what it kept "
                    "into a subdeck named after the PDF.")
@@ -380,6 +417,14 @@ def show_window() -> None:
     def can_find() -> bool:
         return bool(anking) and state["index_ready"] and bool(state["passages"]) and not state["running"]
 
+    def check_online() -> str:
+        """"" if the SapBERT service can be reached, else why not. Runs in a worker thread."""
+        try:
+            sb.require_online()
+        except sb.OfflineError as e:
+            return OFFLINE.format(why=e)
+        return ""
+
     def set_busy(busy: bool) -> None:
         state["running"] = busy
         find.setEnabled(can_find())
@@ -411,6 +456,7 @@ def show_window() -> None:
             try:
                 pages = read_pdf(path)
                 found = passages(pages)
+                offline = check_online()
             except Exception as e:  # noqa: BLE001 - never crash Anki
                 err = e
                 mw.taskman.run_on_main(lambda: (set_busy(False), pdf_label.setText(os.path.basename(path)),
@@ -427,21 +473,22 @@ def show_window() -> None:
                                   f"\"{name}\" under the AnKing deck.")
                 if not n:
                     headline.setText(summary_text([], os.path.basename(path), len(pages), 0, 0, 0))
+                elif offline:
+                    headline.setText(offline)
                 else:
                     cut = f" (only the first {MAX_PASSAGES:,} of {len(found):,})" if len(found) > MAX_PASSAGES else ""
                     headline.setText(f"Click Find matches to match the {n:,} passages{cut}.")
+                find.setEnabled(can_find())
 
             mw.taskman.run_on_main(done)
 
         threading.Thread(target=work, name="aiconnector-pdf-read", daemon=True).start()
 
-    def show_results(found: dict) -> None:
+    def show_results(found: dict, lookup: dict[int, str]) -> None:
         items = state["passages"]
         texts = [p["text"] for p in items]
         labels = [passage_label(p) for p in items]
         results, selection = found["results"], found["selection"]
-        lookup = _step1_lookup(mw.col, selection["note_ids"], af._anking_deck_ids(mw.col, anking)) \
-            if mw.col is not None else {}
         # Only Step 1 notes in the AnKing deck count: drop the rest from each passage's picks.
         per_card = [[n for n in picks if n in lookup] for picks in selection["per_card"]]
         rows = []
@@ -493,21 +540,54 @@ def show_window() -> None:
         progress_bar.setValue(0)
         set_busy(True)
 
+        def fail(err: Exception) -> None:
+            offline = isinstance(err, sb.OfflineError)
+            set_busy(False)
+            headline.setText(OFFLINE.format(why=err) if offline else f"Matching stopped: {type(err).__name__}: {err}")
+
         def progress(done: int, total: int) -> None:
             if done == total or done % 25 == 0:
                 mw.taskman.run_on_main(lambda d=done: progress_bar.setValue(d))
 
-        def work() -> None:
-            try:
-                found = af.find_matches(texts, systems, progress)
-            except Exception as e:  # noqa: BLE001 - never crash Anki
-                err = e
-                mw.taskman.run_on_main(lambda: (set_busy(False), headline.setText(
-                    f"Matching stopped: {type(err).__name__}: {err}")))
-                return
-            mw.taskman.run_on_main(lambda: (set_busy(False), show_results(found)))
+        def embed_progress(what: str, done: int, total: int) -> None:
+            def show() -> None:
+                progress_bar.setRange(0, total)
+                progress_bar.setValue(done)
+                headline.setText(f"Ranking with SapBERT: {what} {done:,} of {total:,}...")
+            mw.taskman.run_on_main(show)
 
-        threading.Thread(target=work, name="aiconnector-pdf-match", daemon=True).start()
+        def shortlist() -> None:
+            """Step 1, in a worker: no internet means stopping here, before any work is done."""
+            try:
+                why = check_online()
+                if why:
+                    raise sb.OfflineError(why)
+                idx = af.load_index()
+                results = idx.match_cards(texts, systems=systems or None, top_k=CANDIDATES, progress=progress)
+            except Exception as e:  # noqa: BLE001 - never crash Anki
+                mw.taskman.run_on_main(lambda err=e: fail(err))
+                return
+            mw.taskman.run_on_main(lambda: rank(results))
+
+        def rank(results: list[dict]) -> None:
+            """Step 2: the Step 1 notes in the AnKing deck among the shortlist (needs the collection, so on the main
+            thread), then SapBERT ranks them in a worker."""
+            if mw.col is None:
+                return set_busy(False)
+            ids = sorted({m["note_id"] for r in results for m in r["matches"]})
+            lookup = _step1_lookup(mw.col, ids, af._anking_deck_ids(mw.col, anking))
+
+            def work() -> None:
+                try:
+                    found = sapbert_matches(results, texts, lookup, embed_progress)
+                except Exception as e:  # noqa: BLE001 - never crash Anki
+                    mw.taskman.run_on_main(lambda err=e: fail(err))
+                    return
+                mw.taskman.run_on_main(lambda: (set_busy(False), show_results(found, lookup)))
+
+            threading.Thread(target=work, name="aiconnector-pdf-match", daemon=True).start()
+
+        threading.Thread(target=shortlist, name="aiconnector-pdf-shortlist", daemon=True).start()
 
     def show_in_browser() -> None:
         import aqt
@@ -600,6 +680,7 @@ def show_window() -> None:
             err = e
             mw.taskman.run_on_main(lambda: headline.setText(f"Couldn't load the AnKing index: {err}"))
             return
+        offline = check_online()
 
         def ready() -> None:
             hints.clear()
@@ -610,9 +691,11 @@ def show_window() -> None:
                 item.setCheckState(Qt.CheckState.Unchecked)
                 hints.addItem(item)
             state["index_ready"] = True
+            if offline:
+                headline.setText(offline)
             hints.setEnabled(not state["running"])
             find.setEnabled(can_find())
-            if reload_button.isEnabled() and not state["rows"] and not state["passages"]:
+            if reload_button.isEnabled() and not state["rows"] and not state["passages"] and not offline:
                 headline.setText("Matches from an earlier PDF are saved. Click Reload to see what the AI kept, "
                                  "or choose a PDF to start again.")
 

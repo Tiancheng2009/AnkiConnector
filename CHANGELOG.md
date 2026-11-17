@@ -25,6 +25,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
   notes), cuts it into card-sized passages, and finds the Step 1 tagged AnKing cards in your AnKing deck that fit
   it best. The AI in the AI sidebar checks the matches the same way, and **Move to subdeck** moves the kept cards
   into a new AnKing subdeck named after the PDF. PDFs are read with a bundled copy of pypdf (BSD license).
+  Matching uses **SapBERT**: the term matcher shortlists AnKing notes for each passage and SapBERT ranks them by
+  meaning. SapBERT runs online, so with no internet Find matches doesn't run and says to connect to Wi-Fi.
+  Set `sapbert_token` (and optionally `sapbert_url`) in the add-on's config.
 
 ## 0.1.0
 
