@@ -163,6 +163,11 @@ check("each match keeps its system and lexical score",
 check("the card with nothing to compare stays unmatched", r[2]["matches"] == [] and 2 in out["selection"]["unmatched"])
 check("selection uses SapBERT scores", out["selection"]["per_card"][0][:1] == [11]
       and set(out["selection"]["note_ids"]) <= {11, 12})
+many = [{"matches": [{"note_id": n, "score": sc_} for n, sc_ in [(1, 0.95), (2, 0.86), (3, 0.81), (4, 0.79)]]}]
+check("every match at or above the cutoff is kept (not just the best, no 'close to the best' limit)",
+      sc.select(many)["per_card"] == [[1, 2, 3]] and sc.select(many, 0.85)["per_card"] == [[1, 2]]
+      and sc.select(many, 0.96)["unmatched"] == [0])
+check("whole-AnKing search asks for enough matches per card to keep many", sc.SEARCH_K >= sc.KEEP and sc.TOP_K >= sc.KEEP)
 check("no request at all when no card has a shortlist",
       sc.run(["x"], {}, lambda b: (_ for _ in ()).throw(sc.SapbertError("x", 409)) if b.get("search") else 1 / 0,
              lambda: [{"matches": []}])["results"][0]["matches"] == [])

@@ -97,22 +97,9 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
    AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the first one stays
    there. Cards in a filtered deck at the time are left alone.
 
-Steps 1-4 work with **no internet**: offline, both matching passes run on bundled data, and moving happens in Anki. With internet, Find matches uses SapBERT in the cloud unless you untick it.
+Everything above works with **no internet**: offline, both matching passes run on bundled data, and moving happens in Anki. With internet, Find matches uses SapBERT in the cloud unless you untick it.
 
-**Optional, with internet: Check with AI.** Before moving, you can have an AI drop the matches the concept check
-let through (related but different facts). Find matches saves every pair of (your note, matched AnKing note) to a
-small match cache (`user_files/anking_matches.json`), each side labelled as yours or AnKing, with each side's
-answer. **Check with AI** opens the **AI sidebar** (the AI you chose in **AIConnector > AI sidebar settings...**)
-and sends one short request, with no card text in it. The AI, connected to Anki (see above), pulls the pairs from
-the cache (`anking_matches` tool, short plain text, each of your notes sent once, with both answers and the concept
-score), judges whether each AnKing note tests the *same concept* as your note, starting from the answers, and
-removes the ones that don't (`anking_matches_prune`). It only changes the cache, never your cards. The window
-watches the cache and reloads by itself as the AI works, with its verdict in the **AI check** column (**Reload**
-does the same by hand, also after reopening the window); **Move to subdeck** then moves only what's left. If the
-sidebar can't send the request (for example you aren't signed in there yet), the window says why; you can also say
-**"Check my AnKing matches"** to ChatGPT or Claude yourself. Nothing is sent to an AI unless you do one of these.
-
-Finding matches only reads your collection (it writes the match cache); moving changes nothing but the moved cards'
+Finding matches only reads your collection; moving changes nothing but the moved cards'
 deck. `tests/test_anking_isolation.py`
 checks that the collection (byte for byte, apart from the moved cards' deck), Anki's hooks and menus, the config,
 the add-on's other tools and other add-ons' modules are untouched, and that undo restores everything. It runs offline on the bundled index in `anking_bundle/` (from the
@@ -126,7 +113,7 @@ fact". On the held-out pairs, ranking quality (average precision) went from 0.28
 the share that really match rose from 24% to 42%, while as many cards (23 of 27) still had their true match.
 Comparing whole cards beat comparing answers alone, and beat word and synonym tables, which did no better than the
 topic score on real cards. Embeddings rate related but different findings (hyperkalemia vs hypokalemia) as close,
-so Check with AI is still the judge for those. Refit with `scripts/fit_concept_match.py`; the model files are made
+so some related matches get through. Refit with `scripts/fit_concept_match.py`; the model files are made
 by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
 
 ## Find AnKing cards for a PDF
@@ -144,11 +131,9 @@ instead of one of your decks:
    token to set). Only AnKing notes **in your AnKing deck that carry a Step 1 tag** (for example
    `#AK_Step1_v12::...`) count. The table shows each passage with its page and its best match.
 3. A **Cutoff** box (the same setting as in the deck window, `sapbert_min_score`) sets the SapBERT score a match
-   needs; changing it updates the table at once without asking SapBERT again. The pairs go into the match cache
-   (marked as coming from a PDF). Finding matches never opens the AI sidebar. Optional: **Check with AI** asks
-   the AI in the AI sidebar to remove the ones where the AnKing note doesn't test something the passage teaches,
-   and the window reloads by itself.
-4. **Move to subdeck** (on right after Find matches; it doesn't need the AI check) moves the kept AnKing cards into a new subdeck named after the PDF: matches for
+   needs; changing it updates the table at once without asking SapBERT again. A passage keeps every Step 1 match
+   at or above the cutoff (the table shows the best, with "+N more" under it). Nothing goes to an AI.
+4. **Move to subdeck** (on right after Find matches) moves all the kept AnKing cards into a new subdeck named after the PDF: matches for
    `Cardio lecture 3.pdf` go to `AnKing Step Deck::Cardio lecture 3`. It asks first and is one **Edit > Undo**
    step; the same rules as for decks apply (only cards directly in the AnKing deck move).
 
@@ -330,9 +315,8 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Connection Status: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
-- `anking_finder.py` – AIConnector > Find matching AnKing cards. `pdf_finder.py` – Find AnKing cards for a PDF (reuses anking_finder and the SapBERT cloud matcher; `pdf_bundle/` is the vendored pypdf it reads PDFs with). `anking_concept.py` is its second pass, the
-  concept check, and `anking_embed.py` runs the two bundled embedding models (stdlib only, no Anki). `anking_cache.py` is the match cache the AI
-  checks through the `anking_matches` / `anking_matches_prune` tools (in `tools.py`). `anking_bundle/` holds the vendored AnKing Step 1
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `pdf_finder.py` – Find AnKing cards for a PDF (reuses anking_finder and the SapBERT cloud matcher; `pdf_bundle/` is the vendored pypdf). `anking_concept.py` is its second pass, the
+  concept check, and `anking_embed.py` runs the two bundled embedding models (stdlib only, no Anki). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
 - `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front

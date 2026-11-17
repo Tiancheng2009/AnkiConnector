@@ -3,7 +3,7 @@ collection, against a SapBERT service on this computer that holds an AnKing inde
 
 - With sapbert_url set, "Use SapBERT in the cloud" shows next to Find matches, ticked; Find matches then sends the
   deck to SapBERT (whole-AnKing search), shows SapBERT's matches and scores, says so, and saves them to the match
-  cache, so Move to subdeck / Check with AI work on them. Ticked system hints filter SapBERT's matches.
+  cache, so Move to subdeck works on them. Ticked system hints filter SapBERT's matches.
 - Unticked: matches offline, with no request to the service.
 - Service down: says why and matches offline instead.
 - No sapbert_url: no checkbox, offline as before.
@@ -37,8 +37,6 @@ def pump(until, seconds=60):
 # ---------------------------------------------------------------- the add-on, loaded the way Anki loads it
 pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
 af = importlib.import_module("claude_anki_mcp.anking_finder")
-cache_mod = sys.modules["claude_anki_mcp.anking_cache"]
-cache_mod.PATH = os.path.join(tempfile.mkdtemp(), "anking_matches.json")
 sc = importlib.import_module("claude_anki_mcp.sapbert_client")
 spec = importlib.util.spec_from_file_location("sapbert_app", os.path.join(ROOT, "sapbert_server", "app.py"))
 service = importlib.util.module_from_spec(spec); spec.loader.exec_module(service)
@@ -67,6 +65,8 @@ digoxin_true, lithium_true = dig[2], lit[3]
 as_anking_note("{{c1::Digoxin}} inhibits the sodium potassium Na+/K+ ATPase pump so intracellular calcium increases",
                digoxin_true)
 as_anking_note("{{c1::Ouabain}} is a plant toxin", dig[0])
+digoxin_also = dig[4]   # a second AnKing card on the same fact: the digoxin card must keep both
+as_anking_note("{{c1::Digoxin}} inhibits the cardiac Na+/K+ ATPase", digoxin_also)
 as_anking_note("{{c1::Lithium}} can cause nephrogenic diabetes insipidus by ADH resistance", lithium_true)
 as_anking_note("{{c1::Lithium}} is a mood stabilizer", lit[0])
 
@@ -108,9 +108,11 @@ def _timer(delay, func, repeat, *args, **kwargs):
     t = QTimer(app); t.setSingleShot(not repeat); t.timeout.connect(func); t.start(delay); return t
 mw.progress = types.SimpleNamespace(timer=_timer)
 aqt.mw = mw
-af._ask_ai = lambda text, on_done: True
-af._ai_name = lambda: "ChatGPT"
 aqt.dialogs = types.SimpleNamespace(open=lambda name, parent, **kw: None)
+to_move = []   # what Move to subdeck is handed; its question is answered No, so nothing moves
+_plan_move = af.plan_move
+af.plan_move = lambda col_, src, anking, note_ids: (to_move.append(list(note_ids)), _plan_move(col_, src, anking, note_ids))[1]
+af.ask_move = lambda text: False
 
 def open_window(steps):
     seen = {}
@@ -166,8 +168,10 @@ def with_sapbert(p, seen):
     seen["low"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
     seen["requests_for_cutoff"] = len(requests_seen) - n
     seen["saved"] = config.get("sapbert_min_score")
-    c = cache_mod.load(col.path)
-    seen["cached"] = set(cache_mod.kept_anking_ids(c)) if c else set()
+    # What Move to subdeck would move (answering No to its question, so nothing moves).
+    to_move.clear()
+    p["buttons"]["Move to subdeck"].click(); app.processEvents()
+    seen["to_move"] = set(to_move[-1]) if to_move else set()
     # Tick a system none of the matches is in: SapBERT's matches are filtered by it.
     h = p["hints"]
     for i in range(h.count()):
@@ -188,8 +192,8 @@ check("the offline-only Concept match column is hidden for SapBERT results", see
 check("cutoff 0.99: the matches drop out at once and there's nothing to move",
       all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
       and not seen["high_move"] and "Score 0.99 and up" in seen["high_headline"])
-check("cutoff back to 0.50: they come back", seen["low"][0] == af.plain(anking_text[digoxin_true])
-      and seen["low"][1] == af.plain(anking_text[lithium_true]))
+check("cutoff back to 0.50: they come back", seen["low"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])})
+      and seen["low"][1].split("\n")[0] == af.plain(anking_text[lithium_true]))
 check("changing the cutoff doesn't ask SapBERT again", seen["requests_for_cutoff"] == 0)
 check("the cutoff is remembered in the add-on's config", seen["saved"] == 0.5)
 check("image occlusion ids aren't shown as card text",
@@ -198,14 +202,18 @@ check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_s
 check("the headline says SapBERT compared each card with all of AnKing", af.SAPBERT_NOTE in seen["headline"])
 rows = seen["rows"]
 check("digoxin card: its AnKing card, with a SapBERT score",
-      rows[0][1] == af.plain(anking_text[digoxin_true]) and float(rows[0][2]) >= 0.5)
-check("lithium card: its AnKing card", rows[1][1] == af.plain(anking_text[lithium_true]))
+      rows[0][1].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and float(rows[0][2]) >= 0.5)
+check("lithium card: its AnKing card", rows[1][1].split("\n")[0] == af.plain(anking_text[lithium_true]))
 check("the nonsense card has no match", rows[2][1] in ("No close match", "No AnKing match for the same concept"))
-check("matches saved to the match cache (for Check with AI / Move to subdeck)",
-      seen["cached"] >= {digoxin_true, lithium_true})
+check("one card, many AnKing cards: Move to subdeck would move both digoxin AnKing cards (and the lithium one)",
+      seen["to_move"] >= {digoxin_true, digoxin_also, lithium_true})
+check("... and its row says so under the best match", "+1 more AnKing card (" in rows[0][1]
+      or "+2 more AnKing cards (" in rows[0][1])
+check("the '+N more' note", (af.more_matches_text([0.86, 0.82]), af.more_matches_text([0.9]), af.more_matches_text([]))
+      == ("+2 more AnKing cards (0.86, 0.82)", "+1 more AnKing card (0.90)", ""))
 check("Move to subdeck is ready", seen["move"])
 check("a ticked system hint filters SapBERT's matches (only the Cardio card keeps its match)",
-      seen["cardio_rows"][0] == af.plain(anking_text[digoxin_true]) and seen["cardio_rows"][1] == "No close match")
+      seen["cardio_rows"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and seen["cardio_rows"][1] == "No close match")
 check("finding matches didn't change the collection", snapshot() == before)
 
 print("== unticked: offline")

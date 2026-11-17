@@ -8,8 +8,8 @@ The heavy work runs on the SapBERT service (sapbert_server/), not on the user's 
 2. Shortlist (fallback, when the service has no AnKing index, answering 409): the bundled AnKing finder shortlists
    SHORTLIST AnKing notes per card (offline), and their text from the user's AnKing deck goes along to be re-ranked.
 
-Either way the ranking becomes the finder's usual results (best AnKing notes per card, with SapBERT scores), saved
-to the AnKing match cache, so Check with AI and Move to subdeck work as before. The service keeps nothing.
+Either way the ranking becomes the finder's usual results (best AnKing notes per card, with SapBERT scores),
+and Move to subdeck works on them as before. The service keeps nothing.
 """
 
 from __future__ import annotations
@@ -21,12 +21,11 @@ import urllib.request
 from typing import Any, Callable
 
 SHORTLIST = 20          # AnKing candidates per card that SapBERT re-ranks (fallback mode)
-SEARCH_K = 30           # whole-AnKing mode: matches asked for per card, before dropping notes not in the user's deck
-TOP_K = 5               # ranked candidates kept per card
+SEARCH_K = 50           # whole-AnKing mode: matches asked for per card, before dropping notes not in the user's deck
+TOP_K = 30              # ranked candidates kept per card (every one above the cutoff can be kept)
 MIN_SCORE = 0.80        # SapBERT cosine for "this AnKing note fits". From hand-judging 48 matches on 3 real decks
                         # (6,818 cards): ~0/12 same concept at 0.55-0.65, ~2/12 at 0.65-0.75, ~7/12 at 0.75-0.85, ~12/12 above
-REL_MARGIN = 0.05       # keep matches within this of the card's best (SapBERT scores sit closer together)
-KEEP = 3                # AnKing notes kept per card for the subdeck
+KEEP = 30               # AnKing notes kept per card: every match at or above the cutoff, up to this many
 TIMEOUT = 120           # seconds; a sleeping cloud container needs time to start
 MAX_QUERIES = 100       # cards per request (the service allows 2000): ~15 s each on 2 CPUs, well inside TIMEOUT
 MAX_CANDIDATES = 40000
@@ -101,8 +100,8 @@ def apply(lexical: list[dict], bodies: list[dict], responses: list[dict]) -> lis
 
 
 def select(results: list[dict], min_score: float | None = None) -> dict:
-    """Like AnKingIndex.select, with SapBERT's thresholds. min_score = the cutoff (default MIN_SCORE; the Find window
-    lets the user change it)."""
+    """Which AnKing notes each card keeps: EVERY match at or above the cutoff (up to KEEP), best first, so one card can
+    match several AnKing cards. min_score = the cutoff (default MIN_SCORE; the Find window lets the user change it)."""
     cutoff = MIN_SCORE if min_score is None else float(min_score)
     best: dict[int, float] = {}
     per, unmatched = [], []
@@ -112,8 +111,7 @@ def select(results: list[dict], min_score: float | None = None) -> dict:
             unmatched.append(i)
             per.append([])
             continue
-        top = ms[0]["score"]
-        keep = [m for m in ms if m["score"] >= cutoff and m["score"] >= top - REL_MARGIN][:KEEP]
+        keep = [m for m in ms if m["score"] >= cutoff][:KEEP]
         per.append([m["note_id"] for m in keep])
         for m in keep:
             best[m["note_id"]] = max(best.get(m["note_id"], -1.0), m["score"])

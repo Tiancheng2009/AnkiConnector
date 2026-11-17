@@ -32,9 +32,7 @@ pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["c
 spec = importlib.util.spec_from_file_location("claude_anki_mcp.pdf_finder", os.path.join(ROOT, "pdf_finder.py"))
 pf = importlib.util.module_from_spec(spec); sys.modules[spec.name] = pf; spec.loader.exec_module(pf)
 af = sys.modules["claude_anki_mcp.anking_finder"]
-cache_mod = sys.modules["claude_anki_mcp.anking_cache"]
 tmp = tempfile.mkdtemp()
-cache_mod.PATH = os.path.join(tmp, "anking_matches.json")  # not the repo's user_files
 
 print("== helpers")
 check("AnKing's Step 1 tags count", pf.is_step1_tagged("#AK_Step1_v12::#B&B::Cardio::Pharm other")
@@ -67,11 +65,8 @@ check("summary for a PDF without text points to OCR", "OCR" in pf.summary_text([
 check("summary names the best systems and counts passages", pf.summary_text([("Cardio", 2)], "x", 3, 5, 3, 2) ==
       "Best fitting AnKing systems: Cardio (2 passages).\n2 of 5 passages (3 pages) matched 2 Step 1 AnKing notes in "
       "your AnKing deck; 3 had no close match.")
-req = pf.ai_request("Cardio lecture 3", 4)
-check("the AI request names the PDF and the tools, and carries no PDF text", '"Cardio lecture 3"' in req
-      and "anking_matches tool" in req and "anking_matches_prune" in req and "done=true" in req)
-check("copy has a header and no stray tabs", pf.results_tsv([("p. 1: a\tb", "c", "0.50", "", "Renal", "x")]).splitlines()
-      == ["PDF passage\tBest AnKing match\tScore\tConcept match\tSystem\tAI check", "p. 1: a b\tc\t0.50\t\tRenal\tx"])
+check("copy has a header and no stray tabs", pf.results_tsv([("p. 1: a\tb", "c", "0.50", "", "Renal")]).splitlines()
+      == ["PDF passage\tBest AnKing match\tScore\tConcept match\tSystem", "p. 1: a b\tc\t0.50\t\tRenal"])
 
 print("== reading a real PDF")
 lecture = [["Cardio and Renal review", "Digoxin inhibits the Na+/K+ ATPase in cardiac myocytes, which",
@@ -149,6 +144,7 @@ add_anking("{{c1::Digoxin}} (Step 2 only)", best[0], ["#AK_Step2_v12::Cardio"])
 mine = col.decks.id("My notes")
 n = col.new_note(cloze); n["Text"] = "{{c1::My own}} card"; col.add_note(n, mine)
 notes_before = col.note_count()
+# The lithium passage has two Step 1 matches above the 0.80 cutoff: both are kept (a passage can match several).
 answers.update({"nephrotic": [(best[1], 0.93), (best[0], 0.9)], "lithium": [(best[2], 0.9), (best[1], 0.82)],
                 "beta": [(best[0], 0.9)], "warfarin": [(best[2], 0.5)]})
 
@@ -165,22 +161,6 @@ def _timer(delay, func, repeat, *args, **kwargs):  # what tooltip() uses
 mw.progress = types.SimpleNamespace(timer=_timer)
 mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config), writeConfig=lambda k, c: config.update(c))
 aqt.mw = mw
-requests = []
-ai_plan = {"remove": set(), "answer": True}
-def ai_check(remove_anking=()):
-    """Stand-in for ChatGPT/Claude: read the cache, remove the pairs whose AnKing note is in remove_anking, finish."""
-    cache = cache_mod.load(col.path)
-    seen["ai_saw"] = cache_mod.view(cache)
-    cache_mod.prune(cache, [p["pair"] for p in cache["pairs"] if p["anking_note"]["note_id"] in remove_anking], done=True)
-    cache_mod.save(cache)
-def fake_ai(text, on_done):
-    requests.append(text)
-    on_done(True, "")
-    if ai_plan["answer"]:
-        QTimer.singleShot(800, lambda: ai_check(ai_plan["remove"]))
-    return True
-pf._ask_ai = fake_ai
-pf._ai_name = lambda: "Claude"
 opened = []
 aqt.dialogs = types.SimpleNamespace(open=lambda name, parent, **kw: opened.append((name, kw)))
 asked = []
@@ -191,8 +171,7 @@ def pump(until, seconds=20):
         app.processEvents(); time.sleep(0.02)
 
 seen = {}
-def drive(path, answer=True, remove=(), tick=None, ask=True):
-    ai_plan["remove"] = set(remove)
+def drive(path, answer=True, tick=None, ask=True):
     def go():
         d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
         labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
@@ -216,15 +195,12 @@ def drive(path, answer=True, remove=(), tick=None, ask=True):
                         hints.item(i).setCheckState(Qt.CheckState.Checked)
             box = d.findChild(QDoubleSpinBox, "sapbert_cutoff")
             seen["cutoff_default"] = box.value() if box else None
-            seen["check_hidden_before"] = buttons["Check with AI"].isHidden()
-            requests.clear()
+            seen["buttons"] = set(buttons)
             buttons["Find matches"].click()
             pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
             app.processEvents()
-            seen["requests_after_find"] = len(requests)
             seen["move_after_find"] = buttons["Move to subdeck"].isEnabled()
-            seen["check_after_find"] = (not buttons["Check with AI"].isHidden(), buttons["Check with AI"].isEnabled())
-            seen["rows"] = [[table.item(r, c).text() for c in range(6)] for r in range(table.rowCount())]
+            seen["rows"] = [[table.item(r, c).text() for c in range(5)] for r in range(table.rowCount())]
             seen["find_headline"] = labels()
             seen["move_before"] = (not buttons["Move to subdeck"].isHidden(), buttons["Move to subdeck"].isEnabled())
             buttons["Show in Browser"].click()
@@ -232,12 +208,6 @@ def drive(path, answer=True, remove=(), tick=None, ask=True):
             seen["clip"] = QApplication.clipboard().text()
             if not ask:
                 return
-            buttons["Check with AI"].click()
-            seen["check_after_click"] = (len(requests), buttons["Check with AI"].isEnabled())
-            seen["ask_headline"] = labels()
-            pump(lambda: "The AI checked the matches" in labels(), 15)
-            seen["reload_headline"] = labels()
-            seen["reload_rows"] = [[table.item(r, c).text() for c in range(6)] for r in range(table.rowCount())]
             seen["move_enabled"] = buttons["Move to subdeck"].isEnabled()
             pf.ask_move = lambda text: (asked.append(text), answer)[1]
             buttons["Move to subdeck"].click()
@@ -265,23 +235,13 @@ check("a match without a Step 1 tag doesn't count", seen["rows"][0][1] == "No cl
       and seen["rows"][3][1] == "No close Step 1 match")
 check("headline counts passages and Step 1 notes", "2 of 4 passages (3 pages) matched 2 Step 1 AnKing notes" in seen["find_headline"])
 check("a Cutoff box is there, at the deck window's default", seen["cutoff_default"] == 0.8)
-check("Check with AI is hidden until Find matches, then shows and is on", seen["check_hidden_before"]
-      and seen["check_after_find"] == (True, True))
-check("Move shows up and is on right after Find matches, with no AI check needed", seen["move_before"] == (True, True)
-      and seen["move_after_find"])
-check("Find matches doesn't ask the AI or open the sidebar", seen["requests_after_find"] == 0
-      and "Asking" not in seen["find_headline"])
-check("matches say they're not checked yet", all(r[5] == "Not checked" for r in seen["rows"] if r[2]))
-check("clicking Check with AI is what asks the AI, once", seen["check_after_click"] == (1, False)
-      and "Asking Claude in the AI sidebar to check the 2 match pairs" in seen["ask_headline"]
-      and '"Cardio lecture 3"' in requests[-1] and "minimal change" not in requests[-1].lower())
-check("the AI sees page-labelled passages through the same cache tools", seen["ai_saw"]["your_deck"] == "Cardio lecture 3"
-      and [i["your_note"][:5] for i in seen["ai_saw"]["items"]] == ["p. 2:", "p. 3:"])
-check("the saved cache is marked as coming from a PDF", cache_mod.load(col.path).get("source") == "pdf")
+check("no Check with AI or Reload button: nothing goes to an AI", not ({"Check with AI", "Reload"} & seen["buttons"]))
+check("Move shows up and is on right after Find matches", seen["move_before"] == (True, True) and seen["move_after_find"])
+check("a passage keeps every Step 1 match above the cutoff: the lithium passage shows '+1 more'",
+      "+1 more AnKing card (0.82)" in seen["rows"][2][1])
 check("Show in Browser opens the Step 1 matches", opened and sorted(col.find_notes(opened[-1][1]["search"][0])) == sorted(best[1:3]))
 check("Copy results gives a table", seen["clip"].startswith("PDF passage\tBest AnKing match") and len(seen["clip"].splitlines()) == 5)
-check("once the AI is done, the window reloads by itself and Move turns on",
-      "kept 2 of 2 pairs" in seen["reload_headline"] and seen["move_enabled"])
+check("Move is on", seen["move_enabled"])
 check("it asks first, naming the subdeck after the PDF", asked and 'into "AnKing Step Deck::Cardio lecture 3"?' in asked[-1])
 check("answering No moves nothing", deck_of(best[1]) == ["AnKing Step Deck"]
       and col.decks.id_for_name("AnKing Step Deck::Cardio lecture 3") is None)
@@ -294,13 +254,12 @@ check("every passage was searched against the whole of AnKing", all(b.get("searc
 check("only Step 1 tagged notes in the AnKing deck can be matched",
       sorted(pf._step1_all(col, af._anking_deck_ids(col, ["AnKing Step Deck"]))) == sorted(best[1:3]))
 
-drive(pdf, answer=True, remove={best[2]})
-check("Yes moves the kept matches into the PDF's subdeck", deck_of(best[1]) == ["AnKing Step Deck::Cardio lecture 3"])
-check("a match the AI removed stays where it is", deck_of(best[2]) == ["AnKing Step Deck"]
-      and any(r[5] == "Not the same concept" for r in seen["reload_rows"]))
+drive(pdf, answer=True)
+check("Yes moves every kept match into the PDF's subdeck", deck_of(best[1]) == ["AnKing Step Deck::Cardio lecture 3"]
+      and deck_of(best[2]) == ["AnKing Step Deck::Cardio lecture 3"])
 check("the Step 2 only note is never moved", deck_of(best[0]) == ["AnKing Step Deck"])
-check("the window says what moved", "Moved 1 card into AnKing Step Deck::Cardio lecture 3" in seen["move_headline"]
-      and seen["move_after"] is False)
+check("the window says what moved (all 3 cards of the 2 notes)",
+      "Moved 3 cards into AnKing Step Deck::Cardio lecture 3" in seen["move_headline"] and seen["move_after"] is False)
 check("one Edit > Undo step", col.undo_status().undo == pf.UNDO_LABEL)
 check("your own decks are never touched", {col.decks.name(c.did) for c in
       (col.get_card(cid) for cid in col.find_cards('"deck:My notes"'))} == {"My notes"})
@@ -309,7 +268,7 @@ check("undo puts the cards back", deck_of(best[1]) == ["AnKing Step Deck"])
 pf.ask_move = None
 
 print("== the Cutoff box")
-served.clear(); requests.clear()
+served.clear()
 def drive_cutoff(path):
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
@@ -332,7 +291,6 @@ def drive_cutoff(path):
         box.setValue(0.5)
         app.processEvents()
         seen["c_rows_050"] = rows()
-        seen["c_requests"] = len(requests)
     finally:
         d.accept()
 QTimer.singleShot(50, lambda: drive_cutoff(pdf))
@@ -344,14 +302,11 @@ check("raising the cutoff drops the weaker match at once, without asking SapBERT
       and seen["c_served_after"] == seen["c_served"] and "Kept: Score 0.92 and up" in seen["c_note2"])
 check("the cutoff is remembered in the add-on's config", seen["c_saved"] == 0.92)
 check("lowering it brings matches back", seen["c_rows_050"][2].startswith("Lithium"))
-check("changing the cutoff never asks the AI", seen["c_requests"] == 0)
 config.pop("sapbert_min_score", None)
 
 print("== no Wi-Fi")
 config["sapbert_url"] = DEAD
 served.clear()
-cache_before = cache_mod.load(col.path)
-requests.clear()
 def drive_offline(path):
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
@@ -375,8 +330,7 @@ pf.show_window()
 check("opening the window offline says matching needs internet", "needs an internet connection" in seen["offline_open"])
 check("Find matches offline stops with a Wi-Fi message and no results", "Connect to Wi-Fi" in seen["offline_find"]
       and seen["offline_rows"] == 0)
-check("offline, nothing is sent, the AI isn't asked and the saved matches are untouched", not served and not requests
-      and cache_mod.load(col.path) == cache_before)
+check("offline, nothing is sent", not served)
 config["sapbert_url"] = URL
 
 config["sapbert_url"] = ""
@@ -412,20 +366,6 @@ with open(broken, "wb") as f:
 drive(broken)
 check("a broken PDF says it couldn't be read, without crashing", "Couldn't read the PDF" in seen["picked"]
       or "No text found" in seen["picked"])
-
-print("== matches saved by Find matching AnKing cards (a deck) aren't reloaded here")
-deck_cache = cache_mod.build("Pharm", col.path, [{"your_note": {"note_id": 1, "text": "x"},
-                                                  "anking": [{"note_id": best[1], "text": "y", "score": 0.5, "system": "Renal"}]}])
-cache_mod.save(deck_cache)
-def drive_reload():
-    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
-    try:
-        seen["reload_on"] = {b.text(): b for b in d.findChildren(QPushButton)}["Reload"].isEnabled()
-    finally:
-        d.accept()
-QTimer.singleShot(50, drive_reload)
-pf.show_window()
-check("Reload stays off for a deck's matches", seen["reload_on"] is False)
 
 check("sys.path unchanged after everything", sys.path == path_before)
 check("no errors inside the window", not slot_errors)
