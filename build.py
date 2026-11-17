@@ -12,7 +12,7 @@ import zipfile
 from aqt import mw
 from aqt.qt import QColor, QFont, QImage, QPainter, QRectF, Qt
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ADDON = os.path.join(mw.addonManager.addonsFolder(), "claude_anki_mcp")
 OUT = os.path.dirname(os.path.abspath(BUILD_SCRIPT))  # noqa: F821 - set by the caller
 SKIP = {"meta.json", "user_files", "__pycache__", "build.py", ".gitignore", "CHANGELOG.md"}
@@ -27,7 +27,7 @@ def build_ankiaddon() -> str:
                 z.write(full, name)
         bundle = os.path.join(ADDON, "anking_bundle")  # the AnKing matcher used by anking_finder.py
         for name in sorted(os.listdir(bundle)):
-            if os.path.isfile(os.path.join(bundle, name)) and name.endswith((".py", ".gz")):
+            if os.path.isfile(os.path.join(bundle, name)) and name.endswith((".py", ".gz", ".txt")):
                 z.write(os.path.join(bundle, name), f"anking_bundle/{name}")
         pdf = os.path.join(ADDON, "pdf_bundle")  # pypdf, used by pdf_finder.py to read PDFs
         for folder, _, names in os.walk(pdf):

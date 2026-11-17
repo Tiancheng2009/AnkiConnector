@@ -56,11 +56,6 @@ approve each app in Anki. Only works while Anki is open.
 **relay_url** – the AIConnector relay this add-on uses for remote access. Set by whoever publishes the add-on; you
 normally don't change it. Empty means remote access isn't available.
 
-**sapbert_token** / **sapbert_url** – used by AIConnector > Find AnKing cards for a PDF, which ranks matches with
-SapBERT on a server and so needs internet. `sapbert_token` is the access token (a Hugging Face token by default) and
-`sapbert_url` the embedding endpoint; leave `sapbert_url` empty for Hugging Face's SapBERT. Only PDF passages and
-AnKing note text are sent.
-
 **macos_power_saving** – macOS only; ignored on Windows and Linux.
 
 - `true` (default): normal macOS behaviour. To save power, macOS puts apps you aren't looking at to sleep
@@ -76,10 +71,27 @@ bottom of the review screen that asks the AI about the front of the card you're 
 **AIConnector > AI sidebar settings...**.
 
 - **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
-- **sidebar_prompt** – text put before the card (default `"Help me understand this Anki flashcard:"`).
+- **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions: for a
+  histology image or diagram, the 3 main things to look for; use your lecture PDFs if the AI has them (and say which
+  lecture), otherwise search the web for at most 3 big main points.
+- **sidebar_projects** – your project with your lecture PDFs, per AI, e.g.
+  `{"claude": "https://claude.ai/project/..."}` (a ChatGPT project, Claude project or Gemini Gem address). Explain
+  opens it. Easiest to set in **AI sidebar settings...**.
 - **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Explain. `true`:
   it also opens whenever you start reviewing.
 - **sidebar_stay_signed_in** – `true` (default): the AI's sign-in cookie is kept (in a private folder) so you
   stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
   **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).
+
+**sapbert_url** – where **Find matching AnKing cards** and **Find AnKing cards for a PDF** run SapBERT when you're online (only that window uses it;
+ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
+as remote access (needs internet; your card text goes to the service, which keeps nothing). Empty = SapBERT matching
+off. For testing a service of your own, its address, for example `http://localhost:8080`.
+
+**sapbert_min_score** – the SapBERT score a match needs to be kept (and moved by Move to subdeck), `0.8` by default
+(tested on real decks: 0.85 and up were nearly always the same fact, 0.75-0.85 about 7 in 12). The **Cutoff** box
+next to Find matches changes it (0.50-0.99) and saves it here; the results update at once, without asking SapBERT
+again.
+
+**sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.

@@ -8,12 +8,14 @@
         "grammar_fix_words"
     ],
     "remote_access": false,
-    "sapbert_url": "",
-    "sapbert_token": "",
     "relay_url": "https://aiconnector-relay.tiancheng2009.workers.dev",
     "sidebar_ai": "chatgpt",
-    "sidebar_prompt": "Help me understand this Anki flashcard:",
+    "sidebar_prompt": "",
     "sidebar_show_when_reviewing": false,
     "sidebar_shortcut": "Ctrl+Shift+K",
-    "sidebar_stay_signed_in": true
+    "sidebar_stay_signed_in": true,
+    "sidebar_projects": {},
+    "sapbert_url": "relay",
+    "sapbert_min_score": 0.8,
+    "sapbert_key": ""
 }

@@ -6,6 +6,7 @@
 #   CLOUDFLARE_ACCOUNT_ID  - your Cloudflare account ID
 # Then run this workflow from the Actions tab. It also runs whenever relay/ or the add-on's remote code changes on
 # main, and after deploying it runs the full end-to-end test (tests/test_remote.py) against the live relay.
+# SapBERT matching is switched on by the "Deploy SapBERT" workflow (it sets the relay's secrets; deploys keep them).
 name: Deploy relay
 
 on:
@@ -44,6 +45,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
         run: |
+          # SapBERT matching's SAPBERT_URL / SAPBERT_KEY are Cloudflare secrets set by "Deploy SapBERT"; deploys keep them.
           npx --yes wrangler@4.157.0 deploy 2>&1 | tee deploy.log
           url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -n 1)
           echo "Relay address: ${url:-(see the log above)}"

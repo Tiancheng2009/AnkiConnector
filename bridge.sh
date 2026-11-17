@@ -36,7 +36,7 @@ offline_reply() {
             version=$(json_value protocolVersion "$line")
             [ -n "$version" ] || version='"2025-06-18"'
             note=$(json_string "Anki is not running right now ($reason). Ask the user to open Anki, then retry.")
-            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":%s,"capabilities":{"tools":{}},"serverInfo":{"name":"anki-plus","version":"0.1.0"},"instructions":%s}}\n' "$id" "$version" "$note"
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":%s,"capabilities":{"tools":{}},"serverInfo":{"name":"anki-plus","version":"0.2.0"},"instructions":%s}}\n' "$id" "$version" "$note"
             ;;
         ping)
             printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"

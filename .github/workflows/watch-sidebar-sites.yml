@@ -7,6 +7,8 @@
 #   downloads the list).
 # - broken and no fix found: opens an issue (one per site); closed again automatically once that site checks out.
 #
+# It always checks main's code and selectors (what users get), even though it runs from the default branch (beta-dev).
+#
 # Security:
 # - No account is signed in here, and no cookies, passwords or other secrets are used or stored: the check sees
 #   what a signed-out visitor sees. (Claude needs signing in, so it shows as "couldn't check"; check it signed in
@@ -43,6 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: main
           persist-credentials: false
 
       - uses: actions/setup-python@v6
@@ -80,6 +83,8 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main
 
       - uses: actions/download-artifact@v4
         with:

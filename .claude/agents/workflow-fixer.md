@@ -30,6 +30,10 @@ Repository facts:
    every suite in one step, so the failing suite is usually hundreds of lines above the end. Search the whole log for
    `##[error]`, `::error` and `FAIL` lines and write down every failing suite/step and every failing check name.
    That list is the failure you must fix.
+   For Daily tests, also read the **preflight** job first (its log, or the `Tests failed. Pre-flight saw` error on
+   the test job). It reports the environment of that run: network, GitHub's status, runner and browser speed, and
+   fresh upstream releases (scripts/preflight.py). A flagged item there is your first suspect, and it tells you
+   what to simulate locally in step 4 (e.g. a slow runner: run the suite with `taskset -c 0`).
 3. Read the workflow YAML and identify the exact failing step and command.
 4. **Reproduce locally** by running that same command (install deps first if missing). Record the failing output.
    It only counts as reproduced if the **same suite fails with the same check names** as on GitHub. If it passes

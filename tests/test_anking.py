@@ -1,5 +1,6 @@
-"""AIConnector > Find matching AnKing cards: the helpers, the bundled matcher, and the real window (Anki's Qt, no
-screen) against a real collection. Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1.
+"""AIConnector > Find matching AnKing cards: the helpers, the match cache, the bundled matcher, and the real window
+(Anki's Qt, no screen) against a real collection. The main path is offline (Find matches, then Move to subdeck,
+never asking an AI); the optional Check with AI is driven with a stand-in AI that works through the match cache. Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1.
 Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -35,14 +36,22 @@ names = ["AnKing Step Deck", "AnKing Step Deck::Cardio", "ankingmed", "AnKing::R
          "Pharm::AnKing extras", "Default", "bio::Cells"]
 check("the AnKing deck (any of its download names, any case) and its subdecks are left out of the picker",
       af.deck_choices(names) == ["bio::Cells", "Default", "My AnKing notes", "Pharm::AnKing extras"])
+tree = af.deck_tree(["Anatomy::Clark", "Anatomy", "Default", "Anatomy::Clark::Upper limb", "bio::Cells"])
+check("deck picker nests decks like Anki's deck list",
+      [(n["label"], [c["label"] for c in n["children"]]) for n in tree] == [("Anatomy", ["Clark"]), ("bio", ["Cells"]), ("Default", [])]
+      and tree[0]["children"][0]["children"][0]["name"] == "Anatomy::Clark::Upper limb")
+check("a parent that isn't offered is shown but can't be picked",
+      tree[1]["pickable"] is False and tree[1]["children"][0]["pickable"] is True and tree[0]["pickable"] is True)
+check("deck filter: every word, any case, anywhere in the full name",
+      af.deck_matches_filter("Anatomy::Clark::Upper limb", "clark LIMB") and not af.deck_matches_filter("Anatomy::Clark", "limb"))
 check("the AnKing deck is found under each download name", af.anking_decks(names) == ["AnKing Step Deck", "ankingmed"])
 check("no AnKing deck: nothing to match to", af.anking_decks(["Default", "My AnKing notes"]) == [])
 check("cloze note: matches its Text field", af.note_text([("Text", "{{c1::Digoxin}} x"), ("Extra", "e")]) == "{{c1::Digoxin}} x")
 check("basic note: Front plus Back", af.note_text([("Front", "Q?"), ("Back", "A")]) == "Q? A")
 check("other note types: first two fields", af.note_text([("Term", "t"), ("Def", "d"), ("X", "x")]) == "t d")
 check("plain text for the table", af.plain("<b>{{c1::Lithium::drug}}</b>&nbsp;causes") == "Lithium causes")
-check("copy has a header and no stray tabs", af.results_tsv([("a\tb", "c", "0.50", "Renal", "Same concept (1)")]).splitlines()
-      == ["Your card\tBest AnKing match\tScore\tSystem\tAI check", "a b\tc\t0.50\tRenal\tSame concept (1)"])
+check("copy has a header and no stray tabs", af.results_tsv([("a\tb", "c", "0.50", "0.90", "Renal", "Same concept (1)")]).splitlines()
+      == ["Your card\tBest AnKing match\tScore\tConcept match\tSystem\tAI check", "a b\tc\t0.50\t0.90\tRenal\tSame concept (1)"])
 
 print("== the match cache")
 cache = cache_mod.build("Pharm", "/c.anki2", [
@@ -61,15 +70,24 @@ r = cache_mod.prune(cache, [2, 3, 99])
 check("pruning removes pairs, reports unknown numbers, isn't finished yet",
       r == {"removed": [2, 3], "unknown": [99], "pairs_left": 1, "checked": False})
 check("rows show what's left; a note of yours with nothing left says so", cache_mod.rows(cache) == [
-      ("mine A", "ak 11", "0.60", "Renal", "Not checked yet (1)"),
-      ("mine B" * 50, "No match left after the AI check", "", "", "Not the same concept")])
+      ("mine A", "ak 11", "0.60", "", "Renal", "Not checked (1)"),
+      ("mine B" * 50, "No match left after the AI check", "", "", "", "Not the same concept")])
 cache_mod.prune(cache, [], done=True)
-check("done marks it checked", cache["checked"] and cache_mod.rows(cache)[0][4] == "Same concept (1)")
+check("done marks it checked", cache["checked"] and cache_mod.rows(cache)[0][5] == "Same concept (1)")
 check("kept AnKing notes, once each", cache_mod.kept_anking_ids(cache) == [11])
 cache_mod.save(cache)
 check("saved and loaded for the same collection only", cache_mod.load("/c.anki2") == cache and cache_mod.load("/other.anki2") is None)
 os.remove(cache_mod.PATH)
 check("no cache: nothing to load", cache_mod.load("/c.anki2") is None)
+fresh = cache_mod.build("Pharm", "/c.anki2", [{"your_note": {"note_id": 1, "text": "a"},
+                                              "anking": [{"note_id": 11, "text": "b", "score": 0.5}]}])
+check("Reload headline, no AI used: the matches can be moved as they are",
+      "(not checked by an AI). Move to subdeck moves them" in af.reload_text(fresh, 1))
+fresh["ai_requested"] = True
+check("Reload headline, AI still checking: Move moves what's left now", "The AI is checking" in af.reload_text(fresh, 1)
+      and "moves what's left now" in af.reload_text(fresh, 1) and cache_mod.rows(fresh)[0][5] == "Checking... (1)")
+fresh["checked"] = True
+check("Reload headline, AI done", "The AI checked the matches from Pharm and kept 1 of 1 pairs" in af.reload_text(fresh, 1))
 
 check("summary for an empty deck", "no cards" in af.summary_text([], 0, 0, 0, 0))
 
@@ -110,6 +128,7 @@ lithium_best = found["results"][2]["matches"][0]["note_id"]
 as_anking_note("{{c1::Lithium}} causes {{c2::nephrogenic DI}}", lithium_best)
 # A second deck of yours that overlaps with the first: only the nephrotic card.
 peds = col.decks.id("Peds")
+col.decks.id("Peds::Renal")  # nested, for the deck picker's tree
 n = col.new_note(cloze); n["Text"] = cards[1]; col.add_note(n, peds)
 # The digoxin card's best match exists in the collection, but in another deck: it must not count as a match.
 digoxin_best = found["results"][0]["matches"][0]["note_id"]
@@ -162,7 +181,34 @@ def drive():
         pump(lambda: buttons["Find matches"].isEnabled())
         seen["hints"] = [hints.item(i).data(Qt.ItemDataRole.UserRole) for i in range(hints.count())]
         seen["checkable"] = all(hints.item(i).flags() & Qt.ItemFlag.ItemIsUserCheckable for i in range(hints.count()))
-        box.setCurrentText("My Step 1 deck")
+        # The dropdown is a deck tree: Peds::Renal sits under Peds, collapsed; click it there.
+        from aqt.qt import QTreeWidget
+        from PyQt6.QtTest import QTest
+        box.showPopup(); app.processEvents()
+        tree = box._popup.findChild(QTreeWidget)
+        tops = {tree.topLevelItem(i).text(0): tree.topLevelItem(i) for i in range(tree.topLevelItemCount())}
+        seen["tree_tops"] = sorted(tops)
+        peds_item = tops["Peds"]
+        seen["nested"] = [peds_item.child(i).text(0) for i in range(peds_item.childCount())]
+        seen["collapsed"] = not peds_item.isExpanded()
+        peds_item.setExpanded(True); app.processEvents()
+        renal = peds_item.child(0)
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualItemRect(renal).center())
+        app.processEvents()
+        seen["clicked"] = box.currentText()
+        seen["closed"] = box._popup is None
+        # Close and reopen at once: the old dropdown's cleanup must not wipe out the new one.
+        box.showPopup(); app.processEvents(); box.hidePopup(); box.showPopup()
+        for _ in range(5):
+            app.processEvents()
+        seen["reopened"] = box._popup is not None and box._popup.isVisible()
+        box.hidePopup(); app.processEvents()
+        # Type to filter, Enter picks the first match.
+        box.showPopup(); app.processEvents()
+        QTest.keyClicks(app.focusWidget(), "step 1")
+        QTest.keyClick(app.focusWidget(), Qt.Key.Key_Return)
+        app.processEvents()
+        seen["filtered"] = box.currentText()
         labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
         seen["count"] = "4 notes" in labels()
         buttons["Find matches"].click()
@@ -179,7 +225,7 @@ def drive():
                 hints.item(i).setCheckState(Qt.CheckState.Checked)
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() == 4)
-        seen["hinted_systems"] = {table.item(r, 3).text() for r in range(4)} - {""}
+        seen["hinted_systems"] = {table.item(r, 4).text() for r in range(4)} - {""}
     finally:
         d.accept()
 
@@ -188,6 +234,12 @@ af.show_window()
 
 check("window title", seen.get("title") == "AIConnector: Find matching AnKing cards")
 check("deck list leaves out the AnKing deck", "My Step 1 deck" in seen["decks"] and not any("AnKing" in x for x in seen["decks"]))
+check("deck dropdown is a tree: top-level decks only, subdecks nested and collapsed",
+      "Peds" in seen["tree_tops"] and "Peds::Renal" not in seen["tree_tops"] and seen["nested"] == ["Renal"] and seen["collapsed"])
+check("clicking a subdeck in the tree picks it (full name) and closes the dropdown",
+      seen["clicked"] == "Peds::Renal" and seen["closed"])
+check("closing and at once reopening the dropdown keeps the new one open", seen["reopened"])
+check("typing in the dropdown filters it; Enter picks the match", seen["filtered"] == "My Step 1 deck")
 check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing Step Deck</b>" in seen["target"])
 check("hint list: the 14 systems, each tickable", len(seen["hints"]) == 14 and "Cardio" in seen["hints"] and seen["checkable"])
 check("shows how many notes the deck has", seen["count"])
@@ -215,32 +267,41 @@ def ai_check(remove_anking=()):
     cache_mod.prune(cache, [p["pair"] for p in cache["pairs"] if p["anking_note"]["note_id"] in remove_anking], done=True)
     cache_mod.save(cache)
 
-def drive_move(deck, answer, remove_anking=(), by_hand=False):
-    ai_plan.update(remove=set(remove_anking), answer=not by_hand)
+def drive_move(deck, answer, remove_anking=(), ai="off"):
+    """ai: "off" (no internet: Find, then Move), "button" (Check with AI; the window reloads by itself) or
+    "by_hand" (the user asked their AI themselves, then clicks Reload)."""
+    ai_plan.update(remove=set(remove_anking), answer=True)
     def go():
         d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
         try:
             box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
             buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+            labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
             pump(lambda: buttons["Find matches"].isEnabled())
-            seen["move_hidden"] = buttons["Move to subdeck"].isHidden()
+            seen["hidden_before"] = buttons["Move to subdeck"].isHidden() and buttons["Check with AI"].isHidden()
             box.setCurrentText(deck)
+            n_requests = len(requests)
             buttons["Find matches"].click()
             pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
-            seen["find_headline"] = " ".join(l.text() for l in d.findChildren(QLabel))
-            seen["move_before"] = (not buttons["Move to subdeck"].isHidden(), buttons["Move to subdeck"].isEnabled())
-            if by_hand:   # the user asked their AI themselves, and clicks Reload straight away
+            seen["find_headline"] = labels()
+            seen["after_find"] = (not buttons["Move to subdeck"].isHidden(), buttons["Move to subdeck"].isEnabled(),
+                                  buttons["Check with AI"].isEnabled())
+            seen["ai_asked_by_find"] = len(requests) > n_requests
+            if ai == "button":
+                buttons["Check with AI"].click()
+                seen["asking_headline"] = labels()
+                pump(lambda: "The AI checked the matches" in labels(), 15)   # no clicks: it reloads by itself
+            elif ai == "by_hand":
                 ai_check(remove_anking)
                 buttons["Reload"].click()
-            else:         # nothing to click: the window reloads by itself once the AI is done
-                pump(lambda: "The AI checked the matches" in " ".join(l.text() for l in d.findChildren(QLabel)), 15)
-            seen["reload_headline"] = " ".join(l.text() for l in d.findChildren(QLabel))
-            seen["reload_rows"] = [[table.item(r, c).text() for c in range(5)] for r in range(table.rowCount())]
+            pump(lambda: False, 0.2)
+            seen["reload_headline"] = labels()
+            seen["reload_rows"] = [[table.item(r, c).text() for c in range(6)] for r in range(table.rowCount())]
             af.ask_move = lambda text: (asked.append(text), answer)[1]
             seen["move_enabled"] = buttons["Move to subdeck"].isEnabled()
             buttons["Move to subdeck"].click()
             seen["move_after"] = buttons["Move to subdeck"].isEnabled()
-            seen["move_headline"] = " ".join(l.text() for l in d.findChildren(QLabel))
+            seen["move_headline"] = labels()
         finally:
             d.accept()
     QTimer.singleShot(50, go)
@@ -248,34 +309,33 @@ def drive_move(deck, answer, remove_anking=(), by_hand=False):
 
 before = {nid: deck_of(nid) for nid in (nephro_best, lithium_best)}
 drive_move("Peds", False)
-check("Move to subdeck is hidden until Find matches is clicked, then shows but stays off until the AI check",
-      seen["move_hidden"] and seen["move_before"] == (True, False))
-check("after Find, the AI is asked for you, and the window says it updates by itself",
-      "Asking ChatGPT in the AI sidebar to check the 1 match pair" in seen["find_headline"]
-      and "updates by itself" in seen["find_headline"] and seen["ai_saw"]["your_deck"] == "Peds"
-      and len(seen["ai_saw"]["items"]) == 1)
-check("the request names the deck and the tools, and carries no card text", 'deck "Peds"' in requests[-1]
-      and "anking_matches tool" in requests[-1] and "anking_matches_prune" in requests[-1]
-      and "nephrotic" not in requests[-1].lower() and "minimal change" not in requests[-1].lower())
-check("once the AI is done, the window reloads by itself and Move turns on",
-      "The AI checked the matches from Peds and kept 1 of 1 pairs" in seen["reload_headline"]
-      and seen["reload_rows"][0][4] == "Same concept (1)" and seen["move_enabled"])
+check("Move to subdeck and Check with AI are hidden until Find matches is clicked", seen["hidden_before"])
+check("no internet needed: right after Find, Move to subdeck is on, and the AI isn't asked",
+      seen["after_find"] == (True, True, True) and not seen["ai_asked_by_find"] and not requests
+      and "works offline" in seen["find_headline"])
 check("it asks first, naming the new subdeck", asked and 'into "AnKing Step Deck::Peds"?' in asked[-1]
       and "Edit > Undo" in asked[-1])
 check("answering No moves nothing", {nid: deck_of(nid) for nid in before} == before
       and col.decks.id_for_name("AnKing Step Deck::Peds") is None)
 
 drive_move("Peds", True)
-check("answering Yes moves the match into a new subdeck named like your deck",
-      deck_of(nephro_best) == ["AnKing Step Deck::Peds"] and deck_of(lithium_best) == ["AnKing Step Deck"])
+check("answering Yes moves the match into a new subdeck named like your deck (offline, no AI)",
+      deck_of(nephro_best) == ["AnKing Step Deck::Peds"] and deck_of(lithium_best) == ["AnKing Step Deck"] and not requests)
 check("the window says what moved, and the button turns off", "Moved 1 card into AnKing Step Deck::Peds" in
       seen["move_headline"] and seen["move_after"] is False)
 check("one Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
 
-drive_move("My Step 1 deck", True, remove_anking={lithium_best})
+drive_move("My Step 1 deck", True, remove_anking={lithium_best}, ai="button")
+check("Check with AI (optional) sends one request, with no card text", len(requests) == 1
+      and 'deck "My Step 1 deck"' in requests[-1] and "anking_matches tool" in requests[-1]
+      and "anking_matches_prune" in requests[-1] and "lithium" not in requests[-1].lower()
+      and "Asking ChatGPT in the AI sidebar to check" in seen["asking_headline"])
+check("the AI reads the pairs from the cache, each side labelled", seen["ai_saw"]["your_deck"] == "My Step 1 deck"
+      and all("your_note" in i and "anking_notes" in i for i in seen["ai_saw"]["items"]))
+check("once the AI is done, the window reloads by itself", "The AI checked the matches from My Step 1 deck"
+      in seen["reload_headline"] and any(r[5] == "Not the same concept" for r in seen["reload_rows"]))
 check("a match the AI removed is never moved", deck_of(lithium_best) == ["AnKing Step Deck"]
-      and "Nothing to move." in seen["move_headline"]
-      and any(r[4] == "Not the same concept" for r in seen["reload_rows"]))
+      and "Nothing to move." in seen["move_headline"])
 
 drive_move("My Step 1 deck", True)
 check("overlapping deck: the card already in a subdeck stays where it is", deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
@@ -287,7 +347,7 @@ check("cards outside the AnKing deck are never moved", deck_of(digoxin_best) == 
 check("your own decks are never touched", {col.decks.name(col.get_card(c).did) for nid in col.find_notes('"deck:My Step 1 deck"')
       for c in col.get_note(nid).card_ids()} == {"My Step 1 deck"})
 
-drive_move("My Step 1 deck", True, by_hand=True)
+drive_move("My Step 1 deck", True, ai="by_hand")
 check("Reload by hand still works (and nothing new: nothing to move)", "The AI checked the matches" in seen["reload_headline"]
       and "Nothing to move." in seen["move_headline"]
       and deck_of(lithium_best) == ["AnKing Step Deck::My Step 1 deck"])
@@ -309,13 +369,17 @@ def drive_unsent():
         box.setCurrentText("Peds")
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        buttons["Check with AI"].click()
         seen["unsent"] = " ".join(l.text() for l in d.findChildren(QLabel))
+        seen["unsent_buttons"] = (buttons["Check with AI"].isEnabled(), buttons["Move to subdeck"].isEnabled())
     finally:
         d.accept()
 QTimer.singleShot(50, drive_unsent)
 af.show_window()
 check("it says why and what to ask the AI by hand", "Couldn't ask ChatGPT in the AI sidebar: Finish signing in" in seen["unsent"]
       and '"Check my AnKing matches"' in seen["unsent"])
+check("and Move to subdeck still works without it; Check with AI can be tried again", seen["unsent_buttons"] == (True, True)
+      and "Move to subdeck works without it" in seen["unsent"])
 af._ask_ai = fake_ai
 
 print("== no AnKing deck downloaded")

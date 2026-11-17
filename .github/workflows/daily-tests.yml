@@ -4,11 +4,19 @@
 #
 # GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
 # standard time (CST). Both are scheduled; the "when" job lets only the one that is 04:00 in Chicago that day go
-# ahead. GitHub only runs scheduled workflows from the default branch, and may start them a few minutes late.
+# ahead. GitHub only runs scheduled workflows from the default branch (main), and starts them hours late (measured in
+# November 2026: 6 to 10.5 hours), so other scheduled runs check this one's state first (scripts/daily_tests_status.py).
 #
-# It also runs on every push to a claude/... branch, so a fix Claude pushes (e.g. by the workflow-fixer agent) is
-# tested on GitHub's own runner without anyone having to start a run. A newer push to the same branch cancels the
-# older run.
+# Scheduled and manual runs test both main (what users get) and beta-dev (work in progress), each in its own job,
+# whichever branch the run was started from.
+#
+# A "preflight" job runs first and checks the environment (network, GitHub status, runner and browser speed, fresh
+# upstream releases; scripts/preflight.py). If the environment looks broken it waits, re-checking, up to 20 minutes
+# before the tests start. When tests fail, its findings are repeated next to the failure.
+#
+# It also runs on every push to beta-dev, AISideBar, matchAnKingDeck or a claude/... branch, testing just that
+# branch, so a fix Claude pushes is tested on GitHub's own runner without anyone having to start a run. A newer push
+# to the same branch cancels the older run.
 name: Daily tests
 
 on:
@@ -17,7 +25,7 @@ on:
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
   push:
-    branches: ["claude/**"]
+    branches: ["beta-dev", "AISideBar", "matchAnKingDeck", "claude/**"]
 
 permissions:
   contents: read
@@ -44,12 +52,50 @@ jobs:
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-  test:
+  # Runs first and checks the world around the tests: network, GitHub's status, runner speed, the browser's speed,
+  # fresh upstream releases (scripts/preflight.py). It never blocks the tests for long; it waits up to 20 min for a
+  # broken environment to recover, then reports, so a test failure can be told apart from an environment problem.
+  preflight:
     needs: when
     if: needs.when.outputs.run == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      notes: ${{ steps.check.outputs.notes }}
     steps:
       - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install Anki's GUI (for the browser check)
+        continue-on-error: true  # a failed install is itself reported by the browser check
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
+          pip install aqt==26.9.3
+
+      - name: Pre-flight
+        id: check
+        # If the network, GitHub, the runner or the browser look broken, wait (re-checking every 5 min, up to 20) before
+        # the tests start, so they don't fail because of the environment. The tests always run after that.
+        run: python scripts/preflight.py --json preflight.json --wait-healthy 20
+
+  test:
+    needs: [when, preflight]
+    # Runs even if pre-flight itself broke: pre-flight only reports.
+    if: ${{ !cancelled() && needs.when.outputs.run == 'true' }}
+    name: test (${{ matrix.ref }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # A push tests the pushed branch; scheduled and manual runs test main and beta-dev.
+        ref: ${{ fromJSON(github.event_name == 'push' && format('["{0}"]', github.ref_name) || '["main", "beta-dev"]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
 
       - uses: actions/setup-python@v6
         with:
@@ -58,7 +104,7 @@ jobs:
       - name: Install the Anki library and Anki's GUI (for the dialog and AnKing finder tests)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
-          pip install anki==26.9.3 aqt==26.9.3 requests playwright==1.64.0
+          pip install anki==26.9.3 aqt==26.9.3 requests numpy playwright==1.64.0
           # Only test_site_check.py needs it; if it can't install, that suite falls back to the runner's Google Chrome
           # and the other suites still run.
           python -m playwright install --with-deps chromium || echo "::warning::Playwright's Chromium didn't install."
@@ -76,7 +122,16 @@ jobs:
           done
           echo "Ran:$ran"
           # The AnKing finder suites must always be part of the daily run.
-          for must in test_anking test_anking_isolation; do
+          for must in test_anking test_anking_isolation test_anking_concept; do
             case " $ran " in *" $must "*) ;; *) echo "::error::$must.py did not run"; status=1 ;; esac
           done
           exit $status
+
+      - name: What pre-flight saw
+        if: failure()
+        env:
+          NOTES: ${{ needs.preflight.outputs.notes || 'Pre-flight did not report (it failed or was skipped).' }}
+        run: |
+          # Next to the failure, so a broken environment (network, GitHub, a slow runner or browser, a fresh release)
+          # is the first thing to rule out.
+          echo "::error title=Tests failed. Pre-flight saw::$NOTES"

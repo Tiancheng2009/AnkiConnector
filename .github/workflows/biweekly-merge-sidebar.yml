@@ -87,6 +87,13 @@ jobs:
           # and the other suites still run.
           python -m playwright install --with-deps chromium || echo "::warning::Playwright's Chromium didn't install."
 
+      - name: Pre-flight (waits up to 30 min for a healthy environment)
+        id: preflight
+        # Checks network, GitHub's status, runner speed, the browser first (scripts/preflight.py). If something is off, it waits and
+        # checks again (up to 30 min), so the tests below don't fail because of the environment and drop the merge for
+        # nothing. It never blocks the merge's own tests and never fails the run.
+        run: python scripts/preflight.py --skip upstream --wait-healthy 30
+
       - name: Merge the branch
         run: |
           git config user.name "github-actions[bot]"
@@ -156,3 +163,9 @@ jobs:
             merged*) ;;
             *) echo "::error::$BRANCH was not merged: $result"; exit 1 ;;
           esac
+
+      - name: What pre-flight saw
+        if: failure()
+        env:
+          NOTES: ${{ steps.preflight.outputs.notes || 'Pre-flight did not report.' }}
+        run: echo "::error title=Merge failed. Pre-flight saw::$NOTES"

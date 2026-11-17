@@ -1,16 +1,15 @@
 """AIConnector > Find AnKing cards for a PDF...: pick a PDF (lecture slides, notes, a review chapter), and the bundled
-AnKing Step 1 v12 matcher (anking_bundle/) and SapBERT (sapbert.py) find the Step 1 tagged notes in your AnKing deck
-that best fit what the PDF teaches. It is "Find matching AnKing cards" (anking_finder.py) with a PDF in place of one of your decks, and reuses
+SapBERT in the cloud (the same service as "Find matching AnKing cards": anking_finder.sapbert_matches, through the
+relay) find the Step 1 tagged notes in your AnKing deck that best fit what the PDF teaches. It is "Find matching AnKing cards" (anking_finder.py) with a PDF in place of one of your decks, and reuses
 its matcher, match cache, AI check and move-to-subdeck code.
 
 How it works:
 - The PDF's text is read with pypdf (bundled in pdf_bundle/, since Anki has no PDF reader) and cut into short
   passages, about one or two sentences each, the size of a card. Headers and footers that repeat on most pages, and page numbers, are left out.
-- Each passage is matched in two steps. The bundled matcher shortlists the AnKing notes that share terms with it (only
-  notes in your AnKing deck AND carrying a Step 1 tag, for example #AK_Step1_v12::..., count). Then SapBERT, a
-  biomedical language model, embeds the passage and each shortlisted note, and the notes are ranked and cut by how
-  close their embeddings are. SapBERT runs on a server (Anki can't run it), so this needs internet: with no
-  connection Find matches refuses to run. Only PDF passages and AnKing note text are sent, never your own decks.
+- Each passage is compared with ALL of AnKing by SapBERT in the cloud; only AnKing notes that are in your AnKing deck
+  AND carry a Step 1 tag (for example #AK_Step1_v12::...) count as matches. SapBERT needs internet, and unlike the
+  deck window there is no offline fallback: with no connection (or no SapBERT service set up) Find matches stops and
+  says so. Only the PDF's passages are sent, never your own decks.
 - The pairs (passage, AnKing note) go into the same match cache, marked as coming from a PDF, and the AI chosen in
   AIConnector > AI sidebar settings is asked to remove the pairs where the AnKing note doesn't test something the
   passage teaches. The window reloads by itself when the AI is done.
@@ -32,21 +31,19 @@ from typing import Any, Callable
 
 from . import anking_cache
 from . import anking_finder as af
-from . import sapbert as sb
 
 MIN_CHARS = 60        # a passage shorter than this is joined to the next sentence...
 SENTENCE_WORDS = 6    # ...unless it's a whole sentence of at least this many words
 MAX_CHARS = 400       # ...and one longer than this is cut, so each passage is about the size of a card
 MIN_WORDS = 4         # passages with fewer real words than this (labels, figure numbers) are dropped
 MAX_PASSAGES = 3000   # a ~300 page book; more than this would take minutes to match
-CANDIDATES = 20       # AnKing notes the term matcher shortlists per passage, for SapBERT to rank
-SAPBERT_MIN = 0.75    # cosine similarity a note needs to count as a match (untuned default, like af.MIN_SCORE)
-SAPBERT_MARGIN = 0.05 # ...and it must be within this of the passage's best note
-OFFLINE = ("Matching a PDF needs an internet connection (SapBERT runs online) and none was found: {why}. "
+OFFLINE = ("Matching a PDF needs an internet connection (SapBERT runs online), so it can't run now: {why} "
            "Connect to Wi-Fi and try again.")
+NOT_SET_UP = ("Matching a PDF needs SapBERT in the cloud, and it isn't set up (the add-on's sapbert_url is empty). "
+              "Set sapbert_url to \"relay\" in the add-on's config, then try again.")
 SOURCE = "pdf"        # marks a match cache that came from this window
 UNDO_LABEL = af.UNDO_LABEL
-COLUMNS = ["PDF passage", "Best AnKing match", "Score", "System", "AI check"]
+COLUMNS = ["PDF passage", "Best AnKing match", "Score", "Concept match", "System", "AI check"]   # as anking_cache.rows
 ASK_AI = af.ASK_AI
 WATCH_MS = af.WATCH_MS
 RETRY = "click Find matches"
@@ -183,31 +180,25 @@ def results_tsv(rows: list[tuple[str, ...]]) -> str:
     return "\n".join(["\t".join(COLUMNS)] + ["\t".join(clean(c) for c in row) for row in rows])
 
 
-def rerank(results: list[dict], passage_vecs: list[list[float]], note_vecs: dict[int, list[float]]) -> list[dict]:
-    """The matcher's shortlist per passage, rescored with SapBERT: each match's score becomes the cosine similarity
-    between the passage's and the note's embedding, best first. Notes without a vector are dropped."""
-    out = []
-    for r, pv in zip(results, passage_vecs):
-        ms = [{**m, "score": round(sb.cosine(pv, note_vecs[m["note_id"]]), 3)}
-              for m in r["matches"] if m["note_id"] in note_vecs]
-        ms.sort(key=lambda m: -m["score"])
-        out.append({**r, "matches": ms})
-    return out
+def connection_problem() -> str:
+    """"" if SapBERT in the cloud can be reached, else a sentence saying why not (no internet, or not set up). Opens
+    one connection to the service's host, so call it off the main thread. Tests replace this."""
+    import socket
+    import urllib.parse
 
-
-def sapbert_matches(results: list[dict], passage_texts: list[str], lookup: dict[int, str],
-                    progress: Callable[[str, int, int], None] | None = None) -> dict:
-    """Rank the shortlist (results, from the term matcher) with SapBERT and pick the matches. Only notes in lookup
-    ({note id: first field}: the Step 1 notes in the AnKing deck) are embedded. Raises sb.OfflineError without
-    internet. Returns what af.find_matches does: {"results", "selection", "best_systems"}."""
-    wanted = {m["note_id"] for r in results for m in r["matches"] if m["note_id"] in lookup}
-    ids = sorted(wanted)
-    step = lambda name: (lambda d, t: progress(name, d, t)) if progress else None  # noqa: E731
-    passage_vecs = sb.embed(passage_texts, step("passages"))
-    vecs = sb.embed([af.plain(lookup[n], 400) for n in ids], step("AnKing notes"))
-    ranked = rerank(results, passage_vecs, dict(zip(ids, vecs)))
-    selection = af.load_index().select(ranked, min_score=SAPBERT_MIN, top_k=af.TOP_K, rel_margin=SAPBERT_MARGIN)
-    return {"results": ranked, "selection": selection, "best_systems": af.best_systems(ranked, selection)}
+    if af._sapbert_service() is None:
+        return NOT_SET_UP
+    config = af._addon_config()
+    url = str(config.get("sapbert_url") or "").strip()
+    if url.lower() == "relay":
+        url = str(config.get("relay_url") or "")
+    parts = urllib.parse.urlsplit(url)
+    host, port = parts.hostname or "", parts.port or (80 if parts.scheme == "http" else 443)
+    try:
+        with socket.create_connection((host, port), timeout=5):
+            return ""
+    except OSError as e:
+        return OFFLINE.format(why=f"can't reach {host or 'the SapBERT service'} ({e}).")
 
 
 # ---------------------------------------------------------------- reading the PDF
@@ -276,6 +267,17 @@ def _step1_lookup(col: Any, nids: list[int], deck_ids: list[int]) -> dict[int, s
     return found
 
 
+def _step1_all(col: Any, deck_ids: list[int]) -> dict[int, str]:
+    """{note id: first field} of every Step 1 tagged note with a card in the AnKing deck (read only): the notes a PDF
+    passage can be matched to."""
+    if not deck_ids:
+        return {}
+    dids = ",".join(str(int(d)) for d in deck_ids)
+    rows = col.db.all(f"select id, flds, tags from notes where id in (select nid from cards where did in ({dids}) "
+                      f"or odid in ({dids}))")
+    return {int(nid): flds.split("\x1f", 1)[0] for nid, flds, tags in rows if is_step1_tagged(tags)}
+
+
 def _ai_name() -> str:
     return af._ai_name()
 
@@ -311,7 +313,7 @@ def show_window() -> None:
     layout = QVBoxLayout(dialog)
 
     intro = QLabel("Choose a PDF (lecture slides, notes, a chapter). Its text is cut into short passages and each is "
-                   "compared with AnKing Step 1 v12 and ranked with SapBERT (online: needs internet) to find the Step 1 "
+                   "compared with AnKing Step 1 v12 and ranked with SapBERT in the cloud (needs internet) to find the Step 1 "
                    "tagged AnKing cards that fit it best. Then the "
                    "AI you chose for the AI sidebar (connected to Anki) is asked to remove the matches that don't "
                    "test what the PDF teaches; this window updates by itself. Move to subdeck moves what it kept "
@@ -359,8 +361,9 @@ def show_window() -> None:
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setWordWrap(True)
     header = table.horizontalHeader()
-    for c, mode in enumerate(["Stretch", "Stretch", "ResizeToContents", "ResizeToContents", "ResizeToContents"]):
+    for c, mode in enumerate(["Stretch", "Stretch", "ResizeToContents", "ResizeToContents", "ResizeToContents", "ResizeToContents"]):
         header.setSectionResizeMode(c, getattr(QHeaderView.ResizeMode, mode))
+    table.setColumnHidden(COLUMNS.index("Concept match"), True)   # the offline matcher's score; SapBERT has none
     results_layout.addWidget(table, 1)
     splitter.addWidget(results_panel)
     splitter.setStretchFactor(1, 1)
@@ -417,14 +420,6 @@ def show_window() -> None:
     def can_find() -> bool:
         return bool(anking) and state["index_ready"] and bool(state["passages"]) and not state["running"]
 
-    def check_online() -> str:
-        """"" if the SapBERT service can be reached, else why not. Runs in a worker thread."""
-        try:
-            sb.require_online()
-        except sb.OfflineError as e:
-            return OFFLINE.format(why=e)
-        return ""
-
     def set_busy(busy: bool) -> None:
         state["running"] = busy
         find.setEnabled(can_find())
@@ -456,7 +451,7 @@ def show_window() -> None:
             try:
                 pages = read_pdf(path)
                 found = passages(pages)
-                offline = check_online()
+                offline = connection_problem()
             except Exception as e:  # noqa: BLE001 - never crash Anki
                 err = e
                 mw.taskman.run_on_main(lambda: (set_busy(False), pdf_label.setText(os.path.basename(path)),
@@ -497,9 +492,9 @@ def show_window() -> None:
                 info = {m["note_id"]: m for m in results[i]["matches"]}
                 best = info.get(picks[0], {})
                 rows.append((af.plain(labels[i]), af.plain(lookup[picks[0]]), f"{float(best.get('score') or 0):.2f}",
-                             best.get("system", ""), "Waiting for the AI"))
+                             "", best.get("system", ""), "Waiting for the AI"))
             else:
-                rows.append((af.plain(labels[i]), "No close Step 1 match", "", "", ""))
+                rows.append((af.plain(labels[i]), "No close Step 1 match", "", "", "", ""))
         state["present"] = [n for n in selection["note_ids"] if n in lookup]
         fill_table(rows)
         best = af.best_systems(results, {"per_card": per_card})
@@ -535,59 +530,43 @@ def show_window() -> None:
         move.show()
         move.setEnabled(False)
         copy.setEnabled(False)
-        headline.setText(f"Matching {len(texts):,} passages from {state['name']}...")
+        headline.setText(f"Matching {len(texts):,} passages from {state['name']} with SapBERT in the cloud (the first search after a quiet spell takes a little longer)...")
         progress_bar.setRange(0, len(texts))
         progress_bar.setValue(0)
         set_busy(True)
 
-        def fail(err: Exception) -> None:
-            offline = isinstance(err, sb.OfflineError)
+        service = af._sapbert_service()
+        cutoff = af.clamp_cutoff(af._addon_config().get(af.CUTOFF_CONFIG, af.DEFAULT_CUTOFF))
+        try:
+            lookup = _step1_all(mw.col, af._anking_deck_ids(mw.col, anking))
+        except Exception as e:  # noqa: BLE001 - never crash Anki
             set_busy(False)
-            headline.setText(OFFLINE.format(why=err) if offline else f"Matching stopped: {type(err).__name__}: {err}")
+            return headline.setText(f"Matching stopped: {type(e).__name__}: {e}")
+
+        def fail(err: Exception) -> None:
+            set_busy(False)
+            if type(err).__name__ == "SapbertError":
+                text = OFFLINE.format(why=str(err)) if "internet" in str(err) else f"Matching stopped: {err}"
+            else:
+                text = f"Matching stopped: {type(err).__name__}: {err}"
+            headline.setText(text)
 
         def progress(done: int, total: int) -> None:
             if done == total or done % 25 == 0:
                 mw.taskman.run_on_main(lambda d=done: progress_bar.setValue(d))
 
-        def embed_progress(what: str, done: int, total: int) -> None:
-            def show() -> None:
-                progress_bar.setRange(0, total)
-                progress_bar.setValue(done)
-                headline.setText(f"Ranking with SapBERT: {what} {done:,} of {total:,}...")
-            mw.taskman.run_on_main(show)
-
-        def shortlist() -> None:
-            """Step 1, in a worker: no internet means stopping here, before any work is done."""
+        def work() -> None:
+            """No internet (or no SapBERT service) means stopping here, before anything is sent. No offline fallback."""
             try:
-                why = check_online()
-                if why:
-                    raise sb.OfflineError(why)
-                idx = af.load_index()
-                results = idx.match_cards(texts, systems=systems or None, top_k=CANDIDATES, progress=progress)
+                problem = connection_problem()
+                if problem:
+                    return mw.taskman.run_on_main(lambda: (set_busy(False), headline.setText(problem)))
+                found = af.sapbert_matches(texts, systems, lookup, service, progress, cutoff)
             except Exception as e:  # noqa: BLE001 - never crash Anki
-                mw.taskman.run_on_main(lambda err=e: fail(err))
-                return
-            mw.taskman.run_on_main(lambda: rank(results))
+                return mw.taskman.run_on_main(lambda err=e: fail(err))
+            mw.taskman.run_on_main(lambda: (set_busy(False), show_results(found, lookup)))
 
-        def rank(results: list[dict]) -> None:
-            """Step 2: the Step 1 notes in the AnKing deck among the shortlist (needs the collection, so on the main
-            thread), then SapBERT ranks them in a worker."""
-            if mw.col is None:
-                return set_busy(False)
-            ids = sorted({m["note_id"] for r in results for m in r["matches"]})
-            lookup = _step1_lookup(mw.col, ids, af._anking_deck_ids(mw.col, anking))
-
-            def work() -> None:
-                try:
-                    found = sapbert_matches(results, texts, lookup, embed_progress)
-                except Exception as e:  # noqa: BLE001 - never crash Anki
-                    mw.taskman.run_on_main(lambda err=e: fail(err))
-                    return
-                mw.taskman.run_on_main(lambda: (set_busy(False), show_results(found, lookup)))
-
-            threading.Thread(target=work, name="aiconnector-pdf-match", daemon=True).start()
-
-        threading.Thread(target=shortlist, name="aiconnector-pdf-shortlist", daemon=True).start()
+        threading.Thread(target=work, name="aiconnector-pdf-match", daemon=True).start()
 
     def show_in_browser() -> None:
         import aqt
@@ -680,7 +659,7 @@ def show_window() -> None:
             err = e
             mw.taskman.run_on_main(lambda: headline.setText(f"Couldn't load the AnKing index: {err}"))
             return
-        offline = check_online()
+        offline = connection_problem()
 
         def ready() -> None:
             hints.clear()
