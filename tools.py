@@ -522,6 +522,15 @@ def _template(m: dict, name: Any) -> dict | None:
     return exact or next((t for t in m["tmpls"] if t["name"].casefold() == str(name).casefold()), None)
 
 
+def _field_text(name: str, value: Any) -> str:
+    """Anki wants text in a field: numbers are written out, anything else is refused clearly (not as a TypeError)."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)):
+        return str(value)
+    raise ToolError(f"Field '{name}' must be text (got {type(value).__name__}).")
+
+
 def _tag_list(tags: Any) -> list[str]:
     """Tags as a list. A string is read the way Anki writes tags (space-separated), not split into letters.
     Anki stores tags in NFC; a decomposed "café" would otherwise never match the stored tag."""
@@ -713,7 +722,7 @@ def add_notes(col, a):
             for k, v in (spec.get("fields") or {}).items():
                 if k not in note:
                     raise ToolError(f"Field '{k}' not in note type '{m['name']}' (has {list(note.keys())})")
-                note[k] = v
+                note[k] = _field_text(k, v)
             note.tags = _tag_list(spec.get("tags"))
             problem = note.fields_check()
             if problem == 1:
@@ -741,7 +750,7 @@ def update_notes(col, a):
         for k, v in (u.get("fields") or {}).items():
             if k not in note:
                 raise ToolError(f"Note {note.id} has no field '{k}' (has {list(note.keys())})")
-            note[k] = v
+            note[k] = _field_text(k, v)
         if "tags" in u:
             note.tags = _tag_list(u["tags"])
         for t in _tag_list(u.get("add_tags")):

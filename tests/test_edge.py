@@ -295,6 +295,10 @@ check("cards_reposition counts only the new cards it moved", lambda: call("cards
 col.db.execute("update cards set type=2, queue=2, due=?, ivl=10, reps=1 where id=?", col.sched.today, rvc)
 check("study_stats days '0' (a string) means the default 1 day, like 0", lambda: call("study_stats", {"days": "0"})["reviews"] == call("study_stats", {"days": 0})["reviews"] >= 1 or 1/0)
 check("study_stats refuses negative days", lambda: call("study_stats", {"days": -3}), "days must be 1 or more")
+check("add_notes writes a number as text", lambda: col.get_note(call("add_notes", {"notes": [{"fields": {"Front": "num", "Back": 42}}]})["results"][0]["note_id"])["Back"] == "42" or 1/0)
+check("add_notes refuses a list field clearly", lambda: call("add_notes", {"notes": [{"fields": {"Front": "lst", "Back": ["a"]}}]})["results"][0]["error"].startswith("Field 'Back' must be text") or 1/0)
+check("update_notes writes a number as text", lambda: (call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": 7.5}}]}), col.get_note(e2.id)["Back"] == "7.5")[1] or 1/0)
+check("update_notes refuses None clearly", lambda: call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": None}}]}), "must be text")
 
 print("== tags")
 call("rename_tag", {"old": "edge", "new": "edgy"})
