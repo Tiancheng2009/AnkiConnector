@@ -447,13 +447,11 @@ def show_window() -> None:
         for i, picks in enumerate(per_card):
             if picks:
                 info = {m["note_id"]: m for m in results[i]["matches"]}
-                best = info.get(picks[0], {})
-                match_text = af.plain(lookup[picks[0]])
-                others = [float(info.get(n, {}).get("score") or 0) for n in picks[1:]]
-                if others:   # every Step 1 match at or above the cutoff is kept (and moved)
-                    match_text += "\n" + af.more_matches_text(others)
-                rows.append((af.plain(labels[i]), match_text, f"{float(best.get('score') or 0):.2f}",
-                             "", best.get("system", "")))
+                # One row per matched note (the passage's label only on the first), like the deck window.
+                for k, n in enumerate(picks):
+                    m = info.get(n, {})
+                    rows.append((af.plain(labels[i]) if k == 0 else "", af.plain(lookup[n]),
+                                 f"{float(m.get('score') or 0):.2f}", "", m.get("system", "")))
             else:
                 rows.append((af.plain(labels[i]), "No close Step 1 match", "", "", ""))
         state["present"] = [n for n in selection["note_ids"] if n in lookup]
