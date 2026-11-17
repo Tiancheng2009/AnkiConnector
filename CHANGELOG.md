@@ -49,8 +49,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
   it best. Matching uses **SapBERT in the cloud** (the same service as Find matching AnKing cards, through your
   relay, so there is no token to set): each passage is compared with all of AnKing. SapBERT needs internet, so with
   no connection Find matches doesn't run and says to connect to Wi-Fi (unlike the deck window, there is no offline
-  fallback). The AI in the AI sidebar then checks the matches the same way, and **Move to subdeck** moves the kept
-  cards into a new AnKing subdeck named after the PDF. PDFs are read with a bundled copy of pypdf (BSD license).
+  fallback). A **Cutoff** box (shared with the deck window) sets the score a match needs. Finding matches never opens
+  the AI sidebar; the optional **Check with AI** button asks the AI to check the matches the same way. **Move to
+  subdeck** moves the matches into a new AnKing subdeck named after the PDF. PDFs are read with a bundled copy of pypdf (BSD license).
 
 ## 0.1.0
 

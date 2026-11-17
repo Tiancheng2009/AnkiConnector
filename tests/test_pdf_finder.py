@@ -11,7 +11,7 @@ from pdf_maker import make_pdf
 sys.path.pop(0)
 import aqt
 from anki.collection import Collection
-from aqt.qt import (QApplication, QDialog, QLabel, QListWidget, QMainWindow, QObject, QPushButton, QTableWidget,
+from aqt.qt import (QApplication, QDialog, QDoubleSpinBox, QLabel, QListWidget, QMainWindow, QObject, QPushButton, QTableWidget,
                     QTimer, Qt, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
@@ -163,6 +163,7 @@ mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f))
 def _timer(delay, func, repeat, *args, **kwargs):  # what tooltip() uses
     t = QTimer(app); t.setSingleShot(not repeat); t.timeout.connect(func); t.start(delay); return t
 mw.progress = types.SimpleNamespace(timer=_timer)
+mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config), writeConfig=lambda k, c: config.update(c))
 aqt.mw = mw
 requests = []
 ai_plan = {"remove": set(), "answer": True}
@@ -190,7 +191,7 @@ def pump(until, seconds=20):
         app.processEvents(); time.sleep(0.02)
 
 seen = {}
-def drive(path, answer=True, remove=(), tick=None):
+def drive(path, answer=True, remove=(), tick=None, ask=True):
     ai_plan["remove"] = set(remove)
     def go():
         d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
@@ -213,14 +214,27 @@ def drive(path, answer=True, remove=(), tick=None):
                 for i in range(hints.count()):
                     if hints.item(i).data(Qt.ItemDataRole.UserRole) == tick:
                         hints.item(i).setCheckState(Qt.CheckState.Checked)
+            box = d.findChild(QDoubleSpinBox, "sapbert_cutoff")
+            seen["cutoff_default"] = box.value() if box else None
+            seen["check_hidden_before"] = buttons["Check with AI"].isHidden()
+            requests.clear()
             buttons["Find matches"].click()
             pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+            app.processEvents()
+            seen["requests_after_find"] = len(requests)
+            seen["move_after_find"] = buttons["Move to subdeck"].isEnabled()
+            seen["check_after_find"] = (not buttons["Check with AI"].isHidden(), buttons["Check with AI"].isEnabled())
             seen["rows"] = [[table.item(r, c).text() for c in range(6)] for r in range(table.rowCount())]
             seen["find_headline"] = labels()
             seen["move_before"] = (not buttons["Move to subdeck"].isHidden(), buttons["Move to subdeck"].isEnabled())
             buttons["Show in Browser"].click()
             buttons["Copy results"].click()
             seen["clip"] = QApplication.clipboard().text()
+            if not ask:
+                return
+            buttons["Check with AI"].click()
+            seen["check_after_click"] = (len(requests), buttons["Check with AI"].isEnabled())
+            seen["ask_headline"] = labels()
             pump(lambda: "The AI checked the matches" in labels(), 15)
             seen["reload_headline"] = labels()
             seen["reload_rows"] = [[table.item(r, c).text() for c in range(6)] for r in range(table.rowCount())]
@@ -250,9 +264,17 @@ check("Step 1 tagged matches in the AnKing deck are shown", seen["rows"][1][1].s
 check("a match without a Step 1 tag doesn't count", seen["rows"][0][1] == "No close Step 1 match"
       and seen["rows"][3][1] == "No close Step 1 match")
 check("headline counts passages and Step 1 notes", "2 of 4 passages (3 pages) matched 2 Step 1 AnKing notes" in seen["find_headline"])
-check("Move shows up but stays off until the AI check", seen["move_before"] == (True, False))
-check("the AI is asked for you", "Asking Claude in the AI sidebar to check the 2 match pairs" in seen["find_headline"]
-      and requests and '"Cardio lecture 3"' in requests[-1] and "minimal change" not in requests[-1].lower())
+check("a Cutoff box is there, at the deck window's default", seen["cutoff_default"] == 0.8)
+check("Check with AI is hidden until Find matches, then shows and is on", seen["check_hidden_before"]
+      and seen["check_after_find"] == (True, True))
+check("Move shows up and is on right after Find matches, with no AI check needed", seen["move_before"] == (True, True)
+      and seen["move_after_find"])
+check("Find matches doesn't ask the AI or open the sidebar", seen["requests_after_find"] == 0
+      and "Asking" not in seen["find_headline"])
+check("matches say they're not checked yet", all(r[5] == "Not checked" for r in seen["rows"] if r[2]))
+check("clicking Check with AI is what asks the AI, once", seen["check_after_click"] == (1, False)
+      and "Asking Claude in the AI sidebar to check the 2 match pairs" in seen["ask_headline"]
+      and '"Cardio lecture 3"' in requests[-1] and "minimal change" not in requests[-1].lower())
 check("the AI sees page-labelled passages through the same cache tools", seen["ai_saw"]["your_deck"] == "Cardio lecture 3"
       and [i["your_note"][:5] for i in seen["ai_saw"]["items"]] == ["p. 2:", "p. 3:"])
 check("the saved cache is marked as coming from a PDF", cache_mod.load(col.path).get("source") == "pdf")
@@ -285,6 +307,45 @@ check("your own decks are never touched", {col.decks.name(c.did) for c in
 col.undo()
 check("undo puts the cards back", deck_of(best[1]) == ["AnKing Step Deck"])
 pf.ask_move = None
+
+print("== the Cutoff box")
+served.clear(); requests.clear()
+def drive_cutoff(path):
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
+    try:
+        table, hints = d.findChild(QTableWidget), d.findChild(QListWidget)
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        box = d.findChild(QDoubleSpinBox, "sapbert_cutoff")
+        rows = lambda: [table.item(r, 1).text()[:12] for r in range(table.rowCount())]
+        pump(lambda: hints.isEnabled())
+        pf.choose_pdf = lambda: path
+        buttons["Choose PDF..."].click()
+        pump(lambda: "to match" in labels())
+        buttons["Find matches"].click()
+        pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        seen["c_rows_080"] = rows(); seen["c_served"] = len(served); seen["c_note"] = labels()
+        box.setValue(0.92)
+        app.processEvents()
+        seen["c_rows_092"] = rows(); seen["c_served_after"] = len(served); seen["c_note2"] = labels()
+        seen["c_saved"] = config.get("sapbert_min_score")
+        box.setValue(0.5)
+        app.processEvents()
+        seen["c_rows_050"] = rows()
+        seen["c_requests"] = len(requests)
+    finally:
+        d.accept()
+QTimer.singleShot(50, lambda: drive_cutoff(pdf))
+pf.show_window()
+check("the notice says what Cutoff is in force", "Kept: Score 0.80 and up" in seen["c_note"])
+check("at 0.80 both Step 1 matches show", seen["c_rows_080"][1].startswith("Minimal") and seen["c_rows_080"][2].startswith("Lithium"))
+check("raising the cutoff drops the weaker match at once, without asking SapBERT again",
+      seen["c_rows_092"][1].startswith("Minimal") and seen["c_rows_092"][2] == "No close Ste"
+      and seen["c_served_after"] == seen["c_served"] and "Kept: Score 0.92 and up" in seen["c_note2"])
+check("the cutoff is remembered in the add-on's config", seen["c_saved"] == 0.92)
+check("lowering it brings matches back", seen["c_rows_050"][2].startswith("Lithium"))
+check("changing the cutoff never asks the AI", seen["c_requests"] == 0)
+config.pop("sapbert_min_score", None)
 
 print("== no Wi-Fi")
 config["sapbert_url"] = DEAD
