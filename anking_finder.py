@@ -442,8 +442,9 @@ def plan_move(col: Any, source_deck: str, anking: list[str], note_ids: list[int]
     """What "Move to subdeck" would do with the cards of the matched AnKing notes, without changing anything.
     Only cards directly in an AnKing top-level deck move, into "<that deck>::<source deck>".
     {"move": {target deck name: [card ids]}, "already": [card ids already in a subdeck under the AnKing deck],
-     "filtered": [card ids in a filtered deck right now]}"""
-    plan: dict[str, Any] = {"move": {}, "already": [], "filtered": []}
+     "filtered": [card ids in a filtered deck right now],
+     "existing": [the target decks that already exist: the cards are added to them, no new deck is made]}"""
+    plan: dict[str, Any] = {"move": {}, "already": [], "filtered": [], "existing": []}
     tops = {int(did): name for name in anking if (did := col.decks.id_for_name(name))}
     subdecks = {int(child) for did in tops for _, child in col.decks.children(did)}
     if not tops or not note_ids:
@@ -462,6 +463,8 @@ def plan_move(col: Any, source_deck: str, anking: list[str], note_ids: list[int]
             plan["filtered"].append(int(cid))         # studying it in a filtered deck right now: leave it
         else:
             plan["move"].setdefault(f"{tops[home]}::{source_deck}", []).append(int(cid))
+    # A target that already exists (Anki ignores letter case in deck names) is reused, never duplicated.
+    plan["existing"] = [t for t in plan["move"] if col.decks.id_for_name(t)]
     return plan
 
 
@@ -470,9 +473,25 @@ def move_text(plan: dict) -> str:
     n = sum(len(c) for c in plan["move"].values())
     lines = [f"Move {n} matched AnKing card{'s' if n != 1 else ''} into "
              + ", ".join(f'"{t}"' for t in plan["move"]) + "?"]
+    lines += _deck_note(plan)
     lines += _left_alone(plan)
     lines.append("You can undo this with Edit > Undo.")
     return "\n\n".join(lines)
+
+
+def _deck_note(plan: dict) -> list[str]:
+    """Says whether the target subdeck(s) already exist (the cards are added to them) or will be created."""
+    existing = [t for t in plan["move"] if t in plan.get("existing", [])]
+    new = [t for t in plan["move"] if t not in existing]
+    out = []
+    if existing:
+        out.append(("That subdeck already exists, so the cards are added to it." if len(existing) == 1 and not new
+                    else "Already existing, so the cards are added to them: " + ", ".join(f'"{t}"' for t in existing)
+                    + "."))
+    if new:
+        out.append(("A new subdeck will be created for them." if len(new) == 1 and not existing
+                    else "New subdecks will be created: " + ", ".join(f'"{t}"' for t in new) + "."))
+    return out
 
 
 def _left_alone(plan: dict) -> list[str]:
@@ -497,7 +516,9 @@ def execute_move(col: Any, plan: dict) -> int:
     moved = 0
     try:
         for target, cids in plan["move"].items():
-            col.set_deck(cids, int(col.decks.id(target)))
+            # An existing subdeck is used as it is; only a missing one is created.
+            did = col.decks.id_for_name(target) or col.decks.id(target)
+            col.set_deck(cids, int(did))
             moved += len(cids)
     finally:
         col.merge_undo_entries(pos)
@@ -507,6 +528,9 @@ def execute_move(col: Any, plan: dict) -> int:
 def done_text(moved: int, plan: dict) -> str:
     """The headline after moving."""
     lines = [f"Moved {moved} card{'s' if moved != 1 else ''} into " + ", ".join(plan["move"]) + "."]
+    lines += [("(That subdeck already existed; no new deck was made.)" if len(plan["move"]) == 1
+               else "(Existing subdecks were reused; no duplicates were made.)")
+              ] if plan["move"] and all(t in plan.get("existing", []) for t in plan["move"]) else []
     return "\n".join(lines + _left_alone(plan))
 
 
