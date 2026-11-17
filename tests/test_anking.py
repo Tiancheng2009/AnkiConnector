@@ -285,6 +285,36 @@ QTimer.singleShot(50, drive_none)
 af.show_window()
 check("without an AnKing deck, Find matches stays off and says why",
       seen["none_find"] is False and "No AnKing deck found" in seen["none_text"])
+print("== moving into a subdeck that already exists")
+mcol = Collection(os.path.join(tempfile.mkdtemp(), "m.anki2"))
+mcloze = mcol.models.by_name("Cloze")
+mak = mcol.decks.id("AnKing Step Deck")
+mn = []
+for t in ("{{c1::a}}", "{{c1::b}}", "{{c1::c}}"):
+    nt = mcol.new_note(mcloze); nt["Text"] = t; mcol.add_note(nt, mak); mn.append(nt.id)
+fresh = af.plan_move(mcol, "Pharm", ["AnKing Step Deck"], mn[:1])
+check("no such subdeck yet: the prompt says a new one will be created", fresh["existing"] == []
+      and "A new subdeck will be created" in af.move_text(fresh) and 'into "AnKing Step Deck::Pharm"?' in af.move_text(fresh))
+check("... and moving creates it", af.execute_move(mcol, fresh) == 1 and mcol.decks.id_for_name("AnKing Step Deck::Pharm"))
+before_names = {d.name for d in mcol.decks.all_names_and_ids()}
+existing_id = int(mcol.decks.id_for_name("AnKing Step Deck::Pharm"))
+again = af.plan_move(mcol, "Pharm", ["AnKing Step Deck"], mn[1:2])
+check("the subdeck exists now: the prompt says the cards are added to it", again["existing"] == ["AnKing Step Deck::Pharm"]
+      and "That subdeck already exists, so the cards are added to it." in af.move_text(again))
+moved = af.execute_move(mcol, again)
+check("moving puts the cards in that same deck and makes no other deck",
+      moved == 1 and {d.name for d in mcol.decks.all_names_and_ids()} == before_names
+      and {mcol.get_card(c).did for c in mcol.get_note(mn[1]).card_ids()} == {existing_id})
+check("the headline says no new deck was made", "already existed; no new deck was made" in af.done_text(moved, again))
+# Anki ignores letter case: a subdeck typed differently counts as the same one.
+low = int(mcol.decks.id("AnKing Step Deck::pharm"))
+check("a differently-cased name is the same deck (no duplicate)", low == existing_id
+      and "AnKing Step Deck::pharm" not in {d.name for d in mcol.decks.all_names_and_ids()} - {"AnKing Step Deck::Pharm"})
+other = af.plan_move(mcol, "Peds", ["AnKing Step Deck"], mn[2:3])
+check("a mix of existing and new subdecks is described",
+      "New subdecks" not in af.move_text(other) and "A new subdeck will be created" in af.move_text(other))
+mcol.close()
+
 check("no errors inside the window", not slot_errors)
 for e in slot_errors:
     print("   ", e)
