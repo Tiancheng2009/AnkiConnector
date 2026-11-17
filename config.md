@@ -89,4 +89,9 @@ ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud
 as remote access (needs internet; your card text goes to the service, which keeps nothing). Empty = SapBERT matching
 off. For testing a service of your own, its address, for example `http://localhost:8080`.
 
+**sapbert_min_score** – the SapBERT score a match needs to be kept (and moved by Move to subdeck), `0.8` by default
+(tested on real decks: 0.85 and up were nearly always the same fact, 0.75-0.85 about 7 in 12). The **Cutoff** box
+next to Find matches changes it (0.50-0.99) and saves it here; the results update at once, without asking SapBERT
+again.
+
 **sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.

@@ -221,7 +221,7 @@ def refine_by_concept(found: dict, texts: list[str], lookup: dict[int, str], mat
 
 def sapbert_matches(texts: list[str], systems: list[str] | None, lookup: dict[int, str],
                     service: Callable[[], tuple[str, str]],
-                    progress: Callable[[int, int], None] | None = None) -> dict:
+                    progress: Callable[[int, int], None] | None = None, min_score: float | None = None) -> dict:
     """Find matches with SapBERT in the cloud (sapbert_client): every card compared with all of AnKing. lookup =
     {AnKing note id: Text field} of EVERY note in the user's AnKing deck (only those can be matched). service()
     gives (url, key) and may contact the relay, so call this off the main thread. Ticked systems keep only matches
@@ -242,10 +242,58 @@ def sapbert_matches(texts: list[str], systems: list[str] | None, lookup: dict[in
         wanted = set(systems) | {"Unassigned"}
         for r in results:
             r["matches"] = [m for m in r["matches"] if m.get("system") in wanted]
-    selection = sc.select(results)
-    return {"results": results, "selection": selection, "best_systems": best_systems(results, selection),
-            "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [], "engine": "sapbert",
-            "seconds": out["seconds"]}
+    found = {"results": results, "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [],
+             "engine": "sapbert", "seconds": out["seconds"]}
+    return reselect(found, min_score)
+
+
+def reselect(found: dict, min_score: float | None) -> dict:
+    """SapBERT results kept at another cutoff, without asking SapBERT again (the window's Cutoff box)."""
+    from . import sapbert_client as sc
+
+    cutoff = sc.MIN_SCORE if min_score is None else float(min_score)
+    selection = sc.select(found["results"], cutoff)
+    return {**found, "selection": selection, "best_systems": best_systems(found["results"], selection),
+            "min_score": cutoff}
+
+
+CUTOFF_RANGE = (0.50, 0.99)   # what the Cutoff box allows
+CUTOFF_CONFIG = "sapbert_min_score"
+DEFAULT_CUTOFF = 0.80          # = sapbert_client.MIN_SCORE (kept here so opening the window doesn't load SapBERT code)
+
+
+def clamp_cutoff(value: Any) -> float:
+    """A saved or typed cutoff, kept within CUTOFF_RANGE; anything unusable gives the default."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_CUTOFF
+    if v != v:  # NaN
+        return DEFAULT_CUTOFF
+    return round(min(max(v, CUTOFF_RANGE[0]), CUTOFF_RANGE[1]), 2)
+
+
+def _addon_config() -> dict:
+    try:
+        from aqt import mw
+
+        return mw.addonManager.getConfig(__name__.split(".")[0]) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _save_cutoff(value: float) -> None:
+    """Remember the Cutoff box for next time (the add-on's config)."""
+    try:
+        from aqt import mw
+
+        key = __name__.split(".")[0]
+        config = mw.addonManager.getConfig(key) or {}
+        if config.get(CUTOFF_CONFIG) != value:
+            config[CUTOFF_CONFIG] = value
+            mw.addonManager.writeConfig(key, config)
+    except Exception:  # noqa: BLE001 - not remembered; the window still uses it
+        pass
 
 
 def _sapbert_service() -> Callable[[], tuple[str, str]] | None:
@@ -315,8 +363,11 @@ def banner(mode: str, why: str = "") -> tuple[str, str]:
             f"background: {bg}; color: {fg}; border-radius: 4px; padding: 6px 8px;")
 
 
-SAPBERT_NOTE = ("Matched with SapBERT in the cloud: each card compared with all of AnKing "
-                "(Score 0.80 and up = the same fact).")
+SAPBERT_NOTE = "Matched with SapBERT in the cloud: each card compared with all of AnKing."
+
+
+def sapbert_note(cutoff: float) -> str:
+    return f"{SAPBERT_NOTE} Kept: Score {cutoff:.2f} and up (change it in Cutoff)."
 
 
 def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
@@ -704,7 +755,7 @@ def _deck_picker(names: list[str]):
 
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QApplication, QCheckBox, QDialog, QEventLoop, QHBoxLayout, QHeaderView,
+    from aqt.qt import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDoubleSpinBox, QEventLoop, QHBoxLayout, QHeaderView,
                         QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
                         QTableWidgetItem, QTimer, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning, tooltip
@@ -809,6 +860,24 @@ def show_window() -> None:
     cloud.setVisible(cloud_service is not None)
     show_mode("online" if cloud_service is not None else "offline")
     cloud.toggled.connect(lambda on: show_mode("online" if on else "offline"))
+    cutoff_label = QLabel("Cutoff:")
+    cutoff = QDoubleSpinBox()
+    cutoff.setObjectName("sapbert_cutoff")
+    cutoff.setRange(*CUTOFF_RANGE)
+    cutoff.setSingleStep(0.01)
+    cutoff.setDecimals(2)
+    cutoff.setValue(clamp_cutoff(_addon_config().get(CUTOFF_CONFIG, DEFAULT_CUTOFF)))
+    tip = ("SapBERT score a match needs to be kept (and moved by Move to subdeck). Higher = fewer, surer matches; "
+           "lower = more matches to check. 0.80 is the tested default. Changing it updates the results at once, "
+           "without asking SapBERT again.")
+    cutoff.setToolTip(tip)
+    cutoff_label.setToolTip(tip)
+
+    def cutoff_visible() -> None:
+        on = cloud_service is not None and cloud.isChecked()
+        cutoff.setVisible(on)
+        cutoff_label.setVisible(on)
+    cloud.toggled.connect(lambda _on: cutoff_visible())
     check_ai = QPushButton("Check with AI")
     check_ai.setToolTip("Optional, needs internet: the AI in the AI sidebar (connected to Anki) removes the matches "
                         "that aren't the same concept. Move to subdeck works without it.")
@@ -828,6 +897,8 @@ def show_window() -> None:
     reload_button.setEnabled(anking_cache.load(mw.col.path) is not None)
     buttons.addWidget(find)
     buttons.addWidget(cloud)
+    buttons.addWidget(cutoff_label)
+    buttons.addWidget(cutoff)
     buttons.addWidget(check_ai)
     buttons.addWidget(reload_button)
     buttons.addWidget(browse)
@@ -838,7 +909,18 @@ def show_window() -> None:
     layout.addLayout(buttons)
     close.clicked.connect(dialog.reject)
 
-    state: dict[str, Any] = {"running": False, "rows": [], "present": [], "deck": "", "mtime": _cache_mtime()}
+    state: dict[str, Any] = {"running": False, "rows": [], "present": [], "deck": "", "mtime": _cache_mtime(),
+                             "last_sapbert": None}
+    cutoff_label.setVisible(cloud_service is not None)
+    cutoff.setVisible(cloud_service is not None)
+
+    def cutoff_changed(value: float) -> None:
+        _save_cutoff(round(value, 2))
+        last = state.get("last_sapbert")
+        if last and not state["running"]:
+            nids, texts, answers, found, lookup = last
+            show_results(nids, texts, answers, reselect(found, value), lookup)
+    cutoff.valueChanged.connect(cutoff_changed)
 
     def fill_table(rows: list[tuple[str, ...]]) -> None:
         state["rows"] = rows
@@ -882,6 +964,7 @@ def show_window() -> None:
             move.setEnabled(False)
         deck_box.setEnabled(not busy)
         cloud.setEnabled(not busy)
+        cutoff.setEnabled(not busy)
         hints.setEnabled(not busy)
         clear_hints.setEnabled(not busy)
         progress_bar.setVisible(busy)
@@ -910,8 +993,9 @@ def show_window() -> None:
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
                             len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
+        state["last_sapbert"] = (nids, texts, answers, found, lookup) if found.get("engine") == "sapbert" else None
         if found.get("engine") == "sapbert":
-            text = SAPBERT_NOTE + "\n" + text
+            text = sapbert_note(found.get("min_score", cutoff.value())) + "\n" + text
         elif state.get("offline_note"):
             text = state["offline_note"] + "\n" + text
         # Save the pairs for the AI to check; this replaces any earlier, unfinished check.
@@ -955,6 +1039,7 @@ def show_window() -> None:
             headline.setText(summary_text([], 0, 0, 0, 0))
             return
         service = cloud_service if cloud.isVisible() and cloud.isChecked() else None
+        min_score = cutoff.value()
         everything = None
         state["offline_note"] = ""
         if service is not None:
@@ -984,7 +1069,7 @@ def show_window() -> None:
             # (answers) in the background again.
             if service is not None:
                 try:
-                    found = sapbert_matches(texts, systems, everything, service, progress)
+                    found = sapbert_matches(texts, systems, everything, service, progress, min_score)
                     return mw.taskman.run_on_main(
                         lambda: (set_busy(False), show_results(nids, texts, answers, found, everything)))
                 except Exception as e:  # noqa: BLE001 - match offline instead, and say why

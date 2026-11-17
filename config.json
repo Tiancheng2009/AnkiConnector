@@ -16,5 +16,6 @@
     "sidebar_stay_signed_in": true,
     "sidebar_projects": {},
     "sapbert_url": "relay",
+    "sapbert_min_score": 0.8,
     "sapbert_key": ""
 }
