@@ -69,35 +69,77 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
 2. Optionally tick the systems it covers (Cardio, Renal, ...) in the **Hints** list. Leave them all unticked and
    each card is routed to its likely systems by itself.
-3. Click **Find matches**. You get the AnKing systems that fit the deck best and, for each of your cards, the
-   closest AnKing card with a score. **Show in Browser** opens the matched AnKing cards; **Copy results** copies
-   the table.
+3. Click **Find matches**. A banner at the top of the window always says which way it matches:
+   - **Online (green): SapBERT in the cloud.** With internet, each of your cards is compared with *all* of AnKing
+     by SapBERT, a biomedical meaning model, on the add-on's own service. The Score column is SapBERT's (0.80 and
+     up = the same fact; about a minute for a 2,400-card deck). Your deck's card text is sent to that service,
+     which keeps nothing; untick **Use SapBERT in the cloud** next to Find matches to match offline instead.
+   - **Offline (grey):** nothing leaves your computer; the steps below.
+   - **Offline (amber):** SapBERT couldn't be reached (the banner says why), so these results come from the
+     offline matcher. Click Find matches again once you're back online.
+
+   Offline, matching runs in two passes:
+   - **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords
+     and medical terms anywhere on the card).
+   - **Concept:** the concept check (`anking_concept.py`) then scores each pair with two medical text-embedding
+     models that ship with the add-on: PubMedBERT embeddings (trained on PubMed) and SapBERT (trained to put
+     names of the same medical concept together and different ones apart), plus the topic score. Pairs that
+     share a topic but test something else are dropped, and the best 3 left per card are kept, best first.
+     The models are "static" versions (a word-vector lookup), so they run in plain Python inside Anki,
+     offline, in about a second for a deck of 1,500 notes.
+
+   You get the AnKing systems that fit the deck best and, for each of your cards, the closest AnKing card with
+   its topic **Score** and **Concept match** (0-1, the chance they test the same concept). **Show in Browser** opens the matched AnKing cards; **Copy
+   results** copies the table.
 4. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
    new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
    `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. Only cards sitting directly in the
    AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the first one stays
    there. Cards in a filtered deck at the time are left alone.
 
-Steps 1-4 need **no internet**: matching runs on the bundled index and moving happens in Anki.
+Everything above works with **no internet**: offline, both matching passes run on bundled data, and moving happens in Anki. With internet, Find matches uses SapBERT in the cloud unless you untick it.
 
-**Optional, with internet: Check with AI.** Before moving, you can have an AI drop the matches that only share a
-topic. Find matches saves every pair of (your note, matched AnKing note) to a small match cache
-(`user_files/anking_matches.json`), each side labelled as yours or AnKing. **Check with AI** opens the **AI
-sidebar** (the AI you chose in **AIConnector > AI sidebar settings...**) and sends one short request, with no card
-text in it. The AI, connected to Anki (see above), pulls the pairs from the cache (`anking_matches` tool, short
-plain text, each of your notes sent once), judges whether each AnKing note tests the *same concept* as your note,
-and removes the ones that don't (`anking_matches_prune`). It only changes the cache, never your cards. The window
-watches the cache and reloads by itself as the AI works, with its verdict in the **AI check** column (**Reload**
-does the same by hand, also after reopening the window); **Move to subdeck** then moves only what's left. If the
-sidebar can't send the request (for example you aren't signed in there yet), the window says why; you can also say
-**"Check my AnKing matches"** to ChatGPT or Claude yourself. Nothing is sent to an AI unless you do one of these.
-
-Finding matches only reads your collection (it writes the match cache); moving changes nothing but the moved cards'
+Finding matches only reads your collection; moving changes nothing but the moved cards'
 deck. `tests/test_anking_isolation.py`
 checks that the collection (byte for byte, apart from the moved cards' deck), Anki's hooks and menus, the config,
 the add-on's other tools and other add-ons' modules are untouched, and that undo restores everything. It runs offline on the bundled index in `anking_bundle/` (from the
-AnKing_Step1_v12 matcher; ~0.4 s to load, ~2 ms a card). Scores below 0.35 count as "no close match"; that cutoff
-is an untuned default.
+AnKing_Step1_v12 matcher; ~0.4 s to load, ~5 ms a card) plus the concept check (~1 ms a pair). Topic scores
+below 0.35 count as "no close match" (an untuned default).
+
+The concept check's weights and cutoff were fitted on 246 hand-labelled pairs from real decks (SFoM) and tested
+once on 262 held-out pairs from another deck (IIH), each pair judged "studying the AnKing card covers this card's
+fact". On the held-out pairs, ranking quality (average precision) went from 0.28 with the topic score alone to
+0.62, the same as running the full SapBERT transformer. End to end, the matches to review fell from 152 to 85 and
+the share that really match rose from 24% to 42%, while as many cards (23 of 27) still had their true match.
+Comparing whole cards beat comparing answers alone, and beat word and synonym tables, which did no better than the
+topic score on real cards. Embeddings rate related but different findings (hyperkalemia vs hypokalemia) as close,
+so some related matches get through. Refit with `scripts/fit_concept_match.py`; the model files are made
+by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
+
+## Find AnKing cards for a PDF
+
+**AIConnector > Find AnKing cards for a PDF...** does the same for a PDF (lecture slides, notes, a review chapter)
+instead of one of your decks:
+
+1. Click **Choose PDF...**. The PDF's text is read (with pypdf, bundled in `pdf_bundle/` since Anki has no PDF
+   reader) and cut into card-sized passages of a sentence or two. Page numbers and headers/footers that repeat on
+   most pages are left out. A scanned PDF (pictures of pages) has no text: run it through OCR first.
+2. Optionally tick the systems the PDF covers, then click **Find matches**. **This needs internet: with no
+   Wi-Fi it stops and says so** (the deck window falls back to offline matching; the PDF window doesn't).
+   Each passage is compared with all of AnKing by **SapBERT in the cloud**, the same service and the same
+   `sapbert_url` / `sapbert_min_score` settings as Find matching AnKing cards (through your relay, so there is no
+   token to set). Only AnKing notes **in your AnKing deck that carry a Step 1 tag** (for example
+   `#AK_Step1_v12::...`) count. The table shows each passage with its page and its best match.
+3. A **Cutoff** box (the same setting as in the deck window, `sapbert_min_score`) sets the SapBERT score a match
+   needs; changing it updates the table at once without asking SapBERT again. A passage keeps every Step 1 match
+   at or above the cutoff (the table shows the best, with "+N more" under it). Nothing goes to an AI.
+4. **Move to subdeck** (on right after Find matches) moves all the kept AnKing cards into a new subdeck named after the PDF: matches for
+   `Cardio lecture 3.pdf` go to `AnKing Step Deck::Cardio lecture 3`. It asks first and is one **Edit > Undo**
+   step; the same rules as for decks apply (only cards directly in the AnKing deck move).
+
+Reading the PDF is offline and never changes the collection; matching needs internet. Only the PDF's passages are
+sent, never your own decks. `tests/test_pdf_finder.py` covers it end to end with real PDFs (written by `tests/pdf_maker.py`) and a fake
+SapBERT service.
 
 ## AI sidebar: Explain
 
@@ -273,8 +315,8 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Connection Status: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
-- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_cache.py` is the match cache the AI
-  checks through the `anking_matches` / `anking_matches_prune` tools (in `tools.py`). `anking_bundle/` holds the vendored AnKing Step 1
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `pdf_finder.py` – Find AnKing cards for a PDF (reuses anking_finder and the SapBERT cloud matcher; `pdf_bundle/` is the vendored pypdf). `anking_concept.py` is its second pass, the
+  concept check, and `anking_embed.py` runs the two bundled embedding models (stdlib only, no Anki). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
 - `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front
@@ -312,7 +354,7 @@ To build locally without Anki: `python scripts/package.py` (output in `dist/`). 
 requests`; `tests/test_remote.py` also starts the relay with `npx wrangler dev` (needs Node), or uses `$RELAY_URL`.
 
 All test suites (`tests/test_*.py`, including the edge-case and safety checks in `test_edge.py` and the AnKing
-finder's `test_anking.py` and `test_anking_isolation.py`) also run every day at 04:00 US Central time
+finder's `test_anking.py`, `test_anking_isolation.py` and `test_anking_concept.py`) also run every day at 04:00 US Central time
 (`.github/workflows/daily-tests.yml`); every file in `tests/` is picked up automatically. Start a run by hand from
 the Actions tab.
 

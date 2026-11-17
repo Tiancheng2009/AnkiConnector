@@ -343,22 +343,6 @@ wait_until(lambda: picked)
 check("the site check can suggest a selector for it",
       (picked.get("guess") or {}).get("suggested") == "#brand-new-box", picked)
 
-print("sending a request for Find matching AnKing cards")
-set_site("chatgpt")
-open_page(chat_page())
-results = []
-started = sidebar.send_message("Check my AnKing matches", lambda ok, why: results.append((ok, why)), retry="click Find matches")
-check("the request is sent like Explain sends a card", started and wait_until(lambda: results, 30)
-      and results[0][0] is True and [x["text"].strip() for x in js("window.sent")] == ["Check my AnKing matches"], (results, js("window.sent")))
-check("the sidebar is free again afterwards", dock.sender is None)
-results.clear()
-open_page("<html><body>no chat box here</body></html>")
-sidebar.FIND_TRIES, saved_tries = 2, sidebar.FIND_TRIES
-sidebar.send_message("Can't be sent", lambda ok, why: results.append((ok, why)), retry="click Find matches")
-check("when it can't be sent, the reason tells the user to click Find matches, not Explain",
-      wait_until(lambda: results, 30) and results[0][0] is False and "Explain" not in results[0][1], results)
-sidebar.FIND_TRIES = saved_tries
-
 print("explain: not signed in (no chat box)")
 set_site("gemini")
 open_page("<html><body><h1>Welcome</h1></body></html>")

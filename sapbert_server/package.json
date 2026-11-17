@@ -1,0 +1,8 @@
+{
+  "name": "aiconnector-sapbert",
+  "private": true,
+  "description": "SapBERT matching service for the AIConnector Anki add-on (Cloudflare Worker + container)",
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7"
+  }
+}

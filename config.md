@@ -44,7 +44,7 @@ you can list:
 - note types: `create_note_type`, `update_note_type`, `note_type_fields`, `delete_note_type`
 - tags: `add_tags`, `remove_tags`, `rename_tag`, `clear_unused_tags`
 - media: `store_media`, `delete_media`, `check_media`
-- other: `undo`, `sync`, `run_python`, `sql_execute`, `anking_matches_prune` (changes only the AnKing match list)
+- other: `undo`, `sync`, `run_python`, `sql_execute`
 
 Example, grammar fixes and quizzing only: `"restrict_edits": true, "allowed_edit_tools": ["grammar_fix_words",
 "answer_card", "gui_answer"]`.
@@ -83,3 +83,15 @@ bottom of the review screen that asks the AI about the front of the card you're 
   stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
   **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).
+
+**sapbert_url** – where **Find matching AnKing cards** and **Find AnKing cards for a PDF** run SapBERT when you're online (only that window uses it;
+ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
+as remote access (needs internet; your card text goes to the service, which keeps nothing). Empty = SapBERT matching
+off. For testing a service of your own, its address, for example `http://localhost:8080`.
+
+**sapbert_min_score** – the SapBERT score a match needs to be kept (and moved by Move to subdeck), `0.8` by default
+(tested on real decks: 0.85 and up were nearly always the same fact, 0.75-0.85 about 7 in 12). The **Cutoff** box
+next to Find matches changes it (0.50-0.99) and saves it here; the results update at once, without asking SapBERT
+again.
+
+**sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.

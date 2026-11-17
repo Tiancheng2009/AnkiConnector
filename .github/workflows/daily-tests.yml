@@ -104,7 +104,7 @@ jobs:
       - name: Install the Anki library and Anki's GUI (for the dialog and AnKing finder tests)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
-          pip install anki==26.9.3 aqt==26.9.3 requests playwright==1.64.0
+          pip install anki==26.9.3 aqt==26.9.3 requests numpy playwright==1.64.0
           # Only test_site_check.py needs it; if it can't install, that suite falls back to the runner's Google Chrome
           # and the other suites still run.
           python -m playwright install --with-deps chromium || echo "::warning::Playwright's Chromium didn't install."
@@ -122,7 +122,7 @@ jobs:
           done
           echo "Ran:$ran"
           # The AnKing finder suites must always be part of the daily run.
-          for must in test_anking test_anking_isolation; do
+          for must in test_anking test_anking_isolation test_anking_concept; do
             case " $ran " in *" $must "*) ;; *) echo "::error::$must.py did not run"; status=1 ;; esac
           done
           exit $status

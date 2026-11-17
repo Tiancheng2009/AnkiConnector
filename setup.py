@@ -9,6 +9,9 @@ anki-plus.mcpb extension instead, which works without the internet.
 "Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
 (anking_finder.py).
 
+"Find AnKing cards for a PDF...": the same, but for a PDF (lecture slides, notes) instead of a deck; only Step 1 tagged
+AnKing notes count, and matches move into a subdeck named after the PDF (pdf_finder.py).
+
 "AI sidebar", "Explain in AI sidebar" and "AI sidebar settings...": ChatGPT, Claude or Gemini beside the
 reviewer (sidebar.py). The AI is chosen in the settings window, so the sidebar itself is only the chat.
 """
@@ -515,6 +518,12 @@ def _show_anking_window() -> None:
     anking_finder.show_window()
 
 
+def _show_pdf_window() -> None:
+    from . import pdf_finder
+
+    pdf_finder.show_window()
+
+
 def update_menu() -> None:
     """"Connection Status" only makes sense once ChatGPT/Claude access has been turned on."""
     if _check_action is not None:
@@ -538,6 +547,9 @@ def add_menu() -> QMenu:
     anking_action = QAction("Find matching AnKing cards...", menu)
     anking_action.triggered.connect(_show_anking_window)
     menu.addAction(anking_action)
+    pdf_action = QAction("Find AnKing cards for a PDF...", menu)
+    pdf_action.triggered.connect(_show_pdf_window)
+    menu.addAction(pdf_action)
     menu.addSeparator()
     sidebar.add_menu_items(menu)
     update_menu()

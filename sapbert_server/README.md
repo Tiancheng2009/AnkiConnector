@@ -1,0 +1,64 @@
+# SapBERT matching service
+
+The cloud half of AnkiConnector's SapBERT matching, used only by the **Find matching AnKing cards** window
+(`anking_finder.py`, client in `sapbert_client.py`). It is deliberately not an MCP tool: ChatGPT and Claude can't
+use it. The add-on sends each of the user's cards with a shortlist of AnKing notes from the
+offline finder; this service embeds them with SapBERT (int8 ONNX, ~110 MB) and returns each card's shortlist ranked
+by cosine similarity. It stores and logs nothing.
+
+**Whole-AnKing mode (recommended):** with `index/anking_index.npz` in the image, the service holds SapBERT vectors of
+every AnKing note (note ids + float16 vectors, ~44 MB, no text) and the add-on sends only the user's cards. Each card
+is compared with all of AnKing: ~6x less work per request and more matches than the shortlist (see below). Build it
+once, and again for a new AnKing version:
+
+```bash
+python sapbert_server/build_index.py <model dir> anking_notes.json sapbert_server/index/anking_index.npz "AnKing Step 1 v12"
+```
+
+`anking_notes.json` is `[[note id, first field], ...]` read from an AnKing deck (`export_anking_notes.py` reads it
+from a copy of a collection; `merge_sql_pages.py` merges pages read through the AnkiConnector tools). The index is
+not in git. **For a new AnKing version, ask Claude to "update the AnKing index"** (or `/update-anking-index`): the
+steps are in `.claude/skills/update-anking-index/SKILL.md`.
+
+Not part of the add-on: `build.py` / `scripts/package.py` only pack top-level files and `anking_bundle/`.
+
+## Test it locally (no Cloudflare)
+
+```bash
+docker build -t sapbert sapbert_server
+docker run --rm -p 8080:8080 -e SAPBERT_KEY=testkey sapbert
+```
+
+Then in Anki set the add-on's config `"sapbert_url": "http://localhost:8080"` and `"sapbert_key": "testkey"`, and ask
+Claude or ChatGPT: "find the AnKing cards that match my Pharm deck".
+
+Tests: `python tests/test_sapbert.py` (service + client, stand-in model) and `python tests/test_sapbert_anki.py`
+(the MCP tools in real Anki). Point either at the real model with `SAPBERT_MODEL_DIR=<exported model>` or the second
+at a running container with `SAPBERT_URL=http://localhost:8080 SAPBERT_KEY=testkey`.
+
+Measured on three real decks (6,818 cards; 4 CPUs, 3 GB): starts in ~1.5 s, ~650 MB RAM. Per ~2,300-card deck:
+whole-AnKing mode 20-26 s, shortlist mode 112-146 s. Strong matches (>= 0.80): 692 / 498 / 341 whole-AnKing vs
+571 / 411 / 254 with the shortlist. Building the index: 2.6 min once.
+
+Scores: `MIN_SCORE = 0.60` in `sapbert_client.py` is a provisional cutoff, to tune on real decks.
+
+## How it's wired
+
+```
+add-on --(its relay secret)--> relay /u/<id>/agent/sapbert/match --(SAPBERT_KEY)--> Worker (worker/index.js)
+       --> container (app.py + model + AnKing index), sleeps after 10 min idle
+```
+
+- The add-on uses the relay when its config says `"sapbert_url": "relay"`; it signs in with the same relay address
+  and secret it uses for remote access (made on first use if needed). It never holds `SAPBERT_KEY`.
+- The relay checks the add-on's secret, allows 400 requests (~40,000 cards) per install per day, and adds
+  `SAPBERT_KEY`. Its `SAPBERT_URL` / `SAPBERT_KEY` are Cloudflare secrets set by the Deploy SapBERT workflow (a new
+  random key each run, never in GitHub); without them it answers "isn't switched on yet".
+- The Worker refuses anything without `SAPBERT_KEY` before waking the container. Nothing logs request bodies.
+- Tested locally end to end (`wrangler dev` for the relay and for this Worker + container): `tests/test_sapbert_relay.py`.
+
+## Go live (once)
+
+Step by step: **[GO_LIVE.md](GO_LIVE.md)**. In short: Workers Paid plan, merge this branch into `main` (GitHub only
+offers "Run workflow" for workflows on `main`), run **Deploy SapBERT** (deploys and switches it on in the relay),
+then `"sapbert_url": "relay"` in the add-on's config.
