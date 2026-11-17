@@ -4,6 +4,12 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Connecting Claude or ChatGPT is faster and doesn't fail on retries.** The Allow/Deny prompt in Anki now
+  stays on top of your browser, and clicking Connect again replaces a prompt you missed instead of waiting behind it
+  (before, Allow answered the old attempt Claude had already given up on). After your computer sleeps or the Wi-Fi
+  changes, Anki reconnects within seconds, and requests sent in that moment are passed on or answered at once
+  instead of hanging for up to 5 minutes.
+
 ## 0.2.0
 
 - **SapBERT matching to AnKing (new, with internet).** In **AIConnector > Find matching AnKing cards**, **Find

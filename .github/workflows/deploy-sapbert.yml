@@ -102,13 +102,17 @@ jobs:
             echo "address not live yet ($code); waiting"; sleep 10
           done
           [ "$code" = "401" ] || { echo "::error::Without the key the service must refuse (got $code)."; exit 1; }
+          # A redeploy can leave the previous instance (with the previous run's key) running for a few minutes:
+          # it answers /health but refuses /match with 401. Retry until the rollout has replaced it.
           for i in $(seq 1 30); do   # a fresh deploy can take a few minutes to roll out
             if out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" "$url/health"); then
               echo "$out"; echo "$out" | grep -q '"anking_notes": [1-9]' || { echo "::error::Service has no AnKing index"; exit 1; }
-              out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" -H "content-type: application/json" \
-                -d '{"queries": ["How is cystic fibrosis inherited? Autosomal recessive"], "search": "anking", "top_k": 1}' "$url/match")
-              echo "$out" | python3 -c "import json,sys; r=json.load(sys.stdin)['results'][0][0]; print('match', r); assert r[1] > 0.85"
-              exit 0
+              if out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" -H "content-type: application/json" \
+                -d '{"queries": ["How is cystic fibrosis inherited? Autosomal recessive"], "search": "anking", "top_k": 1}' "$url/match"); then
+                echo "$out" | python3 -c "import json,sys; r=json.load(sys.stdin)['results'][0][0]; print('match', r); assert r[1] > 0.85"
+                exit 0
+              fi
+              echo "match refused or failed; the old instance may still be running; waiting"
             fi
             sleep 20
           done
