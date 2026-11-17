@@ -41,13 +41,13 @@ If it fails, open the red step:
 1. In Anki: **Tools** > **Add-ons** > select **AI Assistant Connector** > **Config**.
 2. Change `"sapbert_url": ""` to `"sapbert_url": "relay"` and click **OK**. `relay_url` must still be your relay's
    address (it already is).
-3. In Claude or ChatGPT, start a new chat (so it reloads Anki's tools) and ask: "Use SapBERT to find the AnKing
-   cards that match my SFoM Exam 1 deck." The first run after a quiet spell takes up to a minute (the container
+3. Open **AIConnector > Find matching AnKing cards...**, pick a deck and click **Find matches**. The banner says
+   **Online: SapBERT in the cloud**. The first search after a quiet spell takes a little longer (the container
    wakes up); then a ~2,400-card deck takes about a minute on this service size.
-4. It should report each card's best AnKing notes with scores, about 690 strong matches (0.80 or higher) for SFoM
-   Exam 1, as in the local test. It only reads: no AnKing card is changed.
+4. Expect about 690 strong matches (0.80 or higher) for SFoM Exam 1, as in the local test. Finding matches only
+   reads: no AnKing card is changed unless you click Move to subdeck.
 
-If the chat says "SapBERT matching isn't switched on for this relay yet", step 2 didn't finish. "Couldn't reach the SapBERT service" means no internet or the service is down: check
+If the amber banner says "SapBERT matching isn't switched on for this relay yet", step 2 didn't finish. "Couldn't reach the SapBERT service" means no internet or the service is down: check
 the last Deploy SapBERT run, or run it again.
 
 **Then for everyone:** ask Claude to "set sapbert_url to relay in config.json and release a new version". That

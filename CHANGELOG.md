@@ -13,8 +13,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
   in the cloud; your deck's card text is sent to the add-on's own SapBERT service, which keeps nothing),
   **Offline** (nothing leaves your computer), or **Offline because SapBERT couldn't be reached** (with the reason;
   the results then come from the offline matcher). Untick **Use SapBERT in the cloud** to match offline. Nothing to
-  install or set up. You can also ask ChatGPT or Claude: "Use SapBERT to find the AnKing cards that match my Pharm
-  deck". Either way it only reads: no AnKing card is ever changed.
+  install or set up. SapBERT is only used by this window; ChatGPT and Claude can't send cards to it. Finding
+  matches only reads: no AnKing card is changed unless you click **Move to subdeck**.
 - **AI sidebar: signing out** now keeps deleting the saved sign-in until it's really gone.
 - **AI sidebar: Explain.** A **Explain** button in the review screen opens ChatGPT, Claude or Gemini in a
   panel beside the card, pastes the front of the card (text and images) into the chat and sends it. No API key:

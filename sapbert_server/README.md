@@ -1,7 +1,8 @@
 # SapBERT matching service
 
-The cloud half of AnkiConnector's SapBERT matching (tools `anking_sapbert_match` / `anking_sapbert_status`, add-on
-side in `sapbert_client.py`). The add-on sends each of the user's cards with a shortlist of AnKing notes from the
+The cloud half of AnkiConnector's SapBERT matching, used only by the **Find matching AnKing cards** window
+(`anking_finder.py`, client in `sapbert_client.py`). It is deliberately not an MCP tool: ChatGPT and Claude can't
+use it. The add-on sends each of the user's cards with a shortlist of AnKing notes from the
 offline finder; this service embeds them with SapBERT (int8 ONNX, ~110 MB) and returns each card's shortlist ranked
 by cosine similarity. It stores and logs nothing.
 
