@@ -1035,6 +1035,15 @@ BUTTON_JS = """
   css.textContent = "#aic-search-card-small{display:none;position:fixed;left:6px;bottom:6px;z-index:5}" +
                     "@media(max-width:583px){#aic-search-card-small{display:inline-block}}";
   document.head.appendChild(css);
+  // The side cells are narrow table cells with the answer buttons centred between them. A button added in the
+  // flow widens the left cell, which pushes the answer buttons to the right. So take it out of the flow: it sits
+  // just right of Edit, over the empty space, and takes no width from the cell.
+  if (edit) {
+    cell.style.position = "relative";
+    b.style.position = "absolute";
+    b.style.left = (edit.offsetLeft + edit.offsetWidth + 4) + "px";
+    b.style.top = edit.offsetTop + "px";
+  }
 })();
 </script>
 """
