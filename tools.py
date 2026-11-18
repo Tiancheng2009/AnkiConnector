@@ -941,14 +941,10 @@ def get_due_cards(col, a):
     finally:
         if did != prev:
             col.decks.select(prev)
-            # Selecting a deck is an undo step of its own; fold both selections into the last step (or drop them
-            # if there was none), so reading due cards doesn't take over Edit > Undo.
-            if status.undo:
-                col.merge_undo_entries(status.last_step)
-            else:
-                for _ in range(2):
-                    if col.undo_status().undo:
-                        col.undo()
+            # Selecting a deck is an undo step of its own; drop the ones we added (Anki's last_step is a counter
+            # that grows on undo too, so it can't be used as a merge target after an earlier undo).
+            for _ in range(col.undo_status().last_step - status.last_step):
+                col.undo()
     return {"new": q.new_count, "learning": q.learning_count, "review": q.review_count,
             "cards": [_card_dict(col, col.get_card(qc.card.id), bool(a.get("render"))) for qc in q.cards]}
 
