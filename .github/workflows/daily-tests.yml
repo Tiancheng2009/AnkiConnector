@@ -121,8 +121,11 @@ jobs:
             ran="$ran $(basename "$f" .py)"
           done
           echo "Ran:$ran"
-          # The AnKing finder suites must always be part of the daily run.
-          for must in test_anking test_anking_isolation test_anking_concept; do
+          # The AnKing finder suites must run whenever the branch has the code they test. A branch that doesn't have the
+          # feature yet (beta-dev can be behind main) isn't failed for lacking its tests: tests travel with the feature.
+          for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept; do
+            must=${pair%%:*}; module=${pair##*:}
+            [ -f "$module.py" ] || continue
             case " $ran " in *" $must "*) ;; *) echo "::error::$must.py did not run"; status=1 ;; esac
           done
           exit $status
