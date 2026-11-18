@@ -4,6 +4,10 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
+  stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
+  A page that isn't on the sidebar's list is blocked and named, so it can be added.
+
 - **Connecting Claude or ChatGPT is faster and doesn't fail on retries.** The Allow/Deny prompt in Anki now
   stays on top of your browser, and clicking Connect again replaces a prompt you missed instead of waiting behind it
   (before, Allow answered the old attempt Claude had already given up on). After your computer sleeps or the Wi-Fi
