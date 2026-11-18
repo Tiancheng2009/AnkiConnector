@@ -9,7 +9,7 @@ import importlib.util, sys, tempfile, time, types
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
 from anki.collection import Collection
-from aqt.qt import (QApplication, QComboBox, QDialog, QLabel, QListWidget, QMainWindow, QObject, QPushButton,
+from aqt.qt import (QApplication, QCheckBox, QComboBox, QDialog, QLabel, QListWidget, QMainWindow, QObject, QPushButton,
                     QTableWidget, QTimer, Qt, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
@@ -309,6 +309,39 @@ check("only the match already in a subdeck gets a checkbox, unchecked", len(boxe
 check("ticking moves it from its old subdeck to the target", seen["cb_before"] == ["AnKing Step Deck::Peds"]
       and seen["cb_ticked"] == ["AnKing Step Deck::My Step 1 deck"])
 check("unticking puts it back", seen["cb_unticked"] == ["AnKing Step Deck::Peds"])
+
+print("== a second deck to match from")
+def drive_second():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    try:
+        first, second = d.findChildren(QComboBox)[:2]
+        table = d.findChild(QTableWidget)
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        use2 = next(c for c in d.findChildren(QCheckBox) if c.text().startswith("Also match a second deck"))
+        pump(lambda: buttons["Find matches"].isEnabled())
+        seen["s_off"] = not second.isEnabled() and not use2.isChecked()
+        first.setCurrentText("Peds::Renal")            # empty deck: nothing to match on its own
+        use2.setChecked(True); second.setCurrentText("My Step 1 deck"); app.processEvents()
+        seen["s_on"] = second.isEnabled()
+        buttons["Find matches"].click()
+        pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        seen["s_cards"] = sum(1 for r in range(table.rowCount()) if table.item(r, 0).text())
+        c = len(af.COLUMNS)
+        r = next(r for r in range(table.rowCount())
+                 if table.item(r, c).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+        table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        seen["s_moved"] = deck_of(nephro_best)
+        table.item(r, c).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
+        use2.setChecked(False); app.processEvents()
+        seen["s_off_again"] = not second.isEnabled()
+    finally:
+        d.accept()
+QTimer.singleShot(50, drive_second)
+af.show_window()
+check("the second deck picker is off until its box is ticked, then on", seen["s_off"] and seen["s_on"])
+check("with a second deck, its cards are matched too", seen["s_cards"] == 4)
+check("the subdeck is still named after the first deck", seen["s_moved"] == ["AnKing Step Deck::Peds::Renal"])
+check("unticking the box turns the second picker off again", seen["s_off_again"])
 
 print("== no AnKing deck downloaded")
 col.decks.remove([col.decks.id_for_name("AnKing Step Deck")])
