@@ -53,6 +53,8 @@ class Tool:
 
 # These change the collection but must not be wrapped in an undo step of their own.
 EDITS_WITHOUT_UNDO_STEP = {"undo", "gui_answer", "sync"}
+# Writes that never make an undo step of their own (files, raw access): their empty entry stays.
+NO_UNDO_WRITES = {"run_python", "sql_execute", "store_media", "delete_media", "check_media"}
 
 
 TOOLS: dict[str, Tool] = {}
@@ -350,7 +352,12 @@ def call(name: str, args: dict, app: str = "An AI app") -> Any:
         return t.fn(col, args)
     finally:
         with contextlib.suppress(Exception):
-            col.merge_undo_entries(pos)
+            # A call that changed nothing (refused before touching anything) left only its empty entry on top; drop it,
+            # or the next undo would "undo" that nothing and leave the real change standing.
+            if name not in NO_UNDO_WRITES and col.undo_status().last_step == pos:
+                col.undo()
+            else:
+                col.merge_undo_entries(pos)
         _refresh_gui()
 
 

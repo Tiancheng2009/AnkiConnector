@@ -35,6 +35,11 @@ call("add_tags", {"note_ids": [e1.id], "tags": ["undo_me"]})
 check("each write is one named undo step", lambda: (col.undo_status().undo == "AI assistant: add_tags") or 1/0)
 call("undo", {})
 check("undo reverts that tool call", lambda: ("undo_me" not in col.get_note(e1.id).tags) or 1/0)
+call("add_tags", {"note_ids": [e1.id], "tags": ["keep_me"]})
+check("refused write fails", lambda: call("add_tags", {"note_ids": [999], "tags": ["x"]}), "not found")
+check("a refused write leaves no undo step of its own", lambda: (col.undo_status().undo == "AI assistant: add_tags") or 1/0)
+call("undo", {})
+check("undo after them reverts the last real change", lambda: ("keep_me" not in col.get_note(e1.id).tags) or 1/0)
 
 print("== raw access config is strict")
 for val in (1, "true", None, [True], {"on": True}):
