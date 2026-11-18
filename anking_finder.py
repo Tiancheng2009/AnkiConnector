@@ -942,9 +942,6 @@ def show_window() -> None:
             if entries:                              # only matches already sitting in a subdeck get a checkbox
                 box.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
                 box.setCheckState(Qt.CheckState.Unchecked)
-                box.setToolTip("Tick to also move this match from its subdeck into " + ", ".join(
-                    f'"{t}"' for t in dict.fromkeys(e["target"] for e in entries))
-                    + " when you click Move to subdeck. Ticking moves nothing by itself.")
             else:
                 box.setFlags(Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS), box)
