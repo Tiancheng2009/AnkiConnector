@@ -972,7 +972,10 @@ def answer_card(col, a):
         raise ToolError("rating must be 1-4")
     card = _card(col, a["card_id"])
     card.start_timer()
-    card.timer_started -= float(a.get("seconds") or 10)
+    seconds = float(a.get("seconds") or 10)
+    if not 0 <= seconds <= 3600:  # Anki would fail with "Value out of range: -999"
+        raise ToolError("seconds must be between 0 and 3600.")
+    card.timer_started -= seconds
     states = col._backend.get_scheduling_states(card.id)
     answer = col.sched.build_answer(card=card, states=states, rating=getattr(CardAnswer, RATING[rating]))
     col.sched.answer_card(answer)

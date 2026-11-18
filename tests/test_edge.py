@@ -47,6 +47,11 @@ check("add_notes tags [True] refused as one failed note", lambda: "must be text"
 check("no tag named None or True was made", lambda: ({"None", "True"} & set(col.tags.all())) == set() or 1/0)
 check("a numeric tag is still stored as text", lambda: call("update_notes", {"updates": [{"note_id": _tn.id, "add_tags": [2026]}]}) and "2026" in col.get_note(_tn.id).tags or 1/0)
 
+_ac = col.new_note(col.models.by_name("Basic")); _ac["Front"] = "secs"; col.add_note(_ac, 1)
+check("answer_card negative seconds refused clearly", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": -1}), "seconds must be")
+check("answer_card huge seconds refused clearly", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 10**9}), "seconds must be")
+check("answer_card with sane seconds still works", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 30}))
+
 print("== raw access config is strict")
 for val in (1, "true", None, [True], {"on": True}):
     cfg["enable_raw_access"] = val
