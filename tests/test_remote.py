@@ -261,6 +261,55 @@ try:
     ts = [threading.Thread(target=one, args=(i,)) for i in range(8)]
     [t.start() for t in ts]; [t.join() for t in ts]
     check("several requests at once all answered", many == [200] * 8)
+
+    print("== a connection that goes silent (laptop sleep, Wi-Fi change)")
+    # Anki's old connection stops answering without closing. Requests already sent down it must not hang for
+    # minutes: once Anki reconnects, the relay sends a safe (GET) request again on the new connection and tells the
+    # app at once about one it can't safely resend.
+    client.stop()
+    silent = remote.WebSocket(remote._ws_url(state), {"Authorization": f"Bearer {state['secret']}"})
+    silent.send_text("ping"); silent.recv(5)                # the relay sees it as Anki's live connection
+    got = {}
+    def timed(key, method, url, **kw):
+        t0 = time.time()
+        try:
+            r = _send(method, url, timeout=60, **kw); got[key] = (r, time.time() - t0)
+        except requests.RequestException as e:
+            got[key] = (e, time.time() - t0)
+    tg = threading.Thread(target=timed, args=("get", "GET", as_url)); tg.start()
+    tp = threading.Thread(target=timed, args=("post", "POST", addr),
+                          kwargs={"json": {"jsonrpc": "2.0", "id": 13, "method": "tools/list"}, "headers": H2}); tp.start()
+    time.sleep(1.5)
+    client = remote.RelayClient(http); client.start()       # Anki notices and reconnects
+    tg.join(30); tp.join(30)
+    r, took = got.get("get", (None, 99))
+    check("an in-flight sign-in lookup is answered by the reconnected Anki within seconds",
+          isinstance(r, requests.Response) and r.status_code == 200 and r.json().get("issuer") == issuer and took < 15)
+    r, took = got.get("post", (None, 99))
+    check("an in-flight call that can't be resent safely gets a quick 'try again', not minutes of waiting",
+          isinstance(r, requests.Response) and r.status_code == 503 and took < 15)
+    silent.sock.close()
+    for _ in range(50):
+        if client.status == "online": break
+        time.sleep(0.1)
+    check("and the next call works", http.post(addr, json={"jsonrpc": "2.0", "id": 14, "method": "tools/list"},
+                                               headers=H2).status_code == 200)
+
+    print("== waking from sleep")
+    jump = [0.0]
+    real_time = remote.time
+    remote.time = types.SimpleNamespace(time=lambda: real_time.time() + jump[0], sleep=real_time.sleep)
+    before = client.ws
+    jump[0] = 600                                            # the clock jumps 10 minutes: the computer slept
+    for _ in range(100):
+        time.sleep(0.1)
+        if client.status == "online" and client.ws is not None and client.ws is not before:
+            break
+    remote.time = real_time
+    check("after the computer sleeps, Anki reconnects within seconds instead of waiting for a missing pong",
+          client.ws is not before and client.status == "online")
+    check("and calls work right away", http.post(addr, json={"jsonrpc": "2.0", "id": 15, "method": "tools/list"},
+                                                 headers=H2).status_code == 200)
     second = remote.RelayClient(http); second.start()
     for _ in range(100):
         time.sleep(0.1)
@@ -272,7 +321,7 @@ try:
                                                       headers=H2).status_code == 200)
     client = second
 
-    print("== Check my connection, for real")
+    print("== Connection Status, for real")
     diag = load("diagnostics")
     denv = diag.Env(config=lambda: {"remote_access": True, "relay_url": RELAY}, collection_open=lambda: True,
                     call_mcp=server.handle, remote=remote, client=lambda: client, restart_client=client.start,

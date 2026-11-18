@@ -153,9 +153,37 @@ def _forget_saved_sign_in() -> bool:
             os.remove(_sign_out_marker())
         return True
     except OSError:
-        with open(_sign_out_marker(), "w", encoding="utf-8") as f:
-            f.write("delete sidebar_browser before the sidebar opens again\n")
+        _note_sign_out_pending()
         return False
+
+
+FORGET_RETRY_MS = 500
+FORGET_RETRY_FOR_MS = 30000
+FORGET_STABLE_MS = 2000  # keep checking at least this long, even when nothing is left to wait for
+_closing_profiles = [0]  # closed sidebars whose browser profile Qt hasn't destroyed yet (it may still write files)
+
+
+def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
+    """Delete the saved sign-in, retrying until it's gone. Chromium keeps writing to the folder for a moment after the
+    sidebar closes (seconds on a slow machine): a delete can fail half way, or the folder can come back right after
+    it. So keep trying every half second until it's gone and stays gone, for up to 30 seconds. If that runs out, the
+    marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again (opening
+    it already deleted the folder, and its new browser now owns it)."""
+    if _dock is not None:
+        return
+    gone = _forget_saved_sign_in()
+    if waited_ms >= FORGET_RETRY_FOR_MS:
+        return
+    if gone and _closing_profiles[0] == 0 and waited_ms >= FORGET_STABLE_MS:
+        return  # gone for a while, and the closed browser is fully shut down, so nothing can write it back
+    if not gone:
+        _note_sign_out_pending()
+    QTimer.singleShot(FORGET_RETRY_MS, lambda: _forget_saved_sign_in_soon(waited_ms + FORGET_RETRY_MS))
+
+
+def _note_sign_out_pending() -> None:
+    with open(_sign_out_marker(), "w", encoding="utf-8") as f:
+        f.write("delete sidebar_browser before the sidebar opens again\n")
 
 
 def stay_signed_in() -> bool:
@@ -765,6 +793,11 @@ def _close_browser() -> None:
         dock.profile.clearHttpCache()
     except Exception:  # noqa: BLE001 - deleting the folder below covers it
         pass
+    try:
+        _closing_profiles[0] += 1
+        dock.profile.destroyed.connect(lambda *_: _closing_profiles.__setitem__(0, max(0, _closing_profiles[0] - 1)))
+    except Exception:  # noqa: BLE001 - then the retries just run until the folder stays gone or time runs out
+        _closing_profiles[0] = max(0, _closing_profiles[0] - 1)
     mw.removeDockWidget(dock)
     dock.hide()
     dock.deleteLater()
@@ -784,9 +817,7 @@ def sign_out(ask: bool = True) -> bool:
             return False
     _close_browser()
     _front_cache.clear()
-    if not _forget_saved_sign_in():
-        # Chromium may still hold the files for a moment after the browser closes: try again shortly.
-        QTimer.singleShot(2000, _forget_saved_sign_in)
+    _forget_saved_sign_in_soon()
     return True
 
 
@@ -938,7 +969,7 @@ def show_settings() -> None:
             # Switching starts a fresh browser; switching off also deletes what was saved.
             _close_browser()
             if not keep.isChecked():
-                _forget_saved_sign_in() or QTimer.singleShot(2000, _forget_saved_sign_in)
+                _forget_saved_sign_in_soon()
         text = prompt.toPlainText().strip()
         _save_config(sidebar_ai=choice.currentData(), sidebar_show_when_reviewing=auto.isChecked(),
                      sidebar_stay_signed_in=keep.isChecked(),

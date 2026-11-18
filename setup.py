@@ -1,13 +1,16 @@
 """The AIConnector menu in Anki's menu bar (next to Help, like AnkiHub's), for people who aren't developers.
 
-"Connect ChatGPT or Claude...": turn on remote access, copy your own address into ChatGPT or Claude as a
+"Connect to AI...": turn on remote access, copy your own address into ChatGPT or Claude as a
 custom connector, approve it in Anki, and see or remove connected apps. The Claude desktop app can also use the
 anki-plus.mcpb extension instead, which works without the internet.
 
-"Check my connection": one click, no questions; runs every check (diagnostics.py) and explains what to do.
+"Connection Status": one click, no questions; runs every check (diagnostics.py) and explains what to do.
 
 "Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
 (anking_finder.py).
+
+"Find AnKing cards for a PDF...": the same, but for a PDF (lecture slides, notes) instead of a deck; only Step 1 tagged
+AnKing notes count, and matches move into a subdeck named after the PDF (pdf_finder.py).
 
 "AI sidebar", "Explain in AI sidebar" and "AI sidebar settings...": ChatGPT, Claude or Gemini beside the
 reviewer (sidebar.py). The AI is chosen in the settings window, so the sidebar itself is only the chat.
@@ -118,35 +121,58 @@ def approval_text(name: str, host: str, known: bool) -> tuple[str, str]:
         return (f"Allow {name} to use your Anki?",
                 f"{name} ({host}) is asking to use your Anki.\n\n"
                 f"It will be able to read your cards and make changes, within your AIConnector settings. "
-                f"You can remove it later in AIConnector > Connect ChatGPT or Claude.\n\n"
+                f"You can remove it later in AIConnector > Connect to AI.\n\n"
                 f"Only allow this if you just added the connector in {name} yourself.")
     return ("Unknown app wants to use your Anki",
             f"An app at {host} (it calls itself \"{name}\") is asking to use your Anki.\n\n"
             f"This is NOT ChatGPT or Claude. Don't allow it unless you set it up yourself and trust it.")
 
 
-def ask_approval(name: str, host: str, known: bool) -> bool:
-    """Ask the person at the computer; called from a background thread. No answer in time means Deny."""
-    from aqt.qt import QMessageBox
+_open_prompt: dict = {}   # the Allow/Deny prompt on screen now, if any (main thread only)
 
-    done, answer, box_ref = threading.Event(), {"allowed": False}, {}
+
+def ask_approval(name: str, host: str, known: bool) -> bool:
+    """Ask the person at the computer; called from a background thread. No answer in time means Deny.
+
+    The prompt is kept on top of other windows, because the person is usually looking at their browser when it
+    appears. A newer sign-in attempt replaces a prompt that is still open: that older attempt was abandoned (the
+    person clicked Connect again), so answering it would only fail the attempt they're actually waiting on."""
+    from aqt.qt import QApplication, QMessageBox, Qt
+
+    done, answer, mine = threading.Event(), {"allowed": False}, {}
+
+    def finished(box, allow) -> None:
+        answer["allowed"] = box.clickedButton() is allow
+        if _open_prompt.get("box") is box:
+            _open_prompt.clear()
+        done.set()
 
     def show() -> None:
+        old = _open_prompt.get("box")
+        if old is not None:
+            old.reject()                      # the older attempt gets Deny; its browser tab is no longer used
         title, text = approval_text(name, host, known)
         box = QMessageBox(QMessageBox.Icon.Question if known else QMessageBox.Icon.Warning, title, text,
                           parent=mw)
         allow = box.addButton("Allow", QMessageBox.ButtonRole.AcceptRole)
         deny = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(deny)
-        box_ref["box"] = box
-        mw.activateWindow()
-        box.exec()
-        answer["allowed"] = box.clickedButton() is allow
-        done.set()
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        box.finished.connect(lambda _result: finished(box, allow))
+        _open_prompt["box"] = mine["box"] = box
+        if mw.isMinimized():
+            mw.showNormal()
+        box.open()                            # not exec(): a second prompt mustn't nest inside the first
+        box.raise_()
+        box.activateWindow()
+        QApplication.alert(mw)                # flash the taskbar/Dock icon in case the window can't come forward
 
     mw.taskman.run_on_main(show)
     if not done.wait(remote.APPROVAL_WAIT):
-        mw.taskman.run_on_main(lambda: box_ref.get("box") and box_ref["box"].reject())
+        def close() -> None:
+            if mine.get("box") is not None and not done.is_set():
+                mine["box"].reject()          # only this attempt's prompt, never a newer one
+        mw.taskman.run_on_main(close)
         return False
     return answer["allowed"]
 
@@ -192,7 +218,7 @@ def show_connect_window() -> None:
 
     global _dialog
     dialog = QDialog(mw)
-    dialog.setWindowTitle("AIConnector: Connect ChatGPT or Claude")
+    dialog.setWindowTitle("AIConnector: Connect to AI")
     layout = QVBoxLayout(dialog)
 
     switch = QCheckBox("Let my ChatGPT and Claude chats use Anki")
@@ -370,7 +396,7 @@ def _refresh_dialog() -> None:
         _dialog.refresh()
 
 
-# ---------------------------------------------------------------- Check my connection
+# ---------------------------------------------------------------- Connection Status
 
 def _diagnostics_env() -> diagnostics.Env:
     from . import server
@@ -399,7 +425,7 @@ def show_check_window() -> None:
     from aqt.utils import tooltip
 
     dialog = QDialog(mw)
-    dialog.setWindowTitle("AIConnector: Check my connection")
+    dialog.setWindowTitle("AIConnector: Connection Status")
     layout = QVBoxLayout(dialog)
     headline = QLabel()
     headline.setWordWrap(True)
@@ -492,8 +518,14 @@ def _show_anking_window() -> None:
     anking_finder.show_window()
 
 
+def _show_pdf_window() -> None:
+    from . import pdf_finder
+
+    pdf_finder.show_window()
+
+
 def update_menu() -> None:
-    """"Check my connection" only makes sense once ChatGPT/Claude access has been turned on."""
+    """"Connection Status" only makes sense once ChatGPT/Claude access has been turned on."""
     if _check_action is not None:
         _check_action.setVisible(remote_on())
 
@@ -505,16 +537,19 @@ def add_menu() -> QMenu:
         return existing
     menu = QMenu(MENU_TITLE, mw)
     global _check_action
-    connect_action = QAction("Connect ChatGPT or Claude...", menu)
+    connect_action = QAction("Connect to AI...", menu)
     connect_action.triggered.connect(show_connect_window)
     menu.addAction(connect_action)
-    _check_action = QAction("Check my connection", menu)
+    _check_action = QAction("Connection Status", menu)
     _check_action.triggered.connect(show_check_window)
     menu.addAction(_check_action)
     menu.addSeparator()
     anking_action = QAction("Find matching AnKing cards...", menu)
     anking_action.triggered.connect(_show_anking_window)
     menu.addAction(anking_action)
+    pdf_action = QAction("Find AnKing cards for a PDF...", menu)
+    pdf_action.triggered.connect(_show_pdf_window)
+    menu.addAction(pdf_action)
     menu.addSeparator()
     sidebar.add_menu_items(menu)
     update_menu()

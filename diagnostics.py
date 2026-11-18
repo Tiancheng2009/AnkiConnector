@@ -1,4 +1,4 @@
-"""AIConnector > Check my connection: one click, no questions. Walks the whole path a ChatGPT/Claude request takes
+"""AIConnector > Connection Status: one click, no questions. Walks the whole path a ChatGPT/Claude request takes
 (Anki, the add-on's tools, remote access, the relay, the connection, a real round trip, sign-in, connected apps,
 settings, and the local connection the Claude desktop extension uses) and explains each result in plain words.
 
@@ -98,7 +98,7 @@ def run_checks(env: Env, progress: Callable[[Check], None] | None = None) -> lis
     else:
         add(WARN, "ChatGPT and Claude chats are switched on", "Remote access is off, so ChatGPT and Claude chats "
             "can't reach Anki. (The Claude desktop extension works without it.)",
-            "Open AIConnector > Connect ChatGPT or Claude and tick the switch.")
+            "Open AIConnector > Connect to AI and tick the switch.")
 
     # 4. The relay is set up
     relay = str(config.get("relay_url") or "").rstrip("/")
@@ -130,10 +130,10 @@ def run_checks(env: Env, progress: Callable[[Check], None] | None = None) -> lis
     if remote_checks and relay_ok:
         if not state.get("base"):
             add(FAIL, "You have an address", "This install doesn't have an address yet.",
-                "Open AIConnector > Connect ChatGPT or Claude, untick and tick the switch again.")
+                "Open AIConnector > Connect to AI, untick and tick the switch again.")
         elif state.get("relay") != relay:
             add(FAIL, "You have an address", "Your address belongs to a different relay than the one this version "
-                "uses.", "Open AIConnector > Connect ChatGPT or Claude and click Get a new address, then add the new "
+                "uses.", "Open AIConnector > Connect to AI and click Get a new address, then add the new "
                 "address in ChatGPT or Claude.")
         else:
             add(OK, "You have an address", _mask(address))
@@ -156,7 +156,7 @@ def run_checks(env: Env, progress: Callable[[Check], None] | None = None) -> lis
                 f"Connected since {local_time(since)}." if since else "The connection is up.")
         elif client is not None and client.status == "error":
             add(FAIL, "Anki is connected to the relay", client.error or "The relay refused the connection.",
-                "Open AIConnector > Connect ChatGPT or Claude and click Get a new address, then add the new address "
+                "Open AIConnector > Connect to AI and click Get a new address, then add the new address "
                 "in ChatGPT or Claude." if "no longer knows" in (client.error or "") else
                 "Close any other copy of Anki that uses this address, then check again.")
         else:
@@ -178,7 +178,7 @@ def run_checks(env: Env, progress: Callable[[Check], None] | None = None) -> lis
                     "Wait a few seconds and check again. If it keeps happening, restart Anki.")
             elif r.status_code == 404:
                 add(FAIL, "ChatGPT and Claude can reach Anki", "The relay doesn't recognise your address.",
-                    "Open AIConnector > Connect ChatGPT or Claude and click Get a new address, then add the new "
+                    "Open AIConnector > Connect to AI and click Get a new address, then add the new "
                     "address in ChatGPT or Claude.")
             else:
                 add(FAIL, "ChatGPT and Claude can reach Anki", f"The test request came back unexpectedly "
@@ -196,7 +196,7 @@ def run_checks(env: Env, progress: Callable[[Check], None] | None = None) -> lis
                 add(OK, "Sign-in is ready", "ChatGPT and Claude can find how to sign in.")
             else:
                 add(FAIL, "Sign-in is ready", "The sign-in details don't match this install.",
-                    "Click Get a new address in AIConnector > Connect ChatGPT or Claude.")
+                    "Click Get a new address in AIConnector > Connect to AI.")
         except Exception as e:  # noqa: BLE001
             add(FAIL, "Sign-in is ready", f"The sign-in details couldn't be read ({_plain(e)}).",
                 "Try again in a few minutes.")

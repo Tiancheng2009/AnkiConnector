@@ -42,6 +42,10 @@ import anki.lang; anki.lang.set_lang("en_US")
 from aqt.profiles import ProfileManager
 pm = ProfileManager(Path(sys.argv[1])); pm.setupMeta()
 pm.meta["firstRun"] = False
+# No update checks: when a newer Anki is out, Anki's "new version available" box takes the focus from the sidebar
+# and every Explain stops with "Something else on the page took the focus". The test stays offline and repeatable.
+pm.set_update_check(False)
+pm.set_check_for_addon_updates(False)
 pm.setLang("en_US")
 if "Tester" not in pm.profiles(): pm.create("Tester")
 """

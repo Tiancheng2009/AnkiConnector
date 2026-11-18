@@ -7,6 +7,32 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
   stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
   A page that isn't on the sidebar's list is blocked and named, so it can be added.
+
+- **Connecting Claude or ChatGPT is faster and doesn't fail on retries.** The Allow/Deny prompt in Anki now
+  stays on top of your browser, and clicking Connect again replaces a prompt you missed instead of waiting behind it
+  (before, Allow answered the old attempt Claude had already given up on). After your computer sleeps or the Wi-Fi
+  changes, Anki reconnects within seconds, and requests sent in that moment are passed on or answered at once
+  instead of hanging for up to 5 minutes.
+- **Per-row "Move to subdeck" checkbox** in Find matching AnKing cards: a match that already sits in an AnKing subdeck
+  gets an unchecked checkbox; ticking it moves the card into the subdeck named like your deck (unticking puts it back). A card with several AnKing matches now shows each match on its own row (its text on
+  the first row only, the rest blank), so every row, and every checkbox, is for exactly one AnKing note.
+
+## 0.2.0
+
+- **SapBERT matching to AnKing (new, with internet).** In **AIConnector > Find matching AnKing cards**, **Find
+  matches** now uses SapBERT, a biomedical meaning model, whenever you're online: every card of your deck is compared
+  with *all* of AnKing Step 1 (v12), and the Score column is SapBERT's (0.80 and up = the same fact; about a minute
+  for a 2,400-card deck). A banner at the top of the window always says which way it matches: **Online** (SapBERT
+  in the cloud; your deck's card text is sent to the add-on's own SapBERT service, which keeps nothing),
+  **Offline** (nothing leaves your computer), or **Offline because SapBERT couldn't be reached** (with the reason;
+  the results then come from the offline matcher). Untick **Use SapBERT in the cloud** to match offline. The **Cutoff** box next to it sets the score a match needs
+  (0.80 by default); changing it updates the results at once and is remembered. Each of your cards keeps *every*
+  AnKing card at or above the cutoff (not just the best one); the table shows the best with "+N more" under it,
+  and Move to subdeck moves them all. If the subdeck to move into already exists, the cards are added to it (no
+  second deck is made) and the prompt says so. Nothing to
+  install or set up. SapBERT is only used by this window; ChatGPT and Claude can't send cards to it. Finding
+  matches only reads: no AnKing card is changed unless you click **Move to subdeck**.
+- **AI sidebar: signing out** now keeps deleting the saved sign-in until it's really gone.
 - **AI sidebar: Explain.** A **Explain** button in the review screen opens ChatGPT, Claude or Gemini in a
   panel beside the card, pastes the front of the card (text and images) into the chat and sends it. No API key:
   you sign in once inside the panel. Choose the AI in **AIConnector > AI sidebar settings...**. A daily check spots it
@@ -20,7 +46,23 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Find matching AnKing cards:** AIConnector > Find matching AnKing cards... picks one of your own decks, lets you
   tick the systems it covers as hints, and finds the AnKing Step 1 v12 cards that fit each card best, plus the
   AnKing systems that fit the deck. Matches always resolve into your AnKing deck ("AnKing Step Deck",
-  "AnKingMed" or "AnKing"). Read-only and offline.
+  "AnKingMed" or "AnKing"). **Move to subdeck** moves the matched cards into a new AnKing subdeck named like
+  your deck (asks first, one undo step); cards already in a subdeck, for example from an overlapping deck, stay
+  where they are. Finding and moving work fully offline.
+  The deck dropdown is a collapsible deck tree like Anki's deck list, with a filter box: type part of a deck's
+  name and press Enter.
+- **Find matching AnKing cards: concept check.** A second offline matching pass scores each match with two
+  medical text-embedding models that ship with the add-on (PubMedBERT and SapBERT) and drops AnKing cards on the
+  same topic that test something else, so there's much less to prune. On held-out real cards the matches to review
+  fell from 152 to 85 and the share that really match rose from 24% to 42%, with as many cards still finding their
+  true match. The results show a **Concept match** column.
+- **Find AnKing cards for a PDF:** AIConnector > Find AnKing cards for a PDF... reads a PDF (lecture slides,
+  notes), cuts it into card-sized passages, and finds the Step 1 tagged AnKing cards in your AnKing deck that fit
+  it best. Matching uses **SapBERT in the cloud** (the same service as Find matching AnKing cards, through your
+  relay, so there is no token to set): each passage is compared with all of AnKing. SapBERT needs internet, so with
+  no connection Find matches doesn't run and says to connect to Wi-Fi (unlike the deck window, there is no offline
+  fallback). A **Cutoff** box (shared with the deck window) sets the score a match needs. **Move to
+  subdeck** moves the matches into a new AnKing subdeck named after the PDF. PDFs are read with a bundled copy of pypdf (BSD license).
 
 ## 0.1.0
 
