@@ -401,6 +401,11 @@ def results_tsv(rows: list[tuple[str, ...]]) -> str:
 
 # ---------------------------------------------------------------- the window (needs Anki)
 
+def combined_note_ids(first: list[int], second: list[int]) -> list[int]:
+    """Note ids of the first deck, then those of the second deck not already in it (a note in both counts once)."""
+    return list(dict.fromkeys([*first, *second]))
+
+
 def _deck_note_ids(col: Any, deck: str) -> list[int]:
     from anki.collection import SearchNode
 
@@ -771,9 +776,9 @@ def show_window() -> None:
     dialog.setWindowTitle("AIConnector: Find matching AnKing cards")
     layout = QVBoxLayout(dialog)
 
-    intro = QLabel("Pick one of your own decks. With internet, SapBERT (a biomedical meaning model, in the cloud) "
+    intro = QLabel("Pick one of your own decks (optionally a second one too). With internet, SapBERT (a biomedical meaning model, in the cloud) "
                    "compares each of its cards with all of AnKing Step 1 v12; without, the bundled offline matcher "
-                   "does. Move to subdeck puts the matches into a subdeck of AnKing named like your deck.")
+                   "does. Move to subdeck puts the matches into a subdeck of AnKing named like your (first) deck.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
     mode_banner = QLabel()
@@ -795,6 +800,19 @@ def show_window() -> None:
     deck_count = QLabel()
     deck_row.addWidget(deck_count)
     layout.addLayout(deck_row)
+    deck2_row = QHBoxLayout()
+    use_deck2 = QCheckBox("Also match a second deck:")
+    use_deck2.setToolTip("Match the cards of two decks together. The subdeck is still named after the first deck.")
+    deck2_row.addWidget(use_deck2)
+    deck2_box = _deck_picker(decks)
+    deck2_box.setMinimumWidth(320)
+    deck2_box.setEnabled(False)
+    if len(decks) > 1:
+        deck2_box.setCurrentIndex(1)
+    deck2_row.addWidget(deck2_box, 1)
+    deck2_count = QLabel()
+    deck2_row.addWidget(deck2_count)
+    layout.addLayout(deck2_row)
     target = QLabel(f"Matching to: <b>{' + '.join(anking)}</b>" if anking else
                     "<span style='color:#c62828'>No AnKing deck found (looked for "
                     + ", ".join(ANKING_DECK_NAMES) + "). Download AnKing first.</span>")
@@ -955,6 +973,9 @@ def show_window() -> None:
             return
         n = len(_deck_note_ids(mw.col, deck_box.currentText()))
         deck_count.setText(f"{n:,} note{'s' if n != 1 else ''}")
+        deck2_box.setEnabled(use_deck2.isChecked() and not state["running"])
+        deck2_count.setText(f"{len(_deck_note_ids(mw.col, deck2_box.currentText())):,} notes"
+                            if use_deck2.isChecked() else "")
 
     def set_busy(busy: bool) -> None:
         state["running"] = busy
@@ -962,6 +983,8 @@ def show_window() -> None:
         if busy:
             move.setEnabled(False)
         deck_box.setEnabled(not busy)
+        use_deck2.setEnabled(not busy)
+        deck2_box.setEnabled(not busy and use_deck2.isChecked())
         cloud.setEnabled(not busy)
         cutoff.setEnabled(not busy)
         hints.setEnabled(not busy)
@@ -1022,8 +1045,9 @@ def show_window() -> None:
     def run() -> None:
         if state["running"] or mw.col is None:
             return
-        deck = deck_box.currentText()
-        nids = _deck_note_ids(mw.col, deck)
+        deck = deck_box.currentText()          # names the subdeck, even with a second deck
+        second = deck2_box.currentText() if use_deck2.isChecked() else ""
+        nids = combined_note_ids(_deck_note_ids(mw.col, deck), _deck_note_ids(mw.col, second) if second else [])
         texts, answers = _note_parts(mw.col, nids)
         systems = ticked()
         table.setRowCount(0)
@@ -1045,7 +1069,7 @@ def show_window() -> None:
             except Exception:  # noqa: BLE001 - match offline instead
                 service = None
         show_mode("online" if service else "offline")
-        headline.setText(f"Matching {len(texts):,} cards from {deck}"
+        headline.setText(f"Matching {len(texts):,} cards from {deck}" + (f" + {second}" if second else "")
                          + (" with SapBERT in the cloud (the first search after a quiet spell takes a little longer)"
                             if service else "") + "...")
         progress_bar.setRange(0, len(texts))
@@ -1159,6 +1183,8 @@ def show_window() -> None:
         tooltip("Results copied", parent=dialog)
 
     deck_box.currentIndexChanged.connect(lambda _i: deck_changed())
+    deck2_box.currentIndexChanged.connect(lambda _i: deck_changed())
+    use_deck2.toggled.connect(lambda _on: deck_changed())
     clear_hints.clicked.connect(untick_all)
     find.clicked.connect(run)
     browse.clicked.connect(show_in_browser)
