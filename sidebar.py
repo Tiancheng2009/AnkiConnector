@@ -267,6 +267,7 @@ def _page_class() -> type:
             self.site_key = site_key
             self.on_blocked = on_blocked  # set in a sign-in window: say a page was blocked, keep the window
             self.navigated = False
+            self.last_blocked = False  # a navigation was just refused: the next address change is Qt reporting a blank page, not a new page
             self.trail: list[str] = []  # where a sign-in window went (no queries), for the note if it closes
             _lock_down(self)
 
@@ -274,6 +275,7 @@ def _page_class() -> type:
             if not is_main_frame:
                 return True  # frames inside an allowed page (e.g. a bot check); they can't change the address
             ok = self._allowed(url, kind)
+            self.last_blocked = not ok
             self.trail = (self.trail + [("" if ok else "blocked ") + _short_address(url.toString())])[-6:]
             if not ok:
                 if self.on_blocked:
@@ -323,6 +325,9 @@ def _page_class() -> type:
 
             def url_changed(url: Any) -> None:
                 text = url.toString()
+                refused, page.last_blocked = page.last_blocked, False
+                if refused and not sidebar_sites.allowed_in_panel(text, key()):
+                    return  # a refused page: keep the "Blocked" note instead of the blank address Qt reports for it
                 if sidebar_sites.allowed_in_panel(text, key()):
                     address.setStyleSheet("")
                     _show_address(address, text, key(), True)

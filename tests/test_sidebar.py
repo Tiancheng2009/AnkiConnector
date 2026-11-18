@@ -443,6 +443,10 @@ if popups():
     check("the sidebar names the blocked page too, so it can be added to the list",
           "idp.example-university.edu" in dock.status.text() and "list" in dock.status.text(), dock.status.text())
     check("a blocked page in the sign-in window doesn't open in the user's browser either", not opened, opened)
+    # Qt may already report a blank address after the refused page (and then a navigation to about:blank changes
+    # nothing), so go to an allowed page first: the blank page below is then always a real change of address.
+    wpage.runJavaScript("location.href = 'https://accounts.google.com/gsi/select?code=secret'")
+    wait_until(lambda: "accounts.google.com" in bar() and "Blocked" not in bar(), 8)
     wpage.runJavaScript("location.href = 'about:blank'")
     wait_until(lambda: "Blank page" in bar(), 8)
     check("a blank page keeps the window open, with a warning not to type there",
