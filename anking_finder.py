@@ -20,9 +20,9 @@ into a new subdeck of the AnKing deck with the same name as your deck: matches f
 "AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in a subdeck under it
 (for example moved there for another of your decks that overlaps) stays where it is.
 A card with several AnKing matches gets one table row per match (its text only on the first row, the rest blank
-and shaded), so every row stands for exactly one AnKing note. Each result row whose match can move also gets a "Move to subdeck" checkbox: ticked by default
-for a match still in the master deck (untick it to leave it out), unticked for one already in another subdeck (tick it to move it too).
-Ticking moves nothing by itself: "Move to subdeck" moves what is ticked.
+and shaded), so every row stands for exactly one AnKing note. Each result row whose match is already in a subdeck also gets a "Move to subdeck" checkbox (unchecked by default;
+rows whose match is not in a subdeck have none). Ticking it only selects the match: nothing moves until "Move to subdeck" is clicked,
+which then moves the ticked matches out of their subdeck into the target subdeck together with the cards still in the master deck.
 
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
 """
@@ -480,10 +480,8 @@ def plan_move(col: Any, source_deck: str, anking: list[str], note_ids: list[int]
 
 def plan_subdeck_moves(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> dict[int, dict]:
     """For the per-row "Move" checkbox: {note id: {"target": "<AnKing deck>::<source deck>", "cards": {card id: the
-    subdeck it is in now}, "master": [card ids still in the AnKing master deck]}} for matched AnKing notes with cards
-    in the master deck (ticked by default: Move to subdeck moves them) or in another subdeck under it (unticked: tick
-    to move them too). Cards already in the target or in a filtered deck don't count; a note with none of that gets no
-    checkbox."""
+    subdeck it is in now}}} for matched AnKing notes whose cards sit in a subdeck under the AnKing deck (and not in the
+    target already, nor in a filtered deck). Notes with nothing like that are left out, so they get no checkbox."""
     out: dict[int, dict] = {}
     tops = {int(did): name for name in anking if (did := col.decks.id_for_name(name))}
     if not tops or not note_ids:
@@ -496,38 +494,25 @@ def plan_subdeck_moves(col: Any, source_deck: str, anking: list[str], note_ids: 
         chunk = ",".join(str(int(n)) for n in note_ids[start:start + 500])
         for nid, cid, did, odid in col.db.all(f"select nid, id, did, odid from cards where nid in ({chunk}) order by id"):
             home = int(odid or did)
-            if odid:
-                continue                             # in a filtered deck right now: left alone
-            if home in tops:                         # still in the master deck: Move to subdeck moves it unless unticked
-                top = home
-                entry = out.setdefault(int(nid), {"target": f"{tops[top]}::{source_deck}", "cards": {}, "master": []})
-                entry["master"].append(int(cid))
-                continue
-            if home not in subdecks:
+            if odid or home not in subdecks:
                 continue
             target = f"{tops[subdecks[home]]}::{source_deck}"
             if col.decks.name(home).lower() == target.lower():
                 continue                             # already where the checkbox would put it
-            entry = out.setdefault(int(nid), {"target": target, "cards": {}, "master": []})
+            entry = out.setdefault(int(nid), {"target": target, "cards": {}})
             entry["cards"][int(cid)] = home
     return out
 
 
-def add_ticked(col: Any, plan: dict, entries: list[dict], unticked: list[dict] = ()) -> None:
-    """Fit a plan_move plan to the per-row boxes: the cards of ticked rows sitting in another subdeck are added to it
-    (they were listed under "already"), and the master-deck cards of unticked rows are left out of it."""
+def add_ticked(col: Any, plan: dict, entries: list[dict]) -> None:
+    """Add the cards of the ticked per-row boxes to a plan_move plan, so Move to subdeck moves them together with the
+    cards still in the master deck. (Cards sitting in a subdeck were listed under "already"; ticked ones leave it.)"""
     for entry in entries:
         cids = [c for c in entry["cards"] if c not in plan["move"].get(entry["target"], [])]
         if not cids:
             continue
         plan["move"].setdefault(entry["target"], []).extend(cids)
         plan["already"] = [c for c in plan["already"] if c not in cids]
-    for entry in unticked:
-        skip = set(entry.get("master", []))
-        if entry["target"] in plan["move"] and skip:
-            plan["move"][entry["target"]] = [c for c in plan["move"][entry["target"]] if c not in skip]
-            if not plan["move"][entry["target"]]:
-                del plan["move"][entry["target"]]
     plan["existing"] = [t for t in plan["move"] if col.decks.id_for_name(t)]
 
 
@@ -956,8 +941,7 @@ def show_window() -> None:
             entries = state["row_moves"][r] if r < len(state["row_moves"]) else []
             if entries:                              # only matches already sitting in a subdeck get a checkbox
                 box.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-                box.setCheckState(Qt.CheckState.Checked if any(e.get("master") for e in entries)
-                                  else Qt.CheckState.Unchecked)
+                box.setCheckState(Qt.CheckState.Unchecked)
             else:
                 box.setFlags(Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS), box)
@@ -1156,18 +1140,17 @@ def show_window() -> None:
                 box.setCheckState(item.checkState())
         table.blockSignals(False)
 
-    def row_entries() -> tuple[list[dict], list[dict]]:
-        """The per-row move entries of the (ticked, unticked) boxes, one per AnKing note, no repeats."""
-        ticked_, unticked_, seen = [], [], set()
+    def checked_entries() -> list[dict]:
+        """The per-row move entries of the ticked boxes (one per AnKing note, no repeats)."""
+        out, seen = [], set()
         for r, entries in enumerate(state["row_moves"]):
             box = table.item(r, len(COLUMNS))
-            if not entries or box is None or not (box.flags() & Qt.ItemFlag.ItemIsUserCheckable):
-                continue
-            for e in entries:
-                if id(e) not in seen:
-                    seen.add(id(e))
-                    (ticked_ if box.checkState() == Qt.CheckState.Checked else unticked_).append(e)
-        return ticked_, unticked_
+            if entries and box is not None and box.checkState() == Qt.CheckState.Checked:
+                for e in entries:
+                    if id(e) not in seen:
+                        seen.add(id(e))
+                        out.append(e)
+        return out
 
     def show_in_browser() -> None:
         import aqt
@@ -1179,7 +1162,7 @@ def show_window() -> None:
         if state["running"] or mw.col is None or not state["present"]:
             return
         plan = plan_move(mw.col, state["deck"], anking, state["present"])
-        add_ticked(mw.col, plan, *row_entries())
+        add_ticked(mw.col, plan, checked_entries())
         if not plan["move"]:
             headline.setText("\n".join(["Nothing to move."] + _left_alone(plan)))
             move.setEnabled(False)

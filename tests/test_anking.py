@@ -292,7 +292,7 @@ def drive_checkbox():
             it = table.item(r, c)
             rows[r] = (table.item(r, 1).text(), bool(it.flags() & Qt.ItemFlag.ItemIsUserCheckable), it.checkState())
         seen["cb_rows"] = rows
-        r = next(r for r, v in rows.items() if v[1] and v[0].startswith("Minimal change disease"))
+        r = next(r for r, v in rows.items() if v[1])
         seen["cb_before"] = deck_of(nephro_best)
         table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
         seen["cb_ticked"] = deck_of(nephro_best)
@@ -310,9 +310,8 @@ QTimer.singleShot(50, drive_checkbox)
 af.show_window()
 boxes = [v for v in seen["cb_rows"].values() if v[1]]
 check("the checkbox column exists", seen["header"] == "Move to subdeck")
-check("every movable match gets a checkbox; only the one already in a subdeck starts unticked",
-      next(v[2] for v in boxes if v[0].startswith("Minimal change disease")) == Qt.CheckState.Unchecked
-      and sum(v[2] == Qt.CheckState.Unchecked for v in boxes) == 1 and len(boxes) > 1)
+check("only the match already in a subdeck gets a checkbox, unchecked", len(boxes) == 1
+      and boxes[0][2] == Qt.CheckState.Unchecked and boxes[0][0].startswith("Minimal change disease"))
 check("ticking moves nothing by itself", seen["cb_before"] == seen["cb_ticked"] == ["AnKing Step Deck::Peds"])
 check("unticking moves nothing either", seen["cb_unticked"] == ["AnKing Step Deck::Peds"])
 check("Move to subdeck moves the ticked card from its old subdeck to the target",
@@ -407,8 +406,7 @@ top = int(mcol.decks.id_for_name("AnKing Step Deck"))
 mcol.set_deck(list(mcol.get_note(mn[2]).card_ids()), sub)
 mcol.set_deck(list(mcol.get_note(mn[1]).card_ids()), top)
 rm = af.plan_subdeck_moves(mcol, "Peds", ["AnKing Step Deck"], mn[:3])
-check("checkbox for notes in the master deck (ticked by default) and in a subdeck (not)",
-      mn[2] in rm and not rm[mn[2]]["master"] and rm[mn[2]]["cards"] and mn[1] in rm and rm[mn[1]]["master"])
+check("checkbox only for notes whose cards are in a subdeck", mn[2] in rm and mn[1] not in rm)
 ent = rm[mn[2]]
 check("target is the AnKing deck's subdeck named like the deck", ent["target"] == "AnKing Step Deck::Peds"
       and set(ent["cards"].values()) == {sub})
@@ -422,9 +420,7 @@ check("unchecking puts them back", {mcol.get_card(c).did for c in ent["cards"]} 
 plan = af.plan_move(mcol, "Peds", ["AnKing Step Deck"], mn[:3])
 sub_cards = set(ent["cards"])
 check("unticked subdeck cards are not in the plan", not sub_cards & set(sum(plan["move"].values(), [])))
-af.add_ticked(mcol, plan, [ent], [rm[mn[1]]])
-check("an unticked master-deck row is left out of the plan",
-      not set(rm[mn[1]]["master"]) & set(sum(plan["move"].values(), [])))
+af.add_ticked(mcol, plan, [ent])
 check("ticked subdeck cards are added to the plan",
       sub_cards <= set(plan["move"]["AnKing Step Deck::Peds"]) and not sub_cards & set(plan["already"]))
 mcol.close()
