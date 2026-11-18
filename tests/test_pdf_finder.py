@@ -228,19 +228,19 @@ check("it says it matches to the AnKing deck's Step 1 notes",
 check("Find matches is off until a PDF is chosen; Move is hidden", seen["find_before_pdf"] is False and seen["move_hidden"])
 check("after choosing, it says how many pages and passages, and the subdeck it'll use",
       "3 pages, 4 passages to match" in seen["picked"] and '"Cardio lecture 3" under the AnKing deck' in seen["picked"])
-check("one row per passage, with its page", len(seen["rows"]) == 4 and seen["rows"][1][0].startswith("p. 2: Nephrotic"))
+check("one row per matched note (a passage with no match gets one), with its page", len(seen["rows"]) == 5 and seen["rows"][1][0].startswith("p. 2: Nephrotic"))
 check("Step 1 tagged matches in the AnKing deck are shown", seen["rows"][1][1].startswith("Minimal change disease")
       and seen["rows"][2][1].startswith("Lithium causes"))
 check("a match without a Step 1 tag doesn't count", seen["rows"][0][1] == "No close Step 1 match"
-      and seen["rows"][3][1] == "No close Step 1 match")
+      and seen["rows"][4][1] == "No close Step 1 match")
 check("headline counts passages and Step 1 notes", "2 of 4 passages (3 pages) matched 2 Step 1 AnKing notes" in seen["find_headline"])
 check("a Cutoff box is there, at the deck window's default", seen["cutoff_default"] == 0.8)
 check("no Check with AI or Reload button: nothing goes to an AI", not ({"Check with AI", "Reload"} & seen["buttons"]))
 check("Move shows up and is on right after Find matches", seen["move_before"] == (True, True) and seen["move_after_find"])
-check("a passage keeps every Step 1 match above the cutoff: the lithium passage shows '+1 more'",
-      "+1 more AnKing card (0.82)" in seen["rows"][2][1])
+check("a passage keeps every Step 1 match above the cutoff: the lithium passage gets a second row, label blank",
+      seen["rows"][3][0] == "" and seen["rows"][3][2] == "0.82" and seen["rows"][3][1])
 check("Show in Browser opens the Step 1 matches", opened and sorted(col.find_notes(opened[-1][1]["search"][0])) == sorted(best[1:3]))
-check("Copy results gives a table", seen["clip"].startswith("PDF passage\tBest AnKing match") and len(seen["clip"].splitlines()) == 5)
+check("Copy results gives a table", seen["clip"].startswith("PDF passage\tBest AnKing match") and len(seen["clip"].splitlines()) == 6)
 check("Move is on", seen["move_enabled"])
 check("it asks first, naming the subdeck after the PDF", asked and 'into "AnKing Step Deck::Cardio lecture 3"?' in asked[-1])
 check("answering No moves nothing", deck_of(best[1]) == ["AnKing Step Deck"]

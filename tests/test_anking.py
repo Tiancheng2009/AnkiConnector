@@ -9,7 +9,7 @@ import importlib.util, sys, tempfile, time, types
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
 from anki.collection import Collection
-from aqt.qt import (QApplication, QComboBox, QDialog, QLabel, QListWidget, QMainWindow, QObject, QPushButton,
+from aqt.qt import (QApplication, QCheckBox, QComboBox, QDialog, QLabel, QListWidget, QMainWindow, QObject, QPushButton,
                     QTableWidget, QTimer, Qt, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
@@ -34,6 +34,8 @@ names = ["AnKing Step Deck", "AnKing Step Deck::Cardio", "ankingmed", "AnKing::R
          "Pharm::AnKing extras", "Default", "bio::Cells"]
 check("the AnKing deck (any of its download names, any case) and its subdecks are left out of the picker",
       af.deck_choices(names) == ["bio::Cells", "Default", "My AnKing notes", "Pharm::AnKing extras"])
+check("two decks' notes are combined once each, first deck's first",
+      af.combined_note_ids([3, 1, 2], [2, 5, 1, 4]) == [3, 1, 2, 5, 4] and af.combined_note_ids([1], []) == [1])
 tree = af.deck_tree(["Anatomy::Clark", "Anatomy", "Default", "Anatomy::Clark::Upper limb", "bio::Cells"])
 check("deck picker nests decks like Anki's deck list",
       [(n["label"], [c["label"] for c in n["children"]]) for n in tree] == [("Anatomy", ["Clark"]), ("bio", ["Cells"]), ("Default", [])]
@@ -162,8 +164,9 @@ def drive():
         labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
         seen["count"] = "4 notes" in labels()
         buttons["Find matches"].click()
-        pump(lambda: table.rowCount() == 4 and buttons["Find matches"].isEnabled())
+        pump(lambda: table.rowCount() >= 4 and buttons["Find matches"].isEnabled())
         seen["rows"] = [[table.item(r, c).text() for c in range(4)] for r in range(table.rowCount())]
+        seen["nrows"] = table.rowCount()
         seen["headline"] = labels()
         seen["browse"] = buttons["Show in Browser"].isEnabled()
         buttons["Show in Browser"].click()
@@ -193,7 +196,10 @@ check("typing in the dropdown filters it; Enter picks the match", seen["filtered
 check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing Step Deck</b>" in seen["target"])
 check("hint list: the 14 systems, each tickable", len(seen["hints"]) == 14 and "Cardio" in seen["hints"] and seen["checkable"])
 check("shows how many notes the deck has", seen["count"])
-check("one row per card of the deck", len(seen["rows"]) == 4)
+check("every card of the deck has a row (a card with several matches has one row per match)",
+      sum(1 for r in seen["rows"] if r[0]) == 4 and len(seen["rows"]) >= 4)
+check("rows with a blank card cell are extra matches of the card above, each with its own AnKing note",
+      all(r[1] and r[1] != "No close match" for r in seen["rows"] if not r[0]) and seen["rows"][0][0] != "")
 check("the nonsense card says no close match", any(r[1] == "No close match" for r in seen["rows"]))
 check("the matched AnKing note's text is shown when it's in the AnKing deck",
       any(r[1].startswith("Minimal change disease is the top cause") for r in seen["rows"]))
@@ -203,7 +209,7 @@ check("headline names the best fitting systems", "Best fitting AnKing systems: C
       and "3 of your 4 cards matched" in seen["headline"])
 check("Show in Browser opens the matched AnKing notes", seen["browse"] and len(opened) == 1 and opened[0][0] == "Browser"
       and sorted(col.find_notes(opened[0][1]["search"][0])) == sorted([nephro_best, lithium_best]))
-check("Copy results gives a table", seen["clip"].startswith("Your card\tBest AnKing match") and len(seen["clip"].splitlines()) == 5)
+check("Copy results gives a table", seen["clip"].startswith("Your card\tBest AnKing match") and len(seen["clip"].splitlines()) == seen["nrows"] + 1)
 check("with Cardio ticked, matches come only from Cardio", seen["hinted_systems"] <= {"Cardio", "Unassigned"} and seen["hinted_systems"])
 check("the collection was not changed by matching", col.note_count() == 8)
 print("== moving matches to a subdeck")
@@ -269,6 +275,86 @@ check("undo puts the cards back", deck_of(lithium_best) == ["AnKing Step Deck"]
       and deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
 af.ask_move = None
 
+print("== per-row checkbox in the window")
+def drive_checkbox():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    try:
+        box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        pump(lambda: buttons["Find matches"].isEnabled())
+        box.setCurrentText("My Step 1 deck")
+        buttons["Find matches"].click()
+        pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        c = len(af.COLUMNS)
+        seen["header"] = table.horizontalHeaderItem(c).text()
+        rows = {}
+        for r in range(table.rowCount()):
+            it = table.item(r, c)
+            rows[r] = (table.item(r, 1).text(), bool(it.flags() & Qt.ItemFlag.ItemIsUserCheckable), it.checkState())
+        seen["cb_rows"] = rows
+        r = next(r for r, v in rows.items() if v[1])
+        seen["cb_before"] = deck_of(nephro_best)
+        table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        seen["cb_ticked"] = deck_of(nephro_best)
+        table.item(r, c).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
+        seen["cb_unticked"] = deck_of(nephro_best)
+        table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        af.ask_move = lambda text: True
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        buttons["Move to subdeck"].click(); app.processEvents()
+        af.ask_move = None
+        seen["cb_moved"] = deck_of(nephro_best)
+    finally:
+        d.accept()
+QTimer.singleShot(50, drive_checkbox)
+af.show_window()
+boxes = [v for v in seen["cb_rows"].values() if v[1]]
+check("the checkbox column exists", seen["header"] == "Move to subdeck")
+check("only the match already in a subdeck gets a checkbox, unchecked", len(boxes) == 1
+      and boxes[0][2] == Qt.CheckState.Unchecked and boxes[0][0].startswith("Minimal change disease"))
+check("ticking moves nothing by itself", seen["cb_before"] == seen["cb_ticked"] == ["AnKing Step Deck::Peds"])
+check("unticking moves nothing either", seen["cb_unticked"] == ["AnKing Step Deck::Peds"])
+check("Move to subdeck moves the ticked card from its old subdeck to the target",
+      seen["cb_moved"] == ["AnKing Step Deck::My Step 1 deck"])
+
+print("== a second deck to match from")
+def drive_second():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    try:
+        first, second = d.findChildren(QComboBox)[:2]
+        table = d.findChild(QTableWidget)
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        use2 = next(c for c in d.findChildren(QCheckBox) if c.text().startswith("Also match a second deck"))
+        pump(lambda: buttons["Find matches"].isEnabled())
+        seen["s_off"] = not second.isEnabled() and not use2.isChecked()
+        first.setCurrentText("Peds::Renal")            # empty deck: nothing to match on its own
+        use2.setChecked(True); second.setCurrentText("My Step 1 deck"); app.processEvents()
+        seen["s_on"] = second.isEnabled()
+        buttons["Find matches"].click()
+        pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        seen["s_cards"] = sum(1 for r in range(table.rowCount()) if table.item(r, 0).text())
+        c = len(af.COLUMNS)
+        r = next(r for r in range(table.rowCount())
+                 if table.item(r, c).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+        seen["s_before"] = deck_of(nephro_best)
+        table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        seen["s_ticked"] = deck_of(nephro_best)
+        af.ask_move = lambda text: True
+        buttons["Move to subdeck"].click(); app.processEvents()
+        af.ask_move = None
+        seen["s_moved"] = deck_of(nephro_best)
+        use2.setChecked(False); app.processEvents()
+        seen["s_off_again"] = not second.isEnabled()
+    finally:
+        d.accept()
+QTimer.singleShot(50, drive_second)
+af.show_window()
+check("the second deck picker is off until its box is ticked, then on", seen["s_off"] and seen["s_on"])
+check("with a second deck, its cards are matched too", seen["s_cards"] == 4)
+check("with a second deck, ticking alone moves nothing", seen["s_ticked"] == seen["s_before"])
+check("the subdeck is still named after the first deck", seen["s_moved"] == ["AnKing Step Deck::Peds::Renal"])
+check("unticking the box turns the second picker off again", seen["s_off_again"])
+
 print("== no AnKing deck downloaded")
 col.decks.remove([col.decks.id_for_name("AnKing Step Deck")])
 def drive_none():
@@ -285,6 +371,60 @@ QTimer.singleShot(50, drive_none)
 af.show_window()
 check("without an AnKing deck, Find matches stays off and says why",
       seen["none_find"] is False and "No AnKing deck found" in seen["none_text"])
+print("== moving into a subdeck that already exists")
+mcol = Collection(os.path.join(tempfile.mkdtemp(), "m.anki2"))
+mcloze = mcol.models.by_name("Cloze")
+mak = mcol.decks.id("AnKing Step Deck")
+mn = []
+for t in ("{{c1::a}}", "{{c1::b}}", "{{c1::c}}"):
+    nt = mcol.new_note(mcloze); nt["Text"] = t; mcol.add_note(nt, mak); mn.append(nt.id)
+fresh = af.plan_move(mcol, "Pharm", ["AnKing Step Deck"], mn[:1])
+check("no such subdeck yet: the prompt says a new one will be created", fresh["existing"] == []
+      and "A new subdeck will be created" in af.move_text(fresh) and 'into "AnKing Step Deck::Pharm"?' in af.move_text(fresh))
+check("... and moving creates it", af.execute_move(mcol, fresh) == 1 and mcol.decks.id_for_name("AnKing Step Deck::Pharm"))
+before_names = {d.name for d in mcol.decks.all_names_and_ids()}
+existing_id = int(mcol.decks.id_for_name("AnKing Step Deck::Pharm"))
+again = af.plan_move(mcol, "Pharm", ["AnKing Step Deck"], mn[1:2])
+check("the subdeck exists now: the prompt says the cards are added to it", again["existing"] == ["AnKing Step Deck::Pharm"]
+      and "That subdeck already exists, so the cards are added to it." in af.move_text(again))
+moved = af.execute_move(mcol, again)
+check("moving puts the cards in that same deck and makes no other deck",
+      moved == 1 and {d.name for d in mcol.decks.all_names_and_ids()} == before_names
+      and {mcol.get_card(c).did for c in mcol.get_note(mn[1]).card_ids()} == {existing_id})
+check("the headline says no new deck was made", "already existed; no new deck was made" in af.done_text(moved, again))
+# Anki ignores letter case: a subdeck typed differently counts as the same one.
+low = int(mcol.decks.id("AnKing Step Deck::pharm"))
+check("a differently-cased name is the same deck (no duplicate)", low == existing_id
+      and "AnKing Step Deck::pharm" not in {d.name for d in mcol.decks.all_names_and_ids()} - {"AnKing Step Deck::Pharm"})
+other = af.plan_move(mcol, "Peds", ["AnKing Step Deck"], mn[2:3])
+check("a mix of existing and new subdecks is described",
+      "New subdecks" not in af.move_text(other) and "A new subdeck will be created" in af.move_text(other))
+# Per-row checkbox: only for matches already in a subdeck; moves them into <AnKing>::<deck>.
+mcol2_notes = mn[:3]
+sub = int(mcol.decks.id("AnKing Step Deck::Cardio"))
+top = int(mcol.decks.id_for_name("AnKing Step Deck"))
+mcol.set_deck(list(mcol.get_note(mn[2]).card_ids()), sub)
+mcol.set_deck(list(mcol.get_note(mn[1]).card_ids()), top)
+rm = af.plan_subdeck_moves(mcol, "Peds", ["AnKing Step Deck"], mn[:3])
+check("checkbox only for notes whose cards are in a subdeck", mn[2] in rm and mn[1] not in rm)
+ent = rm[mn[2]]
+check("target is the AnKing deck's subdeck named like the deck", ent["target"] == "AnKing Step Deck::Peds"
+      and set(ent["cards"].values()) == {sub})
+af.move_note_cards(mcol, ent)
+check("checking moves from the old subdeck to the target",
+      {mcol.get_card(c).did for c in ent["cards"]} == {int(mcol.decks.id_for_name("AnKing Step Deck::Peds"))})
+check("already in the target: no checkbox", mn[2] not in af.plan_subdeck_moves(mcol, "Peds", ["AnKing Step Deck"], mn[:3]))
+af.move_note_cards(mcol, ent, back=True)
+check("unchecking puts them back", {mcol.get_card(c).did for c in ent["cards"]} == {sub})
+# Ticked boxes join the Move to subdeck plan (together with the master-deck cards); nothing moves before that.
+plan = af.plan_move(mcol, "Peds", ["AnKing Step Deck"], mn[:3])
+sub_cards = set(ent["cards"])
+check("unticked subdeck cards are not in the plan", not sub_cards & set(sum(plan["move"].values(), [])))
+af.add_ticked(mcol, plan, [ent])
+check("ticked subdeck cards are added to the plan",
+      sub_cards <= set(plan["move"]["AnKing Step Deck::Peds"]) and not sub_cards & set(plan["already"]))
+mcol.close()
+
 check("no errors inside the window", not slot_errors)
 for e in slot_errors:
     print("   ", e)

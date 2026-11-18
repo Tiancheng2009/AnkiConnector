@@ -33,7 +33,9 @@ APPROVAL_WAIT = 120               # seconds the browser waits for the person to 
 MAX_CLIENTS = 20                  # registered apps kept (oldest unapproved dropped first)
 PROMPTS_PER_10_MIN = 5            # approval pop-ups allowed in 10 minutes (stops spam)
 PING_EVERY = 60                   # seconds between keep-alive pings (answered by the relay without waking it)
-PONG_WAIT = 30                    # seconds to wait for "pong" before treating the connection as dead
+PONG_WAIT = 10                    # seconds to wait for "pong" (Cloudflare answers it at once) before reconnecting
+WAKE_GAP = 40                     # a pause this long in the loop below means the computer slept: reconnect at once
+RETRY_MAX = 15                    # longest wait between reconnect attempts, so Anki is back soon after the network is
 KNOWN_APPS = {"chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "openai.com": "ChatGPT",
               "claude.ai": "Claude", "claude.com": "Claude"}
 
@@ -354,12 +356,18 @@ class RelayClient:
                 if ws is not None:
                     ws.close()
             self.stop_event.wait(delay)
-            delay = min(delay * 2, 60)
+            delay = min(delay * 2, RETRY_MAX)
 
     def _serve(self, state: dict, ws: Any) -> None:
-        last_ping, waiting_since = time.time(), None
+        last_ping, waiting_since, last_turn = time.time(), None, time.time()
         while not self.stop_event.is_set():
             now = time.time()
+            # This loop comes round at least every 5 s. A much longer pause means the computer was asleep: the
+            # connection is almost certainly dead even though nothing said so, and the relay is holding requests
+            # for it. Reconnect now instead of waiting for a missing pong.
+            if now - last_turn > WAKE_GAP:
+                raise ConnectionError("woke from sleep")
+            last_turn = now
             if waiting_since is not None and now - waiting_since > PONG_WAIT:
                 raise ConnectionError("no pong")
             if waiting_since is None and now - last_ping >= PING_EVERY:
@@ -511,7 +519,10 @@ def _authorize(q: dict) -> tuple[int, dict, bytes]:
             return _page("Too many requests", "Anki has been asked to approve too many apps recently. "
                          "Wait a few minutes and try again.", 429)
         _prompt_times.append(now)
-        allowed = bool(ask_approval and ask_approval(client["label"], client["host"], client["known"]))
+    # Not under the lock: if the person tries again while an older prompt is still open (say it was hidden behind
+    # the browser), the new attempt must not queue behind the old one. The newest prompt replaces the older one,
+    # whose attempt the app has already given up on.
+    allowed = bool(ask_approval and ask_approval(client["label"], client["host"], client["known"]))
     if not allowed:
         return _redirect(redirect_uri, {"error": "access_denied", "state": q.get("state"), "iss": state["base"]})
     code = secrets.token_urlsafe(32)

@@ -188,6 +188,24 @@ sidebar._bottom_bar_button(content, ReviewerBottomBar(fake_reviewer))
 other = types.SimpleNamespace(body="x")
 sidebar._bottom_bar_button(other, object())
 check("only the reviewer's bottom bar gets the button", other.body == "x")
+def bottom_layout(html):
+    """Where Anki's own bottom-bar pieces sit (the left cell, the answer buttons, the right cell)."""
+    view = QWebEngineView()
+    view.resize(900, 200)
+    view.setHtml("<html><body><script>function pycmd(c){}</script>" + html + "</body></html>")
+    done = []
+    view.loadFinished.connect(lambda ok: done.append(ok))
+    wait_until(lambda: done)
+    out = {}
+    view.page().runJavaScript(
+        "JSON.stringify([...document.querySelectorAll('td')].map(t => {var r=t.getBoundingClientRect();"
+        " return [Math.round(r.left), Math.round(r.width)]}).concat([...document.querySelectorAll('button')]"
+        ".filter(b => !b.id.startsWith('aic-')).map(b => {var r=b.getBoundingClientRect();"
+        " return [Math.round(r.left), Math.round(r.width)]})))", lambda r: out.update(v=json.loads(r)))
+    wait_until(lambda: out)
+    return out["v"]
+check("Explain doesn't move Edit, the answer buttons or More",
+      bottom_layout(bottom_html) == bottom_layout(content.body), (bottom_layout(bottom_html), bottom_layout(content.body)))
 bottom = QWebEngineView()
 bottom.setHtml("<html><body><script>window.calls=[];function pycmd(c){calls.push(c)}</script>" + content.body
                + "</body></html>")
@@ -196,7 +214,7 @@ bottom.loadFinished.connect(lambda ok: loaded.append(ok))
 wait_until(lambda: loaded)
 result = {}
 bottom.page().runJavaScript(
-    "var b=document.getElementById('aic-search-card'); var e=b&&b.previousElementSibling; b&&b.click();"
+    "var b=document.getElementById('aic-search-card'); var e=b&&b.parentNode.previousElementSibling; b&&b.click();"
     "JSON.stringify({text:b&&b.textContent, afterEdit:!!e&&e.getAttribute('onclick').indexOf('edit')>=0,"
     " calls:window.calls})", lambda r: result.update(json.loads(r)))
 wait_until(lambda: result)
@@ -395,6 +413,54 @@ QTest.mouseClick(dock.view.focusProxy(), Qt.MouseButton.LeftButton, Qt.KeyboardM
 wait_until(lambda: "https://example.com/article" in opened, 5)
 check("links the user clicks that open a new tab go to the user's browser",
       opened[-1:] == ["https://example.com/article"] and dock.on_chat_page(), opened)
+
+print("signing in: the sign-in window works like a normal browser's (as in AnkiTerminator)")
+check("the browser keeps its own name (passing as plain Chrome broke Google sign-in)",
+      "QtWebEngine" in dock.profile.httpUserAgent(), dock.profile.httpUserAgent())
+before = {id(w) for w in QApplication.topLevelWidgets()}
+login = "https://claude.ai/login"
+open_page("<button id=g onclick=\"window.open('https://accounts.google.com/gsi/select?code=secret','g',"
+          "'popup,width=500,height=600')\" style='position:absolute;top:20px;left:20px;font-size:30px'>Google</button>",
+          login)
+QTest.mouseClick(dock.view.focusProxy(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(40, 35))
+popups = lambda: [w for w in QApplication.topLevelWidgets()
+                  if id(w) not in before and isinstance(w, QDialog) and w.isVisible()]
+wait_until(popups, 10)
+check("a Google sign-in window from a click opens", len(popups()) == 1, popups())
+if popups():
+    from aqt.qt import QWebEngineView as _View, QLabel as _Label
+    win = popups()[0]
+    wpage = win.findChild(_View).page()
+    bar = lambda: " ".join(l.text() for l in win.findChildren(_Label) if l.isVisible())
+    wait_until(lambda: "accounts.google.com" in bar(), 10)
+    check("its address bar shows the sign-in page with a lock", "\U0001F512" in bar() and "accounts.google.com" in bar(),
+          bar())
+    opened.clear()
+    wpage.runJavaScript("location.href = 'https://idp.example-university.edu/login'")
+    wait_until(lambda: "Blocked" in bar(), 8); pump(0.5)
+    check("a page not on the list is blocked, and the window stays open and names it",
+          win.isVisible() and "idp.example-university.edu" in bar() and "Blocked" in bar(), bar())
+    check("the sidebar names the blocked page too, so it can be added to the list",
+          "idp.example-university.edu" in dock.status.text() and "list" in dock.status.text(), dock.status.text())
+    check("a blocked page in the sign-in window doesn't open in the user's browser either", not opened, opened)
+    # Qt may already report a blank address after the refused page (and then a navigation to about:blank changes
+    # nothing), so go to an allowed page first: the blank page below is then always a real change of address.
+    wpage.runJavaScript("location.href = 'https://accounts.google.com/gsi/select?code=secret'")
+    wait_until(lambda: "accounts.google.com" in bar() and "Blocked" not in bar(), 8)
+    wpage.runJavaScript("location.href = 'about:blank'")
+    wait_until(lambda: "Blank page" in bar(), 8)
+    check("a blank page keeps the window open, with a warning not to type there",
+          win.isVisible() and "Don't type" in bar(), bar())
+    wpage.windowCloseRequested.emit()  # what the page's window.close() sends
+    wait_until(lambda: not popups(), 5)
+    check("when the page closes its window, it closes", not popups())
+    wait_until(lambda: "still isn't signed in" in dock.status.text(), 8)
+    check("still not signed in a moment later: the sidebar says so, with the steps and no query",
+          "still isn't signed in" in dock.status.text() and "Steps: https://accounts.google.com/gsi/select" in
+          dock.status.text() and "secret" not in dock.status.text(), dock.status.text())
+    open_page(chat_page())
+    wait_until(lambda: not dock.status.isVisible(), 5)
+    check("the note goes away once the chat page is reached", not dock.status.isVisible(), dock.status.text())
 
 print("signing in: the real address is shown while signing in, hidden on the chat")
 open_page("<html><body><form><input type=email><input type=password></form></body></html>",

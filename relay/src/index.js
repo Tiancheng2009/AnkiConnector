@@ -16,7 +16,10 @@
 
 const ID_RE = "[A-Za-z0-9_-]{22,64}";
 const ALIVE_MS = 150_000;             // Anki counts as open if its connection pinged this recently (it pings every 60 s)
-const ANSWER_TIMEOUT_MS = 330_000;    // matches the add-on's own limit for slow Anki operations
+const ANSWER_TIMEOUT_MS = 330_000;    // matches the add-on's own limit for slow Anki operations (tool calls)
+const APPROVAL_TIMEOUT_MS = 150_000;  // /authorize waits for the person to click Allow in Anki (up to 120 s)
+const QUICK_TIMEOUT_MS = 30_000;      // sign-in discovery, registration, tokens: Anki answers these at once
+const CHECK_EVERY_MS = 5_000;         // while waiting, how often to check Anki's connection is still the live one
 const MAX_BODY = 1_000_000;           // bytes, each way
 const PUBLIC_PER_MINUTE = 120;        // requests per install per minute from the internet
 const REGISTRATIONS_PER_HOUR = 10;    // new addresses per IP per hour
@@ -27,6 +30,9 @@ const FORWARD_REQUEST_HEADERS = ["content-type", "accept", "authorization", "mcp
   "mcp-session-id", "last-event-id", "user-agent"];
 const FORWARD_RESPONSE_HEADERS = ["content-type", "www-authenticate", "location", "mcp-session-id",
   "cache-control"];
+
+const offline = (status, extra = {}) => json({ error: "anki_offline",
+  message: "Anki isn't open on the owner's computer right now. Open Anki and try again." }, status, extra);
 
 const json = (obj, status = 200, extra = {}) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json", ...extra } });
@@ -215,15 +221,45 @@ export class Mailbox {
 
   async webSocketError() {}
 
+  // Sends one request down Anki's connection; returns its rid and the promise of the answer, or null.
+  send(ws, message) {
+    const rid = randomId(12);
+    const answer = new Promise((resolve) => this.pending.set(rid, resolve));
+    try {
+      ws.send(JSON.stringify({ rid, ...message }));
+    } catch {
+      this.pending.delete(rid);
+      return null;
+    }
+    return { rid, answer };
+  }
+
+  // The answer, null on timeout, or "lost" as soon as that connection is closed, replaced or stops pinging.
+  async waitFor({ rid, answer }, ws, deadline) {
+    try {
+      while (Date.now() < deadline) {
+        let timer;
+        const tick = new Promise((resolve) => {
+          timer = setTimeout(() => resolve(undefined), Math.min(CHECK_EVERY_MS, deadline - Date.now()));
+        });
+        const reply = await Promise.race([answer, tick]);
+        clearTimeout(timer);
+        if (reply !== undefined) return reply;
+        if (ws.readyState !== WebSocket.READY_STATE_OPEN || this.agent() !== ws) return "lost";
+      }
+      return null;
+    } finally {
+      this.pending.delete(rid);
+    }
+  }
+
   async fromPublic(inner, request) {
     const now = Date.now();
     this.recent = this.recent.filter((t) => now - t < 60_000);
     if (this.recent.length >= PUBLIC_PER_MINUTE) return json({ error: "too many requests" }, 429, { "retry-after": "30" });
     this.recent.push(now);
     const ws = this.agent();
-    if (!ws) {
-      return json({ error: "anki_offline", message: "Anki isn't open on the owner's computer right now. Open Anki and try again." }, 503);
-    }
+    if (!ws) return offline(503);
     const body = await request.arrayBuffer();
     if (body.byteLength > MAX_BODY) return json({ error: "request too large" }, 413);
     const url = new URL(request.url);
@@ -232,23 +268,23 @@ export class Mailbox {
       const v = request.headers.get(h);
       if (v !== null) headers[h] = v;
     }
-    const rid = randomId(12);
-    const answer = new Promise((resolve) => this.pending.set(rid, resolve));
-    try {
-      ws.send(JSON.stringify({ rid, method: request.method, path: inner, query: url.search.slice(1), headers, body: toB64(body) }));
-    } catch {
-      this.pending.delete(rid);
-      return json({ error: "anki_offline", message: "Anki isn't open on the owner's computer right now. Open Anki and try again." }, 503);
+    const deadline = now + (inner === "/mcp" ? ANSWER_TIMEOUT_MS : inner === "/authorize" ? APPROVAL_TIMEOUT_MS : QUICK_TIMEOUT_MS);
+    const message = { method: request.method, path: inner, query: url.search.slice(1), headers, body: toB64(body) };
+    // A request can only be sent again safely if it can't have changed anything (GET/HEAD).
+    const resendable = request.method === "GET" || request.method === "HEAD";
+    let reply = null, target = ws;
+    for (;;) {
+      const sent = this.send(target, message);
+      if (!sent) return offline(503);
+      reply = await this.waitFor(sent, target, deadline);
+      if (reply !== "lost") break;
+      // Anki's connection went away (it slept, the network changed, or it reconnected) before it answered.
+      // Don't leave the app waiting minutes for an answer that can't come: resend to the new connection if Anki
+      // is already back and that's safe, otherwise say so now so the app can retry.
+      target = this.agent();
+      if (!target || !resendable || Date.now() >= deadline) return offline(503, { "retry-after": "2" });
     }
-
-    let timer;
-    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), ANSWER_TIMEOUT_MS); });
-    const reply = await Promise.race([answer, timeout]);
-    clearTimeout(timer);
-    if (!reply) {
-      this.pending.delete(rid);
-      return json({ error: "timeout", message: "Anki didn't answer in time." }, 504);
-    }
+    if (!reply) return json({ error: "timeout", message: "Anki didn't answer in time." }, 504);
     if ((reply.body || "").length > MAX_BODY * 1.4) return json({ error: "answer too large" }, 502);
     const out = new Headers();
     for (const [k, v] of Object.entries(reply.headers || {})) {

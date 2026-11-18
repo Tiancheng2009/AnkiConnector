@@ -3,12 +3,12 @@
 Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import importlib.util, sys, tempfile, time, types
+import importlib.util, sys, tempfile, threading, time, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt  # the real Anki GUI package
 from aqt.qt import (QApplication, QCheckBox, QDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QObject,
-                    QPushButton, QTimer, pyqtSignal)
+                    QPushButton, Qt, QTimer, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
 
@@ -184,18 +184,55 @@ def click(label):
     def go():
         box = next(w for w in app.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible())
         seen["box"] = (box.windowTitle(), box.defaultButton().text())
+        seen["on_top"] = bool(box.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
         next(b for b in box.buttons() if b.text() == label).click()
     QTimer.singleShot(50, go)
+def ask_in_background(*args):
+    """Like the add-on does: the sign-in request asks from a background thread while Anki's window keeps running."""
+    out = {}
+    t = threading.Thread(target=lambda: out.update(answer=setup.ask_approval(*args)), daemon=True)
+    t.start()
+    return t, out
+def wait_for(t, seconds=5):
+    end = time.time() + seconds
+    while t.is_alive() and time.time() < end:
+        app.processEvents(); time.sleep(0.01)
+    return not t.is_alive()
+def ask(*args):
+    t, out = ask_in_background(*args)
+    wait_for(t)
+    return out.get("answer")
 click("Allow")
-check("clicking Allow allows", setup.ask_approval("ChatGPT", "chatgpt.com", True) is True)
+check("clicking Allow allows", ask("ChatGPT", "chatgpt.com", True) is True)
 check("Deny is the default button", seen["box"] == ("Allow ChatGPT to use your Anki?", "Deny"))
+check("the prompt stays on top of the browser the person is looking at", seen["on_top"])
 click("Deny")
-check("clicking Deny denies", setup.ask_approval("ChatGPT", "chatgpt.com", True) is False)
+check("clicking Deny denies", ask("ChatGPT", "chatgpt.com", True) is False)
+prompts = lambda: [w for w in app.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible()]
+t1, out1 = ask_in_background("Claude", "claude.ai", True)          # first try: the prompt goes unnoticed
+for _ in range(50):
+    app.processEvents(); time.sleep(0.01)
+check("first sign-in attempt shows a prompt", len(prompts()) == 1)
+t2, out2 = ask_in_background("Claude", "claude.ai", True)          # the person clicks Connect again in Claude
+first_done = wait_for(t1, 2)
+check("trying again replaces the old prompt instead of queueing behind it",
+      first_done and out1.get("answer") is False and len(prompts()) == 1)
+click("Allow")
+check("and Allow on the new prompt connects the attempt the person is waiting on", wait_for(t2) and out2.get("answer") is True)
+check("no prompts left over", prompts() == [])
+saved_wait = remote.APPROVAL_WAIT
+remote.APPROVAL_WAIT = 0.3
+t1, out1 = ask_in_background("Claude", "claude.ai", True)
+wait_for(t1, 2)
+for _ in range(20):                            # the prompt is closed on Anki's main thread right after
+    app.processEvents(); time.sleep(0.01)
+check("no answer in time counts as Deny, and its prompt closes", out1.get("answer") is False and prompts() == [])
 remote.APPROVAL_WAIT = 0.2
 saved = mw.taskman.run_on_main
 mw.taskman.run_on_main = lambda f: None        # nobody at the computer: the prompt never gets an answer
-check("no answer in time counts as Deny", setup.ask_approval("ChatGPT", "chatgpt.com", True) is False)
+check("no answer at all counts as Deny", ask("ChatGPT", "chatgpt.com", True) is False)
 mw.taskman.run_on_main = saved
+remote.APPROVAL_WAIT = saved_wait
 
 print("== connected apps")
 state = remote.load_state()

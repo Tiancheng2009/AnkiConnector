@@ -1,0 +1,37 @@
+"""The Daily tests "must run" check only demands a suite where the branch has the code the suite tests.
+
+Run 54 (scheduled, 2026-11-17) failed for beta-dev with "test_anking_concept.py did not run": the workflow
+demanded the suite on a branch that didn't have anking_concept.py yet. Tests travel with their feature."""
+import os, re, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+wf = open(os.path.join(ROOT, ".github/workflows/daily-tests.yml")).read()
+m = re.search(r'(          for pair in .*?\n          done\n)', wf, re.S)
+passed = failed = 0
+
+def check(name, ok):
+    global passed, failed
+    print(("  ok   " if ok else "FAIL ") + name)
+    passed += ok; failed += (not ok)
+
+check("workflow has a per-module must-run loop", bool(m))
+loop = "\n".join(l[10:] for l in m.group(1).splitlines()) if m else ""
+
+def run(files, ran):
+    with tempfile.TemporaryDirectory() as d:
+        for f in files:
+            open(os.path.join(d, f), "w").close()
+        script = f'status=0\nran=" {ran}"\n{loop}\necho status=$status'
+        out = subprocess.run(["bash", "-c", script], cwd=d, capture_output=True, text=True).stdout
+        return out
+
+out = run(["anking_finder.py"], "test_anking test_anking_isolation")
+check("branch without anking_concept.py isn't failed for lacking its suite", "status=0" in out)
+out = run(["anking_finder.py", "anking_concept.py"], "test_anking test_anking_isolation")
+check("branch with anking_concept.py must run its suite", "status=1" in out and "test_anking_concept" in out)
+out = run(["anking_finder.py", "anking_concept.py"], "test_anking test_anking_isolation test_anking_concept")
+check("everything ran: ok", "status=0" in out)
+out = run([], "")
+check("branch without the finder: nothing demanded", "status=0" in out)
+print(f"\n{passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)

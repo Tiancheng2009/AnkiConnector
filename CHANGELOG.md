@@ -4,6 +4,19 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
+  stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
+  A page that isn't on the sidebar's list is blocked and named, so it can be added.
+
+- **Connecting Claude or ChatGPT is faster and doesn't fail on retries.** The Allow/Deny prompt in Anki now
+  stays on top of your browser, and clicking Connect again replaces a prompt you missed instead of waiting behind it
+  (before, Allow answered the old attempt Claude had already given up on). After your computer sleeps or the Wi-Fi
+  changes, Anki reconnects within seconds, and requests sent in that moment are passed on or answered at once
+  instead of hanging for up to 5 minutes.
+- **Per-row "Move to subdeck" checkbox** in Find matching AnKing cards: a match that already sits in an AnKing subdeck
+  gets an unchecked checkbox; ticking it only selects the card, and **Move to subdeck** then moves it into the subdeck named like your deck together with the cards still in the master deck (ticking moves nothing by itself). A card with several AnKing matches now shows each match on its own row (its text on the
+  first row only, the rest blank), so every row, and every checkbox, is for exactly one AnKing note.
+
 ## 0.2.0
 
 - **SapBERT matching to AnKing (new, with internet).** In **AIConnector > Find matching AnKing cards**, **Find
@@ -15,7 +28,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
   the results then come from the offline matcher). Untick **Use SapBERT in the cloud** to match offline. The **Cutoff** box next to it sets the score a match needs
   (0.80 by default); changing it updates the results at once and is remembered. Each of your cards keeps *every*
   AnKing card at or above the cutoff (not just the best one); the table shows the best with "+N more" under it,
-  and Move to subdeck moves them all. Nothing to
+  and Move to subdeck moves them all. If the subdeck to move into already exists, the cards are added to it (no
+  second deck is made) and the prompt says so. Nothing to
   install or set up. SapBERT is only used by this window; ChatGPT and Claude can't send cards to it. Finding
   matches only reads: no AnKing card is changed unless you click **Move to subdeck**.
 - **AI sidebar: signing out** now keeps deleting the saved sign-in until it's really gone.

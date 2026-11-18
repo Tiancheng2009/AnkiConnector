@@ -120,7 +120,7 @@ def open_window(steps):
         d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
         try:
             parts = {"dialog": d, "table": d.findChild(QTableWidget), "hints": d.findChild(QListWidget),
-                     "cloud": d.findChild(QCheckBox), "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
+                     "cloud": next((c for c in d.findChildren(QCheckBox) if c.text() == "Use SapBERT in the cloud"), None), "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
                      "cutoff": d.findChild(QDoubleSpinBox, "sapbert_cutoff"),
                      "headline": lambda: " ".join(l.text() for l in d.findChildren(QLabel)),
                      "banner": lambda: d.findChild(QLabel, "mode_banner").text()}
@@ -138,7 +138,7 @@ def open_window(steps):
 def find(parts):
     b = parts["buttons"]["Find matches"]
     b.click()
-    pump(lambda: b.isEnabled() and parts["table"].rowCount() == len(cards))
+    pump(lambda: b.isEnabled() and parts["table"].rowCount() >= len(cards))
 
 before = snapshot()
 
@@ -192,8 +192,9 @@ check("the offline-only Concept match column is hidden for SapBERT results", see
 check("cutoff 0.99: the matches drop out at once and there's nothing to move",
       all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
       and not seen["high_move"] and "Score 0.99 and up" in seen["high_headline"])
-check("cutoff back to 0.50: they come back", seen["low"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])})
-      and seen["low"][1].split("\n")[0] == af.plain(anking_text[lithium_true]))
+check("cutoff back to 0.50: they come back, each AnKing note on its own row",
+      {t.split("\n")[0] for t in seen["low"][:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}
+      and seen["low"][2].split("\n")[0] == af.plain(anking_text[lithium_true]))
 check("changing the cutoff doesn't ask SapBERT again", seen["requests_for_cutoff"] == 0)
 check("the cutoff is remembered in the add-on's config", seen["saved"] == 0.5)
 check("image occlusion ids aren't shown as card text",
@@ -201,19 +202,17 @@ check("image occlusion ids aren't shown as card text",
 check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
 check("the headline says SapBERT compared each card with all of AnKing", af.SAPBERT_NOTE in seen["headline"])
 rows = seen["rows"]
-check("digoxin card: its AnKing card, with a SapBERT score",
-      rows[0][1].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and float(rows[0][2]) >= 0.5)
-check("lithium card: its AnKing card", rows[1][1].split("\n")[0] == af.plain(anking_text[lithium_true]))
-check("the nonsense card has no match", rows[2][1] in ("No close match", "No AnKing match for the same concept"))
+check("digoxin card: its two AnKing cards, one per row, each with a SapBERT score",
+      {r[1] for r in rows[:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])} and all(float(r[2]) >= 0.5 for r in rows[:2]))
+check("... the card's text is on the first row only; the second is blank filler",
+      rows[0][0] != "" and rows[1][0] == "" and rows[2][0] != "")
+check("lithium card: its AnKing card", rows[2][1] == af.plain(anking_text[lithium_true]))
+check("the nonsense card has no match", rows[3][1] in ("No close match", "No AnKing match for the same concept"))
 check("one card, many AnKing cards: Move to subdeck would move both digoxin AnKing cards (and the lithium one)",
       seen["to_move"] >= {digoxin_true, digoxin_also, lithium_true})
-check("... and its row says so under the best match", "+1 more AnKing card (" in rows[0][1]
-      or "+2 more AnKing cards (" in rows[0][1])
-check("the '+N more' note", (af.more_matches_text([0.86, 0.82]), af.more_matches_text([0.9]), af.more_matches_text([]))
-      == ("+2 more AnKing cards (0.86, 0.82)", "+1 more AnKing card (0.90)", ""))
 check("Move to subdeck is ready", seen["move"])
 check("a ticked system hint filters SapBERT's matches (only the Cardio card keeps its match)",
-      seen["cardio_rows"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and seen["cardio_rows"][1] == "No close match")
+      seen["cardio_rows"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and "No close match" in seen["cardio_rows"][1:])
 check("finding matches didn't change the collection", snapshot() == before)
 
 print("== unticked: offline")
@@ -247,7 +246,7 @@ def down(p, seen):
 seen = open_window(down)
 check("says SapBERT wasn't available and matched offline", "wasn't available" in seen["headline"]
       and "Matched offline instead" in seen["headline"])
-check("still shows results", seen["rows"] == len(cards))
+check("still shows results", seen["rows"] >= len(cards))
 check("banner: Offline because SapBERT couldn't be reached, with the reason",
       seen["banner"].startswith("<b>Offline: SapBERT couldn't be reached (") and "internet" in seen["banner"])
 
