@@ -120,7 +120,7 @@ def open_window(steps):
         d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
         try:
             parts = {"dialog": d, "table": d.findChild(QTableWidget), "hints": d.findChild(QListWidget),
-                     "cloud": d.findChild(QCheckBox), "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
+                     "cloud": next((c for c in d.findChildren(QCheckBox) if c.text() == "Use SapBERT in the cloud"), None), "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
                      "cutoff": d.findChild(QDoubleSpinBox, "sapbert_cutoff"),
                      "headline": lambda: " ".join(l.text() for l in d.findChildren(QLabel)),
                      "banner": lambda: d.findChild(QLabel, "mode_banner").text()}
