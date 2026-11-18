@@ -14,8 +14,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
   changes, Anki reconnects within seconds, and requests sent in that moment are passed on or answered at once
   instead of hanging for up to 5 minutes.
 - **Per-row "Move to subdeck" checkbox** in Find matching AnKing cards: a match that already sits in an AnKing subdeck
-  gets an unchecked checkbox; ticking it moves the card into the subdeck named like your deck (unticking puts it back). A card with several AnKing matches now shows each match on its own row (its text on
-  the first row only, the rest blank), so every row, and every checkbox, is for exactly one AnKing note.
+  gets an unchecked checkbox; ticking it only selects the card, and **Move to subdeck** then moves it into the subdeck named like your deck together with the cards still in the master deck (ticking moves nothing by itself). A card with several AnKing matches now shows each match on its own row (its text on the
+  first row only, the rest blank), so every row, and every checkbox, is for exactly one AnKing note.
 
 ## 0.2.0
 

@@ -298,6 +298,12 @@ def drive_checkbox():
         seen["cb_ticked"] = deck_of(nephro_best)
         table.item(r, c).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
         seen["cb_unticked"] = deck_of(nephro_best)
+        table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        af.ask_move = lambda text: True
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        buttons["Move to subdeck"].click(); app.processEvents()
+        af.ask_move = None
+        seen["cb_moved"] = deck_of(nephro_best)
     finally:
         d.accept()
 QTimer.singleShot(50, drive_checkbox)
@@ -306,9 +312,10 @@ boxes = [v for v in seen["cb_rows"].values() if v[1]]
 check("the checkbox column exists", seen["header"] == "Move to subdeck")
 check("only the match already in a subdeck gets a checkbox, unchecked", len(boxes) == 1
       and boxes[0][2] == Qt.CheckState.Unchecked and boxes[0][0].startswith("Minimal change disease"))
-check("ticking moves it from its old subdeck to the target", seen["cb_before"] == ["AnKing Step Deck::Peds"]
-      and seen["cb_ticked"] == ["AnKing Step Deck::My Step 1 deck"])
-check("unticking puts it back", seen["cb_unticked"] == ["AnKing Step Deck::Peds"])
+check("ticking moves nothing by itself", seen["cb_before"] == seen["cb_ticked"] == ["AnKing Step Deck::Peds"])
+check("unticking moves nothing either", seen["cb_unticked"] == ["AnKing Step Deck::Peds"])
+check("Move to subdeck moves the ticked card from its old subdeck to the target",
+      seen["cb_moved"] == ["AnKing Step Deck::My Step 1 deck"])
 
 print("== a second deck to match from")
 def drive_second():
@@ -329,9 +336,13 @@ def drive_second():
         c = len(af.COLUMNS)
         r = next(r for r in range(table.rowCount())
                  if table.item(r, c).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+        seen["s_before"] = deck_of(nephro_best)
         table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        seen["s_ticked"] = deck_of(nephro_best)
+        af.ask_move = lambda text: True
+        buttons["Move to subdeck"].click(); app.processEvents()
+        af.ask_move = None
         seen["s_moved"] = deck_of(nephro_best)
-        table.item(r, c).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
         use2.setChecked(False); app.processEvents()
         seen["s_off_again"] = not second.isEnabled()
     finally:
@@ -340,6 +351,7 @@ QTimer.singleShot(50, drive_second)
 af.show_window()
 check("the second deck picker is off until its box is ticked, then on", seen["s_off"] and seen["s_on"])
 check("with a second deck, its cards are matched too", seen["s_cards"] == 4)
+check("with a second deck, ticking alone moves nothing", seen["s_ticked"] == seen["s_before"])
 check("the subdeck is still named after the first deck", seen["s_moved"] == ["AnKing Step Deck::Peds::Renal"])
 check("unticking the box turns the second picker off again", seen["s_off_again"])
 
@@ -404,6 +416,13 @@ check("checking moves from the old subdeck to the target",
 check("already in the target: no checkbox", mn[2] not in af.plan_subdeck_moves(mcol, "Peds", ["AnKing Step Deck"], mn[:3]))
 af.move_note_cards(mcol, ent, back=True)
 check("unchecking puts them back", {mcol.get_card(c).did for c in ent["cards"]} == {sub})
+# Ticked boxes join the Move to subdeck plan (together with the master-deck cards); nothing moves before that.
+plan = af.plan_move(mcol, "Peds", ["AnKing Step Deck"], mn[:3])
+sub_cards = set(ent["cards"])
+check("unticked subdeck cards are not in the plan", not sub_cards & set(sum(plan["move"].values(), [])))
+af.add_ticked(mcol, plan, [ent])
+check("ticked subdeck cards are added to the plan",
+      sub_cards <= set(plan["move"]["AnKing Step Deck::Peds"]) and not sub_cards & set(plan["already"]))
 mcol.close()
 
 check("no errors inside the window", not slot_errors)
