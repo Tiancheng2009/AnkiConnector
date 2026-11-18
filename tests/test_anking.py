@@ -34,6 +34,8 @@ names = ["AnKing Step Deck", "AnKing Step Deck::Cardio", "ankingmed", "AnKing::R
          "Pharm::AnKing extras", "Default", "bio::Cells"]
 check("the AnKing deck (any of its download names, any case) and its subdecks are left out of the picker",
       af.deck_choices(names) == ["bio::Cells", "Default", "My AnKing notes", "Pharm::AnKing extras"])
+check("two decks' notes are combined once each, first deck's first",
+      af.combined_note_ids([3, 1, 2], [2, 5, 1, 4]) == [3, 1, 2, 5, 4] and af.combined_note_ids([1], []) == [1])
 tree = af.deck_tree(["Anatomy::Clark", "Anatomy", "Default", "Anatomy::Clark::Upper limb", "bio::Cells"])
 check("deck picker nests decks like Anki's deck list",
       [(n["label"], [c["label"] for c in n["children"]]) for n in tree] == [("Anatomy", ["Clark"]), ("bio", ["Cells"]), ("Default", [])]
