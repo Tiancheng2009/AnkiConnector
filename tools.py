@@ -541,7 +541,11 @@ def _field_text(name: str, value: Any) -> str:
 def _tag_list(tags: Any) -> list[str]:
     """Tags as a list. A string is read the way Anki writes tags (space-separated), not split into letters.
     Anki stores tags in NFC; a decomposed "café" would otherwise never match the stored tag."""
-    return [unicodedata.normalize("NFC", str(t)) for t in (tags.split() if isinstance(tags, str) else list(tags or []))]
+    items = tags.split() if isinstance(tags, str) else list(tags or [])
+    for t in items:
+        if isinstance(t, bool) or not isinstance(t, (str, int, float)):  # None would become a tag named "None"
+            raise ToolError(f"A tag must be text (got {type(t).__name__}).")
+    return [unicodedata.normalize("NFC", str(t)) for t in items]
 
 
 def _merge(base: dict, changes: dict) -> None:

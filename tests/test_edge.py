@@ -41,6 +41,12 @@ check("a refused write leaves no undo step of its own", lambda: (col.undo_status
 call("undo", {})
 check("undo after them reverts the last real change", lambda: ("keep_me" not in col.get_note(e1.id).tags) or 1/0)
 
+_tn = col.new_note(col.models.by_name("Basic")); _tn["Front"] = "tagtype"; col.add_note(_tn, 1)
+check("update_notes add_tags [None] refused, no 'None' tag", lambda: call("update_notes", {"updates": [{"note_id": _tn.id, "add_tags": [None]}]}), "must be text")
+check("add_notes tags [True] refused as one failed note", lambda: "must be text" in call("add_notes", {"notes": [{"fields": {"Front": "tagtype2"}, "tags": [True]}]})["results"][0].get("error", "") or 1/0)
+check("no tag named None or True was made", lambda: ({"None", "True"} & set(col.tags.all())) == set() or 1/0)
+check("a numeric tag is still stored as text", lambda: call("update_notes", {"updates": [{"note_id": _tn.id, "add_tags": [2026]}]}) and "2026" in col.get_note(_tn.id).tags or 1/0)
+
 print("== raw access config is strict")
 for val in (1, "true", None, [True], {"on": True}):
     cfg["enable_raw_access"] = val
