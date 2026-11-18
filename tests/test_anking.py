@@ -369,6 +369,13 @@ check("checking moves from the old subdeck to the target",
 check("already in the target: no checkbox", mn[2] not in af.plan_subdeck_moves(mcol, "Peds", ["AnKing Step Deck"], mn[:3]))
 af.move_note_cards(mcol, ent, back=True)
 check("unchecking puts them back", {mcol.get_card(c).did for c in ent["cards"]} == {sub})
+# Ticked boxes join the Move to subdeck plan (together with the master-deck cards); nothing moves before that.
+plan = af.plan_move(mcol, "Peds", ["AnKing Step Deck"], mn[:3])
+sub_cards = set(ent["cards"])
+check("unticked subdeck cards are not in the plan", not sub_cards & set(sum(plan["move"].values(), [])))
+af.add_ticked(mcol, plan, [ent])
+check("ticked subdeck cards are added to the plan",
+      sub_cards <= set(plan["move"]["AnKing Step Deck::Peds"]) and not sub_cards & set(plan["already"]))
 mcol.close()
 
 check("no errors inside the window", not slot_errors)
