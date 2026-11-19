@@ -1359,6 +1359,9 @@ def remove_tags(col, a):
 @tool("rename_tag", "Rename a tag everywhere (children like old::x are renamed too).",
       {"old": S("Current tag."), "new": S("New tag.")}, required=("old", "new"), writes=True)
 def rename_tag(col, a):
+    if not str(a["old"]).strip():
+        # Anki would rewrite every note (each then syncs) and count them all as changed, renaming nothing.
+        raise ToolError("Give the tag to rename (old is blank). Nothing was changed.")
     out = col.tags.rename(unicodedata.normalize("NFC", a["old"]), unicodedata.normalize("NFC", a["new"]))
     return {"notes_changed": getattr(out, "count", None)}
 

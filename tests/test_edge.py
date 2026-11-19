@@ -337,6 +337,11 @@ check("remove_tags finds a tag given in decomposed Unicode (NFD)", lambda: "caf�
 check("rename_tag finds a tag given in NFD", lambda: call("rename_tag", {"old": _tnfd("café"), "new": "coffee"})["notes_changed"] == 1 or 1/0)
 call("update_notes", {"updates": [{"note_id": _cafe, "remove_tags": [_tnfd("coffee")], "add_tags": [_tnfd("thé")]}]})
 check("update_notes remove_tags in NFD removes, add_tags is stored as NFC", lambda: col.get_note(_cafe).tags == ["thé"] or 1/0)
+_mods = lambda: col.db.all("select id, mod, usn from notes")
+_m0 = _mods()
+check("rename_tag with a blank old tag is refused", lambda: call("rename_tag", {"old": " ", "new": "x"}), "old is blank")
+check("rename_tag with an empty old tag is refused", lambda: call("rename_tag", {"old": "", "new": "x"}), "old is blank")
+check("... and no note was rewritten", lambda: _mods() == _m0 or 1/0)
 check("clear_unused_tags runs", lambda: call("clear_unused_tags", {}))
 
 print("== media")
