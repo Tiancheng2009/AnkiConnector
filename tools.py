@@ -1068,9 +1068,19 @@ def delete_decks(col, a):
 @tool("get_deck_options", "Full options preset for a deck: limits, steps, FSRS weights/desired retention, "
       "bury/display settings. Also lists all presets.", {"deck": S("Deck name or id.")}, required=("deck",))
 def get_deck_options(col, a):
-    did = _deck_id(col, a["deck"])
+    did = _preset_deck_id(col, a["deck"])
     return {"preset": col.decks.config_dict_for_deck_id(did),
             "all_presets": [{"id": c["id"], "name": c["name"]} for c in col.decks.all_config()]}
+
+
+def _preset_deck_id(col, deck: Any) -> int:
+    """A deck that has an options preset. A filtered deck has none: Anki returns the filtered deck itself as its
+    "preset" and fails with a JSON error when it is saved as one."""
+    did = _deck_id(col, deck)
+    if col.decks.is_filtered(did):
+        raise ToolError(f"\"{col.decks.name(did)}\" is a filtered deck; it has no options preset (its cards use "
+                        "their home deck's options). Nothing was changed.")
+    return did
 
 
 # FSRS is read-only for the assistant: these preset keys (at any depth) and card attributes can't be written.
@@ -1102,7 +1112,7 @@ def update_deck_options(col, a):
     if blocked:
         raise ToolError(f"FSRS settings are read-only ({', '.join(blocked)}). The user can change them in Anki's "
                         "deck options yourself.")
-    did = _deck_id(col, a["deck"])
+    did = _preset_deck_id(col, a["deck"])
     conf = col.decks.config_dict_for_deck_id(did)
     before = copy.deepcopy(conf)
     # A preset read with get_deck_options and sent back: Anki keeps mod/usn itself, and another id would make
@@ -1136,7 +1146,7 @@ def _not_stored(changes: dict, stored: dict, prefix: str = "") -> list[str]:
       "Refused if it would change a deck's FSRS settings (those are read-only).",
       {"decks": STRS("Deck names or ids."), "preset": S("Preset name.")}, required=("decks", "preset"), writes=True)
 def set_deck_preset(col, a):
-    dids = list(dict.fromkeys(_deck_id(col, d) for d in a["decks"]))  # "Bio", "bio" and its id are one deck
+    dids = list(dict.fromkeys(_preset_deck_id(col, d) for d in a["decks"]))  # "Bio", "bio" and its id are one deck
     if not dids:
         raise ToolError("Pass at least one deck.")
     conf = next((c for c in col.decks.all_config() if c["name"] == a["preset"]), None)
