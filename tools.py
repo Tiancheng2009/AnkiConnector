@@ -1119,7 +1119,6 @@ def update_deck_options(col, a):
                         "deck options yourself.")
     did = _preset_deck_id(col, a["deck"])
     conf = col.decks.config_dict_for_deck_id(did)
-    before = copy.deepcopy(conf)
     # A preset read with get_deck_options and sent back: Anki keeps mod/usn itself, and another id would make
     # update_config overwrite that other preset.
     changes = {k: v for k, v in a["changes"].items() if k not in ("mod", "usn")}
@@ -1127,14 +1126,50 @@ def update_deck_options(col, a):
         raise ToolError(f"changes can't set the preset id (this deck's preset is {conf['id']}). Use set_deck_preset "
                         "to switch presets. Nothing was changed.")
     _merge(conf, changes)
-    col.decks.update_config(conf)
+    message, stored = _preset_message(conf)
     # Anki quietly stores 0 or [] for a value of the wrong type (perDay "30", delays "1 10"): check what it kept.
-    lost = _not_stored(changes, col.decks.config_dict_for_deck_id(did))
+    lost = _not_stored(changes, stored)
     if lost:
-        col.decks.update_config(before)
         raise ToolError(f"Anki can't store {', '.join(lost)} as given (wrong type? numbers must be numbers, steps a "
                         "list of numbers). Nothing was changed.")
+    message.id = conf["id"]
+    _save_preset(col, message, did)
     return {"preset": conf["name"], "updated": list(changes.keys())}
+
+
+def _preset_message(conf: dict) -> tuple[Any, dict]:
+    """Anki's DeckConfig message for a preset dict, and the dict as Anki would store it. Anki converts it in a
+    throwaway collection: saving with decks.update_config would clear the real collection's whole undo history."""
+    import tempfile
+
+    from anki.collection import Collection
+
+    with tempfile.TemporaryDirectory() as folder:
+        scratch = Collection(os.path.join(folder, "convert.anki2"))
+        try:
+            c = copy.deepcopy(conf)
+            c["id"] = 0
+            try:
+                scratch.decks.update_config(c)
+            except Exception as e:  # noqa: BLE001  e.g. a name that isn't text: Anki's raw JsonError
+                raise ToolError(f"Anki can't store these options ({e}). Nothing was changed.") from e
+            return scratch._backend.get_deck_config(c["id"]), scratch.decks.get_config(c["id"])
+        finally:
+            scratch.close(downgrade=False)
+
+
+def _save_preset(col, message: Any, did: int) -> None:
+    """Save a preset and make deck `did` use it, as one undoable step (the way Anki's Deck Options screen saves)."""
+    from anki.decks import UpdateDeckConfigs
+
+    now = col.decks.get_deck_configs_for_update(did)
+    req = UpdateDeckConfigs(target_deck_id=did, configs=[message], card_state_customizer=now.card_state_customizer)
+    req.limits.CopyFrom(now.current_deck.limits)
+    fields = {f.name for f in req.DESCRIPTOR.fields}
+    for k in ("new_cards_ignore_review_limit", "fsrs", "apply_all_parent_limits", "fsrs_health_check"):
+        if k in fields and hasattr(now, k):   # keep these collection-wide settings as they are
+            setattr(req, k, getattr(now, k))
+    col.decks.update_deck_configs(req)
 
 
 def _not_stored(changes: dict, stored: dict, prefix: str = "") -> list[str]:
@@ -1162,7 +1197,12 @@ def set_deck_preset(col, a):
         raise ToolError("FSRS settings are read-only, and this preset has different FSRS settings "
                         f"from: {', '.join(changed)}. The user can change the preset in Anki.")
     if conf is None:
-        conf_id = col.decks.add_config_returning_id(a["preset"], copy.deepcopy(source))
+        new = copy.deepcopy(source)
+        new["name"] = a["preset"]
+        message, _ = _preset_message(new)
+        message.id = 0   # added as a new preset, and dids[0] switched to it
+        _save_preset(col, message, dids[0])
+        conf_id = col.decks.get(dids[0])["conf"]
     else:
         conf_id = conf["id"]
     for did in dids:
