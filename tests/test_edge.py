@@ -174,6 +174,13 @@ check("cards_move to a deck named '1' moves there, not to Default (id 1)", lambd
 check("rename_deck '1' renames that deck, not Default", lambda: call("rename_deck", {"deck": "1", "new_name": "Chapter 1"})["deck_id"] == _d1 and col.decks.name(1) == "Default" or 1/0)
 check("deck id 1 given as a number is still Default", lambda: call("cards_move", {"card_ids": [e1c], "deck": 1})["deck"] == "Default" or 1/0)
 col.decks.remove([_d1])
+_decks0 = sorted(d.name for d in col.decks.all_names_and_ids())
+check("cards_move to a deck id that doesn't exist is refused", lambda: call("cards_move", {"card_ids": [e1c], "deck": 1700000000000}), "Deck not found")
+_r = call("add_notes", {"notes": [{"deck": 1700000000001, "fields": {"Front": "stale deck id"}}, {"deck": True, "fields": {"Front": "deck true"}},
+                                  {"deck": ["Other"], "fields": {"Front": "deck list"}}, {"deck": 5.5, "fields": {"Front": "deck float"}}]})
+check("add_notes with a stale deck id, True, a list or 5.5 as deck adds nothing", lambda: _r["added"] == 0 or 1/0)
+check("... and creates no deck named after the value", lambda: sorted(d.name for d in col.decks.all_names_and_ids()) == _decks0 or 1/0)
+check("deck id given as 1.0 is still Default", lambda: call("cards_move", {"card_ids": [e1c], "deck": 1.0})["deck"] == "Default" or 1/0)
 check("list_decks glob filter is case-insensitive",lambda: [d["name"] for d in call("list_decks", {"filter": "a::*"})] == ["A::B"] or 1/0)
 
 print("== notes")

@@ -398,6 +398,10 @@ def _note_ids(col, a: dict) -> list[int]:
 def _deck_id(col, deck: Any, create: bool = False) -> int:
     if deck is None or deck == "":
         raise ToolError("A deck name or id is required.")
+    if isinstance(deck, float) and deck.is_integer():
+        deck = int(deck)
+    if isinstance(deck, bool) or not isinstance(deck, (str, int)):  # True would be deck id 1, ["Bio"] a deck "['Bio']"
+        raise ToolError(f"A deck must be a name or an id (got {type(deck).__name__}).")
     # A name wins over an id: a deck named "1" is that deck, not the Default deck (whose id is 1).
     did = col.decks.id_for_name(deck) if isinstance(deck, str) else None
     if did:
@@ -408,9 +412,10 @@ def _deck_id(col, deck: Any, create: bool = False) -> int:
     did = col.decks.id_for_name(str(deck))
     if did:
         return did
-    if create:
-        return col.decks.id(str(deck), create=True)
-    raise ToolError(f"Deck not found: {deck}")
+    if create and isinstance(deck, str):
+        return col.decks.id(deck, create=True)
+    # A number is an id: an old or mistyped id must not create a deck named after it.
+    raise ToolError(f"Deck not found: {deck}" + (" (to create a deck, give its name)" if create else ""))
 
 
 def _notetype(col, name: Any) -> dict:
