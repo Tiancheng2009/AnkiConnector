@@ -740,7 +740,11 @@ def add_notes(col, a):
                 raise ToolError("First field is empty")
             if problem == 2 and not a.get("allow_duplicates"):
                 raise ToolError("Duplicate of an existing note")
-            col.add_note(note, _deck_id(col, spec.get("deck") or "Default", create=True))
+            did = _deck_id(col, spec.get("deck") or "Default", create=True)
+            if col.decks.is_filtered(did):  # Anki would quietly put the note in the Default deck
+                raise ToolError(f"\"{col.decks.name(did)}\" is a filtered deck; notes can't be added to it. "
+                                "Pick a normal deck.")
+            col.add_note(note, did)
             results.append({"note_id": note.id})
         except Exception as e:  # noqa: BLE001
             results.append({"error": str(e)})
