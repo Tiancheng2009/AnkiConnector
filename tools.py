@@ -1127,6 +1127,12 @@ def update_deck_options(col, a):
     if str(changes.pop("id", conf["id"])) != str(conf["id"]):
         raise ToolError(f"changes can't set the preset id (this deck's preset is {conf['id']}). Use set_deck_preset "
                         "to switch presets. Nothing was changed.")
+    # Anki stores steps of 0 or less as given; its own options dialog refuses them ("steps must be numbers").
+    bad = [f"{s}.delays" for s in ("new", "lapse") if isinstance(changes.get(s), dict)
+           and isinstance(changes[s].get("delays"), list)
+           and any(isinstance(x, (int, float)) and x <= 0 for x in changes[s]["delays"])]
+    if bad:
+        raise ToolError(f"Steps must be greater than 0 minutes ({', '.join(bad)}). Nothing was changed.")
     _merge(conf, changes)
     message, stored = _preset_message(conf)
     # Anki quietly stores 0 or [] for a value of the wrong type (perDay "30", delays "1 10"): check what it kept.

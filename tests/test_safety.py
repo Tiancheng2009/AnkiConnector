@@ -72,6 +72,8 @@ check("normal option change works", lambda: call("update_deck_options", {"deck":
 check("retention unchanged", lambda: col.decks.config_dict_for_deck_id(1)["desiredRetention"] == 0.9 or 1/0)
 check("perDay as text refused (Anki would store 0)", lambda: call("update_deck_options", {"deck": "Default", "changes": {"new": {"perDay": "30"}}}), "can't store new.perDay")
 check("learning steps as text refused (Anki would store none)", lambda: call("update_deck_options", {"deck": "Default", "changes": {"new": {"delays": "1 10"}}}), "can't store new.delays")
+check("negative or zero learning steps refused (Anki's dialog refuses them)", lambda: call("update_deck_options", {"deck": "Default", "changes": {"new": {"delays": [-1, 0]}}}), "greater than 0")
+check("zero relearning step refused", lambda: call("update_deck_options", {"deck": "Default", "changes": {"lapse": {"delays": [0]}}}), "greater than 0")
 check("refused option change left the preset alone", lambda: (col.decks.config_dict_for_deck_id(1)["new"]["perDay"], col.decks.config_dict_for_deck_id(1)["new"]["delays"]) == (33, [1.0, 10.0]) or 1/0)
 other = col.decks.id("Other")
 c = col.decks.config_dict_for_deck_id(1); c2 = dict(c); c2["desiredRetention"] = 0.75
