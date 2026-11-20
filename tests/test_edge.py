@@ -186,6 +186,11 @@ _r = call("add_notes", {"notes": [{"deck": 1700000000001, "fields": {"Front": "s
                                   {"deck": ["Other"], "fields": {"Front": "deck list"}}, {"deck": 5.5, "fields": {"Front": "deck float"}}]})
 check("add_notes with a stale deck id, True, a list or 5.5 as deck adds nothing", lambda: _r["added"] == 0 or 1/0)
 check("... and creates no deck named after the value", lambda: sorted(d.name for d in col.decks.all_names_and_ids()) == _decks0 or 1/0)
+_other = col.decks.id_for_name("Other")
+check("cards_move to a deck id with stray spaces moves there", lambda: call("cards_move", {"card_ids": [e1c], "deck": f" {_other} "})["deck"] == "Other" and col.get_card(e1c).did == _other or 1/0)
+check("cards_move to a full-width digit '１' doesn't pick Default (id 1)", lambda: call("cards_move", {"card_ids": [e1c], "deck": "１"})["deck"] != "Default" or 1/0)
+check("... and the spaced id made no deck named after it", lambda: str(_other) not in {d.name for d in col.decks.all_names_and_ids()} or 1/0)
+col.set_deck([e1c], 1); col.decks.remove([col.decks.id_for_name("１")])
 check("deck id given as 1.0 is still Default", lambda: call("cards_move", {"card_ids": [e1c], "deck": 1.0})["deck"] == "Default" or 1/0)
 check("list_decks glob filter is case-insensitive",lambda: [d["name"] for d in call("list_decks", {"filter": "a::*"})] == ["A::B"] or 1/0)
 

@@ -406,7 +406,9 @@ def _deck_id(col, deck: Any, create: bool = False) -> int:
     did = col.decks.id_for_name(deck) if isinstance(deck, str) else None
     if did:
         return did
-    if isinstance(deck, int) or (isinstance(deck, str) and deck.isdigit()):
+    # An id as text, maybe with stray spaces (" 1700000000000" would otherwise create a deck named after it). Only
+    # ASCII digits: int("１") is 1, the Default deck.
+    if isinstance(deck, int) or (isinstance(deck, str) and deck.strip().isascii() and deck.strip().isdigit()):
         if col.decks.get(int(deck), default=False):
             return int(deck)
     did = col.decks.id_for_name(str(deck))
