@@ -22,6 +22,7 @@ note/card `mod` times, the collection's modified flag).
   - 2026-11-15: Undo Receipt Printer -> nothing (11 read tools between `add_tags` and `undo`).
   - 2026-11-18: Answer, Rewind, Answer -> found `get_due_cards` for another deck failed with "target undo op not found" after any `undo` (Anki's last_step grows on undo), fix `3310a24`; and see C12.
   - 2026-11-19: Peek Twice Between Writes -> nothing (16 reads with doubled ids keep undo and rows; `check_media` clears undo like Anki's own Check Media, and is declared a write).
+  - 2026-11-20: Stats Between Breaths, Filtered Peek-a-Boo -> nothing (15 reads, field-name twins and a filtered deck keep undo and the current deck).
 
 ### S2. Awkward but legal names
 Use deck, tag, field, note type and media names containing `_ * \ " ::`, spaces, leading/trailing spaces and emoji,
@@ -48,6 +49,7 @@ Run every example given in the descriptions of the tools a workflow uses, exactl
   - 2026-11-17: One Card, Three Spellings -> nothing (`search_cards` order examples work; other words fail with Anki's own SQL error).
   - 2026-11-18: Half-Built Duo Deck -> nothing (bad `search2` leaves no ghost deck).
   - 2026-11-19: Recite the Examples to a Twin -> nothing.
+  - 2026-11-20: Reading the Manual to a Twin -> nothing (`cards_set_due` ' 5 ' fails with Anki's InvalidInput: left).
 
 ### S4. Inputs in other apps' shapes
 Send ids as strings, booleans as `"true"`/`"false"`, numbers as strings, empty lists, and leave optional fields out;
@@ -65,6 +67,7 @@ expect the same handling as sibling tools.
   - 2026-11-17: Stringly Typed Study Stats -> found `study_stats` days "0" gave an empty window while 0 gave 1 day, and negative days gave nothing, fix `0d64a1e`. Cloze Telegram in Numbers -> found, see S15.
   - 2026-11-18: Stringly Typed Cinema -> nothing (string ids/limits/days accepted; "123.0" as a string isn't, left).
   - 2026-11-19: Stringly Reverse Gear -> found `cards_move`/`add_notes` with a stale numeric deck id created a deck named "1700000000000" and moved the cards there, fix `9ac5c07`.
+  - 2026-11-20: Phone-Keypad Deck Names -> with S9, found `cards_move`/`add_notes` deck " <id>" (id with spaces) created a deck named "<id>" and full-width "１" picked Default, fix `9117ebb`.
 
 ### S5. Boundary values
 `limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
@@ -130,6 +133,7 @@ the name each tool reports back and whether it found the same object Anki would.
   - 2026-11-13: Chapter Numbers as Deck Names -> found a deck named "1" resolved to Default (id 1): `rename_deck` "1" renamed Default, fix `75154f4`. Lowercase Migration Map -> found `change_note_type` field_map {"front": "Front"} (or a typo) emptied every field and reported success, fix `2f587a3`. Name Echo Chamber -> nothing.
   - 2026-11-14: Accent Hunt Tag Sweep -> found `rename_tag`/`remove_tags` (and `update_notes` remove_tags) did nothing for a tag typed in NFD ("café" as e + accent) while reporting success, fix `9d76c06`. Field Twin Census -> nothing new (`find_replace`/`find_duplicates` match "front" like Anki).
   - 2026-11-19: The Accent That Joined a Study Group, Recite the Examples to a Twin -> nothing (`filtered_deck` "cram " updates "Cram" and renames it "cram": left).
+  - 2026-11-20: Phone-Keypad Deck Names -> found "１" (full-width digit) read as deck id 1 (same fix as S4, `9117ebb`). Reading the Manual to a Twin -> nothing.
 
 ### S10. One bad apple in a batch (was C7, new 2026-11-12)
 Give a batch or multi-part call one invalid item after valid ones (an unknown id, a missing template/field after a
@@ -171,6 +175,7 @@ counts the target once.
   - 2026-11-17: One Card, Three Spellings -> nothing (card id as number/string/spaces counted once in every card tool).
   - 2026-11-18: Regex Mirror Hall, Tags That Are Numbers -> nothing (note named as 5, "5", 5.0 counted once).
   - 2026-11-19: The Note With Three Business Cards, Peek Twice Between Writes -> nothing (`remove_templates ["Card 2", "card 2"]` and `note_type_fields remove ["Back", "Back"]` are refused whole with "No template/field named ...": left, minor).
+  - 2026-11-20: Deck by Three Names Choir -> nothing (name, id, string id and twin counted once in every deck tool).
 
 ### S13. Write back what you read (new 2026-11-14)
 Take a read tool's output and pass it, whole or with one value changed, to the matching write tool
@@ -182,6 +187,7 @@ echo with one bookkeeping key (id, mod, usn) pointing somewhere else.
   - 2026-11-14: Preset Photocopy Return -> `update_deck_options` with a preset echo was refused ("can't store mod=..."), and with another preset's `id` overwrote that preset (name and settings) while saying "Nothing was changed". Serious. Fix `ffe5bb2`. Note type and note echoes worked.
 
   - 2026-11-18: Echo Chamber With Numbers -> nothing (note and card echoes accepted).
+  - 2026-11-20: Note Type Photocopy Return -> found `update_note_type` refused `get_note_type`'s own `sort_field` (an index: "No field named 1") and ignored 0 while reporting success, fix `7d25b48`. Echo From the Filtered Room -> nothing.
 
 ### S14. Sibling tools, same name rule (was C10, new 2026-11-14)
 Give the same look-alike name (other case, stray space) to every tool that takes that kind of name (fields:
@@ -193,6 +199,7 @@ each must either find the same object or refuse clearly; none may silently act o
 
   - 2026-11-17: Deck Name Sibling Rivalry -> nothing (every deck tool finds "rivalry::kid" like Anki).
   - 2026-11-18: Field Case Choir -> nothing (`FRONT` refused by `update_notes`, accepted by others; ` Front` with a space finds nothing: left).
+  - 2026-11-20: Stats Between Breaths, Deck by Three Names Choir -> nothing.
 
 ### S15. Wrong-typed values inside free-form objects (new 2026-11-17)
 In the untyped note/update specs (`fields`, `tags`, `deck`) send a number, `None`, a list or a bool where text is expected, and check the tool either stores sensible text or refuses clearly (never a raw TypeError, never a half-written batch).
@@ -221,6 +228,14 @@ Use a filtered deck wherever a tool takes a deck to put something in or to confi
 Anki forbids most of these; the tool must refuse clearly, never put things somewhere else or fail with a raw error.
 - How to apply: make one filtered deck (with an awkward name) and pass it, by name, twin and id, to every deck argument.
 - Found: 2026-11-19: Filtered Deck as Mailbox -> `add_notes` into it reported success but the note went to Default, fix `b42669e`; `get_deck_options` returned the filtered deck as the "preset" and `update_deck_options`/`set_deck_preset` failed with Anki's raw JsonError (or a wrong FSRS reason), fix `ae18276`. (`cards_move`/`create_deck`/`rename_deck` already get Anki's clear FilteredDeckError.)
+  - 2026-11-20: Filtered Peek-a-Boo, Filtered Deck Family Tree, Echo From the Filtered Room -> nothing (children under a filtered deck get Anki's clear error; deleting it sends cards home; `cards_edit` did is raw by design).
+
+### S19. Time and size knobs (was C13, new 2026-11-20)
+Give every numeric knob that is not an id or a limit (`seconds`, `days`, `start`, `step`, `ease`, `ivl`) a negative, a huge (10**9) and a fractional value, and check for a clear refusal rather than an Anki "Value out of range" or a silent clamp.
+- Found:
+  - 2026-11-18: Sleeping Card Hotel -> found `answer_card` seconds -1/10**9 gave Anki's bare range error, now "seconds must be between 0 and 3600".
+  - 2026-11-20: Midnight Odometer -> found `filtered_deck` order 99/-1 stored as is, order 9 a raw SQL error, limit -5 a bare range error, fix `b8ff02f`.
+  - 2026-11-20: Countdown Bakery -> found `update_deck_options` learning steps [-1, 0] stored and reported "updated" (Anki's dialog refuses steps <= 0), fix `3f6a228`. (`cards_reposition` start -1/10**12 and `get_due_cards` limit -1 still give Anki's bare "Value out of range": left, minor.)
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -253,10 +268,7 @@ After every write tool, compare a snapshot of *other* card attributes (queue, du
   - 2026-11-17: Blank Name Séance -> nothing (blank deck -> "blank", blank rename_tag refused by Anki, blank note type refused; `rename_deck` "" renames the Default deck to "blank": Anki's own).
   - 2026-11-15: (extra check after the 10 workflows) -> nothing clear: Anki itself turns a blank deck into "blank" and accepts blank preset/note type names (left, ambiguous); `store_media` "" fails with Anki's BackendIOError.
 
-### C13. Time and size knobs (new 2026-11-18)
-Give every numeric knob that is not an id or a limit (`seconds`, `days`, `start`, `step`, `ease`, `ivl`) a negative, a huge (10**9) and a fractional value, and check for a clear refusal rather than an Anki "Value out of range" or a silent clamp.
-- Tried:
-  - 2026-11-18: Sleeping Card Hotel -> found `answer_card` seconds -1/10**9 gave Anki's bare range error, now "seconds must be between 0 and 3600".
+### C13. Time and size knobs -> moved to Proven as S19 on 2026-11-20.
 
 ### C15. Every write is its own undo step (new 2026-11-19)
 For each write tool: make an earlier probe write, call the tool, then check `undo_status().undo` is
@@ -264,6 +276,12 @@ For each write tool: make an earlier probe write, call the tool, then check `und
 is not undoable and silently clears the undo history.
 - How to apply: loop over every write tool in one script with a probe `add_tags` before each.
 - Tried: 2026-11-19: (sweep after Typed Ballot Recount) -> confirmed S16's `update_deck_options` find and showed `set_deck_preset` with a new preset did the same (same fix `2b0dcf2`); all other writes are single undo steps (`check_media`, `store_media`, `delete_media` are declared non-undoable).
+
+### C16. Parents and children (new 2026-11-20)
+Give `::` hierarchies (deck `Par::Kid::Grand`, tag `med::cardio::ecg`, plus a prefix look-alike `Parallel`/`medic`) to every tool that
+renames, removes, counts or configures by name, and check the children are treated as described and the look-alike is never touched.
+- How to apply: one three-level deck and tag tree and one prefix twin; after each call list decks/tags and compare counts with what changed.
+- Tried: 2026-11-20: (extra check after the 10 workflows) -> nothing (rename_deck/rename_tag move children, `Parallel`/`medic` untouched; `remove_tags ["med"]` also removes `med::cardio` and `delete_decks` counts named decks, not subdecks: see false alarms).
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -291,6 +309,7 @@ is not undoable and silently clears the undo history.
 
 - Anki adds a cloze note with no `{{c1::}}` as one blank card (as its Add window does after a warning); suspending a buried card replaces the bury, so unsuspend gives a new card, not a buried one (Anki's own). `tests/test_sidebar_attacks.py` "Explain still works afterwards" can fail once when the machine is busy; re-run it alone.
 - `find_replace` regex replacement `$1t` is read by Anki (Rust) as a group named `1t` (empty): write `${1}t`. `get_cards` with the string "123.0" is "not found" (typed integers; left).
+- `remove_tags ["med"]` also removes `med::cardio` (Anki's tag matcher includes children, as in the Browser); `delete_decks ["Par", "Par::Kid"]` reports 2 though Par's grandchild went too (counts named decks; left). `cards_move` to `"CHEM::"` makes `Chem::blank` (Anki's own name cleanup).
 
 ## How to update this file (each daily run)
 
