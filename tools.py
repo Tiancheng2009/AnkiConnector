@@ -1341,11 +1341,15 @@ def update_note_type(col, a):
         if tmpl is None:
             raise ToolError(f"No template named {name}")
         mm.remove_template(m, tmpl)
-    if a.get("sort_field"):
+    sort_field = a.get("sort_field")
+    if sort_field is not None and sort_field != "":
         names = [f["name"] for f in m["flds"]]
-        if a["sort_field"] not in names:
-            raise ToolError(f"No field named {a['sort_field']} (has {', '.join(names)}). Nothing was changed.")
-        mm.set_sort_index(m, names.index(a["sort_field"]))
+        # get_note_type reports sort_field as the field's index; accept that back (0 is the first field, not "unset").
+        if isinstance(sort_field, int) and not isinstance(sort_field, bool) and 0 <= sort_field < len(names):
+            sort_field = names[sort_field]
+        if sort_field not in names:
+            raise ToolError(f"No field named {sort_field} (has {', '.join(names)}). Nothing was changed.")
+        mm.set_sort_index(m, names.index(sort_field))
     mm.update_dict(m)
     return _nt_summary(col, mm.get(m["id"]))
 

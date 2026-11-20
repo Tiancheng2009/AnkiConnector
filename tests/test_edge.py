@@ -298,6 +298,13 @@ check("the edit reached Card 1", lambda: col.models.by_name("Basic")["tmpls"][0]
 check("rename, then an entry for the old name, unconfirmed: refused (it would add a template)", lambda: call("update_note_type", {"name": "Basic", "templates": [{"name": "Card 1", "new_name": "Ask"}, {"name": "card 1", "front": "{{Front}}?"}]}), "full sync")
 check("still just Card 1 after the refused rename-and-edit", lambda: [t["name"] for t in col.models.by_name("Basic")["tmpls"]] == ["Card 1"] or 1/0)
 check("unknown sort_field: clear error", lambda: call("update_note_type", {"name": "Basic", "sort_field": "back"}), "No field named back")
+call("update_note_type", {"name": "Basic", "sort_field": "Back"})
+_sf = call("get_note_type", {"name": "Basic"})["sort_field"]
+call("update_note_type", {"name": "Basic", "sort_field": "Front"})
+check("sort_field echoed from get_note_type (an index) is accepted", lambda: call("update_note_type", {"name": "Basic", "sort_field": _sf}) and col.models.by_name("Basic")["sortf"] == _sf == 1 or 1/0)
+call("update_note_type", {"name": "Basic", "sort_field": "Back"})
+check("sort_field 0 sets the first field (not ignored)", lambda: call("update_note_type", {"name": "Basic", "sort_field": 0}) and col.models.by_name("Basic")["sortf"] == 0 or 1/0)
+check("sort_field index past the last field: clear error", lambda: call("update_note_type", {"name": "Basic", "sort_field": 5}), "No field named 5")
 check("refused field change (rename + unknown remove)", lambda: call("note_type_fields", {"name": "Basic", "rename": {"Back": "Answer"}, "remove": ["Ghost"], "confirm_full_sync": True}), "No field named Ghost")
 check("refused note type change (rename + unknown template)", lambda: call("update_note_type", {"name": "Basic", "new_name": "Renamed", "remove_templates": ["Ghost"], "confirm_full_sync": True}), "No template named Ghost")
 call("update_note_type", {"name": "Basic", "css": ".card{color:blue}"})
