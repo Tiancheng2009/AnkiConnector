@@ -1224,14 +1224,23 @@ def filtered_deck(col, a):
     if existing and not col.decks.is_filtered(existing):
         raise ToolError(f"\"{col.decks.name(existing)}\" is a normal deck (deck names ignore case), not a filtered "
                         "deck. Pick another name for the filtered deck.")
+    terms = []
+    for s, lim, order in ((a["search"], a.get("limit"), a.get("order")), (a.get("search2"), a.get("limit2"), a.get("order2"))):
+        if s:
+            lim, order = int(lim or 100), int(1 if order is None else order)
+            # Anki would store an unknown order (99, -1) as is, or fail with a raw SQL error (9).
+            if not 0 <= order <= 8:
+                raise ToolError(f"order must be 0-8 (got {order}). Nothing was changed.")
+            if lim < 1:
+                raise ToolError(f"limit must be 1 or more (got {lim}). Nothing was changed.")
+            terms.append((s, lim, order))
     fd = col.sched.get_or_create_filtered_deck(deck_id=existing)
     fd.name = a["name"]
     cfg = fd.config
     del cfg.search_terms[:]
-    for s, lim, order in ((a["search"], a.get("limit"), a.get("order")), (a.get("search2"), a.get("limit2"), a.get("order2"))):
-        if s:
-            term = cfg.search_terms.add()
-            term.search, term.limit, term.order = s, int(lim or 100), int(1 if order is None else order)
+    for s, lim, order in terms:
+        term = cfg.search_terms.add()
+        term.search, term.limit, term.order = s, lim, order
     cfg.reschedule = a.get("reschedule") is not False
     out = col.sched.add_or_update_filtered_deck(fd)
     return {"deck_id": out.id, "cards": len(col.find_cards(f"did:{out.id}"))}

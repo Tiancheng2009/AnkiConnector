@@ -159,6 +159,12 @@ check("current deck unchanged after unknown deck", lambda: (col.decks.get_curren
 check("create_deck is idempotent", lambda: call("create_deck", {"name": "A::B"})["deck_id"] == call("create_deck", {"name": "A::B"})["deck_id"] or 1/0)
 check("create_deck on a case twin reports the existing deck's real name", lambda: call("create_deck", {"name": "a::b"})["name"] == "A::B" or 1/0)
 check("filtered_deck named like a normal deck gets a clear error", lambda: call("filtered_deck", {"name": "other", "search": "deck:Other"}), "is a normal deck")
+_decks0 = sorted(d.name for d in col.decks.all_names_and_ids())
+check("filtered_deck order 99 is refused (Anki would store it)", lambda: call("filtered_deck", {"name": "Odd order", "search": "deck:Default", "order": 99}), "order must be 0-8")
+check("filtered_deck order -1 is refused", lambda: call("filtered_deck", {"name": "Odd order", "search": "deck:Default", "order": -1}), "order must be 0-8")
+check("filtered_deck order2 9 is refused clearly (not a raw SQL error)", lambda: call("filtered_deck", {"name": "Odd order", "search": "deck:Default", "search2": "is:new", "order2": 9}), "order must be 0-8")
+check("filtered_deck limit -5 is refused clearly", lambda: call("filtered_deck", {"name": "Odd order", "search": "deck:Default", "limit": -5}), "limit must be 1 or more")
+check("... and no filtered deck was made", lambda: sorted(d.name for d in col.decks.all_names_and_ids()) == _decks0 or 1/0)
 _fd = call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["deck_id"]
 _r = call("add_notes", {"notes": [{"deck": 'Inbox "*"', "fields": {"Front": "posted to a filtered deck"}}]})
 check("add_notes into a filtered deck is refused clearly", lambda: _r["added"] == 0 and "filtered deck" in _r["results"][0]["error"] or 1/0)
