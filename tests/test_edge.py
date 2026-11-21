@@ -436,6 +436,7 @@ tools.MAX_MEDIA_BYTES, socket.getaddrinfo, requests.get = real_max, real_gai, re
 call("delete_media", {"filenames": ["up.png"]})
 check("delete_media removes the file from media", lambda: ("up.png" not in os.listdir(mdir)) or 1/0)
 check("list_media pattern", lambda: all(f.endswith(".png") for f in call("list_media", {"pattern": "*.PNG"})["files"]) or 1/0)
+check("list_media limit -1 lists every file, not all but the last", lambda: (lambda r: len(r["files"]) == r["total"] == len(os.listdir(mdir)) > 0)(call("list_media", {"limit": -1})) or 1/0)
 
 print("== backups before destructive tools")
 bdir = mw.pm.backupFolder(); os.makedirs(bdir, exist_ok=True); nb = lambda: len(os.listdir(bdir)) if os.path.isdir(bdir) else 0

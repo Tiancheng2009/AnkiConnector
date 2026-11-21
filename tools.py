@@ -1460,7 +1460,8 @@ def list_media(col, a):
     names = sorted(os.listdir(col.media.dir()))
     if a.get("pattern"):
         names = [n for n in names if fnmatch.fnmatch(n.lower(), a["pattern"].lower())]
-    return {"total": len(names), "files": names[: int(a.get("limit") or 500)], "folder": col.media.dir()}
+    limit = int(a.get("limit") or 500)   # a negative limit is all names; names[:-1] would hide the last file
+    return {"total": len(names), "files": names[:limit] if limit > 0 else names, "folder": col.media.dir()}
 
 
 MAX_MEDIA_BYTES = 100 * 1024 * 1024
