@@ -434,7 +434,10 @@ def _require_no_filtered_parent(col, name: Any) -> None:
 
 def _notetype(col, name: Any) -> dict:
     m = None
-    if isinstance(name, int) or (isinstance(name, str) and name.isdigit()):
+    if isinstance(name, float) and name.is_integer():
+        name = int(name)
+    # An id as a number or text, maybe with stray spaces, as the deck tools take it (only ASCII digits).
+    if isinstance(name, int) or (isinstance(name, str) and name.strip().isascii() and name.strip().isdigit()):
         m = col.models.get(int(name))
     if m is None:
         m = col.models.by_name(str(name))

@@ -349,6 +349,9 @@ check("create_note_type works", lambda: call("create_note_type", {"name": "EdgeN
 _twin = call("create_note_type", {"name": "EdgeNT", "fields": ["Q", "A"], "templates": [{"name": "C1", "front": "{{Q}}", "back": "{{A}}"}]})
 check("create_note_type with a taken name reports the name Anki gave it", lambda: _twin["name"] == col.models.get(_twin["id"])["name"] != "EdgeNT" or 1/0)
 check("get_note_type returns templates", lambda: call("get_note_type", {"name": "EdgeNT"})["templates"][0]["front"] == "{{Q}}" or 1/0)
+_ntid = col.models.by_name("EdgeNT")["id"]
+check("get_note_type by an id with stray spaces finds it (as deck ids do)", lambda: call("get_note_type", {"name": f" {_ntid} "})["name"] == "EdgeNT" or 1/0)
+check("get_note_type by an id given as <id>.0 finds it", lambda: call("get_note_type", {"name": float(_ntid)})["name"] == "EdgeNT" or 1/0)
 
 print("== cards")
 for bad in (0, 5, -1):
