@@ -1393,7 +1393,11 @@ def note_type_fields(col, a):
     for n in a.get("add") or []:
         mm.add_field(m, mm.new_field(free(n)))
     for n, idx in (a.get("reposition") or {}).items():
-        mm.reposition_field(m, field(n), int(idx))
+        f, idx = field(n), int(idx)
+        # Python's list.insert would read -1 as "before the last field" and 9 as "at the end", silently.
+        if not 0 <= idx < len(m["flds"]):
+            raise ToolError(f"reposition: {n} can go to 0-{len(m['flds']) - 1} (got {idx}). Nothing was changed.")
+        mm.reposition_field(m, f, idx)
     mm.update_dict(m)
     return _nt_summary(col, mm.get(m["id"]))
 
