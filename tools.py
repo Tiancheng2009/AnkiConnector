@@ -1243,6 +1243,13 @@ def filtered_deck(col, a):
             if not 1 <= lim <= 99999:   # Anki's Filtered Deck window allows 1-99999; 2**32 is a bare "out of range"
                 raise ToolError(f"limit must be 1 or more and at most 99999 (got {lim}). Nothing was changed.")
             terms.append((s, lim, order))
+    # Anki refuses a filtered deck no card can go into, and a refused Anki operation discards the whole undo history
+    # (so undo would say "Nothing to undo"). Check first: suspended cards and cards in other filtered decks stay out.
+    pool = f"(-deck:filtered OR did:{existing})" if existing else "-deck:filtered"
+    if not any(col.find_cards(f"({s}) -is:suspended {pool}" if s.strip() else f"-is:suspended {pool}")
+               for s, _, _ in terms):
+        raise ToolError("No cards matched the search (suspended cards and cards in another filtered deck are left "
+                        "out). Nothing was changed.")
     fd = col.sched.get_or_create_filtered_deck(deck_id=existing)
     fd.name = a["name"]
     cfg = fd.config

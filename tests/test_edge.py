@@ -168,7 +168,13 @@ check("filtered_deck limit -5 is refused clearly", lambda: call("filtered_deck",
 check("filtered_deck limit 10**10 is refused clearly (not Anki's bare 'Value out of range')", lambda: call("filtered_deck", {"name": "Odd order", "search": "deck:Default", "limit": 10**10}), "at most 99999")
 check("filtered_deck limit2 2**33 is refused clearly", lambda: call("filtered_deck", {"name": "Odd order", "search": "deck:Default", "search2": "is:new", "limit2": 2**33}), "at most 99999")
 check("... and no filtered deck was made", lambda: sorted(d.name for d in col.decks.all_names_and_ids()) == _decks0 or 1/0)
+call("add_tags", {"note_ids": [e1.id], "tags": ["undo_survives_fd"]})
+check("filtered_deck matching no cards is refused", lambda: call("filtered_deck", {"name": "Empty room", "search": "deck:NoSuchDeck"}), "No cards matched")
+check("... and the earlier write is still the undo step (Anki's refusal would clear the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+call("undo", {})
+check("... which undo then reverts", lambda: "undo_survives_fd" not in col.get_note(e1.id).tags or 1/0)
 _fd = call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["deck_id"]
+check("updating a filtered deck with the cards it already holds still works", lambda: call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["cards"] > 0 or 1/0)
 _r = call("add_notes", {"notes": [{"deck": 'Inbox "*"', "fields": {"Front": "posted to a filtered deck"}}]})
 check("add_notes into a filtered deck is refused clearly", lambda: _r["added"] == 0 and "filtered deck" in _r["results"][0]["error"] or 1/0)
 check("... and the note didn't land in Default", lambda: not col.find_notes('"Front:posted to a filtered deck"') or 1/0)
