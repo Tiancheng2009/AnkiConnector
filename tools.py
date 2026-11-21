@@ -1240,8 +1240,8 @@ def filtered_deck(col, a):
             # Anki would store an unknown order (99, -1) as is, or fail with a raw SQL error (9).
             if not 0 <= order <= 8:
                 raise ToolError(f"order must be 0-8 (got {order}). Nothing was changed.")
-            if lim < 1:
-                raise ToolError(f"limit must be 1 or more (got {lim}). Nothing was changed.")
+            if not 1 <= lim <= 99999:   # Anki's Filtered Deck window allows 1-99999; 2**32 is a bare "out of range"
+                raise ToolError(f"limit must be 1 or more and at most 99999 (got {lim}). Nothing was changed.")
             terms.append((s, lim, order))
     fd = col.sched.get_or_create_filtered_deck(deck_id=existing)
     fd.name = a["name"]
