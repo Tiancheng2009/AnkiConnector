@@ -87,6 +87,7 @@ check("placeholders work", lambda: q("select ? + ?", args=[2, 3])["rows"] == [[5
 r = q("select id from notes", limit=1)
 check("limit trims rows, row_count is the full count", lambda: (len(r["rows"]) == 1 and r["row_count"] == n_count()) or 1/0)
 check("limit 0 returns all rows", lambda: len(q("select id from notes", limit=0)["rows"]) == n_count() or 1/0)
+check("limit -1 returns all rows, not all but the last", lambda: len(q("select id from notes", limit=-1)["rows"]) == n_count() or 1/0)
 check("notes table unharmed", lambda: (n_count() >= 3) or 1/0)
 
 print("== FSRS stays read-only")

@@ -603,7 +603,8 @@ def sql_query(col, a):
     # A single SELECT statement can't write. Any other statement would wipe the user's Edit > Undo.
     rows = col.db.all(sql, *(a.get("args") or []))
     limit = int(a.get("limit") if a.get("limit") is not None else 1000)
-    return {"row_count": len(rows), "rows": rows[:limit] if limit else rows}
+    # 0 (or a negative limit, as search_notes reads it) is all rows; rows[:-1] would quietly drop the last row.
+    return {"row_count": len(rows), "rows": rows[:limit] if limit > 0 else rows}
 
 
 @tool("sql_execute", "Run a writing SQL statement on the collection database. Bypasses Anki's validation and "
