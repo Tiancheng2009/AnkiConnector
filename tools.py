@@ -415,9 +415,21 @@ def _deck_id(col, deck: Any, create: bool = False) -> int:
     if did:
         return did
     if create and isinstance(deck, str):
+        _require_no_filtered_parent(col, deck)
         return col.decks.id(deck, create=True)
     # A number is an id: an old or mistyped id must not create a deck named after it.
     raise ToolError(f"Deck not found: {deck}" + (" (to create a deck, give its name)" if create else ""))
+
+
+def _require_no_filtered_parent(col, name: Any) -> None:
+    """Anki refuses a deck inside a filtered deck, and a refused Anki operation discards the whole undo history
+    (undo would then say "Nothing to undo"): refuse first."""
+    parts = str(name).split("::")
+    for i in range(1, len(parts)):
+        did = col.decks.id_for_name("::".join(parts[:i]))
+        if did and col.decks.is_filtered(did):
+            raise ToolError(f"\"{col.decks.name(did)}\" is a filtered deck; filtered decks can't have child decks. "
+                            "Nothing was changed.")
 
 
 def _notetype(col, name: Any) -> dict:
@@ -1052,6 +1064,7 @@ def list_decks(col, a):
 @tool("create_deck", "Create a deck (use '::' for subdecks). Returns its id; existing decks are left as they are.",
       {"name": S("Deck name, e.g. 'Languages::Spanish'.")}, required=("name",), writes=True)
 def create_deck(col, a):
+    _require_no_filtered_parent(col, a["name"])
     did = col.decks.id(a["name"], create=True)
     # Anki matches names case-insensitively and cleans them up ("A::::B" -> "A::blank::B"); report the real name.
     return {"deck_id": did, "name": col.decks.name(did)}
@@ -1061,6 +1074,7 @@ def create_deck(col, a):
       {"deck": S("Current deck name or id."), "new_name": S("New full name.")}, required=("deck", "new_name"), writes=True)
 def rename_deck(col, a):
     did = _deck_id(col, a["deck"])
+    _require_no_filtered_parent(col, a["new_name"])
     col.decks.rename(did, a["new_name"])
     return {"deck_id": did, "name": col.decks.name(did)}
 
