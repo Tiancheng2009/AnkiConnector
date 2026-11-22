@@ -107,6 +107,9 @@ check("cards_edit FSRS via query target refused", lambda: call("cards_edit", {"q
 check("set_deck_preset unknown deck refused", lambda: call("set_deck_preset", {"decks": ["Nope"], "preset": "X"}), "Deck not found")
 check("set_deck_preset with no decks refused clearly", lambda: call("set_deck_preset", {"decks": [], "preset": "Brand new"}), "at least one deck")
 check("set_deck_preset counts a deck named twice once", lambda: call("set_deck_preset", {"decks": ["Default", "default", "1"], "preset": "Default"})["decks"] == 1 or 1/0)
+_pra = call("set_deck_preset", {"decks": ["Default"], "preset": "Prä"})["preset_id"]
+check("set_deck_preset with the preset named in NFD uses it, not a look-alike second 'Prä'", lambda: call("set_deck_preset", {"decks": ["Default"], "preset": unicodedata.normalize("NFD", "Prä")})["preset_id"] == _pra and [c["name"] for c in col.decks.all_config()].count("Prä") == 1 or 1/0)
+call("set_deck_preset", {"decks": ["Default"], "preset": "Default"}); col.decks.remove_config(_pra)
 
 print("== targets never default to the whole collection")
 total = n_count()

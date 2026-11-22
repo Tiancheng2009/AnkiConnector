@@ -1243,7 +1243,9 @@ def set_deck_preset(col, a):
     dids = list(dict.fromkeys(_preset_deck_id(col, d) for d in a["decks"]))  # "Bio", "bio" and its id are one deck
     if not dids:
         raise ToolError("Pass at least one deck.")
-    conf = next((c for c in col.decks.all_config() if c["name"] == a["preset"]), None)
+    # A name typed in decomposed Unicode (NFD "Prä") would otherwise make a second preset that looks the same.
+    name = unicodedata.normalize("NFC", str(a["preset"]))
+    conf = next((c for c in col.decks.all_config() if unicodedata.normalize("NFC", c["name"]) == name), None)
     source = conf if conf is not None else col.decks.config_dict_for_deck_id(dids[0])
     target = _fsrs_view(source)
     changed = [col.decks.name(d) for d in dids if _fsrs_view(col.decks.config_dict_for_deck_id(d)) != target]
@@ -1252,7 +1254,7 @@ def set_deck_preset(col, a):
                         f"from: {', '.join(changed)}. The user can change the preset in Anki.")
     if conf is None:
         new = copy.deepcopy(source)
-        new["name"] = a["preset"]
+        new["name"] = name
         message, _ = _preset_message(new)
         message.id = 0   # added as a new preset, and dids[0] switched to it
         _save_preset(col, message, dids[0])
