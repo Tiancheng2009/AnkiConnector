@@ -440,7 +440,7 @@ def _notetype(col, name: Any) -> dict:
     if isinstance(name, int) or (isinstance(name, str) and name.strip().isascii() and name.strip().isdigit()):
         m = col.models.get(int(name))
     if m is None:
-        m = col.models.by_name(str(name))
+        m = col.models.by_name(unicodedata.normalize("NFC", str(name)))   # Anki stores names in NFC
     if m is None:
         raise ToolError(f"Note type not found: {name}")
     return m
@@ -574,7 +574,9 @@ def _template(m: dict, name: Any) -> dict | None:
     """The template with this name. Anki treats names differing only in case as the same name (it would add
     "card 1" next to "Card 1" as "card 1+"), so fall back to a case-insensitive match."""
     exact = next((t for t in m["tmpls"] if t["name"] == name), None)
-    return exact or next((t for t in m["tmpls"] if t["name"].casefold() == str(name).casefold()), None)
+    # Also a decomposed (NFD) "Kärtchen" or one with stray spaces: Anki would add it as "Kärtchen+".
+    key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731
+    return exact or next((t for t in m["tmpls"] if key(t["name"]) == key(name)), None)
 
 
 def _field_text(name: str, value: Any) -> str:
@@ -1429,14 +1431,15 @@ def note_type_fields(col, a):
     m = copy.deepcopy(_notetype(col, a["name"]))   # see update_note_type
 
     def field(name: str) -> dict:
-        f = next((f for f in m["flds"] if f["name"] == name), None)
+        f = next((f for f in m["flds"] if f["name"] in (name, unicodedata.normalize("NFC", str(name)))), None)
         if f is None:
             raise ToolError(f"No field named {name}")
         return f
 
     def free(name: str, own: dict | None = None) -> str:
         # Anki would quietly save a taken name (in any case) as "name+": a repeated add would add a second field.
-        if any(f is not own and f["name"].casefold() == str(name).strip().casefold() for f in m["flds"]):
+        key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731  NFD "Größe" too
+        if any(f is not own and key(f["name"]) == key(name) for f in m["flds"]):
             raise ToolError(f"{m['name']} already has a field named {name}. Nothing was changed.")
         return name
 

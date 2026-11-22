@@ -369,6 +369,17 @@ check("note_type_fields removing every field is refused clearly", lambda: call("
 check("... and no note type was added or changed", lambda: sorted(n.name for n in col.models.all_names_and_ids()) == _nts0 and col.models.by_name("EdgeNT")["tmpls"][0]["qfmt"] == "{{Q}}" or 1/0)
 check("... and the earlier write is still the undo step (Anki's own refusal clears the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 call("undo", {})
+_d = lambda s: unicodedata.normalize("NFD", s)
+call("note_type_fields", {"name": "EdgeNT", "add": ["Größe"], "confirm_full_sync": True})
+check("adding a field's decomposed (NFD) twin is refused, not added as 'Größe+'", lambda: call("note_type_fields", {"name": "EdgeNT", "add": [_d("Größe")], "confirm_full_sync": True}), "already has a field named")
+check("a field named in NFD is found for a rename", lambda: call("note_type_fields", {"name": "EdgeNT", "rename": {_d("Größe"): "Size"}, "confirm_full_sync": True})["fields"] == ["Q", "A", "Size"] or 1/0)
+call("note_type_fields", {"name": "EdgeNT", "remove": ["Size"], "confirm_full_sync": True})
+call("update_note_type", {"name": "EdgeNT", "templates": [{"name": "C1", "new_name": "Kärtchen"}]})
+check("a template named in NFD edits that template (no new 'Kärtchen+')", lambda: call("update_note_type", {"name": "EdgeNT", "templates": [{"name": _d("Kärtchen"), "front": "{{Q}}!"}]})["templates"] == ["Kärtchen"] or 1/0)
+check("a template named with a stray space edits that template too", lambda: call("update_note_type", {"name": "EdgeNT", "templates": [{"name": "Kärtchen ", "front": "{{Q}}"}], "confirm_full_sync": True})["templates"] == ["Kärtchen"] or 1/0)
+call("update_note_type", {"name": "EdgeNT", "templates": [{"name": "Kärtchen", "new_name": "C1"}], "new_name": "EdgeNTé"})
+check("get_note_type finds a note type named in NFD", lambda: call("get_note_type", {"name": _d("EdgeNTé")})["name"] == "EdgeNTé" or 1/0)
+call("update_note_type", {"name": "EdgeNTé", "new_name": "EdgeNT"})
 
 print("== cards")
 for bad in (0, 5, -1):
