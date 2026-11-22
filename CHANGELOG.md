@@ -4,6 +4,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Revert last AnKing subdeck move** (AIConnector menu): before each **Move to subdeck** (in Find matching AnKing
+  cards or Find AnKing cards for a PDF), the add-on remembers which deck each of those cards was in. The new menu item
+  puts them back and removes the subdeck the move created if it's left empty, as one Edit > Undo step. Only the most
+  recent move is kept (card and deck ids only, a few KB); each new move replaces it, and reverting deletes it.
+
 - **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
   stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
   A page that isn't on the sidebar's list is blocked and named, so it can be added.

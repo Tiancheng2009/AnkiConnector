@@ -23,6 +23,8 @@ A card with several AnKing matches gets one table row per match (its text only o
 and shaded), so every row stands for exactly one AnKing note. Each result row whose match is already in a subdeck also gets a "Move to subdeck" checkbox (unchecked by default;
 rows whose match is not in a subdeck have none). Ticking it only selects the match: nothing moves until "Move to subdeck" is clicked,
 which then moves the ticked matches out of their subdeck into the target subdeck together with the cards still in the master deck.
+Before moving it saves which deck each of those cards is in (ids only, one small file in user_files that the next move
+replaces), so AIConnector > Revert last AnKing subdeck move can put the most recent move back even after other edits.
 
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
 """
@@ -541,7 +543,7 @@ def move_text(plan: dict) -> str:
              + ", ".join(f'"{t}"' for t in plan["move"]) + "?"]
     lines += _deck_note(plan)
     lines += _left_alone(plan)
-    lines.append("You can undo this with Edit > Undo.")
+    lines.append("You can undo this with Edit > Undo, or later with AIConnector > Revert last AnKing subdeck move.")
     return "\n\n".join(lines)
 
 
@@ -589,6 +591,153 @@ def execute_move(col: Any, plan: dict) -> int:
     finally:
         col.merge_undo_entries(pos)
     return moved
+
+
+# ---------------------------------------------------------------- undo the last Move to subdeck (from the menu)
+# Before each Move to subdeck, how the AnKing deck looked is saved: the deck every card about to move sits in now, and
+# which target subdecks don't exist yet. Only card and deck ids are kept (a few KB), in one file that the next move
+# overwrites, so only the most recent move can be reverted and nothing piles up on disk.
+
+SNAPSHOT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_files", "anking_last_move.json")
+REVERT_LABEL = "Revert last AnKing subdeck move"
+
+
+def snapshot_move(col: Any, plan: dict) -> dict:
+    """How the cards a plan will move look now: {card id: deck id}, plus the target subdecks the move will create."""
+    cids = [c for cards in plan["move"].values() for c in cards]
+    cards: dict[str, int] = {}
+    for start in range(0, len(cids), 500):
+        chunk = ",".join(str(int(c)) for c in cids[start:start + 500])
+        for cid, did in col.db.all(f"select id, did from cards where id in ({chunk})"):
+            cards[str(int(cid))] = int(did)
+    return {"collection": os.path.abspath(col.path), "cards": cards,
+            "created": [t for t in plan["move"] if not col.decks.id_for_name(t)]}
+
+
+def save_snapshot(snapshot: dict, path: str | None = None) -> None:
+    """Keep this snapshot as the only one: any earlier one is replaced (written to a temp file, then swapped in)."""
+    import json
+
+    path = path or SNAPSHOT_FILE
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(snapshot, f, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def load_snapshot(col: Any, path: str | None = None) -> dict | None:
+    """The saved snapshot if there is one for this collection, else None."""
+    import json
+
+    try:
+        with open(path or SNAPSHOT_FILE, encoding="utf-8") as f:
+            snap = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(snap, dict) or not snap.get("cards") \
+            or snap.get("collection") != os.path.abspath(col.path):
+        return None
+    return snap
+
+
+def clear_snapshot(path: str | None = None) -> None:
+    try:
+        os.remove(path or SNAPSHOT_FILE)
+    except OSError:
+        pass
+
+
+def move_and_remember(col: Any, plan: dict) -> int:
+    """Save how the AnKing deck looks now (replacing the last move's snapshot), then move. Used by both Move to subdeck
+    buttons (this window and the PDF one), so the menu always reverts the most recent move."""
+    if plan["move"]:
+        try:
+            save_snapshot(snapshot_move(col, plan))
+        except Exception:  # noqa: BLE001 - not being able to revert later must not stop the move
+            clear_snapshot()   # never leave an older move's snapshot to be "reverted" by mistake
+    return execute_move(col, plan)
+
+
+def revert_text(snap: dict) -> str:
+    """The confirmation question for reverting."""
+    n = len(snap["cards"])
+    lines = [f"Put {n} AnKing card{'s' if n != 1 else ''} back where {'they were' if n != 1 else 'it was'} "
+             "before the last Move to subdeck?"]
+    if snap.get("created"):
+        lines.append("Removes the subdeck" + ("s " if len(snap["created"]) != 1 else " ")
+                     + ", ".join(f'"{t}"' for t in snap["created"]) + " it created, if left empty.")
+    lines.append("You can undo this with Edit > Undo.")
+    return "\n\n".join(lines)
+
+
+def revert_move(col: Any, snap: dict) -> dict:
+    """Put the snapshot's cards back into the decks they were in, then remove the subdecks that move created if they
+    are empty now (no cards, no subdecks of their own). One undo step. Cards or decks deleted since are skipped.
+    {"moved": cards put back, "removed": [deck names removed], "skipped": cards that couldn't go back}"""
+    out: dict[str, Any] = {"moved": 0, "removed": [], "skipped": 0}
+    by_deck: dict[int, list[int]] = {}
+    for cid, did in snap["cards"].items():
+        by_deck.setdefault(int(did), []).append(int(cid))
+    pos = col.add_custom_undo_entry(REVERT_LABEL)
+    try:
+        for did, cids in by_deck.items():
+            alive = [int(c) for c in col.db.list(f"select id from cards where id in ({','.join(map(str, cids))})")]
+            out["skipped"] += len(cids) - len(alive)
+            if not alive or col.decks.get(did, default=False) is None:
+                out["skipped"] += len(alive)
+                continue
+            col.set_deck(alive, did)
+            out["moved"] += len(alive)
+        for name in snap.get("created", []):
+            did = col.decks.id_for_name(name)
+            if not did or list(col.decks.children(did)):
+                continue
+            if col.db.scalar("select count() from cards where did = ? or odid = ?", did, did):
+                continue
+            col.decks.remove([did])
+            out["removed"].append(name)
+    finally:
+        col.merge_undo_entries(pos)
+    return out
+
+
+def reverted_text(result: dict) -> str:
+    n = result["moved"]
+    lines = [f"Put {n} card{'s' if n != 1 else ''} back where {'they were' if n != 1 else 'it was'}."]
+    if result["removed"]:
+        lines.append("Removed " + ", ".join(result["removed"]) + ".")
+    if result["skipped"]:
+        lines.append(f"{result['skipped']} card{'s were' if result['skipped'] != 1 else ' was'} deleted, or "
+                     "its deck was, since the move, and left alone.")
+    return "\n".join(lines)
+
+
+def can_revert() -> bool:
+    """For the menu: is there a move to revert for the open collection?"""
+    from aqt import mw
+
+    return mw is not None and mw.col is not None and load_snapshot(mw.col) is not None
+
+
+def revert_last_move() -> None:
+    """AIConnector > Revert last AnKing subdeck move: asks, reverts, and forgets the snapshot."""
+    from aqt import mw
+    from aqt.utils import askUser, showInfo
+
+    if mw.col is None:
+        return
+    snap = load_snapshot(mw.col)
+    if snap is None:
+        showInfo("There is no Move to subdeck to revert.", parent=mw, title=REVERT_LABEL)
+        return
+    confirm = ask_move or (lambda text: askUser(text, parent=mw, title=REVERT_LABEL))
+    if not confirm(revert_text(snap)):
+        return
+    result = revert_move(mw.col, snap)
+    clear_snapshot()
+    _refresh_anki(mw)
+    showInfo(reverted_text(result), parent=mw, title=REVERT_LABEL)
 
 
 def done_text(moved: int, plan: dict) -> str:
@@ -1170,7 +1319,7 @@ def show_window() -> None:
         confirm = ask_move or (lambda text: askUser(text, parent=dialog, title="Move matched AnKing cards"))
         if not confirm(move_text(plan)):
             return
-        moved = execute_move(mw.col, plan)
+        moved = move_and_remember(mw.col, plan)
         _refresh_anki(mw)
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)

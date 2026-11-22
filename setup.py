@@ -518,6 +518,22 @@ def _show_anking_window() -> None:
     anking_finder.show_window()
 
 
+def _revert_anking_move() -> None:
+    from . import anking_finder
+
+    anking_finder.revert_last_move()
+
+
+def _update_revert_action(action: Any) -> None:
+    """Only clickable when there is a Move to subdeck to revert (checked each time the menu opens)."""
+    try:
+        from . import anking_finder
+
+        action.setEnabled(anking_finder.can_revert())
+    except Exception:  # noqa: BLE001 - leave it clickable; it says so if there is nothing to revert
+        action.setEnabled(True)
+
+
 def _show_pdf_window() -> None:
     from . import pdf_finder
 
@@ -547,6 +563,11 @@ def add_menu() -> QMenu:
     anking_action = QAction("Find matching AnKing cards...", menu)
     anking_action.triggered.connect(_show_anking_window)
     menu.addAction(anking_action)
+    revert_action = QAction("Revert last AnKing subdeck move...", menu)
+    revert_action.setToolTip("Put the AnKing cards back where they were before the last Move to subdeck")
+    revert_action.triggered.connect(_revert_anking_move)
+    menu.addAction(revert_action)
+    menu.aboutToShow.connect(lambda: _update_revert_action(revert_action))
     pdf_action = QAction("Find AnKing cards for a PDF...", menu)
     pdf_action.triggered.connect(_show_pdf_window)
     menu.addAction(pdf_action)

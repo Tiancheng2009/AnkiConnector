@@ -242,6 +242,7 @@ check("no errors in any window", not slot_errors)
 
 print("== Move to subdeck changes only the moved cards")
 af = sys.modules["claude_anki_mcp.anking_finder"]
+af.SNAPSHOT_FILE = os.path.join(tempfile.mkdtemp(), "anking_last_move.json")  # not into the repo
 # An AnKing note (two cards) directly in the AnKing deck that matches "Pharm::Cardio"'s lithium card.
 lith = af.find_matches([af.note_text(list(mine[1].items()))], None)["results"][0]["matches"][0]["note_id"]
 n = col.new_note(cloze); n["Text"] = "{{c1::Lithium}} causes {{c2::nephrogenic diabetes insipidus}}"

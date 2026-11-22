@@ -535,7 +535,7 @@ def show_window() -> None:
         confirm = ask_move or (lambda text: askUser(text, parent=dialog, title="Move matched AnKing cards"))
         if not confirm(af.move_text(plan)):
             return
-        moved = af.execute_move(mw.col, plan)
+        moved = af.move_and_remember(mw.col, plan)
         af._refresh_anki(mw)
         headline.setText(af.done_text(moved, plan))
         move.setEnabled(False)

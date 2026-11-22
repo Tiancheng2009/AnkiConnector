@@ -28,6 +28,7 @@ def check(label, cond):
 pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
 spec = importlib.util.spec_from_file_location("claude_anki_mcp.anking_finder", os.path.join(ROOT, "anking_finder.py"))
 af = importlib.util.module_from_spec(spec); sys.modules[spec.name] = af; spec.loader.exec_module(af)
+af.SNAPSHOT_FILE = os.path.join(tempfile.mkdtemp(), "anking_last_move.json")  # not into the repo
 
 print("== helpers")
 names = ["AnKing Step Deck", "AnKing Step Deck::Cardio", "ankingmed", "AnKing::Renal", "My AnKing notes",
@@ -258,6 +259,10 @@ check("answering Yes moves the match into a new subdeck named like your deck (of
 check("the window says what moved, and the button turns off", "Moved 1 card into AnKing Step Deck::Peds" in
       seen["move_headline"] and seen["move_after"] is False)
 check("one Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
+snap = af.load_snapshot(col)
+check("clicking Move to subdeck first saved where the moved cards were (for Revert last AnKing subdeck move)",
+      snap is not None and set(map(int, snap["cards"])) == set(col.get_note(nephro_best).card_ids())
+      and set(snap["cards"].values()) == {ak} and snap["created"] == ["AnKing Step Deck::Peds"])
 
 drive_move("My Step 1 deck", True)
 check("overlapping deck: the card already in a subdeck stays where it is", deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
@@ -265,6 +270,8 @@ check("overlapping deck: the new match moves, with all its cards",
       deck_of(lithium_best) == ["AnKing Step Deck::My Step 1 deck"] and len(col.get_note(lithium_best).card_ids()) == 2)
 check("it says which cards stay", "1 card is already in a subdeck of the AnKing deck" in asked[-1]
       and "already in a subdeck" in seen["move_headline"])
+check("the next move replaces that snapshot: only the most recent move is kept",
+      set(map(int, af.load_snapshot(col)["cards"])) == set(col.get_note(lithium_best).card_ids()))
 check("cards outside the AnKing deck are never moved", deck_of(digoxin_best) == ["Someone else's copy"])
 check("your own decks are never touched", {col.decks.name(col.get_card(c).did) for nid in col.find_notes('"deck:My Step 1 deck"')
       for c in col.get_note(nid).card_ids()} == {"My Step 1 deck"})

@@ -96,6 +96,9 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
    `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. Only cards sitting directly in the
    AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the first one stays
    there. Cards in a filtered deck at the time are left alone.
+   If something went wrong, **AIConnector > Revert last AnKing subdeck move...** puts the cards from the most recent
+   Move to subdeck back where they were and removes the subdeck it created (if it's empty), even after other edits.
+   Only that one move is remembered (a few KB in the add-on's `user_files`); each new move replaces it.
 
 Everything above works with **no internet**: offline, both matching passes run on bundled data, and moving happens in Anki. With internet, Find matches uses SapBERT in the cloud unless you untick it.
 

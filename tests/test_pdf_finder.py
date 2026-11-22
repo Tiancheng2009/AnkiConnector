@@ -32,6 +32,7 @@ pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["c
 spec = importlib.util.spec_from_file_location("claude_anki_mcp.pdf_finder", os.path.join(ROOT, "pdf_finder.py"))
 pf = importlib.util.module_from_spec(spec); sys.modules[spec.name] = pf; spec.loader.exec_module(pf)
 af = sys.modules["claude_anki_mcp.anking_finder"]
+af.SNAPSHOT_FILE = os.path.join(tempfile.mkdtemp(), "anking_last_move.json")  # not into the repo
 tmp = tempfile.mkdtemp()
 
 print("== helpers")
