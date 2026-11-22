@@ -39,6 +39,7 @@ especially anywhere a name is put into an Anki search.
   - 2026-11-18: Emoji Media Cuckoo Clock -> nothing (emoji, `&`, `'`, `%20`, é names store/get/list fine).
   - 2026-11-19: Whitespace Cartographer -> with S17 found `rename_tag` blank (see S17). Asterisk Assembly Line -> nothing. Filtered Deck as Mailbox -> with S18 found 2 bugs (see S18).
   - 2026-11-21: Note Type by Badge Number -> with S9 found a note type id as " <id> " or <id>.0 was "not found" (deck ids accept both), fix `62eaf62`. Media Lint Roller -> nothing.
+  - 2026-11-22: Kärtchen Twins -> with S9 found NFD/spaced template twins added "Kärtchen+", NFD field twin added "Größe+", NFD note type name "not found", fix `66ecda9`.
 
 ### S3. Documented examples, word for word
 Run every example given in the descriptions of the tools a workflow uses, exactly as written.
@@ -139,6 +140,7 @@ the name each tool reports back and whether it found the same object Anki would.
   - 2026-11-19: The Accent That Joined a Study Group, Recite the Examples to a Twin -> nothing (`filtered_deck` "cram " updates "Cram" and renames it "cram": left).
   - 2026-11-20: Phone-Keypad Deck Names -> found "１" (full-width digit) read as deck id 1 (same fix as S4, `9117ebb`). Reading the Manual to a Twin -> nothing.
   - 2026-11-21: Note Type by Badge Number -> found spaced/float note type ids not found (see S2, `62eaf62`).
+  - 2026-11-22: Kärtchen Twins -> found NFD twins in note type tools (see S2, `66ecda9`). Nested Study Room -> nothing new on twins (`filtered_deck` "cram" renames "Cram": left).
 
 ### S10. One bad apple in a batch (was C7, new 2026-11-12)
 Give a batch or multi-part call one invalid item after valid ones (an unknown id, a missing template/field after a
@@ -183,6 +185,7 @@ counts the target once.
   - 2026-11-19: The Note With Three Business Cards, Peek Twice Between Writes -> nothing (`remove_templates ["Card 2", "card 2"]` and `note_type_fields remove ["Back", "Back"]` are refused whole with "No template/field named ...": left, minor).
   - 2026-11-20: Deck by Three Names Choir -> nothing (name, id, string id and twin counted once in every deck tool).
   - 2026-11-21: Two Spellings at the Tag Desk, One Card, Three Name Tags at the Review Desk -> nothing.
+  - 2026-11-22: Two Postmarks, One Letter -> nothing (media/template/deck twins counted once).
 
 ### S13. Write back what you read (new 2026-11-14)
 Take a read tool's output and pass it, whole or with one value changed, to the matching write tool
@@ -208,6 +211,7 @@ each must either find the same object or refuse clearly; none may silently act o
   - 2026-11-18: Field Case Choir -> nothing (`FRONT` refused by `update_notes`, accepted by others; ` Front` with a space finds nothing: left).
   - 2026-11-20: Stats Between Breaths, Deck by Three Names Choir -> nothing.
   - 2026-11-21: Two Spellings at the Tag Desk -> nothing (rename/remove tag twins act on the one tag).
+  - 2026-11-22: Umlaut Field Roll Call -> found `search_notes` fields in NFD returned no fields silently (`find_replace` finds them), fix `1ff7ec2`. Präset Look-Alike Pageant -> found `set_deck_preset` "Prä" in NFD made a second, identical-looking preset, fix `59b39bb`. Rebuild the Wrong Room -> with S18, see S16. Oversized Odometer Options -> nothing.
 
 ### S15. Wrong-typed values inside free-form objects (new 2026-11-17)
 In the untyped note/update specs (`fields`, `tags`, `deck`) send a number, `None`, a list or a bool where text is expected, and check the tool either stores sensible text or refuses clearly (never a raw TypeError, never a half-written batch).
@@ -223,6 +227,7 @@ Make a real write, then a write that is refused (bad id) or changes nothing, the
 - Earlier: 2026-11-17: Do It Twice Housekeeping -> `rename_deck` to the same name adds an undo step (Anki's own).
   - 2026-11-19: Typed Ballot Recount -> found `update_deck_options` (refused or not) and `set_deck_preset` with a new preset cleared Anki's whole undo history (legacy `update_config`), so undo said "Nothing to undo". Serious. Fix `2b0dcf2` (save with `update_deck_configs`).
   - 2026-11-21: Undo Insurance Audit -> found every refusal raised by Anki itself wipes the undo history: `create_deck`/`rename_deck`/`cards_move`/`add_notes` into a filtered deck's child, fix `7d9a1df`; `rename_tag` to "a b" or "", fix `26c19a5` (now refused first). (`find_replace` with a bad regex does the same: left, Rust regex syntax can't be pre-checked in Python.)
+  - 2026-11-22: The Blank Card Blueprint -> found note types Anki refuses (front with no field, identical fronts, no fields) wiped the undo history in `create_note_type`/`update_note_type`/`note_type_fields`; now tried in a scratch collection first, fix `9f5a4eb`. Rebuild the Wrong Room -> `filtered_deck_action` on a normal deck wiped it too, fix `ce40eb7`.
 
 ### S17. Blank names (was C11, new 2026-11-19)
 Pass "" and " " wherever a name is taken (deck, preset, tag, note type, field, filtered deck, media file) and
@@ -239,12 +244,14 @@ Anki forbids most of these; the tool must refuse clearly, never put things somew
 - How to apply: make one filtered deck (with an awkward name) and pass it, by name, twin and id, to every deck argument.
 - Found: 2026-11-19: Filtered Deck as Mailbox -> `add_notes` into it reported success but the note went to Default, fix `b42669e`; `get_deck_options` returned the filtered deck as the "preset" and `update_deck_options`/`set_deck_preset` failed with Anki's raw JsonError (or a wrong FSRS reason), fix `ae18276`. (`cards_move`/`create_deck`/`rename_deck` already get Anki's clear FilteredDeckError.)
   - 2026-11-20: Filtered Peek-a-Boo, Filtered Deck Family Tree, Echo From the Filtered Room -> nothing (children under a filtered deck get Anki's clear error; deleting it sends cards home; `cards_edit` did is raw by design).
+  - 2026-11-22: Nested Study Room -> found `filtered_deck` "Cram::Sub" under a filtered deck wiped the undo history, fix `b393319`. Rebuild the Wrong Room -> found `filtered_deck_action` on a normal deck did too, fix `ce40eb7`.
 
 ### S19. Time and size knobs (was C13, new 2026-11-20)
 Give every numeric knob that is not an id or a limit (`seconds`, `days`, `start`, `step`, `ease`, `ivl`) a negative, a huge (10**9) and a fractional value, and check for a clear refusal rather than an Anki "Value out of range" or a silent clamp.
 - Found:
   - 2026-11-18: Sleeping Card Hotel -> found `answer_card` seconds -1/10**9 gave Anki's bare range error, now "seconds must be between 0 and 3600".
   - 2026-11-20: Midnight Odometer -> found `filtered_deck` order 99/-1 stored as is, order 9 a raw SQL error, limit -5 a bare range error, fix `b8ff02f`.
+  - 2026-11-22: Oversized Odometer Options -> nothing (negative/fractional/huge deck options are refused as "can't store"; huge reposition/flag values still give Anki's "Value out of range" without losing undo).
   - 2026-11-20: Countdown Bakery -> found `update_deck_options` learning steps [-1, 0] stored and reported "updated" (Anki's dialog refuses steps <= 0), fix `3f6a228`. (`cards_reposition` start -1/10**12 and `get_due_cards` limit -1 still give Anki's bare "Value out of range": left, minor.)
 
 ### S20. Python index semantics leaking out (was C17, new 2026-11-21, found on its first try)
@@ -268,6 +275,7 @@ that assume an ordinary review card: `cards_move`, `cards_set_due`, `answer_card
   - 2026-11-17: Filtered Deck Detour Roulette -> found the reposition count (see S8); tools otherwise return cards home sensibly.
   - 2026-11-18: Sleeping Card Hotel -> nothing beyond the seconds bug (see S5).
   - 2026-11-19: Filtered Deck as Mailbox -> led to S18's finds; The Accent That Joined a Study Group -> nothing.
+  - 2026-11-22: Shuffle the Study Room Queue -> nothing (reposition of borrowed new cards sets their home due; forget/bury/answer/change_note_type behave).
 
 ### C5. Sibling-state side effects
 After every write tool, compare a snapshot of *other* card attributes (queue, due, flag, odid) for the cards you did not mean to change, and for the changed cards, every attribute except the one the tool names.
@@ -293,6 +301,7 @@ For each write tool: make an earlier probe write, call the tool, then check `und
 is not undoable and silently clears the undo history.
 - How to apply: loop over every write tool in one script with a probe `add_tags` before each.
 - Tried: 2026-11-19: (sweep after Typed Ballot Recount) -> confirmed S16's `update_deck_options` find and showed `set_deck_preset` with a new preset did the same (same fix `2b0dcf2`); all other writes are single undo steps (`check_media`, `store_media`, `delete_media` are declared non-undoable).
+  - 2026-11-22: Undo Ledger for Every Drawer -> nothing (27 write tools, including the new scratch-collection checks, are one undo step each).
 
 ### C16. Parents and children (new 2026-11-20)
 Give `::` hierarchies (deck `Par::Kid::Grand`, tag `med::cardio::ecg`, plus a prefix look-alike `Parallel`/`medic`) to every tool that
@@ -307,6 +316,13 @@ afterwards. Anki discards the whole undo history whenever one of its own operati
 such refusal must be caught by the tool before Anki is called.
 - How to apply: one script, probe `add_tags` then the refused call, for every write tool; any `undo` of '' is a find.
 - Tried: 2026-11-21: (sweep after Undo Insurance Audit) -> widened S16's find to `cards_move`/`add_notes` creating a deck under a filtered deck (same fix `7d9a1df`); `cards_move` into a filtered deck, `cards_flag 9`, `cards_set_due "abc"` and `cards_reposition -1` keep undo (Anki checks those before its transaction).
+
+### C19. Rename into your own look-alike (new 2026-11-22)
+Rename each kind of named object to a twin of its own name (deck "Bio"->"bio", tag "Exam"->"exam", note type
+"Basic"->"basic", template "Card 1"->"card 1", field "Front"->"front" and "Back"->"Back ", preset, filtered deck
+"Cram"->"CRAM", media "A.txt" then "a.txt"): each must rename cleanly or refuse, never add a "+" copy or a second object.
+- How to apply: one rename per name kind, then list that kind and count the objects.
+- Tried: 2026-11-22: (extra check after the 10 workflows) -> nothing (all rename in place; "Back " is stored as "Back").
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -337,6 +353,8 @@ such refusal must be caught by the tool before Anki is called.
 - `remove_tags ["med"]` also removes `med::cardio` (Anki's tag matcher includes children, as in the Browser); `delete_decks ["Par", "Par::Kid"]` reports 2 though Par's grandchild went too (counts named decks; left). `cards_move` to `"CHEM::"` makes `Chem::blank` (Anki's own name cleanup).
 
 - `store_media`/`write_data` drop `*` from names ("a b_*.txt" is stored as "a b_.txt"), so `delete_media` of the asked name is "not found": use the returned name. `delete_decks ["Default"]` reports 1 deleted while Anki keeps the (emptied) Default deck: Anki's own; left.
+- `filtered_deck_action` rebuild of a filtered deck whose search now matches nothing succeeds with 0 cards (Anki's own; only creating one with no cards is refused). `add_notes` with a note type whose template shows only an empty field adds the note (Anki adds a blank card).
+- Local harness: plain `python` here may be 3.11 (the suites need 3.12+ f-strings, CI uses 3.13): install deps for `python3.13` and run the suites with it.
 - Local harness: `test_remote.py` leaves `wrangler dev` processes running; after several full runs they fill memory and the sidebar suites get killed. `pkill -f "wrangler-dist/cli.js dev"` between runs.
 
 ## How to update this file (each daily run)
