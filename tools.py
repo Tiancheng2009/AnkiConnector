@@ -1284,6 +1284,8 @@ def filtered_deck(col, a):
       required=("deck", "action"), writes=True)
 def filtered_deck_action(col, a):
     did = _deck_id(col, a["deck"])
+    if not col.decks.is_filtered(did):  # Anki refuses too, but its refusal discards the whole undo history
+        raise ToolError(f"\"{col.decks.name(did)}\" is a normal deck, not a filtered deck. Nothing was changed.")
     (col.sched.rebuild_filtered_deck if a["action"] == "rebuild" else col.sched.empty_filtered_deck)(did)
     return {"deck_id": did, "action": a["action"]}
 
