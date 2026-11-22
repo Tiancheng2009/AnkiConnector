@@ -544,6 +544,32 @@ def _require_templates_to_rename(m: dict, templates: list) -> None:
                             "Nothing was changed.")
 
 
+def _check_notetype(m: dict, before: dict | None = None) -> None:
+    """Anki refuses some note types (a front with no field on it, two identical fronts, no fields at all), and a
+    refused Anki operation discards the whole undo history. Try the change in a throwaway collection first: add
+    the note type as it was (`before`, if it exists), then save `m` over it, so renamed fields are followed."""
+    import tempfile
+
+    from anki.collection import Collection
+
+    with tempfile.TemporaryDirectory() as folder:
+        scratch = Collection(os.path.join(folder, "check.anki2"))
+        try:
+            c = copy.deepcopy(m)
+            c["id"] = 0
+            if before is not None:
+                b = copy.deepcopy(before)
+                b["id"] = 0
+                c["id"] = scratch.models.add_dict(b).id
+            try:
+                scratch.models.update_dict(c) if before is not None else scratch.models.add_dict(c)
+            except Exception as e:  # noqa: BLE001  CardTypeError, InvalidInput, ...
+                raise ToolError(f"Anki refuses this note type: {str(e).replace('<br>', ' ')} "
+                                "Nothing was changed.") from e
+        finally:
+            scratch.close(downgrade=False)
+
+
 def _template(m: dict, name: Any) -> dict | None:
     """The template with this name. Anki treats names differing only in case as the same name (it would add
     "card 1" next to "Card 1" as "card 1+"), so fall back to a case-insensitive match."""
@@ -1332,6 +1358,7 @@ def create_note_type(col, a):
         mm.add_template(m, tmpl)
     if a.get("css"):
         m["css"] = a["css"]
+    _check_notetype(m)
     out = mm.add_dict(m)
     nid = getattr(out, "id", None)
     # Anki adds a suffix when the name is taken (e.g. "Twin-67fd3"); report the name it really got.
@@ -1386,6 +1413,7 @@ def update_note_type(col, a):
         if sort_field not in names:
             raise ToolError(f"No field named {sort_field} (has {', '.join(names)}). Nothing was changed.")
         mm.set_sort_index(m, names.index(sort_field))
+    _check_notetype(m, mm.get(m["id"]))
     mm.update_dict(m)
     return _nt_summary(col, mm.get(m["id"]))
 
@@ -1425,6 +1453,7 @@ def note_type_fields(col, a):
         if not 0 <= idx < len(m["flds"]):
             raise ToolError(f"reposition: {n} can go to 0-{len(m['flds']) - 1} (got {idx}). Nothing was changed.")
         mm.reposition_field(m, f, idx)
+    _check_notetype(m, mm.get(m["id"]))
     mm.update_dict(m)
     return _nt_summary(col, mm.get(m["id"]))
 

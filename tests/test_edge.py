@@ -360,6 +360,15 @@ check("get_note_type returns templates", lambda: call("get_note_type", {"name": 
 _ntid = col.models.by_name("EdgeNT")["id"]
 check("get_note_type by an id with stray spaces finds it (as deck ids do)", lambda: call("get_note_type", {"name": f" {_ntid} "})["name"] == "EdgeNT" or 1/0)
 check("get_note_type by an id given as <id>.0 finds it", lambda: call("get_note_type", {"name": float(_ntid)})["name"] == "EdgeNT" or 1/0)
+call("add_tags", {"note_ids": [e1.id], "tags": ["undo_survives_nt"]})
+_nts0 = sorted(n.name for n in col.models.all_names_and_ids())
+check("create_note_type with no field on a template's front is refused clearly", lambda: call("create_note_type", {"name": "NoField", "fields": ["Q"], "templates": [{"name": "C", "front": "plain", "back": "x"}]}), "Anki refuses this note type")
+check("create_note_type with no fields is refused clearly", lambda: call("create_note_type", {"name": "NoFields", "fields": [], "templates": [{"name": "C", "front": "x", "back": "y"}]}), "Anki refuses this note type")
+check("update_note_type making a front with no field is refused clearly", lambda: call("update_note_type", {"name": "EdgeNT", "templates": [{"name": "C1", "front": "plain"}]}), "Anki refuses this note type")
+check("note_type_fields removing every field is refused clearly", lambda: call("note_type_fields", {"name": "EdgeNT", "remove": ["Q", "A"], "confirm_full_sync": True}), "Anki refuses this note type")
+check("... and no note type was added or changed", lambda: sorted(n.name for n in col.models.all_names_and_ids()) == _nts0 and col.models.by_name("EdgeNT")["tmpls"][0]["qfmt"] == "{{Q}}" or 1/0)
+check("... and the earlier write is still the undo step (Anki's own refusal clears the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+call("undo", {})
 
 print("== cards")
 for bad in (0, 5, -1):
