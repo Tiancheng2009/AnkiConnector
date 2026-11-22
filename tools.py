@@ -464,7 +464,7 @@ def _note_dict(col, note, fields: list[str] | None = None) -> dict:
     items = dict(note.items())
     if fields:
         # Anki field names ignore case ("front" is the Front field), as in a "front:..." search.
-        wanted = {str(f).casefold() for f in fields}
+        wanted = {unicodedata.normalize("NFC", str(f)).casefold() for f in fields}   # and "Größe" typed in NFD
         items = {k: v for k, v in items.items() if k.casefold() in wanted}
     return {
         "note_id": note.id,

@@ -1,6 +1,6 @@
 exec(open(__file__.replace("test_edge.py", "test_safety.py")).read().split('print("== raw access")')[0])
 """Edge cases and safety checks: dispatch, JSON-RPC, HTTP auth, SQL, FSRS, targets, media, schema changes."""
-import base64, http.client, json, re, socket, threading, requests
+import base64, http.client, json, re, socket, threading, unicodedata, requests
 from http.server import ThreadingHTTPServer
 
 def raises(fn):
@@ -254,6 +254,10 @@ check("get_cards unknown id refused", lambda: call("get_cards", {"card_ids": [12
 check("search_notes offset past the end is empty", lambda: call("search_notes", {"query": "", "offset": 10_000})["returned"] == 0 or 1/0)
 check("search_notes limit 0 returns all", lambda: call("search_notes", {"query": "", "limit": 0})["returned"] == n_count() or 1/0)
 check("search_notes fields ['front'] returns the Front field (field names ignore case)", lambda: call("search_notes", {"query": f"nid:{e1.id}", "fields": ["front"]})["notes"][0]["fields"] == {"Front": "edge one"} or 1/0)
+_gr = call("create_note_type", {"name": "Units", "fields": ["Größe"], "templates": [{"name": "C", "front": "{{Größe}}", "back": "x"}]})["id"]
+_grn = mk("big", nt="Units")
+check("search_notes fields given in NFD ('Größe' decomposed) returns that field", lambda: call("search_notes", {"query": f"nid:{_grn.id}", "fields": [unicodedata.normalize("NFD", "Größe")]})["notes"][0]["fields"] == {"Größe": "big"} or 1/0)
+col.remove_notes([_grn.id]); col.models.remove(_gr)
 check("invalid search syntax raises", lambda: raises(lambda: call("search_notes", {"query": 'deck:"unterminated'})))
 raises(lambda: call("search_cards", {"query": "", "order": "c.id; drop table notes"}))
 check("order-by injection can't drop tables", lambda: (col.db.scalar("select count() from notes") > 0) or 1/0)
