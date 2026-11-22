@@ -1247,6 +1247,7 @@ def set_deck_preset(col, a):
       required=("name", "search"), writes=True)
 def filtered_deck(col, a):
     existing = col.decks.id_for_name(a["name"]) or 0
+    _require_no_filtered_parent(col, a["name"])
     if existing and not col.decks.is_filtered(existing):
         raise ToolError(f"\"{col.decks.name(existing)}\" is a normal deck (deck names ignore case), not a filtered "
                         "deck. Pick another name for the filtered deck.")
