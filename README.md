@@ -128,13 +128,12 @@ by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_
 
 ## AI sidebar: Explain
 
-> **Shelved for now: hidden in Anki.** The AI sidebar isn't in the AIConnector menu, and there's no Explain button
-> or shortcut in the reviewer. The code is still in the add-on, untouched and tested, so it can come back
-> (`ENABLED = True` in `sidebar.py`). What follows describes it for when it does.
-
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
 
-1. **Pick your AI:** **AIConnector > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
+It isn't in the AIConnector menu. Like the AnkiTerminator add-on, it has its own submenu, **Tools > 🤖 AI sidebar**,
+and an **AI** link in Anki's top toolbar (after Sync) that opens the sidebar.
+
+1. **Pick your AI:** **Tools > 🤖 AI sidebar > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
    add your lecture PDFs and change what Explain asks (see below).
 2. **While reviewing, click Explain** at the bottom of the screen, next to **Edit** (or press
    **Ctrl+Shift+K**, which Anki doesn't use). The AI opens in a panel beside the card, the front of the card (text
@@ -142,7 +141,7 @@ Ask ChatGPT, Claude or Gemini about the card you're studying without typing it o
 3. The first time, sign in to the AI inside the panel. It remembers you after that.
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
-press Explain. Close it with its **×** or untick **AIConnector > AI sidebar**. To have it open every time you
+press Explain. Close it with its **×** or untick **Tools > 🤖 AI sidebar > AI sidebar**. To have it open every time you
 start reviewing, tick that box in the settings.
 
 **What Explain asks for** (you can change it in the settings):
@@ -183,7 +182,7 @@ never to this add-on:
 - **No passwords are stored:** the panel has no password saving. What keeps you signed in is the site's sign-in
   cookie, kept in a separate browser profile apart from Anki's own pages (where card templates run their own
   scripts). It's stored in `user_files/sidebar_browser`, a folder only your computer account can open.
-- **Sign out any time:** **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in from this computer.
+- **Sign out any time:** **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in from this computer.
   Or untick **Keep me signed in after closing Anki** in the settings: then nothing about your sign-in is ever written
   to disk, and closing Anki signs you out.
 - **Card text is only ever text:** it's never built into code that runs on the AI's page, and never inserted as HTML,

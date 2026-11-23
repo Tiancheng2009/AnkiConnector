@@ -115,10 +115,11 @@ setup.init()
 menu = mw.form.menuAIConnector
 check("AIConnector has its own menu, between Tools and Help", [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
 visible = lambda: [a.text() for a in menu.actions() if a.isVisible() and not a.isSeparator()]
-check("before turning on, only Connect and the AnKing finder items are in the menu (the AI sidebar is shelved: hidden)",
+check("before turning on, only Connect and the AnKing finder items are in the menu",
       visible() == ["Connect to AI...", "Find matching AnKing cards...", "Revert last AnKing subdeck move..."])
-check("no AI sidebar entries at all, visible or not", not any("sidebar" in a.text().lower() for a in menu.actions()))
-check("the menu doesn't end with a dangling separator", not menu.actions()[-1].isSeparator())
+check("the AI sidebar isn't in the AIConnector menu (it's under Tools, like AnkiTerminator)",
+      not any("sidebar" in a.text().lower() for a in menu.actions()))
+check("the menu doesn't end with a separator", not menu.actions()[-1].isSeparator())
 check("nothing for developers in the menu", not any(w in a.text() for a in menu.actions() for w in ("Code", "Codex", "token", "details")))
 setup.add_menu()
 check("adding it twice doesn't duplicate the menu", [a.text() for a in bar.actions()].count("AIConnector") == 1)

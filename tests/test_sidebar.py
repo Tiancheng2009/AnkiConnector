@@ -163,39 +163,37 @@ for desc, mutate in [("missing site", lambda d: d["sites"].pop("gemini")),
 
 # ---------------------------------------------------------------- menu
 
-print("shelved: hidden from Anki by default")
-from aqt import gui_hooks
-check("the sidebar is shelved (ENABLED is False)", sidebar.ENABLED is False)
+print("menu (laid out like AnkiTerminator's: a Tools submenu and an AI link in the top toolbar)")
 setup.add_menu()
-labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
-check("no AI sidebar entries in the AIConnector menu", not any("sidebar" in t.lower() for t in labels), labels)
-check("the menu doesn't end with a dangling separator", not mw.form.menuAIConnector.actions()[-1].isSeparator())
+sidebar.init_toolbar()
 sidebar.init()
-check("no Explain button, click handler, auto-open or card capture is hooked in",
-      sidebar._bottom_bar_button not in gui_hooks.webview_will_set_content._hooks
-      and sidebar._on_js_message not in gui_hooks.webview_did_receive_js_message._hooks
-      and sidebar._on_state_change not in gui_hooks.state_did_change._hooks
-      and sidebar._remember_front not in gui_hooks.reviewer_did_show_question._hooks)
-before = (mw.state, dict(config))
-sidebar._save_config(sidebar_show_when_reviewing=True)
-mw.state = "review"
-gui_hooks.state_did_change("review", "overview")
-check("starting to review doesn't open it, even with sidebar_show_when_reviewing on", sidebar._dock is None)
-mw.state = before[0]
-config.clear(); config.update(before[1])
-check("no shortcut is taken", sidebar._menu_actions == {})
-
-# The rest of this suite tests the feature itself, so it can come back: turn it on.
-print("menu")
-sidebar.ENABLED = True
-sidebar.add_menu_items(mw.form.menuAIConnector)
-sidebar.init()
-labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
-check("menu has the sidebar, Explain, settings and sign out",
-      labels[-4:] == ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."],
+sidebar.init()  # twice: still one submenu, one set of entries
+main_labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
+check("the AIConnector menu has no AI sidebar entries", not any("sidebar" in t.lower() for t in main_labels), main_labels)
+check("the AIConnector menu doesn't end with a separator", not mw.form.menuAIConnector.actions()[-1].isSeparator())
+subs = [a.menu() for a in mw.form.menuTools.actions() if a.menu() is not None]
+check("Tools has one submenu, 🤖 AI sidebar", [m.title() for m in subs] == ["🤖 AI sidebar"], [m.title() for m in subs])
+labels = [a.text() for a in subs[0].actions() if not a.isSeparator()] if subs else []
+check("it has the sidebar, Explain, settings and sign out",
+      labels == ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."],
       labels)
 check("startup didn't open the sidebar or load a web page", sidebar._dock is None)
-send_action = next(a for a in mw.form.menuAIConnector.actions() if a.text() == "Explain in AI sidebar")
+from aqt import gui_hooks
+from aqt.toolbar import Toolbar
+check("the toolbar link is hooked in once", gui_hooks.top_toolbar_did_init_links._hooks.count(sidebar._toolbar_link) == 1)
+sidebar.init_toolbar()
+check("hooking it in again doesn't add a second link",
+      gui_hooks.top_toolbar_did_init_links._hooks.count(sidebar._toolbar_link) == 1)
+fake_toolbar = types.SimpleNamespace(link_handlers={})
+fake_toolbar.create_link = lambda *a, **k: Toolbar.create_link(fake_toolbar, *a, **k)
+links = ["decks", "add", "browse", "stats", "sync"]
+sidebar._toolbar_link(links, fake_toolbar)
+check("an AI link goes in the top toolbar, after Sync", len(links) == 6 and links[:5] == ["decks", "add", "browse", "stats", "sync"]
+      and 'id="aic-sidebar-toolbar"' in links[5] and ">AI</a>" in links[5], links)
+check("its tooltip names the Explain shortcut", "Ctrl+Shift+K" in links[5], links[-1])
+check("clicking it opens the sidebar",
+      fake_toolbar.link_handlers.get(sidebar.TOOLBAR_CMD) is sidebar._toolbar_clicked)
+send_action = next(a for a in subs[0].actions() if a.text() == "Explain in AI sidebar")
 check("Explain has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+K")
 
 
@@ -599,6 +597,9 @@ dock.hide()
 sidebar._on_state_change("review", "overview")
 check("opens on its own when reviewing, if asked to", dock.isVisible())
 check("menu tick follows the sidebar", sidebar._menu_actions["show"].isChecked())
+dock.hide()
+fake_toolbar.link_handlers[sidebar.TOOLBAR_CMD]()
+check("the toolbar's AI link opens the sidebar", dock.isVisible() and sidebar._menu_actions["show"].isChecked())
 check("the add-on never downloads its site list (fixes ship in releases)",
       not hasattr(sidebar_sites, "fetch_latest") and "urlopen" not in open(sidebar_sites.__file__).read()
       and "urlopen" not in open(sidebar.__file__).read())

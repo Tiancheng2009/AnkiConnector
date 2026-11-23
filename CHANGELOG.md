@@ -7,8 +7,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.
 
-- **The AI sidebar is hidden for now.** Its entries are gone from the AIConnector menu, and the reviewer has no
-  Explain button or shortcut. It may come back in a later version.
+- **The AI sidebar moved out of the AIConnector menu.** Like AnkiTerminator, it now has its own submenu,
+  **Tools > 🤖 AI sidebar** (open it, Explain, settings, sign out), and an **AI** link in Anki's top toolbar opens it.
+- **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
+  stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
+  A page that isn't on the sidebar's list is blocked and named, so it can be added.
 
 - **Find matching AnKing cards is simpler.** It always uses SapBERT in the cloud (the "Use SapBERT in the cloud"
   box is gone), so the menu item only shows while Anki can reach the matching service. Matches are kept from a

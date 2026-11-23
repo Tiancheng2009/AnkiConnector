@@ -9,9 +9,8 @@ anki-plus.mcpb extension instead, which works without the internet.
 "Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
 (anking_finder.py).
 
-"AI sidebar", "Explain in AI sidebar" and "AI sidebar settings...": ChatGPT, Claude or Gemini beside the
-reviewer (sidebar.py). The AI is chosen in the settings window, so the sidebar itself is only the chat. Shelved for
-now: these entries are only added when sidebar.ENABLED is True (it's False).
+The AI sidebar (sidebar.py) is not in this menu: like AnkiTerminator, it has its own submenu under Tools
+(Tools > 🤖 AI sidebar) and an "AI" link in Anki's top toolbar.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ from typing import Any
 from aqt import mw
 from aqt.qt import QAction, QMenu
 
-from . import diagnostics, remote, sidebar
+from . import diagnostics, remote
 
 MENU_TITLE = "AIConnector"
 ADDON_KEY = __name__.split(".")[0]
@@ -625,9 +624,6 @@ def add_menu() -> QMenu:
     revert_action.triggered.connect(_revert_anking_move)
     menu.addAction(revert_action)
     menu.aboutToShow.connect(lambda: _update_revert_action(revert_action))
-    if sidebar.ENABLED:  # the AI sidebar is shelved for now: no entries, and no separator left dangling
-        menu.addSeparator()
-        sidebar.add_menu_items(menu)
     update_menu()
     check_online()
     help_menu = getattr(mw.form, "menuHelp", None)
