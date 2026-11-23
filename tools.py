@@ -1351,6 +1351,12 @@ def get_note_type(col, a):
       required=("name", "fields", "templates"), writes=True)
 def create_note_type(col, a):
     mm = col.models
+    # Anki would quietly save a second "A" (or "a", NFD "Größe", " A ") as "A+", and a second template as "C+".
+    key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731
+    for what, names in (("field", a["fields"]), ("template", [t.get("name") for t in a["templates"]])):
+        twins = [n for i, n in enumerate(names) if any(key(n) == key(x) for x in names[:i])]
+        if twins:
+            raise ToolError(f"Two {what}s are named {twins[0]} (names ignore case and spaces). Nothing was changed.")
     m = mm.new(a["name"])
     if a.get("cloze"):
         m["type"] = 1
