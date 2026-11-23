@@ -88,6 +88,8 @@ jobs:
           python tests/test_anking.py
           python tests/test_anking_isolation.py
           python tests/test_anking_concept.py
+          python tests/test_anking_revert.py
+          python tests/test_anking_defaults.py
           python tests/test_diagnostics.py
           python tests/test_confirm.py
           python tests/test_remote.py

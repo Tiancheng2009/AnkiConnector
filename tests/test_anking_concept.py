@@ -100,7 +100,7 @@ fallback = af.refine_by_concept(found, texts, lookup, None)
 check("without the model files: the index order is kept, nothing dropped",
       fallback["selection"]["per_card"][0] == [11, 12, 13] and fallback["concept_dropped"] == 0)
 check("the summary says how many the concept check removed",
-      "concept check removed 2 matches" in af.summary_text([("Cardio", 1)], 3, 2, 3, 3, 2))
+      "2 matches on the same topic but testing something else were left out" in af.summary_text([("Cardio", 1)], 3, 2, 3, 3, 2))
 check("the Concept match column", af.concept_cell(None) == "" and af.concept_cell({"score": 0.5}) == "0.50"
       and "Concept match" in af.COLUMNS)
 

@@ -138,8 +138,7 @@ other_addon_module = types.ModuleType("cardbreakdown"); other_addon_module.OWNER
 sys.modules["cardbreakdown"] = other_addon_module
 
 print("== startup is unaffected")
-check("the feature isn't imported at startup", not any(m.startswith("claude_anki_mcp.anking")
-      for m in sys.modules) and "pypdf" not in sys.modules)
+check("the feature isn't imported at startup", not any(m.startswith("claude_anki_mcp.anking") for m in sys.modules))
 check("the AnKing index isn't loaded at startup", "claude_anki_mcp.anking_finder" not in sys.modules)
 menu = mw.form.menuAIConnector
 check("menu bar: Tools, AIConnector, Help (Anki's own menus untouched)",
@@ -242,6 +241,7 @@ check("no errors in any window", not slot_errors)
 
 print("== Move to subdeck changes only the moved cards")
 af = sys.modules["claude_anki_mcp.anking_finder"]
+af.SNAPSHOT_FILE = os.path.join(tempfile.mkdtemp(), "anking_last_move.json")  # not into the repo
 # An AnKing note (two cards) directly in the AnKing deck that matches "Pharm::Cardio"'s lithium card.
 lith = af.find_matches([af.note_text(list(mine[1].items()))], None)["results"][0]["matches"][0]["note_id"]
 n = col.new_note(cloze); n["Text"] = "{{c1::Lithium}} causes {{c2::nephrogenic diabetes insipidus}}"
@@ -339,8 +339,8 @@ check("the feature and its index are in the release", all(f in names for f in [
       "anking_finder.py", "anking_concept.py", "anking_embed.py", "anking_bundle/__init__.py",
       "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz",
       "anking_bundle/embed_pubmedbert.bin.gz", "anking_bundle/embed_sapbert.bin.gz", "anking_bundle/EMBEDDINGS_NOTICE.txt"]))
-check("the removed PDF finder and its bundled pypdf are not in the release",
-      not any(f == "pdf_finder.py" or f.startswith("pdf_bundle/") for f in names)
+check("the removed PDF finder isn't in the release (nor its pypdf), and no caches are",
+      not any(f.startswith(("pdf_finder", "pdf_bundle/")) for f in names)
       and not any("__pycache__" in f or f.endswith(".pyc") for f in names))
 installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))
