@@ -2,10 +2,14 @@
 body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
-With internet (the default when the add-on's sapbert_url is set): Find matches sends the deck's card text to SapBERT
-in the cloud (sapbert_client.py, through the relay), which compares each card with ALL of AnKing and returns the best
-AnKing notes with a SapBERT score (0.80 and up = the same fact). "Use SapBERT in the cloud" next to Find matches turns
-it off. If SapBERT can't be reached, Find matches says why and matches offline instead:
+Default: Find matches sends the deck's card text to SapBERT in the cloud (sapbert_client.py, through the relay), which
+compares each card with ALL of AnKing and returns the best AnKing notes with a SapBERT score. There is no switch for it:
+SapBERT is always used when sapbert_url is set (the default), and the AIConnector menu item is only clickable while
+the computer can reach the service (setup.py). Two cutoffs decide what is kept, NEW_CUTOFF (0.70) for matches still in
+the AnKing master deck and SUBDECK_CUTOFF (0.90) for matches already in another AnKing subdeck; the latter start ticked
+in the "Move to subdeck" column. The folded-away Advanced section changes both cutoffs (for that window only; the
+results update at once, without asking SapBERT again) and can show the Show in Browser and Copy results buttons.
+If SapBERT can't be reached, Find matches says so and matches offline instead:
 
 Works fully offline: Find matches runs in two passes on the bundled data (no network) and never changes the
 collection:
@@ -20,8 +24,9 @@ into a new subdeck of the AnKing deck with the same name as your deck: matches f
 "AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in a subdeck under it
 (for example moved there for another of your decks that overlaps) stays where it is.
 A card with several AnKing matches gets one table row per match (its text only on the first row, the rest blank
-and shaded), so every row stands for exactly one AnKing note. Each result row whose match is already in a subdeck also gets a "Move to subdeck" checkbox (unchecked by default;
-rows whose match is not in a subdeck have none). Ticking it only selects the match: nothing moves until "Move to subdeck" is clicked,
+and shaded), so every row stands for exactly one AnKing note. Each result row whose match is already in a subdeck also gets a "Move to subdeck" checkbox (ticked by default for
+SapBERT matches, which reach SUBDECK_CUTOFF to be kept at all; unticked for offline matches; rows whose match is not in
+a subdeck have none). Ticking it only selects the match: nothing moves until "Move to subdeck" is clicked,
 which then moves the ticked matches out of their subdeck into the target subdeck together with the cards still in the master deck.
 Before moving it saves which deck each of those cards is in (ids only, one small file in user_files that the next move
 replaces), so AIConnector > Revert last AnKing subdeck move can put the most recent move back even after other edits.
@@ -261,6 +266,12 @@ CUTOFF_CONFIG = "sapbert_min_score"
 DEFAULT_CUTOFF = 0.80          # = sapbert_client.MIN_SCORE (kept here so opening the window doesn't load SapBERT code)
 
 
+# Find matching AnKing cards (this window) uses two cutoffs, each window opening starting at these defaults; the
+# Advanced section changes them for that window only. (The PDF window keeps its single, saved Cutoff above.)
+NEW_CUTOFF = 0.70       # a match still in the AnKing master deck is kept (and moved) from this score up
+SUBDECK_CUTOFF = 0.90   # a match already in another AnKing subdeck is kept, and ticked to move, from this score up
+
+
 def clamp_cutoff(value: Any) -> float:
     """A saved or typed cutoff, kept within CUTOFF_RANGE; anything unusable gives the default."""
     try:
@@ -270,6 +281,40 @@ def clamp_cutoff(value: Any) -> float:
     if v != v:  # NaN
         return DEFAULT_CUTOFF
     return round(min(max(v, CUTOFF_RANGE[0]), CUTOFF_RANGE[1]), 2)
+
+
+def notes_in_other_subdecks(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> set[int]:
+    """The AnKing notes whose cards all sit in a subdeck under the AnKing deck other than this deck's own subdeck
+    ("<AnKing deck>::<source deck>"). Those are held to the subdeck cutoff; every other match to the new-match one."""
+    in_sub = set(plan_subdeck_moves(col, source_deck, anking, note_ids))
+    tops = [int(did) for name in anking if (did := col.decks.id_for_name(name))]
+    if not in_sub or not tops:
+        return in_sub
+    dids = ",".join(map(str, tops))
+    ids = ",".join(str(int(n)) for n in in_sub)
+    in_master = {int(n) for n in col.db.list(
+        f"select distinct nid from cards where nid in ({ids}) and (did in ({dids}) or odid in ({dids}))")}
+    return in_sub - in_master
+
+
+def apply_cutoffs(found: dict, in_subdeck: set[int], new_cutoff: float, subdeck_cutoff: float) -> dict:
+    """SapBERT results kept at two cutoffs, without asking SapBERT again: a match already in another subdeck needs
+    subdeck_cutoff, any other match new_cutoff. Same shape as reselect, plus both cutoffs."""
+    from . import sapbert_client as sc
+
+    kept = [{**r, "matches": [m for m in r["matches"]
+                              if m["score"] >= (subdeck_cutoff if m["note_id"] in in_subdeck else new_cutoff)]}
+            for r in found["results"]]
+    selection = sc.select(kept, min(new_cutoff, subdeck_cutoff))
+    return {**found, "selection": selection, "best_systems": best_systems(found["results"], selection),
+            "min_score": new_cutoff, "subdeck_min_score": subdeck_cutoff}
+
+
+def ticked_by_default(found: dict, score: float) -> bool:
+    """Does a match already in another subdeck start ticked in the Move to subdeck column? With SapBERT, when it scores
+    at or above the subdeck cutoff (all kept ones do, unless both cutoffs were changed); offline scores aren't on
+    SapBERT's scale, so offline matches start unticked."""
+    return found.get("engine") == "sapbert" and score >= found.get("subdeck_min_score", SUBDECK_CUTOFF)
 
 
 def _addon_config() -> dict:
@@ -345,13 +390,11 @@ def _anking_all(col: Any, deck_ids: list[int]) -> dict[int, str]:
 
 
 BANNERS = {   # mode -> (text, background, text colour); explicit colours so it reads in light and night mode
-    "online": ("<b>Online: SapBERT in the cloud.</b> Find matches compares each card with all of AnKing. This deck's "
-               "card text is sent to the add-on's SapBERT service, which keeps nothing.", "#e3f4e6", "#1b5e20"),
-    "offline": ("<b>Offline: matching on this computer.</b> Find matches uses the bundled matcher; nothing leaves "
-                "your computer.", "#eceff1", "#37474f"),
-    "fallback": ("<b>Offline: SapBERT couldn't be reached{why}.</b> These results come from the bundled matcher on "
-                 "this computer. Check your internet and click Find matches to try SapBERT again.",
-                 "#fff3e0", "#8a4b00"),
+    "online": ("<b>Online.</b> Your cards are compared with all of AnKing. Card text is sent to the matching "
+               "service, which keeps nothing.", "#e3f4e6", "#1b5e20"),
+    "offline": ("<b>Offline.</b> Matching on this computer; nothing is sent.", "#eceff1", "#37474f"),
+    "fallback": ("<b>Couldn't reach the matching service{why}.</b> Showing offline matches instead. Check your "
+                 "internet and click Find matches again.", "#fff3e0", "#8a4b00"),
 }
 
 
@@ -369,25 +412,28 @@ def sapbert_note(cutoff: float) -> str:
     return f"{SAPBERT_NOTE} Kept: Score {cutoff:.2f} and up (change it in Cutoff)."
 
 
+def deck_note(new_cutoff: float, subdeck_cutoff: float) -> str:
+    """The line above the results with the cutoffs in use (this window)."""
+    return f"Showing matches scoring {new_cutoff:.2f}+ ({subdeck_cutoff:.2f}+ if already in another subdeck)."
+
+
 def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
                  n_dropped: int = 0) -> str:
     """The headline above the results table. n_dropped = pairs the concept check removed."""
     if n_cards == 0:
         return "That deck has no cards to match."
+    dropped = (f"{n_dropped} match{'es' if n_dropped != 1 else ''} on the same topic but testing something else "
+               f"{'were' if n_dropped != 1 else 'was'} left out.") if n_dropped else ""
     if not best:
-        return (f"None of your {n_cards} cards has a close AnKing Step 1 match. Try ticking the systems the deck "
-                "covers, or pick another deck."
-                + (f" (The concept check removed {n_dropped} match{'es' if n_dropped != 1 else ''} on the same "
-                   "topic that test something else.)" if n_dropped else ""))
-    top = ", ".join(f"{s} ({n} card{'s' if n != 1 else ''})" for s, n in best[:3])
-    lines = [f"Best fitting AnKing systems: {top}.",
-             f"{n_cards - n_unmatched} of your {n_cards} cards matched {n_notes} AnKing note{'s' if n_notes != 1 else ''}"
-             + (f"; {n_unmatched} had no close match." if n_unmatched else ".")]
+        return " ".join(filter(None, [f"No close AnKing matches for your {n_cards} cards.", dropped]))
+    top = ", ".join(f"{s} ({n})" for s, n in best[:3])
+    lines = [f"{n_cards - n_unmatched} of {n_cards} cards matched {n_notes} AnKing card{'s' if n_notes != 1 else ''}"
+             + (f" ({n_unmatched} had no match)." if n_unmatched else "."),
+             f"Top systems: {top}."]
     if n_present < n_notes:
-        lines.append(f"{n_notes - n_present} of those notes aren't in your AnKing deck.")
-    if n_dropped:
-        lines.append(f"The concept check removed {n_dropped} match{'es' if n_dropped != 1 else ''} on the same "
-                     "topic that test something else.")
+        lines.append(f"{n_notes - n_present} of those aren't in your AnKing deck.")
+    if dropped:
+        lines.append(dropped)
     return "\n".join(lines)
 
 
@@ -543,7 +589,7 @@ def move_text(plan: dict) -> str:
              + ", ".join(f'"{t}"' for t in plan["move"]) + "?"]
     lines += _deck_note(plan)
     lines += _left_alone(plan)
-    lines.append("You can undo this with Edit > Undo, or later with AIConnector > Revert last AnKing subdeck move.")
+    lines.append("To undo: Edit > Undo, or later AIConnector > Revert last AnKing subdeck move.")
     return "\n\n".join(lines)
 
 
@@ -554,11 +600,10 @@ def _deck_note(plan: dict) -> list[str]:
     out = []
     if existing:
         out.append(("That subdeck already exists, so the cards are added to it." if len(existing) == 1 and not new
-                    else "Already existing, so the cards are added to them: " + ", ".join(f'"{t}"' for t in existing)
-                    + "."))
+                    else "Added to existing: " + ", ".join(f'"{t}"' for t in existing) + "."))
     if new:
-        out.append(("A new subdeck will be created for them." if len(new) == 1 and not existing
-                    else "New subdecks will be created: " + ", ".join(f'"{t}"' for t in new) + "."))
+        out.append(("A new subdeck will be created." if len(new) == 1 and not existing
+                    else "New subdecks: " + ", ".join(f'"{t}"' for t in new) + "."))
     return out
 
 
@@ -566,13 +611,12 @@ def _left_alone(plan: dict) -> list[str]:
     out = []
     if plan["already"]:
         n = len(plan["already"])
-        out.append(f"{n} card{'s are' if n != 1 else ' is'} already in a subdeck of the AnKing deck and "
-                   f"stay{'s' if n == 1 else ''} where {'it is' if n == 1 else 'they are'}.")
+        out.append(f"{n} card{'s are' if n != 1 else ' is'} already in a subdeck and "
+                   f"stay{'s' if n == 1 else ''} there.")
     if plan["filtered"]:
         n = len(plan["filtered"])
-        out.append(f"{n} card{'s are' if n != 1 else ' is'} in a filtered deck right now and "
-                   f"{'are' if n != 1 else 'is'} left alone; empty that deck and match again to move "
-                   f"{'them' if n != 1 else 'it'}.")
+        out.append(f"{n} card{'s are' if n != 1 else ' is'} in a filtered deck and "
+                   f"{'were' if n != 1 else 'was'} skipped.")
     return out
 
 
@@ -907,8 +951,8 @@ def _deck_picker(names: list[str]):
 def show_window() -> None:
     from aqt import mw
     from aqt.qt import (QAbstractItemView, QApplication, QCheckBox, QColor, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
-                        QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt, QTableWidget,
-                        QTableWidgetItem, QVBoxLayout, QWidget)
+                        QFormLayout, QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt,
+                        QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning, tooltip
 
     if mw.col is None:
@@ -925,9 +969,8 @@ def show_window() -> None:
     dialog.setWindowTitle("AIConnector: Find matching AnKing cards")
     layout = QVBoxLayout(dialog)
 
-    intro = QLabel("Pick one of your own decks (optionally a second one too). With internet, SapBERT (a biomedical meaning model, in the cloud) "
-                   "compares each of its cards with all of AnKing Step 1 v12; without, the bundled offline matcher "
-                   "does. Move to subdeck puts the matches into a subdeck of AnKing named like your (first) deck.")
+    intro = QLabel("Pick your deck and click Find matches. Then Move to subdeck puts the matching AnKing cards "
+                   "into an AnKing subdeck named after your deck.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
     mode_banner = QLabel()
@@ -951,7 +994,7 @@ def show_window() -> None:
     layout.addLayout(deck_row)
     deck2_row = QHBoxLayout()
     use_deck2 = QCheckBox("Also match a second deck:")
-    use_deck2.setToolTip("Match the cards of two decks together. The subdeck is still named after the first deck.")
+    use_deck2.setToolTip("Match two decks together. The subdeck is named after the first one.")
     deck2_row.addWidget(use_deck2)
     deck2_box = _deck_picker(decks)
     deck2_box.setMinimumWidth(320)
@@ -963,8 +1006,7 @@ def show_window() -> None:
     deck2_row.addWidget(deck2_count)
     layout.addLayout(deck2_row)
     target = QLabel(f"Matching to: <b>{' + '.join(anking)}</b>" if anking else
-                    "<span style='color:#c62828'>No AnKing deck found (looked for "
-                    + ", ".join(ANKING_DECK_NAMES) + "). Download AnKing first.</span>")
+                    "<span style='color:#c62828'>No AnKing deck found. Download AnKing first.</span>")
     target.setWordWrap(True)
     layout.addWidget(target)
 
@@ -972,8 +1014,7 @@ def show_window() -> None:
     hints_panel = QWidget()
     hints_layout = QVBoxLayout(hints_panel)
     hints_layout.setContentsMargins(0, 0, 0, 0)
-    hints_label = QLabel("<b>Hints (optional)</b><br>Tick the systems your deck covers. "
-                         "Leave all unticked to work it out for each card.")
+    hints_label = QLabel("<b>Systems (optional)</b><br>Tick the ones your deck covers, or leave all unticked.")
     hints_label.setWordWrap(True)
     hints_layout.addWidget(hints_label)
     hints = QListWidget()
@@ -1014,65 +1055,80 @@ def show_window() -> None:
     buttons = QHBoxLayout()
     find = QPushButton("Find matches")
     find.setDefault(True)
-    cloud = QCheckBox("Use SapBERT in the cloud")
-    cloud.setToolTip("More accurate, needs internet: this deck's card text goes to the add-on's SapBERT service, "
-                     "which keeps nothing. Untick to match offline.")
-    cloud_service = _sapbert_service()
-    cloud.setChecked(cloud_service is not None)
-    cloud.setVisible(cloud_service is not None)
+    cloud_service = _sapbert_service()     # SapBERT in the cloud is always used when it is set up (the default)
     show_mode("online" if cloud_service is not None else "offline")
-    cloud.toggled.connect(lambda on: show_mode("online" if on else "offline"))
-    cutoff_label = QLabel("Cutoff:")
-    cutoff = QDoubleSpinBox()
-    cutoff.setObjectName("sapbert_cutoff")
-    cutoff.setRange(*CUTOFF_RANGE)
-    cutoff.setSingleStep(0.01)
-    cutoff.setDecimals(2)
-    cutoff.setValue(clamp_cutoff(_addon_config().get(CUTOFF_CONFIG, DEFAULT_CUTOFF)))
-    tip = ("SapBERT score a match needs to be kept (and moved by Move to subdeck). Higher = fewer, surer matches; "
-           "lower = more matches to check. 0.80 is the tested default. Changing it updates the results at once, "
-           "without asking SapBERT again.")
-    cutoff.setToolTip(tip)
-    cutoff_label.setToolTip(tip)
-
-    def cutoff_visible() -> None:
-        on = cloud_service is not None and cloud.isChecked()
-        cutoff.setVisible(on)
-        cutoff_label.setVisible(on)
-    cloud.toggled.connect(lambda _on: cutoff_visible())
+    table.setColumnHidden(COLUMNS.index("Concept match"), cloud_service is not None)   # an offline-only score
     browse = QPushButton("Show in Browser")
     move = QPushButton("Move to subdeck")
-    move.setToolTip("Move the matched AnKing cards into a new subdeck of the AnKing deck named like your deck")
+    move.setToolTip("Move the matching AnKing cards into an AnKing subdeck named after your deck")
     move.hide()      # shows up once Find matches has been clicked
     copy = QPushButton("Copy results")
     close = QPushButton("Close")
     browse.setEnabled(False)
     move.setEnabled(False)
     copy.setEnabled(False)
+    browse.hide()    # only with Advanced > "Show the Show in Browser and Copy results buttons"
+    copy.hide()
+    advanced = QToolButton()
+    advanced.setObjectName("advanced")
+    advanced.setText("Advanced")
+    advanced.setCheckable(True)
+    advanced.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    advanced.setArrowType(Qt.ArrowType.RightArrow)
+    advanced.setAutoRaise(True)
     buttons.addWidget(find)
-    buttons.addWidget(cloud)
-    buttons.addWidget(cutoff_label)
-    buttons.addWidget(cutoff)
-    buttons.addWidget(browse)
     buttons.addWidget(move)
+    buttons.addWidget(browse)
     buttons.addWidget(copy)
     buttons.addStretch()
+    buttons.addWidget(advanced)
     buttons.addWidget(close)
     layout.addLayout(buttons)
     close.clicked.connect(dialog.reject)
 
-    state: dict[str, Any] = {"running": False, "rows": [], "row_moves": [], "row_notes": [], "present": [], "deck": "",
-                             "last_sapbert": None}
-    cutoff_label.setVisible(cloud_service is not None)
-    cutoff.setVisible(cloud_service is not None)
+    # Advanced (folded away by default): the two cutoffs, and the extra buttons.
+    advanced_panel = QWidget()
+    advanced_panel.setObjectName("advanced_panel")
+    form = QFormLayout(advanced_panel)
+    form.setContentsMargins(8, 0, 0, 0)
 
-    def cutoff_changed(value: float) -> None:
-        _save_cutoff(round(value, 2))
+    def cutoff_box(name: str, value: float, tip: str) -> Any:
+        box = QDoubleSpinBox()
+        box.setObjectName(name)
+        box.setRange(*CUTOFF_RANGE)
+        box.setSingleStep(0.01)
+        box.setDecimals(2)
+        box.setValue(value)
+        box.setToolTip(tip)
+        box.setMaximumWidth(90)
+        return box
+    new_cutoff = cutoff_box("new_cutoff", NEW_CUTOFF, "Lowest score for a match to be kept and moved. "
+                            "Higher = fewer, surer matches.")
+    sub_cutoff = cutoff_box("subdeck_cutoff", SUBDECK_CUTOFF, "Lowest score for a match that's already in another "
+                            "subdeck to be kept and ticked to move.")
+    form.addRow("Cutoff for new matches:", new_cutoff)
+    form.addRow("Cutoff for matches already in a subdeck:", sub_cutoff)
+    extra_buttons = QCheckBox("Show the Show in Browser and Copy results buttons")
+    extra_buttons.setObjectName("extra_buttons")
+    form.addRow(extra_buttons)
+    advanced_panel.hide()
+    layout.addWidget(advanced_panel)
+
+    def toggle_advanced(on: bool) -> None:
+        advanced.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        advanced_panel.setVisible(on)
+    advanced.toggled.connect(toggle_advanced)
+    extra_buttons.toggled.connect(lambda on: (browse.setVisible(on), copy.setVisible(on)))
+
+    state: dict[str, Any] = {"running": False, "rows": [], "row_moves": [], "row_notes": [], "row_ticked": [],
+                             "present": [], "deck": "", "last_sapbert": None}
+
+    def cutoff_changed(_value: float) -> None:
         last = state.get("last_sapbert")
         if last and not state["running"]:
-            nids, texts, answers, found, lookup = last
-            show_results(nids, texts, answers, reselect(found, value), lookup)
-    cutoff.valueChanged.connect(cutoff_changed)
+            show_results(*last)
+    new_cutoff.valueChanged.connect(cutoff_changed)
+    sub_cutoff.valueChanged.connect(cutoff_changed)
 
     def fill_table(rows: list[tuple[str, ...]]) -> None:
         state["rows"] = rows
@@ -1090,7 +1146,8 @@ def show_window() -> None:
             entries = state["row_moves"][r] if r < len(state["row_moves"]) else []
             if entries:                              # only matches already sitting in a subdeck get a checkbox
                 box.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-                box.setCheckState(Qt.CheckState.Unchecked)
+                on = r < len(state["row_ticked"]) and state["row_ticked"][r]
+                box.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
             else:
                 box.setFlags(Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS), box)
@@ -1131,13 +1188,21 @@ def show_window() -> None:
         deck_box.setEnabled(not busy)
         use_deck2.setEnabled(not busy)
         deck2_box.setEnabled(not busy and use_deck2.isChecked())
-        cloud.setEnabled(not busy)
-        cutoff.setEnabled(not busy)
+        new_cutoff.setEnabled(not busy)
+        sub_cutoff.setEnabled(not busy)
         hints.setEnabled(not busy)
         clear_hints.setEnabled(not busy)
         progress_bar.setVisible(busy)
 
     def show_results(nids: list[int], texts: list[str], answers: list, found: dict, lookup: dict[int, str]) -> None:
+        raw = found
+        if found.get("engine") == "sapbert":    # the two cutoffs (Advanced), applied here: they need the collection
+            candidates = sorted({m["note_id"] for r in found["results"] for m in r["matches"] if m["note_id"] in lookup})
+            try:
+                in_sub = notes_in_other_subdecks(mw.col, state["deck"], anking, candidates)
+            except Exception:  # noqa: BLE001 - treat every match as new rather than crash
+                in_sub = set()
+            found = apply_cutoffs(found, in_sub, new_cutoff.value(), sub_cutoff.value())
         results, selection = found["results"], found["selection"]
         concept_scores = found.get("concept_scores", {})
         concept_unmatched = set(found.get("concept_unmatched", []))
@@ -1151,6 +1216,7 @@ def show_window() -> None:
         except Exception:  # noqa: BLE001 - no checkboxes rather than a crash
             by_note = {}
         row_moves: list[list[dict]] = []
+        row_ticked: list[bool] = []
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
             if picks:
@@ -1164,25 +1230,28 @@ def show_window() -> None:
                                  m.get("system") or ""))
                     row_notes.append(n)
                     row_moves.append([by_note[n]] if n in by_note else [])
+                    row_ticked.append(n in by_note and ticked_by_default(found, score))
             else:
                 rows.append((mine, "No AnKing match for the same concept" if i in concept_unmatched
                              else "No close match", "", "", ""))
                 row_notes.append(None)
                 row_moves.append([])
+                row_ticked.append(False)
         state["row_moves"] = row_moves
+        state["row_ticked"] = row_ticked
         state["row_notes"] = row_notes
         fill_table(rows)
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
                             len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
-        state["last_sapbert"] = (nids, texts, answers, found, lookup) if found.get("engine") == "sapbert" else None
+        state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
         if found.get("engine") == "sapbert":
-            text = sapbert_note(found.get("min_score", cutoff.value())) + "\n" + text
+            text = deck_note(found["min_score"], found["subdeck_min_score"]) + "\n" + text
         elif state.get("offline_note"):
             text = state["offline_note"] + "\n" + text
         if state["present"]:
-            text += ("\nClick Move to subdeck to put the matched AnKing cards into a subdeck named like your deck "
-                     "(works offline).")
+            target_name = f"{anking[0]}::{state['deck']}" if anking else state["deck"]
+            text += f'\nClick Move to subdeck to put them in "{target_name}".'
         headline.setText(text)
         browse.setEnabled(bool(state["present"]))
         move.setEnabled(bool(state["present"]))
@@ -1205,8 +1274,7 @@ def show_window() -> None:
         if not texts:
             headline.setText(summary_text([], 0, 0, 0, 0))
             return
-        service = cloud_service if cloud.isVisible() and cloud.isChecked() else None
-        min_score = cutoff.value()
+        service = cloud_service
         everything = None
         state["offline_note"] = ""
         if service is not None:
@@ -1215,9 +1283,8 @@ def show_window() -> None:
             except Exception:  # noqa: BLE001 - match offline instead
                 service = None
         show_mode("online" if service else "offline")
-        headline.setText(f"Matching {len(texts):,} cards from {deck}" + (f" + {second}" if second else "")
-                         + (" with SapBERT in the cloud (the first search after a quiet spell takes a little longer)"
-                            if service else "") + "...")
+        headline.setText(f"Matching {len(texts):,} cards from {deck}" + (f" + {second}" if second else "") + "..."
+                         + (" (the first search can take a little longer)" if service else ""))
         progress_bar.setRange(0, len(texts))
         progress_bar.setValue(0)
         set_busy(True)
@@ -1236,14 +1303,14 @@ def show_window() -> None:
             # (answers) in the background again.
             if service is not None:
                 try:
-                    found = sapbert_matches(texts, systems, everything, service, progress, min_score)
+                    found = sapbert_matches(texts, systems, everything, service, progress)
                     return mw.taskman.run_on_main(
                         lambda: (set_busy(False), show_results(nids, texts, answers, found, everything)))
                 except Exception as e:  # noqa: BLE001 - match offline instead, and say why
                     why = str(e) if type(e).__name__ == "SapbertError" else f"{type(e).__name__}: {e}"
-                    state["offline_note"] = f"SapBERT in the cloud wasn't available ({why}). Matched offline instead."
+                    state["offline_note"] = "The matching service wasn't available, so these are offline matches."
                     mw.taskman.run_on_main(lambda: (show_mode("fallback", why), progress_bar.setValue(0), headline.setText(
-                        f"SapBERT wasn't available; matching {len(texts):,} cards offline...")))
+                        f"Matching service unavailable; matching {len(texts):,} cards offline...")))
             try:
                 found = find_matches(texts, systems, progress)
             except Exception as e:  # noqa: BLE001 - never crash Anki
@@ -1257,8 +1324,7 @@ def show_window() -> None:
                 lookup = _anking_lookup(mw.col, found["selection"]["note_ids"], _anking_deck_ids(mw.col, anking))
             except Exception as e:  # noqa: BLE001
                 return stopped(e)
-            headline.setText(f"Checking which of {sum(len(p) for p in found['selection']['per_card']):,} "
-                             f"possible matches from {deck} test the same concept...")
+            headline.setText(f"Checking {sum(len(p) for p in found['selection']['per_card']):,} possible matches...")
             progress_bar.setValue(0)
             threading.Thread(target=check_concepts, args=(found, lookup), name="aiconnector-anking-concepts",
                              daemon=True).start()

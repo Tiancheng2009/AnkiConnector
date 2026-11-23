@@ -4,6 +4,13 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Find matching AnKing cards is simpler.** It always uses SapBERT in the cloud (the "Use SapBERT in the cloud"
+  box is gone), so the menu item is greyed out, reading "(needs internet)", while Anki can't reach the matching
+  service. Matches are kept from a score of **0.70**; AnKing cards already in another subdeck need **0.90** and come
+  ticked in the **Move to subdeck** column, so one click moves them too. Shorter, plain-language wording throughout.
+- **Advanced** (folded away at the bottom of the window): change both cutoffs for that window, and show the
+  **Show in Browser** and **Copy results** buttons, which are now hidden by default.
+
 - **Revert last AnKing subdeck move** (AIConnector menu): before each **Move to subdeck** (in Find matching AnKing
   cards or Find AnKing cards for a PDF), the add-on remembers which deck each of those cards was in. The new menu item
   puts them back and removes the subdeck the move created if it's left empty, as one Edit > Undo step. Only the most

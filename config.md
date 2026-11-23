@@ -87,11 +87,13 @@ bottom of the review screen that asks the AI about the front of the card you're 
 **sapbert_url** – where **Find matching AnKing cards** and **Find AnKing cards for a PDF** run SapBERT when you're online (only that window uses it;
 ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
 as remote access (needs internet; your card text goes to the service, which keeps nothing). Empty = SapBERT matching
-off. For testing a service of your own, its address, for example `http://localhost:8080`.
+off. While it's set, **Find matching AnKing cards** is greyed out in the AIConnector menu whenever the
+service can't be reached; empty, it matches offline and is always available. For testing a service of your own, its address, for example `http://localhost:8080`.
 
-**sapbert_min_score** – the SapBERT score a match needs to be kept (and moved by Move to subdeck), `0.8` by default
-(tested on real decks: 0.85 and up were nearly always the same fact, 0.75-0.85 about 7 in 12). The **Cutoff** box
-next to Find matches changes it (0.50-0.99) and saves it here; the results update at once, without asking SapBERT
-again.
+**sapbert_min_score** – for **Find AnKing cards for a PDF**: the SapBERT score a match needs to be kept (and moved
+by Move to subdeck), `0.8` by default (tested on real decks: 0.85 and up were nearly always the same fact, 0.75-0.85
+about 7 in 12). That window's **Cutoff** box changes it (0.50-0.99) and saves it here. **Find matching AnKing cards**
+doesn't use it: it starts each time at 0.70 for new matches and 0.90 for matches already in another AnKing subdeck,
+and its **Advanced** section changes those for that window only.
 
 **sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.

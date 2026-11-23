@@ -518,6 +518,68 @@ def _show_anking_window() -> None:
     anking_finder.show_window()
 
 
+# "Find matching AnKing cards" uses SapBERT in the cloud by default, so the menu item is only clickable while this
+# computer can reach that service (any internet connection: Wi-Fi or cable). Checked in the background when the add-on
+# starts and each time the AIConnector menu opens; the menu never waits for it.
+ANKING_TITLE = "Find matching AnKing cards..."
+ANKING_OFFLINE_TITLE = "Find matching AnKing cards (needs internet)"
+_anking_action: Any = None
+_online_check: threading.Thread | None = None
+
+
+def _sapbert_address() -> tuple[str, int] | None:
+    """(host, port) of the SapBERT service, or None when SapBERT isn't set up (then the finder matches offline and
+    needs no internet, so its menu item is always clickable)."""
+    import urllib.parse
+
+    config = _config()
+    url = str(config.get("sapbert_url") or "").strip()
+    if url.lower() == "relay":
+        url = str(config.get("relay_url") or "").strip()
+    if not url:
+        return None
+    parts = urllib.parse.urlsplit(url)
+    if not parts.hostname:
+        return None
+    return parts.hostname, parts.port or (80 if parts.scheme == "http" else 443)
+
+
+def _can_reach(address: tuple[str, int]) -> bool:
+    """One TCP connection to the service, closed at once (nothing is sent). Tests replace this."""
+    import socket
+
+    try:
+        with socket.create_connection(address, timeout=4):
+            return True
+    except OSError:
+        return False
+
+
+def _set_anking_online(online: bool) -> None:
+    if _anking_action is None:
+        return
+    _anking_action.setEnabled(online)
+    _anking_action.setText(ANKING_TITLE if online else ANKING_OFFLINE_TITLE)
+
+
+def check_online() -> None:
+    """Update the Find matching AnKing cards menu item to whether SapBERT can be reached (in the background)."""
+    global _online_check
+    address = _sapbert_address()
+    if address is None:
+        _set_anking_online(True)
+        return
+    if _online_check is not None and _online_check.is_alive():
+        return
+
+    def work() -> None:
+        online = _can_reach(address)
+        mw.taskman.run_on_main(lambda: _set_anking_online(online))
+
+    _online_check = threading.Thread(target=work, name="aiconnector-online-check", daemon=True)
+    _online_check.start()
+
+
 def _revert_anking_move() -> None:
     from . import anking_finder
 
@@ -560,9 +622,14 @@ def add_menu() -> QMenu:
     _check_action.triggered.connect(show_check_window)
     menu.addAction(_check_action)
     menu.addSeparator()
-    anking_action = QAction("Find matching AnKing cards...", menu)
+    global _anking_action
+    anking_action = QAction(ANKING_TITLE, menu)
     anking_action.triggered.connect(_show_anking_window)
     menu.addAction(anking_action)
+    _anking_action = anking_action
+    if _sapbert_address() is not None:
+        anking_action.setEnabled(False)   # until the first check (a moment after startup) says the service is reachable
+    menu.aboutToShow.connect(check_online)
     revert_action = QAction("Revert last AnKing subdeck move...", menu)
     revert_action.setToolTip("Put the AnKing cards back where they were before the last Move to subdeck")
     revert_action.triggered.connect(_revert_anking_move)
@@ -574,6 +641,7 @@ def add_menu() -> QMenu:
     menu.addSeparator()
     sidebar.add_menu_items(menu)
     update_menu()
+    check_online()
     help_menu = getattr(mw.form, "menuHelp", None)
     if help_menu is not None:
         mw.form.menubar.insertMenu(help_menu.menuAction(), menu)
