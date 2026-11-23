@@ -4,8 +4,8 @@ collection, against a SapBERT service on this computer that holds an AnKing inde
 - With sapbert_url set, SapBERT is always used (there is no switch): Find matches sends the deck to SapBERT
   (whole-AnKing search) and shows its matches and scores, so Move to subdeck works on them. Ticked system hints
   filter SapBERT's matches.
-- Two cutoffs, in the folded-away Advanced section: 0.70 for new matches, 0.90 for matches already in another
-  subdeck (those start ticked to move). Changing them updates the results without asking SapBERT again, and each
+- Two cutoffs, in the folded-away Advanced section: matches are kept from 0.70; matches already in another subdeck
+  are shown too, and start ticked to move from 0.90. Changing them updates the results without asking SapBERT again, and each
   window opening starts at the defaults again.
 - Service down: says so and matches offline instead.
 - No sapbert_url: offline as before.
@@ -189,7 +189,7 @@ def with_sapbert(p, seen):
 seen = open_window(with_sapbert)
 check("no switch for SapBERT: it is simply used", seen["no_switch"])
 check("the cutoffs are folded away under Advanced", seen["cutoff_folded"])
-check("default cutoffs: 0.70 for new matches, 0.90 for matches already in a subdeck",
+check("default cutoffs: 0.70 to keep a match, 0.90 to tick one already in a subdeck",
       seen["cutoff_default"] == (0.70, 0.90))
 check("Advanced unfolds to show both cutoffs", seen["cutoff_shown"])
 check("banner: Online, and says card text is sent",
@@ -207,8 +207,8 @@ check("the cutoffs aren't written to the add-on's config (each window starts at 
 check("image occlusion ids aren't shown as card text",
       af.plain("804ebe4b7bdc446089cd6ca5c1e1e32b-ao-1 Lymph Node - Paracortex") == "Lymph Node - Paracortex")
 check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
-check("the headline says which cutoffs are in use", "Showing matches scoring 0.50+ (0.90+ if already in another subdeck)"
-      in seen["headline"])
+check("the headline says which cutoffs are in use",
+      "Showing matches scoring 0.50+. Ones already in another subdeck are ticked to move from 0.90." in seen["headline"])
 rows = seen["rows"]
 check("digoxin card: its two AnKing cards, one per row, each with a SapBERT score",
       {r[1] for r in rows[:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])} and all(float(r[2]) >= 0.5 for r in rows[:2]))
@@ -223,7 +223,7 @@ check("a ticked system hint filters SapBERT's matches (only the Cardio card keep
       seen["cardio_rows"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and "No close match" in seen["cardio_rows"][1:])
 check("finding matches didn't change the collection", snapshot() == before)
 
-print("== matches already in another subdeck: their own cutoff, ticked to move")
+print("== matches already in another subdeck: always shown, ticked to move from the subdeck cutoff")
 renal = col.decks.id("AnKing Step Deck::Renal")
 lithium_cards = list(col.get_note(lithium_true).card_ids())
 col.set_deck(lithium_cards, renal)    # moved there earlier, for another deck of yours
@@ -235,28 +235,35 @@ def in_subdeck(p, seen):
     find(p)
     t = p["table"]
     texts = lambda: [t.item(r, 1).text() for r in range(t.rowCount())]
+    def lithium_box():
+        row = next((r for r in range(t.rowCount()) if t.item(r, 1).text() == af.plain(anking_text[lithium_true])), None)
+        return row, (t.item(row, len(af.COLUMNS)) if row is not None else None)
+    def moved_now():
+        ticked_moves.clear(); to_move.clear()
+        p["buttons"]["Move to subdeck"].click(); app.processEvents()
+        return ({c for e in (ticked_moves[-1] if ticked_moves else []) for c in e["cards"]},
+                set(to_move[-1]) if to_move else set())
     seen["strict"] = texts()
+    row, box = lithium_box()
+    seen["strict_box"] = box is not None and bool(box.flags() & Qt.ItemFlag.ItemIsUserCheckable) \
+        and box.checkState() == Qt.CheckState.Unchecked
+    seen["strict_moved"] = moved_now()
     n = len(requests_seen)
     p["sub"].setValue(0.5); app.processEvents()
-    seen["loose"] = texts()
     seen["requests"] = len(requests_seen) - n
-    row = next((r for r in range(t.rowCount()) if t.item(r, 1).text() == af.plain(anking_text[lithium_true])), None)
-    box = t.item(row, len(af.COLUMNS)) if row is not None else None
+    row, box = lithium_box()
     seen["ticked"] = box is not None and box.checkState() == Qt.CheckState.Checked
     others = [t.item(r, len(af.COLUMNS)) for r in range(t.rowCount()) if r != row]
     seen["others_no_box"] = all(not (b.flags() & Qt.ItemFlag.ItemIsUserCheckable) for b in others)
-    ticked_moves.clear(); to_move.clear()
-    p["buttons"]["Move to subdeck"].click(); app.processEvents()
-    seen["ticked_moved"] = {c for e in (ticked_moves[-1] if ticked_moves else []) for c in e["cards"]}
-    seen["master_moved"] = set(to_move[-1]) if to_move else set()
+    seen["ticked_moved"], seen["master_moved"] = moved_now()
 seen = open_window(in_subdeck)
 check("reopening the window starts at the default cutoffs again", seen["reopened"] == (0.70, 0.90))
-check("below the subdeck cutoff, a match already in another subdeck isn't kept",
-      af.plain(anking_text[lithium_true]) not in seen["strict"])
-check("lowering the subdeck cutoff brings it back, without asking SapBERT again",
-      af.plain(anking_text[lithium_true]) in seen["loose"] and seen["requests"] == 0)
-check("... with its Move to subdeck box ticked; matches in the master deck have no box",
-      seen["ticked"] and seen["others_no_box"])
+check("below the subdeck cutoff, a match already in another subdeck is still shown, with its box unticked",
+      af.plain(anking_text[lithium_true]) in seen["strict"] and seen["strict_box"])
+check("... and Move to subdeck leaves it where it is", seen["strict_moved"][0] == set()
+      and not set(lithium_cards) & seen["strict_moved"][1])
+check("at or above the subdeck cutoff it starts ticked (no new request to SapBERT); master-deck matches have no box",
+      seen["ticked"] and seen["others_no_box"] and seen["requests"] == 0)
 check("Move to subdeck takes the ticked match along with the master-deck ones",
       seen["ticked_moved"] == set(lithium_cards) and {digoxin_true, digoxin_also} <= seen["master_moved"])
 col.set_deck(lithium_cards, ak)
@@ -311,10 +318,7 @@ def not_set_up(p, seen):
 seen = open_window(not_set_up)
 check("no request to SapBERT", seen["calls"] == 0)
 check("offline results show the Concept match column", not seen["concept_hidden"])
-check("the defaults: 0.70 for new matches, 0.90 already in a subdeck", (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.70, 0.90))
-check("the PDF window's saved cutoff still defaults to SapBERT's", af.DEFAULT_CUTOFF == sc.MIN_SCORE)
-check("saved cutoffs are kept in range", (af.clamp_cutoff("abc"), af.clamp_cutoff(2), af.clamp_cutoff(0.1),
-      af.clamp_cutoff(float("nan")), af.clamp_cutoff(0.856)) == (0.8, 0.99, 0.5, 0.8, 0.86))
+check("the defaults: keep from 0.70, tick subdeck matches from 0.90", (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.70, 0.90))
 check("banner: Offline, nothing is sent", seen["banner"].startswith("<b>Offline.") and "nothing is sent" in seen["banner"])
 check("offline results", "Showing matches scoring" not in seen["headline"] and "wasn't available" not in seen["headline"]
       and "matched" in seen["headline"])

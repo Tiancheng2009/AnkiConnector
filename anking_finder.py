@@ -5,9 +5,8 @@ body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle
 Default: Find matches sends the deck's card text to SapBERT in the cloud (sapbert_client.py, through the relay), which
 compares each card with ALL of AnKing and returns the best AnKing notes with a SapBERT score. There is no switch for it:
 SapBERT is always used when sapbert_url is set (the default), and the AIConnector menu item is only clickable while
-the computer can reach the service (setup.py). Two cutoffs decide what is kept, NEW_CUTOFF (0.70) for matches still in
-the AnKing master deck and SUBDECK_CUTOFF (0.90) for matches already in another AnKing subdeck; the latter start ticked
-in the "Move to subdeck" column. The folded-away Advanced section changes both cutoffs (for that window only; the
+the computer can reach the service (setup.py); offline it isn't in the menu at all. Matches are kept from NEW_CUTOFF (0.70); matches already in
+another AnKing subdeck are shown too and start ticked in the "Move to subdeck" column from SUBDECK_CUTOFF (0.90). The folded-away Advanced section changes both cutoffs (for that window only; the
 results update at once, without asking SapBERT again) and can show the Show in Browser and Copy results buttons.
 If SapBERT can't be reached, Find matches says so and matches offline instead:
 
@@ -25,7 +24,7 @@ into a new subdeck of the AnKing deck with the same name as your deck: matches f
 (for example moved there for another of your decks that overlaps) stays where it is.
 A card with several AnKing matches gets one table row per match (its text only on the first row, the rest blank
 and shaded), so every row stands for exactly one AnKing note. Each result row whose match is already in a subdeck also gets a "Move to subdeck" checkbox (ticked by default for
-SapBERT matches, which reach SUBDECK_CUTOFF to be kept at all; unticked for offline matches; rows whose match is not in
+SapBERT matches scoring SUBDECK_CUTOFF or more; unticked below that and for offline matches; rows whose match is not in
 a subdeck have none). Ticking it only selects the match: nothing moves until "Move to subdeck" is clicked,
 which then moves the ticked matches out of their subdeck into the target subdeck together with the cards still in the master deck.
 Before moving it saves which deck each of those cards is in (ids only, one small file in user_files that the next move
@@ -252,7 +251,7 @@ def sapbert_matches(texts: list[str], systems: list[str] | None, lookup: dict[in
 
 
 def reselect(found: dict, min_score: float | None) -> dict:
-    """SapBERT results kept at another cutoff, without asking SapBERT again (the window's Cutoff box)."""
+    """SapBERT results kept at one cutoff (default sapbert_client.MIN_SCORE); the window then applies its two."""
     from . import sapbert_client as sc
 
     cutoff = sc.MIN_SCORE if min_score is None else float(min_score)
@@ -261,31 +260,18 @@ def reselect(found: dict, min_score: float | None) -> dict:
             "min_score": cutoff}
 
 
-CUTOFF_RANGE = (0.50, 0.99)   # what the Cutoff box allows
-CUTOFF_CONFIG = "sapbert_min_score"
-DEFAULT_CUTOFF = 0.80          # = sapbert_client.MIN_SCORE (kept here so opening the window doesn't load SapBERT code)
+CUTOFF_RANGE = (0.50, 0.99)   # what the Advanced cutoff boxes allow
 
 
-# Find matching AnKing cards (this window) uses two cutoffs, each window opening starting at these defaults; the
-# Advanced section changes them for that window only. (The PDF window keeps its single, saved Cutoff above.)
-NEW_CUTOFF = 0.70       # a match still in the AnKing master deck is kept (and moved) from this score up
-SUBDECK_CUTOFF = 0.90   # a match already in another AnKing subdeck is kept, and ticked to move, from this score up
-
-
-def clamp_cutoff(value: Any) -> float:
-    """A saved or typed cutoff, kept within CUTOFF_RANGE; anything unusable gives the default."""
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return DEFAULT_CUTOFF
-    if v != v:  # NaN
-        return DEFAULT_CUTOFF
-    return round(min(max(v, CUTOFF_RANGE[0]), CUTOFF_RANGE[1]), 2)
+# Two cutoffs, each window opening starting at these defaults; the Advanced section changes them for that window only.
+NEW_CUTOFF = 0.70       # a match is kept (shown, and moved if it's in the AnKing master deck) from this score up
+SUBDECK_CUTOFF = 0.90   # a match already in another AnKing subdeck starts ticked to move from this score up; below
+                        # it, it is still shown, unticked (nothing is hidden for being in a subdeck)
 
 
 def notes_in_other_subdecks(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> set[int]:
     """The AnKing notes whose cards all sit in a subdeck under the AnKing deck other than this deck's own subdeck
-    ("<AnKing deck>::<source deck>"). Those are held to the subdeck cutoff; every other match to the new-match one."""
+    ("<AnKing deck>::<source deck>"): the matches the subdeck cutoff (which ones start ticked) applies to."""
     in_sub = set(plan_subdeck_moves(col, source_deck, anking, note_ids))
     tops = [int(did) for name in anking if (did := col.decks.id_for_name(name))]
     if not in_sub or not tops:
@@ -298,46 +284,25 @@ def notes_in_other_subdecks(col: Any, source_deck: str, anking: list[str], note_
 
 
 def apply_cutoffs(found: dict, in_subdeck: set[int], new_cutoff: float, subdeck_cutoff: float) -> dict:
-    """SapBERT results kept at two cutoffs, without asking SapBERT again: a match already in another subdeck needs
-    subdeck_cutoff, any other match new_cutoff. Same shape as reselect, plus both cutoffs."""
+    """SapBERT results kept at new_cutoff, without asking SapBERT again. subdeck_cutoff only decides which matches
+    already in another subdeck start ticked (ticked_by_default), so it never hides one; if it is set below new_cutoff,
+    those matches are kept from subdeck_cutoff up, so every one that would be ticked is shown. Same shape as reselect,
+    plus both cutoffs."""
     from . import sapbert_client as sc
 
+    lowest = min(new_cutoff, subdeck_cutoff)
     kept = [{**r, "matches": [m for m in r["matches"]
-                              if m["score"] >= (subdeck_cutoff if m["note_id"] in in_subdeck else new_cutoff)]}
+                              if m["score"] >= (lowest if m["note_id"] in in_subdeck else new_cutoff)]}
             for r in found["results"]]
-    selection = sc.select(kept, min(new_cutoff, subdeck_cutoff))
+    selection = sc.select(kept, lowest)
     return {**found, "selection": selection, "best_systems": best_systems(found["results"], selection),
             "min_score": new_cutoff, "subdeck_min_score": subdeck_cutoff}
 
 
 def ticked_by_default(found: dict, score: float) -> bool:
     """Does a match already in another subdeck start ticked in the Move to subdeck column? With SapBERT, when it scores
-    at or above the subdeck cutoff (all kept ones do, unless both cutoffs were changed); offline scores aren't on
-    SapBERT's scale, so offline matches start unticked."""
+    at or above the subdeck cutoff; offline scores aren't on SapBERT's scale, so offline matches start unticked."""
     return found.get("engine") == "sapbert" and score >= found.get("subdeck_min_score", SUBDECK_CUTOFF)
-
-
-def _addon_config() -> dict:
-    try:
-        from aqt import mw
-
-        return mw.addonManager.getConfig(__name__.split(".")[0]) or {}
-    except Exception:  # noqa: BLE001
-        return {}
-
-
-def _save_cutoff(value: float) -> None:
-    """Remember the Cutoff box for next time (the add-on's config)."""
-    try:
-        from aqt import mw
-
-        key = __name__.split(".")[0]
-        config = mw.addonManager.getConfig(key) or {}
-        if config.get(CUTOFF_CONFIG) != value:
-            config[CUTOFF_CONFIG] = value
-            mw.addonManager.writeConfig(key, config)
-    except Exception:  # noqa: BLE001 - not remembered; the window still uses it
-        pass
 
 
 def _sapbert_service() -> Callable[[], tuple[str, str]] | None:
@@ -405,16 +370,10 @@ def banner(mode: str, why: str = "") -> tuple[str, str]:
             f"background: {bg}; color: {fg}; border-radius: 4px; padding: 6px 8px;")
 
 
-SAPBERT_NOTE = "Matched with SapBERT in the cloud: each card compared with all of AnKing."
-
-
-def sapbert_note(cutoff: float) -> str:
-    return f"{SAPBERT_NOTE} Kept: Score {cutoff:.2f} and up (change it in Cutoff)."
-
-
 def deck_note(new_cutoff: float, subdeck_cutoff: float) -> str:
     """The line above the results with the cutoffs in use (this window)."""
-    return f"Showing matches scoring {new_cutoff:.2f}+ ({subdeck_cutoff:.2f}+ if already in another subdeck)."
+    return (f"Showing matches scoring {new_cutoff:.2f}+. Ones already in another subdeck are ticked to move "
+            f"from {subdeck_cutoff:.2f}.")
 
 
 def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
@@ -693,8 +652,8 @@ def clear_snapshot(path: str | None = None) -> None:
 
 
 def move_and_remember(col: Any, plan: dict) -> int:
-    """Save how the AnKing deck looks now (replacing the last move's snapshot), then move. Used by both Move to subdeck
-    buttons (this window and the PDF one), so the menu always reverts the most recent move."""
+    """Save how the AnKing deck looks now (replacing the last move's snapshot), then move, so the menu can revert the
+    most recent move."""
     if plan["move"]:
         try:
             save_snapshot(snapshot_move(col, plan))
@@ -1104,10 +1063,10 @@ def show_window() -> None:
         return box
     new_cutoff = cutoff_box("new_cutoff", NEW_CUTOFF, "Lowest score for a match to be kept and moved. "
                             "Higher = fewer, surer matches.")
-    sub_cutoff = cutoff_box("subdeck_cutoff", SUBDECK_CUTOFF, "Lowest score for a match that's already in another "
-                            "subdeck to be kept and ticked to move.")
+    sub_cutoff = cutoff_box("subdeck_cutoff", SUBDECK_CUTOFF, "Matches already in another subdeck from this score up "
+                            "start ticked to move. Lower ones are still shown, unticked.")
     form.addRow("Cutoff for new matches:", new_cutoff)
-    form.addRow("Cutoff for matches already in a subdeck:", sub_cutoff)
+    form.addRow("Tick matches already in a subdeck from:", sub_cutoff)
     extra_buttons = QCheckBox("Show the Show in Browser and Copy results buttons")
     extra_buttons.setObjectName("extra_buttons")
     form.addRow(extra_buttons)

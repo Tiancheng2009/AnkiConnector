@@ -64,8 +64,7 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
 ## Find matching AnKing cards
 
 **AIConnector > Find matching AnKing cards...** compares one of your own decks with **AnKing Step 1 v12**. It
-needs an internet connection: while Anki can't reach the matching service the menu item is greyed out and reads
-"(needs internet)".
+needs an internet connection: while Anki can't reach the matching service the menu item isn't shown.
 
 1. Pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
@@ -75,15 +74,14 @@ needs an internet connection: while Anki can't reach the matching service the me
    - **Online (green):** each of your cards is compared with *all* of AnKing by SapBERT, a biomedical meaning
      model, on the add-on's own service (always used; there's no switch). The Score column is SapBERT's (about a
      minute for a 2,400-card deck). Your deck's card text is sent to that service, which keeps nothing.
-     Two cutoffs decide which matches are kept:
-     - **0.70** for AnKing cards still in the AnKing deck itself (new matches);
-     - **0.90** for AnKing cards already in another AnKing subdeck. These are listed with a tick in the
-       **Move to subdeck** column, so Move to subdeck moves them too; untick any you want to leave where they are.
+     Matches scoring **0.70** and up are kept. AnKing cards already in another AnKing subdeck are shown too, with a
+     box in the **Move to subdeck** column: ticked from **0.90**, unticked below. Move to subdeck moves the ticked
+     ones too; change the ticks as you like.
    - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so these
      results come from the offline matcher. Click Find matches again once you're back online.
    - **Offline (grey):** only when SapBERT isn't set up (`sapbert_url` empty); nothing leaves your computer.
 
-   **Advanced** (bottom right, folded away) lets you change both cutoffs for this window (the results update at
+   **Advanced** (bottom right, folded away) lets you change both numbers for this window (the results update at
    once; the next window starts at 0.70 / 0.90 again) and has a box that shows the **Show in Browser** and
    **Copy results** buttons.
 
@@ -127,31 +125,6 @@ Comparing whole cards beat comparing answers alone, and beat word and synonym ta
 topic score on real cards. Embeddings rate related but different findings (hyperkalemia vs hypokalemia) as close,
 so some related matches get through. Refit with `scripts/fit_concept_match.py`; the model files are made
 by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
-
-## Find AnKing cards for a PDF
-
-**AIConnector > Find AnKing cards for a PDF...** does the same for a PDF (lecture slides, notes, a review chapter)
-instead of one of your decks:
-
-1. Click **Choose PDF...**. The PDF's text is read (with pypdf, bundled in `pdf_bundle/` since Anki has no PDF
-   reader) and cut into card-sized passages of a sentence or two. Page numbers and headers/footers that repeat on
-   most pages are left out. A scanned PDF (pictures of pages) has no text: run it through OCR first.
-2. Optionally tick the systems the PDF covers, then click **Find matches**. **This needs internet: with no
-   Wi-Fi it stops and says so** (the deck window falls back to offline matching; the PDF window doesn't).
-   Each passage is compared with all of AnKing by **SapBERT in the cloud**, the same service and the same
-   `sapbert_url` / `sapbert_min_score` settings as Find matching AnKing cards (through your relay, so there is no
-   token to set). Only AnKing notes **in your AnKing deck that carry a Step 1 tag** (for example
-   `#AK_Step1_v12::...`) count. The table shows each passage with its page and its best match.
-3. A **Cutoff** box (the same setting as in the deck window, `sapbert_min_score`) sets the SapBERT score a match
-   needs; changing it updates the table at once without asking SapBERT again. A passage keeps every Step 1 match
-   at or above the cutoff (the table shows the best, with "+N more" under it). Nothing goes to an AI.
-4. **Move to subdeck** (on right after Find matches) moves all the kept AnKing cards into a new subdeck named after the PDF: matches for
-   `Cardio lecture 3.pdf` go to `AnKing Step Deck::Cardio lecture 3`. It asks first and is one **Edit > Undo**
-   step; the same rules as for decks apply (only cards directly in the AnKing deck move).
-
-Reading the PDF is offline and never changes the collection; matching needs internet. Only the PDF's passages are
-sent, never your own decks. `tests/test_pdf_finder.py` covers it end to end with real PDFs (written by `tests/pdf_maker.py`) and a fake
-SapBERT service.
 
 ## AI sidebar: Explain
 
@@ -327,7 +300,7 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Connection Status: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
-- `anking_finder.py` – AIConnector > Find matching AnKing cards. `pdf_finder.py` – Find AnKing cards for a PDF (reuses anking_finder and the SapBERT cloud matcher; `pdf_bundle/` is the vendored pypdf). `anking_concept.py` is its second pass, the
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_concept.py` is its second pass, the
   concept check, and `anking_embed.py` runs the two bundled embedding models (stdlib only, no Anki). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.

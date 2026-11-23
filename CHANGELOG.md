@@ -5,14 +5,15 @@ Each version's section becomes the "What's new" part of its GitHub release.
 ## Unreleased
 
 - **Find matching AnKing cards is simpler.** It always uses SapBERT in the cloud (the "Use SapBERT in the cloud"
-  box is gone), so the menu item is greyed out, reading "(needs internet)", while Anki can't reach the matching
-  service. Matches are kept from a score of **0.70**; AnKing cards already in another subdeck need **0.90** and come
-  ticked in the **Move to subdeck** column, so one click moves them too. Shorter, plain-language wording throughout.
-- **Advanced** (folded away at the bottom of the window): change both cutoffs for that window, and show the
+  box is gone), so the menu item only shows while Anki can reach the matching service. Matches are kept from a
+  score of **0.70**; AnKing cards already in another subdeck are shown too, ticked in the **Move to subdeck**
+  column from **0.90** (so one click moves them) and unticked below. Shorter, plain-language wording throughout.
+- **Advanced** (folded away at the bottom of the window): change both numbers for that window, and show the
   **Show in Browser** and **Copy results** buttons, which are now hidden by default.
+- **Find AnKing cards for a PDF is removed** (its menu item, `pdf_finder.py`, and the bundled pypdf), and with it the
+  `sapbert_min_score` setting it used.
 
-- **Revert last AnKing subdeck move** (AIConnector menu): before each **Move to subdeck** (in Find matching AnKing
-  cards or Find AnKing cards for a PDF), the add-on remembers which deck each of those cards was in. The new menu item
+- **Revert last AnKing subdeck move** (AIConnector menu): before each **Move to subdeck**, the add-on remembers which deck each of those cards was in. The new menu item
   puts them back and removes the subdeck the move created if it's left empty, as one Edit > Undo step. Only the most
   recent move is kept (card and deck ids only, a few KB); each new move replaces it, and reverting deletes it.
 

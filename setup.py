@@ -9,8 +9,6 @@ anki-plus.mcpb extension instead, which works without the internet.
 "Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
 (anking_finder.py).
 
-"Find AnKing cards for a PDF...": the same, but for a PDF (lecture slides, notes) instead of a deck; only Step 1 tagged
-AnKing notes count, and matches move into a subdeck named after the PDF (pdf_finder.py).
 
 "AI sidebar", "Explain in AI sidebar" and "AI sidebar settings...": ChatGPT, Claude or Gemini beside the
 reviewer (sidebar.py). The AI is chosen in the settings window, so the sidebar itself is only the chat.
@@ -518,18 +516,17 @@ def _show_anking_window() -> None:
     anking_finder.show_window()
 
 
-# "Find matching AnKing cards" uses SapBERT in the cloud by default, so the menu item is only clickable while this
-# computer can reach that service (any internet connection: Wi-Fi or cable). Checked in the background when the add-on
+# "Find matching AnKing cards" uses SapBERT in the cloud by default, so the menu item is only in the menu while this
+# computer can reach that service (any internet connection: Wi-Fi or cable); offline it disappears. Checked in the background when the add-on
 # starts and each time the AIConnector menu opens; the menu never waits for it.
 ANKING_TITLE = "Find matching AnKing cards..."
-ANKING_OFFLINE_TITLE = "Find matching AnKing cards (needs internet)"
 _anking_action: Any = None
 _online_check: threading.Thread | None = None
 
 
 def _sapbert_address() -> tuple[str, int] | None:
     """(host, port) of the SapBERT service, or None when SapBERT isn't set up (then the finder matches offline and
-    needs no internet, so its menu item is always clickable)."""
+    needs no internet, so its menu item is always shown)."""
     import urllib.parse
 
     config = _config()
@@ -558,8 +555,7 @@ def _can_reach(address: tuple[str, int]) -> bool:
 def _set_anking_online(online: bool) -> None:
     if _anking_action is None:
         return
-    _anking_action.setEnabled(online)
-    _anking_action.setText(ANKING_TITLE if online else ANKING_OFFLINE_TITLE)
+    _anking_action.setVisible(online)
 
 
 def check_online() -> None:
@@ -596,12 +592,6 @@ def _update_revert_action(action: Any) -> None:
         action.setEnabled(True)
 
 
-def _show_pdf_window() -> None:
-    from . import pdf_finder
-
-    pdf_finder.show_window()
-
-
 def update_menu() -> None:
     """"Connection Status" only makes sense once ChatGPT/Claude access has been turned on."""
     if _check_action is not None:
@@ -628,16 +618,13 @@ def add_menu() -> QMenu:
     menu.addAction(anking_action)
     _anking_action = anking_action
     if _sapbert_address() is not None:
-        anking_action.setEnabled(False)   # until the first check (a moment after startup) says the service is reachable
+        anking_action.setVisible(False)   # until the first check (a moment after startup) says the service is reachable
     menu.aboutToShow.connect(check_online)
     revert_action = QAction("Revert last AnKing subdeck move...", menu)
     revert_action.setToolTip("Put the AnKing cards back where they were before the last Move to subdeck")
     revert_action.triggered.connect(_revert_anking_move)
     menu.addAction(revert_action)
     menu.aboutToShow.connect(lambda: _update_revert_action(revert_action))
-    pdf_action = QAction("Find AnKing cards for a PDF...", menu)
-    pdf_action.triggered.connect(_show_pdf_window)
-    menu.addAction(pdf_action)
     menu.addSeparator()
     sidebar.add_menu_items(menu)
     update_menu()
