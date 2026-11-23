@@ -399,6 +399,10 @@ for bad in (0, 5, -1):
     check(f"answer_card rating {bad} refused", lambda: call("answer_card", {"card_id": e1c, "rating": bad}), "rating must be 1-4")
 check("answer_card unknown card refused", lambda: call("answer_card", {"card_id": 1, "rating": 3}), "Card not found")
 check("cards_set_due bad spec raises", lambda: raises(lambda: call("cards_set_due", {"card_ids": [e1c], "days": "abc"})))
+call("cards_set_due", {"card_ids": [e1c], "days": "100000000"})   # Anki accepts it: due past the year 9999
+check("get_cards on a card due past the year 9999 works (no due_date, no OverflowError)", lambda: (lambda c: "due_date" not in c and c["due_in_days"] == 100000000)(call("get_cards", {"card_ids": [e1c]})[0]) or 1/0)
+check("... and search_cards including that card works", lambda: call("search_cards", {"query": f"cid:{e1c}"})["returned"] == 1 or 1/0)
+call("undo", {})
 call("cards_suspend", {"card_ids": [e1c]})
 check("suspend", lambda: (col.get_card(e1c).queue == -1) or 1/0)
 call("cards_suspend", {"card_ids": [e1c], "suspend": False})
