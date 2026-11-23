@@ -169,9 +169,11 @@ def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
     """Delete the saved sign-in, retrying until it's gone. Chromium keeps writing to the folder for a moment after the
     sidebar closes (seconds on a slow machine): a delete can fail half way, or the folder can come back right after
     it. So keep trying every half second until it's gone and stays gone, for up to 30 seconds. If that runs out, the
-    marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again (opening
-    it already deleted the folder, and its new browser now owns it)."""
-    if _dock is not None:
+    marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again with
+    "Keep me signed in" on (opening it already deleted the folder, and its new browser now owns it). A sidebar opened
+    with it off keeps nothing on disk and doesn't own the folder, so the deleting goes on: otherwise the closed
+    browser's last writes would leave the saved sign-in behind."""
+    if _dock is not None and not _dock.profile.isOffTheRecord():
         return
     gone = _forget_saved_sign_in()
     if waited_ms >= FORGET_RETRY_FOR_MS:
