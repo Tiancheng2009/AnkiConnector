@@ -94,6 +94,13 @@ def sent(name):
     if "text" in r:
         r["text"] = flat(r["text"])
     return r
+where = steps.get("where it lives") or {}
+check("in real Anki: Tools > 🤖 AI sidebar has the sidebar's entries",
+      where.get("tools_submenu") == ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...",
+                                     "Sign out of AI sidebar..."], where)
+check("and none are in the AIConnector menu", where.get("in_aiconnector_menu") == [], where)
+check("an AI link is in Anki's top toolbar", (where.get("toolbar_link") or {}).get("text") == "AI", where)
+check("clicking it opens the sidebar", (steps.get("toolbar link opens it") or {}).get("open") is True)
 check("Explain is in the bottom bar, right after Edit",
       (steps.get("button in the bottom bar") or {}).get("result") == {"text": "Explain", "nextToEdit": True})
 check("plain card sent", sent("1 plain card: button").get("text") == PROMPT + "What does the mitral valve prevent?")

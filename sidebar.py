@@ -4,7 +4,7 @@ and images) into the chat and sends it. No API key: the user signs in to the cha
 stays signed in.
 
 - The panel is only the chat site itself, so it looks and works like the normal chat. Which AI, the text put before
-  the card, and whether the panel opens on its own are chosen in AIConnector > AI sidebar settings....
+  the card, and whether the panel opens on its own are chosen in Tools > 🤖 AI sidebar > AI sidebar settings....
 - The card goes in like the user pasting by hand: it goes onto the clipboard, the chat box is focused, and Qt
   WebEngine pastes it, so the site handles it as an ordinary paste (images included). The user's clipboard is put
   back afterwards. If the text didn't land, sidebar_paste.js types it in instead. Then Enter is pressed in the box,
@@ -14,9 +14,6 @@ stays signed in.
   stop matching, the most likely text box on the page is used meanwhile.
 
 Nothing here loads Qt WebEngine until the panel is first opened.
-
-Shelved for now (ENABLED = False): none of it shows in Anki. No menu entries, no Explain button, no shortcut, and it
-never opens by itself. The code and its tests stay (the tests turn it on), so it can come back by setting ENABLED.
 """
 
 from __future__ import annotations
@@ -29,13 +26,10 @@ from typing import Any, Callable
 
 from aqt import gui_hooks, mw
 from aqt.qt import (QAction, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QEvent,
-                    QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMimeData, QTimer, Qt, QVBoxLayout, QWidget)
+                    QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMenu, QMimeData, QTimer, Qt, QVBoxLayout,
+                    QWidget)
 
 from . import card_front, sidebar_sites
-
-# False: the AI sidebar is hidden (not in the AIConnector menu, no Explain button in the reviewer, no shortcut, never
-# opens when reviewing). True brings it all back. The tests set it to True to keep testing the feature.
-ENABLED = False
 
 ADDON_KEY = __name__.split(".")[0]
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -63,6 +57,7 @@ SIDEBAR_START_WIDTH = 480  # the panel's usual width (the daily site check looks
 _dock: Any = None
 _sites: dict | None = None
 _menu_actions: dict[str, QAction] = {}
+_tools_menu: Any = None
 
 
 # ---------------------------------------------------------------- settings
@@ -992,10 +987,29 @@ def show_settings() -> None:
 
 # ---------------------------------------------------------------- menu and hooks
 
-def add_menu_items(menu: Any) -> None:
-    """The AI sidebar's entries in the AIConnector menu (none while it's shelved, see ENABLED)."""
-    if not ENABLED:
-        return
+# Laid out like AnkiTerminator's: not in the add-on's own AIConnector menu, but in a submenu of Anki's Tools menu,
+# plus an "AI" link in Anki's top toolbar (after Sync) that opens the sidebar.
+MENU_TITLE = "🤖 AI sidebar"
+TOOLBAR_LABEL = "AI"
+TOOLBAR_ID = "aic-sidebar-toolbar"
+TOOLBAR_CMD = "aiconnector_sidebar_toolbar_clicked"
+TOOLBAR_INDEX = 5  # after Decks, Add, Browse, Stats and Sync
+
+
+def tools_menu() -> QMenu:
+    """Tools > 🤖 AI sidebar, made the first time it's needed."""
+    global _tools_menu
+    if not isinstance(_tools_menu, QMenu):
+        _tools_menu = QMenu(MENU_TITLE, mw)
+        mw.form.menuTools.addMenu(_tools_menu)
+    return _tools_menu
+
+
+def add_menu_items(menu: Any = None) -> None:
+    """The AI sidebar's entries, in Tools > 🤖 AI sidebar (or the menu given)."""
+    if _menu_actions:
+        return  # already added
+    menu = menu if menu is not None else tools_menu()
     show_action = QAction("AI sidebar", menu)
     show_action.setCheckable(True)
     show_action.toggled.connect(toggle)
@@ -1011,6 +1025,20 @@ def add_menu_items(menu: Any) -> None:
     sign_out_action.triggered.connect(lambda: sign_out(True))
     menu.addAction(sign_out_action)
     _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action)
+
+
+def _toolbar_clicked() -> None:
+    show(True)
+
+
+def _toolbar_link(links: list, toolbar: Any) -> None:
+    """The "AI" link in Anki's top toolbar, like AnkiTerminator's: it opens the sidebar."""
+    try:
+        link = toolbar.create_link(TOOLBAR_CMD, TOOLBAR_LABEL, _toolbar_clicked,
+                                   tip=f"Open the AI sidebar (Explain: {_shortcut()})", id=TOOLBAR_ID)
+        links.insert(min(TOOLBAR_INDEX, len(links)), link)
+    except Exception as e:  # noqa: BLE001 - never break Anki's toolbar
+        print(f"AI Assistant Connector: could not add the AI link to the toolbar: {e}")
 
 
 # The "Explain" button, put next to Edit in the review screen's bottom bar.
@@ -1080,11 +1108,16 @@ def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tup
     return True, None
 
 
+def init_toolbar() -> None:
+    """Called when the add-on loads, before Anki's main window (and its top toolbar) is drawn."""
+    if _toolbar_link not in gui_hooks.top_toolbar_did_init_links._hooks:
+        gui_hooks.top_toolbar_did_init_links.append(_toolbar_link)
+
+
 def init() -> None:
-    """The Explain button, its click handler, opening when reviewing and remembering the card's front. Nothing while
-    the sidebar is shelved (see ENABLED): then it never shows up anywhere in Anki."""
-    if not ENABLED:
-        return
+    """Tools > 🤖 AI sidebar, the Explain button and opening when reviewing. The toolbar's AI link is hooked in
+    earlier (init_toolbar), when the add-on loads, so it's there the first time Anki draws the toolbar."""
+    add_menu_items()
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.webview_will_set_content.append(_bottom_bar_button)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)
