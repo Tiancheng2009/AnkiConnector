@@ -13,7 +13,8 @@ anki-plus.mcpb extension instead, which works without the internet.
 AnKing notes count, and matches move into a subdeck named after the PDF (pdf_finder.py).
 
 "AI sidebar", "Explain in AI sidebar" and "AI sidebar settings...": ChatGPT, Claude or Gemini beside the
-reviewer (sidebar.py). The AI is chosen in the settings window, so the sidebar itself is only the chat.
+reviewer (sidebar.py). The AI is chosen in the settings window, so the sidebar itself is only the chat. Shelved for
+now: these entries are only added when sidebar.ENABLED is True (it's False).
 """
 
 from __future__ import annotations
@@ -550,8 +551,9 @@ def add_menu() -> QMenu:
     pdf_action = QAction("Find AnKing cards for a PDF...", menu)
     pdf_action.triggered.connect(_show_pdf_window)
     menu.addAction(pdf_action)
-    menu.addSeparator()
-    sidebar.add_menu_items(menu)
+    if sidebar.ENABLED:  # the AI sidebar is shelved for now: no entries, and no separator left dangling
+        menu.addSeparator()
+        sidebar.add_menu_items(menu)
     update_menu()
     help_menu = getattr(mw.form, "menuHelp", None)
     if help_menu is not None:

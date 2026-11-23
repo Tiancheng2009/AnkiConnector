@@ -143,6 +143,10 @@ SapBERT service.
 
 ## AI sidebar: Explain
 
+> **Shelved for now: hidden in Anki.** The AI sidebar isn't in the AIConnector menu, and there's no Explain button
+> or shortcut in the reviewer. The code is still in the add-on, untouched and tested, so it can come back
+> (`ENABLED = True` in `sidebar.py`). What follows describes it for when it does.
+
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
 
 1. **Pick your AI:** **AIConnector > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you

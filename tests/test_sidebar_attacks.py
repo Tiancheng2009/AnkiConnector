@@ -122,6 +122,7 @@ for path in glob.glob(os.path.join(ROOT, "*.js")):
     os.symlink(path, os.path.join(sidebar.HERE, os.path.basename(path)))
 for site in sidebar_sites.SITES.values():
     site["url"] = "about:blank"
+sidebar.ENABLED = True  # shelved (hidden) in the add-on for now; these attacks test the feature itself
 setup.add_menu()
 sidebar.init()
 

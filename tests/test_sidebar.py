@@ -163,8 +163,32 @@ for desc, mutate in [("missing site", lambda d: d["sites"].pop("gemini")),
 
 # ---------------------------------------------------------------- menu
 
-print("menu")
+print("shelved: hidden from Anki by default")
+from aqt import gui_hooks
+check("the sidebar is shelved (ENABLED is False)", sidebar.ENABLED is False)
 setup.add_menu()
+labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
+check("no AI sidebar entries in the AIConnector menu", not any("sidebar" in t.lower() for t in labels), labels)
+check("the menu doesn't end with a dangling separator", not mw.form.menuAIConnector.actions()[-1].isSeparator())
+sidebar.init()
+check("no Explain button, click handler, auto-open or card capture is hooked in",
+      sidebar._bottom_bar_button not in gui_hooks.webview_will_set_content._hooks
+      and sidebar._on_js_message not in gui_hooks.webview_did_receive_js_message._hooks
+      and sidebar._on_state_change not in gui_hooks.state_did_change._hooks
+      and sidebar._remember_front not in gui_hooks.reviewer_did_show_question._hooks)
+before = (mw.state, dict(config))
+sidebar._save_config(sidebar_show_when_reviewing=True)
+mw.state = "review"
+gui_hooks.state_did_change("review", "overview")
+check("starting to review doesn't open it, even with sidebar_show_when_reviewing on", sidebar._dock is None)
+mw.state = before[0]
+config.clear(); config.update(before[1])
+check("no shortcut is taken", sidebar._menu_actions == {})
+
+# The rest of this suite tests the feature itself, so it can come back: turn it on.
+print("menu")
+sidebar.ENABLED = True
+sidebar.add_menu_items(mw.form.menuAIConnector)
 sidebar.init()
 labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
 check("menu has the sidebar, Explain, settings and sign out",
