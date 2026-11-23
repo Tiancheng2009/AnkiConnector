@@ -1186,6 +1186,10 @@ def update_deck_options(col, a):
            and any(isinstance(x, (int, float)) and x <= 0 for x in changes[s]["delays"])]
     if bad:
         raise ToolError(f"Steps must be greater than 0 minutes ({', '.join(bad)}). Nothing was changed.")
+    twins = _key_twins(conf, changes)
+    if twins:
+        # Anki would keep "perday" or "New" as an extra, unused key and leave the real option as it was.
+        raise ToolError(f"Option names are case-sensitive: {', '.join(twins)}. Nothing was changed.")
     _merge(conf, changes)
     message, stored = _preset_message(conf)
     # Anki quietly stores 0 or [] for a value of the wrong type (perDay "30", delays "1 10"): check what it kept.
@@ -1231,6 +1235,20 @@ def _save_preset(col, message: Any, did: int) -> None:
         if k in fields and hasattr(now, k):   # keep these collection-wide settings as they are
             setattr(req, k, getattr(now, k))
     col.decks.update_deck_configs(req)
+
+
+def _key_twins(conf: dict, changes: dict, prefix: str = "") -> list[str]:
+    """Keys in `changes` that aren't in the preset but differ from one of its keys only in case or spaces."""
+    twins = []
+    for k, v in changes.items():
+        if k in conf:
+            if isinstance(v, dict) and isinstance(conf[k], dict):
+                twins += _key_twins(conf[k], v, f"{prefix}{k}.")
+            continue
+        real = next((x for x in conf if str(x).strip().casefold() == str(k).strip().casefold()), None)
+        if real is not None:
+            twins.append(f"{prefix}{k} (did you mean {prefix}{real}?)")
+    return twins
 
 
 def _not_stored(changes: dict, stored: dict, prefix: str = "") -> list[str]:
