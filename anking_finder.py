@@ -27,7 +27,11 @@ and shaded), so every row stands for exactly one AnKing note. Each result row wh
 SapBERT matches scoring SUBDECK_CUTOFF or more; unticked below that and for offline matches; rows whose match is not in
 a subdeck have none). Ticking it only selects the match: nothing moves until "Move to subdeck" is clicked,
 which then moves the ticked matches out of their subdeck into the target subdeck together with the cards still in the master deck.
-Before moving it saves which deck each of those cards is in (ids only, one small file in user_files that the next move
+The same click also tidies your own deck (the one(s) you picked): a card of yours that has a matching AnKing card (a
+row whose match is in your AnKing deck) is suspended, since AnKing covers it, and a card with no matching AnKing card
+is unsuspended, so you study it yourself. Only cards in the picked deck(s) change; already-suspended / unsuspended
+cards are left as they are, and unsuspending never releases a buried card.
+Before moving it saves which deck each of those cards is in, and which of your cards it suspends or unsuspends (ids only, one small file in user_files that the next move
 replaces), so AIConnector > Revert last AnKing subdeck move can put the most recent move back even after other edits.
 
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
@@ -523,6 +527,44 @@ def add_ticked(col: Any, plan: dict, entries: list[dict]) -> None:
     plan["existing"] = [t for t in plan["move"] if col.decks.id_for_name(t)]
 
 
+def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[int] | list[int]) -> dict:
+    """For your own deck(s): which cards Move to subdeck suspends and which it unsuspends, without changing anything.
+    A card of a note with a matching AnKing card (note id in matched) is suspended; a card of a note without one is
+    unsuspended. Only cards in the given decks (and their subdecks) count, and only cards whose state would change:
+    {"suspend": [card ids not suspended yet], "unsuspend": [card ids suspended now]}"""
+    from anki.collection import SearchNode
+
+    out: dict[str, list[int]] = {"suspend": [], "unsuspend": []}
+    wanted = {int(n) for n in note_ids}
+    matched = {int(n) for n in matched}
+    cids: set[int] = set()
+    for deck in dict.fromkeys(d for d in decks if d):
+        cids.update(int(c) for c in col.find_cards(col.build_search_string(SearchNode(deck=deck))))
+    ordered = sorted(cids)
+    for start in range(0, len(ordered), 500):
+        chunk = ",".join(map(str, ordered[start:start + 500]))
+        for cid, nid, queue in col.db.all(f"select id, nid, queue from cards where id in ({chunk}) order by id"):
+            if int(nid) not in wanted:
+                continue
+            if int(nid) in matched:
+                if queue != -1:
+                    out["suspend"].append(int(cid))
+            elif queue == -1:
+                out["unsuspend"].append(int(cid))
+    return out
+
+
+def set_suspended(col: Any, suspend: list[int], unsuspend: list[int]) -> None:
+    """Suspend / unsuspend cards. Unsuspending touches only suspended cards, so a buried card stays buried."""
+    if suspend:
+        col.sched.suspend_cards(list(suspend))
+    if unsuspend:
+        alive = ",".join(str(int(c)) for c in unsuspend)
+        still = [int(c) for c in col.db.list(f"select id from cards where id in ({alive}) and queue = -1")]
+        if still:
+            col.sched.unsuspend_cards(still)
+
+
 def move_note_cards(col: Any, entry: dict, back: bool = False) -> int:
     """Move one row's cards into its target subdeck (creating it if missing), or back to where they were. One undo step."""
     pos = col.add_custom_undo_entry(UNDO_LABEL)
@@ -544,9 +586,12 @@ def move_note_cards(col: Any, entry: dict, back: bool = False) -> int:
 def move_text(plan: dict) -> str:
     """The confirmation question for a plan."""
     n = sum(len(c) for c in plan["move"].values())
-    lines = [f"Move {n} matched AnKing card{'s' if n != 1 else ''} into "
-             + ", ".join(f'"{t}"' for t in plan["move"]) + "?"]
-    lines += _deck_note(plan)
+    lines = []
+    if plan["move"]:
+        lines.append(f"Move {n} matched AnKing card{'s' if n != 1 else ''} into "
+                     + ", ".join(f'"{t}"' for t in plan["move"]) + "?")
+        lines += _deck_note(plan)
+    lines += _suspend_note(plan, ask=not plan["move"])
     lines += _left_alone(plan)
     lines.append("To undo: Edit > Undo, or later AIConnector > Revert last AnKing subdeck move.")
     return "\n\n".join(lines)
@@ -566,6 +611,29 @@ def _deck_note(plan: dict) -> list[str]:
     return out
 
 
+def _suspend_note(plan: dict, ask: bool = False, done: bool = False) -> list[str]:
+    """What happens to your own cards: suspended (they have a matching AnKing card) / unsuspended (they don't)."""
+    s, u = len(plan.get("suspend", [])), len(plan.get("unsuspend", []))
+    parts = []
+    if s:
+        parts.append(f"{'suspended' if done else 'suspend'} {s} card{'s' if s != 1 else ''} of yours that "
+                     f"{'have' if s != 1 else 'has'} a matching AnKing card")
+    if u:
+        parts.append(f"{'unsuspended' if done else 'unsuspend'} {u} card{'s' if u != 1 else ''} of yours with no "
+                     "matching AnKing card")
+    if not parts:
+        return []
+    text = " and ".join(parts)
+    if done:
+        return [text[0].upper() + text[1:] + "."]
+    return [(text[0].upper() + text[1:] + "?") if ask else ("Also " + text + ".")]
+
+
+def has_changes(plan: dict) -> bool:
+    """Does Move to subdeck have anything to do: cards to move, or your cards to suspend / unsuspend?"""
+    return bool(plan["move"] or plan.get("suspend") or plan.get("unsuspend"))
+
+
 def _left_alone(plan: dict) -> list[str]:
     out = []
     if plan["already"]:
@@ -580,8 +648,9 @@ def _left_alone(plan: dict) -> list[str]:
 
 
 def execute_move(col: Any, plan: dict) -> int:
-    """Move the cards as planned, as one undo step. Returns how many cards moved."""
-    if not plan["move"]:
+    """Move the cards as planned, and suspend / unsuspend your own cards as planned, as one undo step. Returns how
+    many cards moved."""
+    if not has_changes(plan):
         return 0
     pos = col.add_custom_undo_entry(UNDO_LABEL)
     moved = 0
@@ -591,6 +660,7 @@ def execute_move(col: Any, plan: dict) -> int:
             did = col.decks.id_for_name(target) or col.decks.id(target)
             col.set_deck(cids, int(did))
             moved += len(cids)
+        set_suspended(col, plan.get("suspend", []), plan.get("unsuspend", []))
     finally:
         col.merge_undo_entries(pos)
     return moved
@@ -614,7 +684,9 @@ def snapshot_move(col: Any, plan: dict) -> dict:
         for cid, did in col.db.all(f"select id, did from cards where id in ({chunk})"):
             cards[str(int(cid))] = int(did)
     return {"collection": os.path.abspath(col.path), "cards": cards,
-            "created": [t for t in plan["move"] if not col.decks.id_for_name(t)]}
+            "created": [t for t in plan["move"] if not col.decks.id_for_name(t)],
+            "suspended": [int(c) for c in plan.get("suspend", [])],
+            "unsuspended": [int(c) for c in plan.get("unsuspend", [])]}
 
 
 def save_snapshot(snapshot: dict, path: str | None = None) -> None:
@@ -638,7 +710,7 @@ def load_snapshot(col: Any, path: str | None = None) -> dict | None:
             snap = json.load(f)
     except (OSError, ValueError):
         return None
-    if not isinstance(snap, dict) or not snap.get("cards") \
+    if not isinstance(snap, dict) or not (snap.get("cards") or snap.get("suspended") or snap.get("unsuspended")) \
             or snap.get("collection") != os.path.abspath(col.path):
         return None
     return snap
@@ -654,7 +726,7 @@ def clear_snapshot(path: str | None = None) -> None:
 def move_and_remember(col: Any, plan: dict) -> int:
     """Save how the AnKing deck looks now (replacing the last move's snapshot), then move, so the menu can revert the
     most recent move."""
-    if plan["move"]:
+    if has_changes(plan):
         try:
             save_snapshot(snapshot_move(col, plan))
         except Exception:  # noqa: BLE001 - not being able to revert later must not stop the move
@@ -665,8 +737,15 @@ def move_and_remember(col: Any, plan: dict) -> int:
 def revert_text(snap: dict) -> str:
     """The confirmation question for reverting."""
     n = len(snap["cards"])
-    lines = [f"Put {n} AnKing card{'s' if n != 1 else ''} back where {'they were' if n != 1 else 'it was'} "
-             "before the last Move to subdeck?"]
+    lines = []
+    if n:
+        lines.append(f"Put {n} AnKing card{'s' if n != 1 else ''} back where {'they were' if n != 1 else 'it was'} "
+                     "before the last Move to subdeck?")
+    s, u = len(snap.get("suspended", [])), len(snap.get("unsuspended", []))
+    if s or u:
+        what = " and ".join(p for p in (s and f"unsuspend the {s} card{'s' if s != 1 else ''} of yours it suspended",
+                                        u and f"suspend again the {u} card{'s' if u != 1 else ''} of yours it unsuspended") if p)
+        lines.append(("Also " if n else "") + (what if n else what[0].upper() + what[1:]) + ("." if n else "?"))
     if snap.get("created"):
         lines.append("Removes the subdeck" + ("s " if len(snap["created"]) != 1 else " ")
                      + ", ".join(f'"{t}"' for t in snap["created"]) + " it created, if left empty.")
@@ -677,13 +756,27 @@ def revert_text(snap: dict) -> str:
 def revert_move(col: Any, snap: dict) -> dict:
     """Put the snapshot's cards back into the decks they were in, then remove the subdecks that move created if they
     are empty now (no cards, no subdecks of their own). One undo step. Cards or decks deleted since are skipped.
-    {"moved": cards put back, "removed": [deck names removed], "skipped": cards that couldn't go back}"""
-    out: dict[str, Any] = {"moved": 0, "removed": [], "skipped": 0}
+    The cards of yours it suspended are unsuspended again (if still suspended) and those it unsuspended are suspended
+    again. {"moved": cards put back, "removed": [deck names removed], "skipped": cards that couldn't go back,
+            "unsuspended": cards of yours unsuspended again, "suspended": cards of yours suspended again}"""
+    out: dict[str, Any] = {"moved": 0, "removed": [], "skipped": 0, "unsuspended": 0, "suspended": 0}
     by_deck: dict[int, list[int]] = {}
     for cid, did in snap["cards"].items():
         by_deck.setdefault(int(did), []).append(int(cid))
     pos = col.add_custom_undo_entry(REVERT_LABEL)
     try:
+        for key, queue_now in (("suspended", "queue = -1"), ("unsuspended", "queue >= 0")):
+            ids = [int(c) for c in snap.get(key, [])]
+            if not ids:
+                continue
+            now = [int(c) for c in col.db.list(
+                f"select id from cards where id in ({','.join(map(str, ids))}) and {queue_now}")]
+            if key == "suspended" and now:
+                col.sched.unsuspend_cards(now)
+                out["unsuspended"] = len(now)
+            elif now:
+                col.sched.suspend_cards(now)
+                out["suspended"] = len(now)
         for did, cids in by_deck.items():
             alive = [int(c) for c in col.db.list(f"select id from cards where id in ({','.join(map(str, cids))})")]
             out["skipped"] += len(cids) - len(alive)
@@ -707,7 +800,14 @@ def revert_move(col: Any, snap: dict) -> dict:
 
 def reverted_text(result: dict) -> str:
     n = result["moved"]
-    lines = [f"Put {n} card{'s' if n != 1 else ''} back where {'they were' if n != 1 else 'it was'}."]
+    lines = [f"Put {n} card{'s' if n != 1 else ''} back where {'they were' if n != 1 else 'it was'}."] if n \
+        or not (result.get("unsuspended") or result.get("suspended")) else []
+    if result.get("unsuspended"):
+        n_u = result["unsuspended"]
+        lines.append(f"Unsuspended {n_u} card{'s' if n_u != 1 else ''} of yours again.")
+    if result.get("suspended"):
+        n_s = result["suspended"]
+        lines.append(f"Suspended {n_s} card{'s' if n_s != 1 else ''} of yours again.")
     if result["removed"]:
         lines.append("Removed " + ", ".join(result["removed"]) + ".")
     if result["skipped"]:
@@ -745,7 +845,9 @@ def revert_last_move() -> None:
 
 def done_text(moved: int, plan: dict) -> str:
     """The headline after moving."""
-    lines = [f"Moved {moved} card{'s' if moved != 1 else ''} into " + ", ".join(plan["move"]) + "."]
+    lines = [f"Moved {moved} card{'s' if moved != 1 else ''} into " + ", ".join(plan["move"]) + "."] \
+        if plan["move"] else []
+    lines += _suspend_note(plan, done=True)
     lines += [("(That subdeck already existed; no new deck was made.)" if len(plan["move"]) == 1
                else "(Existing subdecks were reused; no duplicates were made.)")
               ] if plan["move"] and all(t in plan.get("existing", []) for t in plan["move"]) else []
@@ -929,7 +1031,8 @@ def show_window() -> None:
     layout = QVBoxLayout(dialog)
 
     intro = QLabel("Pick your deck and click Find matches. Then Move to subdeck puts the matching AnKing cards "
-                   "into an AnKing subdeck named after your deck.")
+                   "into an AnKing subdeck named after your deck, suspends your cards that have a matching AnKing "
+                   "card and unsuspends those that don't.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
     mode_banner = QLabel()
@@ -1196,6 +1299,11 @@ def show_window() -> None:
                 row_notes.append(None)
                 row_moves.append([])
                 row_ticked.append(False)
+        # Your notes with a matching AnKing card (one in your AnKing deck): their cards get suspended by Move to
+        # subdeck; the rest get unsuspended.
+        state["nids"] = list(nids)
+        state["matched_mine"] = {nids[i] for i, picks in enumerate(selection["per_card"])
+                                 if i < len(nids) and any(n in lookup for n in picks)}
         state["row_moves"] = row_moves
         state["row_ticked"] = row_ticked
         state["row_notes"] = row_notes
@@ -1211,9 +1319,12 @@ def show_window() -> None:
         if state["present"]:
             target_name = f"{anking[0]}::{state['deck']}" if anking else state["deck"]
             text += f'\nClick Move to subdeck to put them in "{target_name}".'
+        if texts:
+            text += ("\nIt also suspends your cards that have a matching AnKing card and unsuspends those that don't."
+                     if state["present"] else "\nClick Move to subdeck to unsuspend your cards with no matching AnKing card.")
         headline.setText(text)
         browse.setEnabled(bool(state["present"]))
-        move.setEnabled(bool(state["present"]))
+        move.setEnabled(bool(state["present"]) or bool(texts))
         copy.setEnabled(bool(rows))
 
     def run() -> None:
@@ -1226,6 +1337,8 @@ def show_window() -> None:
         systems = ticked()
         table.setRowCount(0)
         state["deck"] = deck
+        state["my_decks"] = [deck, second] if second else [deck]
+        state["nids"], state["matched_mine"] = [], set()
         browse.setEnabled(False)
         move.show()
         move.setEnabled(False)
@@ -1333,11 +1446,16 @@ def show_window() -> None:
             aqt.dialogs.open("Browser", mw, search=(browser_search(mw.col, anking, state["present"]),))
 
     def move_to_subdeck() -> None:
-        if state["running"] or mw.col is None or not state["present"]:
+        if state["running"] or mw.col is None or not (state["present"] or state.get("nids")):
             return
         plan = plan_move(mw.col, state["deck"], anking, state["present"])
         add_ticked(mw.col, plan, checked_entries())
-        if not plan["move"]:
+        try:
+            plan.update(plan_suspend(mw.col, state.get("my_decks", [state["deck"]]), state.get("nids", []),
+                                     state.get("matched_mine", set())))
+        except Exception:  # noqa: BLE001 - still move the AnKing cards
+            plan.update({"suspend": [], "unsuspend": []})
+        if not has_changes(plan):
             headline.setText("\n".join(["Nothing to move."] + _left_alone(plan)))
             move.setEnabled(False)
             return
