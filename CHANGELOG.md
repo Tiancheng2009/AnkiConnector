@@ -7,9 +7,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.
 
-- **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
-  stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
-  A page that isn't on the sidebar's list is blocked and named, so it can be added.
+- **The AI sidebar is hidden for now.** Its entries are gone from the AIConnector menu, and the reviewer has no
+  Explain button or shortcut. It may come back in a later version.
 
 - **Connecting Claude or ChatGPT is faster and doesn't fail on retries.** The Allow/Deny prompt in Anki now
   stays on top of your browser, and clicking Connect again replaces a prompt you missed instead of waiting behind it

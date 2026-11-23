@@ -68,7 +68,8 @@ Turn power saving off if the assistant's Anki actions are slow while Anki isn't 
 
 **AI sidebar** – ChatGPT, Claude or Gemini in a panel beside the reviewer, with a **Explain** button at the
 bottom of the review screen that asks the AI about the front of the card you're on. Easiest to change from
-**AIConnector > AI sidebar settings...**.
+**AIConnector > AI sidebar settings...**. *Shelved for now: the sidebar is hidden in Anki, so these settings do
+nothing until it comes back.*
 
 - **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
 - **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions: for a

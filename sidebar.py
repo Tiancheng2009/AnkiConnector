@@ -14,6 +14,9 @@ stays signed in.
   stop matching, the most likely text box on the page is used meanwhile.
 
 Nothing here loads Qt WebEngine until the panel is first opened.
+
+Shelved for now (ENABLED = False): none of it shows in Anki. No menu entries, no Explain button, no shortcut, and it
+never opens by itself. The code and its tests stay (the tests turn it on), so it can come back by setting ENABLED.
 """
 
 from __future__ import annotations
@@ -29,6 +32,10 @@ from aqt.qt import (QAction, QApplication, QCheckBox, QComboBox, QDialog, QDialo
                     QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMimeData, QTimer, Qt, QVBoxLayout, QWidget)
 
 from . import card_front, sidebar_sites
+
+# False: the AI sidebar is hidden (not in the AIConnector menu, no Explain button in the reviewer, no shortcut, never
+# opens when reviewing). True brings it all back. The tests set it to True to keep testing the feature.
+ENABLED = False
 
 ADDON_KEY = __name__.split(".")[0]
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -986,7 +993,9 @@ def show_settings() -> None:
 # ---------------------------------------------------------------- menu and hooks
 
 def add_menu_items(menu: Any) -> None:
-    """The AI sidebar's entries in the AIConnector menu."""
+    """The AI sidebar's entries in the AIConnector menu (none while it's shelved, see ENABLED)."""
+    if not ENABLED:
+        return
     show_action = QAction("AI sidebar", menu)
     show_action.setCheckable(True)
     show_action.toggled.connect(toggle)
@@ -1035,6 +1044,15 @@ BUTTON_JS = """
   css.textContent = "#aic-search-card-small{display:none;position:fixed;left:6px;bottom:6px;z-index:5}" +
                     "@media(max-width:583px){#aic-search-card-small{display:inline-block}}";
   document.head.appendChild(css);
+  // The side cells are narrow table cells with the answer buttons centred between them. A button added in the
+  // flow widens the left cell, which pushes the answer buttons to the right. So take it out of the flow: it sits
+  // just right of Edit, over the empty space, and takes no width from the cell.
+  if (edit) {
+    cell.style.position = "relative";
+    b.style.position = "absolute";
+    b.style.left = (edit.offsetLeft + edit.offsetWidth + 4) + "px";
+    b.style.top = edit.offsetTop + "px";
+  }
 })();
 </script>
 """
@@ -1063,6 +1081,10 @@ def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tup
 
 
 def init() -> None:
+    """The Explain button, its click handler, opening when reviewing and remembering the card's front. Nothing while
+    the sidebar is shelved (see ENABLED): then it never shows up anywhere in Anki."""
+    if not ENABLED:
+        return
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.webview_will_set_content.append(_bottom_bar_button)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)

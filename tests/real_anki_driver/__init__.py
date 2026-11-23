@@ -257,5 +257,8 @@ def start():
     run(narrow_check() if os.environ.get("DRIVER_MODE") == "size" else scenario())
 
 
+# The AI sidebar is shelved (hidden) in the add-on for now. This driver tests the feature itself, so it turns it on
+# before Anki's main window starts the add-on (add-ons load in folder order: claude_anki_mcp, then zz_driver).
+sb().ENABLED = True
 gui_hooks.profile_did_open.append(lambda: QTimer.singleShot(1500, start))
 QTimer.singleShot(240000, finish)  # safety net
