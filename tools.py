@@ -570,6 +570,13 @@ def _check_notetype(m: dict, before: dict | None = None) -> None:
             scratch.close(downgrade=False)
 
 
+def _css_text(css: Any) -> str:
+    """Anki saves CSS that isn't text (5, ["a"]) as an empty string: the note type's styling would be erased."""
+    if not isinstance(css, str):
+        raise ToolError(f"css must be text (got {type(css).__name__}). Nothing was changed.")
+    return css
+
+
 def _template(m: dict, name: Any) -> dict | None:
     """The template with this name. Anki treats names differing only in case as the same name (it would add
     "card 1" next to "Card 1" as "card 1+"), so fall back to a case-insensitive match."""
@@ -1367,7 +1374,7 @@ def create_note_type(col, a):
         tmpl["qfmt"], tmpl["afmt"] = t["front"], t["back"]
         mm.add_template(m, tmpl)
     if a.get("css"):
-        m["css"] = a["css"]
+        m["css"] = _css_text(a["css"])
     _check_notetype(m)
     out = mm.add_dict(m)
     nid = getattr(out, "id", None)
@@ -1393,7 +1400,7 @@ def update_note_type(col, a):
     if a.get("new_name"):
         m["name"] = a["new_name"]
     if a.get("css") is not None:
-        m["css"] = a["css"]
+        m["css"] = _css_text(a["css"])
     for t in a.get("templates") or []:
         tmpl = _template(m, t["name"])
         if tmpl is None:

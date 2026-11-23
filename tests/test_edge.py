@@ -326,6 +326,9 @@ check("field not added", lambda: ("X" not in col.models.field_names(col.models.b
 check("adding a template unconfirmed refused", lambda: call("update_note_type", {"name": "Basic", "templates": [{"name": "New", "front": "{{Back}}", "back": "x"}]}), "full sync")
 check("removing a template unconfirmed refused", lambda: call("update_note_type", {"name": "Basic", "remove_templates": ["Card 1"]}), "full sync")
 check("CSS edit needs no confirmation", lambda: call("update_note_type", {"name": "Basic", "css": ".card{color:red}"}))
+check("update_note_type css that isn't text is refused (Anki would save it as empty CSS)", lambda: call("update_note_type", {"name": "Basic", "css": 5}), "css must be text")
+check("... and the CSS is kept", lambda: (col.models._clear_cache(), col.models.by_name("Basic")["css"])[1] == ".card{color:red}" or 1/0)
+check("create_note_type css that isn't text is refused", lambda: call("create_note_type", {"name": "CssNum", "fields": ["A"], "templates": [{"name": "C", "front": "{{A}}", "back": "x"}], "css": ["a"]}), "css must be text")
 _ren = lambda front: {"name": "Basic", "templates": [{"name": "Card 1", "new_name": "Front Side", "front": front}], "confirm_full_sync": True}
 check("template rename works", lambda: call("update_note_type", _ren("{{Front}}"))["templates"] == ["Front Side"] or 1/0)
 check("repeating the rename is refused, not turned into a new template", lambda: call("update_note_type", _ren("{{Front}} {{Back}}")), "No template named Card 1")
