@@ -183,6 +183,16 @@ check("the AI choices are a single choice, ticking the one in use",
       and [k for k, a in ai_actions.items() if a.isChecked()] == [sidebar.chosen_site()],
       {k: a.isChecked() for k, a in ai_actions.items()})
 check("startup didn't open the sidebar or load a web page", sidebar._dock is None)
+start_ai = config.get("sidebar_ai")
+ai_actions["gemini"].trigger()
+check("choosing an AI in the menu before the sidebar is open saves it without opening the sidebar",
+      config["sidebar_ai"] == "gemini" and sidebar._dock is None and ai_actions["gemini"].isChecked())
+config["sidebar_ai"] = "claude"; sidebar.apply_config()  # as after Tools > Add-ons > Config
+check("a change made in the add-on's config moves the tick", ai_actions["claude"].isChecked()
+      and not ai_actions["gemini"].isChecked())
+sidebar.choose_ai("not-an-ai")
+check("an unknown AI is ignored", config["sidebar_ai"] == "claude" and ai_actions["claude"].isChecked())
+config["sidebar_ai"] = start_ai; sidebar.apply_config()
 from aqt import gui_hooks
 from aqt.toolbar import Toolbar
 check("the toolbar link is hooked in once", gui_hooks.top_toolbar_did_init_links._hooks.count(sidebar._toolbar_link) == 1)
