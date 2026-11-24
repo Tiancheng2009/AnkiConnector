@@ -137,8 +137,8 @@ Ask ChatGPT, Claude or Gemini about the card you're studying without typing it o
 It isn't in the AIConnector menu. Like the AnkiTerminator add-on, it has its own submenu, **Tools > 🤖 AI sidebar**,
 and an **AI** link in Anki's top toolbar (after Sync) that opens the sidebar.
 
-1. **Pick your AI:** **Tools > 🤖 AI sidebar > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
-   add your lecture PDFs and change what Explain asks (see below).
+1. **Pick your AI:** tick **Use Claude**, **Use Gemini** or **Use ChatGPT** in **Tools > 🤖 AI sidebar** (it switches
+   at once), or choose it in **AI sidebar settings...**. Settings is also where you add your lecture PDFs and change what Explain asks (see below).
 2. **While reviewing, click Explain** at the bottom of the screen, next to **Edit** (or press
    **Ctrl+Shift+K**, which Anki doesn't use). The AI opens in a panel beside the card, the front of the card (text
    and images) is pasted into the chat, and it's sent.
