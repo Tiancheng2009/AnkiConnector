@@ -30,5 +30,5 @@
         "left": "again",
         "right": "easy"
     },
-    "head_gestures_sensitivity": 5
+    "head_gestures_sensitivity": "regular"
 }

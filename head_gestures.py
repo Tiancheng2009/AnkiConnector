@@ -18,8 +18,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mimetypes
 import os
+import plistlib
+import shlex
 import statistics
+import subprocess
+import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,14 +41,41 @@ BUNDLE = {
 
 DIRECTIONS = ("up", "down", "left", "right")
 DIRECTION_NAMES = {"up": "Nod up", "down": "Nod down", "left": "Turn left", "right": "Turn right"}
-ACTION_NAMES = {"none": "Nothing", "show_answer": "Show answer", "again": "Again", "hard": "Hard", "good": "Good",
-                "easy": "Easy", "undo": "Undo"}
-QUESTION_ACTIONS = ("none", "show_answer", "undo")
-ANSWER_ACTIONS = ("none", "again", "hard", "good", "easy", "undo")
+# Everything a gesture can do. Any of them can go on any gesture, on the question or the answer; "key:<shortcut>"
+# presses a keyboard shortcut instead, so anything with a shortcut (in Anki or another add-on) can go on a gesture too.
+ACTION_NAMES = {
+    "none": "Nothing",
+    "show_answer": "Show answer",
+    "again": "Again", "hard": "Hard", "good": "Good", "easy": "Easy",
+    "undo": "Undo",
+    "replay_audio": "Replay audio", "pause_audio": "Pause audio",
+    "mark_note": "Mark note",
+    "flag_1": "Flag red", "flag_2": "Flag orange", "flag_3": "Flag green", "flag_4": "Flag blue",
+    "flag_5": "Flag pink", "flag_6": "Flag turquoise", "flag_7": "Flag purple",
+    "bury_card": "Bury card", "bury_note": "Bury note",
+    "suspend_card": "Suspend card", "suspend_note": "Suspend note",
+    "edit_note": "Edit note", "card_info": "Card info",
+}
+KEY_PREFIX = "key:"
 EASES = {"again": 1, "hard": 2, "good": 3, "easy": 4}
 DEFAULT_QUESTION = {"up": "show_answer", "down": "show_answer", "left": "show_answer", "right": "show_answer"}
 DEFAULT_ANSWER = {"up": "hard", "down": "good", "left": "again", "right": "easy"}
-DEFAULT_SENSITIVITY = 5
+# How big a head movement counts: the nose's sideways offset, as a share of the face's width, for a turn.
+SENSITIVITIES = {"less": ("Less sensitive", 0.17), "regular": ("Regular", 0.125), "more": ("More sensitive", 0.08)}
+DEFAULT_SENSITIVITY = "regular"
+
+
+def valid_action(action) -> bool:
+    if action in ACTION_NAMES:
+        return True
+    return (isinstance(action, str) and action.startswith(KEY_PREFIX) and 0 < len(action) - len(KEY_PREFIX) <= 64
+            and action.strip() == action)
+
+
+def action_name(action: str) -> str:
+    if action.startswith(KEY_PREFIX):
+        return f"Press {action[len(KEY_PREFIX):]}"
+    return ACTION_NAMES.get(action, action)
 
 
 # ---------------------------------------------------------------- turning head positions into gestures
@@ -68,17 +100,14 @@ class Detector:
     REBASE_AFTER = 3.0     # seconds held away from straight ahead before that becomes the new straight ahead
     DRIFT = 0.03           # how fast the baseline follows a still head
 
-    def __init__(self, sensitivity: int = DEFAULT_SENSITIVITY) -> None:
+    def __init__(self, sensitivity: str = DEFAULT_SENSITIVITY) -> None:
         self.set_sensitivity(sensitivity)
         self.reset()
 
     def set_sensitivity(self, sensitivity) -> None:
-        try:
-            s = int(sensitivity)
-        except (TypeError, ValueError):
-            s = DEFAULT_SENSITIVITY
-        self.sensitivity = min(10, max(1, s))
-        self.threshold = 0.20 - 0.015 * self.sensitivity   # 1: 0.185 (a big turn) … 10: 0.05 (a slight one)
+        """"less", "regular" or "more" (anything else: regular)."""
+        self.sensitivity = sensitivity if sensitivity in SENSITIVITIES else DEFAULT_SENSITIVITY
+        self.threshold = SENSITIVITIES[self.sensitivity][1]
 
     def reset(self) -> None:
         """Forget straight ahead; the next frames set it again (Recenter, or after the face was lost)."""
@@ -137,17 +166,15 @@ class Detector:
 
 def settings(config: dict) -> dict:
     """The head gesture settings from the add-on config, with anything missing or unknown replaced by the default."""
-    def mapping(value, default, allowed):
+    def mapping(value, default):
         value = value if isinstance(value, dict) else {}
-        return {d: value.get(d) if value.get(d) in allowed else default[d] for d in DIRECTIONS}
-    sensitivity = config.get("head_gestures_sensitivity", DEFAULT_SENSITIVITY)
-    if not isinstance(sensitivity, int) or isinstance(sensitivity, bool):
-        sensitivity = DEFAULT_SENSITIVITY
+        return {d: value[d] if valid_action(value.get(d)) else default[d] for d in DIRECTIONS}
+    sensitivity = config.get("head_gestures_sensitivity")
     return {
         "enabled": config.get("head_gestures") is True,
-        "question": mapping(config.get("head_gestures_question"), DEFAULT_QUESTION, QUESTION_ACTIONS),
-        "answer": mapping(config.get("head_gestures_answer"), DEFAULT_ANSWER, ANSWER_ACTIONS),
-        "sensitivity": min(10, max(1, sensitivity)),
+        "question": mapping(config.get("head_gestures_question"), DEFAULT_QUESTION),
+        "answer": mapping(config.get("head_gestures_answer"), DEFAULT_ANSWER),
+        "sensitivity": sensitivity if sensitivity in SENSITIVITIES else DEFAULT_SENSITIVITY,
     }
 
 
@@ -172,12 +199,80 @@ def bundle_ok(folder: str | None = None, check_hashes: bool = False) -> bool:
     return True
 
 
+# ---------------------------------------------------------------- macOS: may Anki use the camera?
+
+def _outer_app(path: str) -> str | None:
+    """The outermost .app bundle a path is inside, if any."""
+    parts = os.path.abspath(path).split(os.sep)
+    for i, part in enumerate(parts):
+        if part.endswith(".app"):
+            return os.sep.join(parts[: i + 1]) or None
+    return None
+
+
+def mac_app_bundle() -> str | None:
+    """Anki's .app on a Mac: around this Python, or around the process that started it (Anki's launcher)."""
+    paths = [sys.executable]
+    try:
+        out = subprocess.run(["ps", "-o", "comm=", "-p", str(os.getppid())], capture_output=True, text=True,
+                             timeout=5)
+        paths.append(out.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for path in paths:
+        bundle = path and _outer_app(path)
+        if bundle and os.path.isdir(bundle):
+            return bundle
+    return "/Applications/Anki.app" if os.path.isdir("/Applications/Anki.app") else None
+
+
+def mac_camera_command(platform: str = sys.platform, environ=os.environ, bundle: str | None = None) -> str | None:
+    """On a Mac, macOS only lets an app use the camera if the app says why (NSCameraUsageDescription). Anki's app
+    doesn't, so started from the Dock or Finder it can't use the camera; started from Terminal, Terminal is the one
+    asking, which works. Returns the Terminal command that starts Anki when that's needed, else None."""
+    if platform != "darwin":
+        return None
+    bundle = bundle or mac_app_bundle()
+    if not bundle:
+        return None
+    try:
+        with open(os.path.join(bundle, "Contents", "Info.plist"), "rb") as f:
+            info = plistlib.load(f)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    if info.get("NSCameraUsageDescription"):
+        return None      # a later Anki may say why: then it just works
+    if environ.get("TERM_PROGRAM") or environ.get("TERM"):
+        return None      # started from Terminal (or iTerm)
+    executable = info.get("CFBundleExecutable") or "anki"
+    return shlex.quote(os.path.join(bundle, "Contents", "MacOS", executable))
+
+
+def camera_hint(error_name: str, platform: str = sys.platform) -> str:
+    """What to tell someone whose camera didn't start, for their computer."""
+    privacy = {
+        "darwin": "Allow Anki (or Terminal, if you started Anki from it) in System Settings > Privacy & Security > "
+                  "Camera, then restart Anki.",
+        "win32": "In Windows Settings > Privacy & security > Camera, turn on Camera access and \"Let desktop apps "
+                 "access your camera\", then turn head gestures on again.",
+    }.get(platform, "Check that your system lets apps use the camera, then turn head gestures on again.")
+    if error_name in ("NotAllowedError", "SecurityError", "AbortError"):
+        return "Your computer isn't letting Anki use the camera. " + privacy
+    if error_name == "NotFoundError":
+        return "No camera was found. Plug one in (or turn it on), then turn head gestures on again."
+    if error_name in ("NotReadableError", "TrackStartError"):
+        busy = "The camera is busy: close other apps that use it (Zoom, Teams, FaceTime…)."
+        return busy + (" If that isn't it: " + privacy if platform == "win32" else "")
+    return f"The camera didn't start ({error_name}). " + privacy
+
+
 # ---------------------------------------------------------------- Anki: the camera window and the menu
 
 try:
     from aqt import gui_hooks, mw
-    from aqt.qt import (QAction, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QSlider,
-                        QUrl, QVBoxLayout, QWidget, Qt, QGroupBox)
+    from aqt.qt import (QAction, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
+                        QHBoxLayout, QKeySequence, QKeySequenceEdit, QLabel, QMessageBox, QShortcut, QUrl,
+                        QVBoxLayout, QWidget, Qt)
     from aqt.qt import QWebEnginePage, QWebEngineView
     from aqt.utils import showWarning, tooltip
 except ImportError:  # the Detector above is tested without Anki
@@ -185,15 +280,10 @@ except ImportError:  # the Detector above is tested without Anki
 
 WEB_EXPORTS = r"(head_gestures\.html|head_gestures_bundle/[A-Za-z0-9_.]+)"
 MENU_TITLE = "Head gestures"
-CAMERA_HINTS = {
-    "NotAllowedError": "Anki isn't allowed to use the camera. Allow it in your computer's privacy settings "
-                       "(macOS: System Settings > Privacy & Security > Camera), then turn head gestures on again.",
-    "NotFoundError": "No camera was found.",
-    "NotReadableError": "The camera is busy; another app may be using it.",
-}
 
 _window = None
 _toggle_action = None
+_mac_told = False
 
 
 def page_url() -> str:
@@ -318,12 +408,12 @@ if mw is not None:
             action = action_for(direction, state, self.settings)
             done = perform(action)
             self.gestures.append((direction, action if done else "none"))
-            label = ACTION_NAMES[action] if done else DIRECTION_NAMES[direction]
+            label = action_name(action) if done else DIRECTION_NAMES[direction]
             self.js(f"hg.flash({json.dumps(label)})")
 
         def on_error(self, msg: dict) -> None:
             if msg.get("where") == "camera":
-                self.error = CAMERA_HINTS.get(msg.get("name"), f"The camera didn't start: {msg.get('message')}")
+                self.error = camera_hint(str(msg.get("name")))
             elif "activeTexture" in str(msg.get("message")) or "WebGL" in str(msg.get("message")):
                 self.error = ("Head tracking needs graphics acceleration (WebGL). Try another video driver in "
                               "Tools > Preferences (Video driver), then restart Anki.")
@@ -347,19 +437,63 @@ if mw is not None:
             super().closeEvent(event)
 
 
+def press_shortcut(keys: str) -> bool:
+    """Do what a keyboard shortcut does in the main window (Anki's reviewer keys, menus, other add-ons)."""
+    wanted = QKeySequence(keys)
+    if wanted.isEmpty():
+        return False
+    for shortcut in mw.findChildren(QShortcut):
+        if shortcut.isEnabled() and shortcut.key().matches(wanted) == QKeySequence.SequenceMatch.ExactMatch:
+            shortcut.activated.emit()
+            return True
+    for action in mw.findChildren(QAction):
+        if action.isEnabled() and any(k.matches(wanted) == QKeySequence.SequenceMatch.ExactMatch
+                                      for k in action.shortcuts()):
+            action.trigger()
+            return True
+    return False
+
+
+_CARD_ACTIONS = {
+    "replay_audio": lambda r: r.replayAudio(),
+    "pause_audio": lambda r: r.on_pause_audio(),
+    "mark_note": lambda r: r.toggle_mark_on_current_note(),
+    "bury_card": lambda r: r.bury_current_card(),
+    "bury_note": lambda r: r.bury_current_note(),
+    "suspend_card": lambda r: r.suspend_current_card(),
+    "suspend_note": lambda r: r.suspend_current_note(),
+    "edit_note": lambda r: mw.onEditCurrent(),
+    "card_info": lambda r: r.on_card_info(),
+    **{f"flag_{n}": (lambda r, n=n: r.set_flag_on_current_card(n)) for n in range(1, 8)},
+}
+
+
 def perform(action: str) -> bool:
-    """Press the reviewer button for an action, if it makes sense right now. Returns whether it did anything."""
+    """Do what a gesture is set to, if it makes sense right now. Returns whether it did anything."""
     if action == "none" or getattr(mw, "state", None) != "review":
         return False
     if QApplication.activeModalWidget() is not None or QApplication.activeWindow() is None:
         return False   # a dialog is open, or you're in another app: your head isn't talking to Anki
     reviewer = mw.reviewer
-    if action == "show_answer" and reviewer.state == "question":
-        reviewer._showAnswer()
-    elif action in EASES and reviewer.state == "answer":
-        reviewer._answerCard(EASES[action])
-    elif action == "undo":
+    if action == "undo":
         mw.undo()
+        return True
+    if reviewer.state not in ("question", "answer"):
+        return False   # between cards
+    if action.startswith(KEY_PREFIX):
+        return press_shortcut(action[len(KEY_PREFIX):])
+    if action == "show_answer":
+        if reviewer.state != "question":
+            return False
+        reviewer._showAnswer()
+    elif action in EASES:
+        if reviewer.state == "question":   # a rating on the question: show the answer, then rate
+            reviewer._showAnswer()
+        if reviewer.state != "answer":
+            return False
+        reviewer._answerCard(EASES[action])
+    elif action in _CARD_ACTIONS:
+        _CARD_ACTIONS[action](reviewer)
     else:
         return False
     return True
@@ -381,7 +515,14 @@ def _update() -> None:
     """Open the camera window while reviewing with head gestures on; otherwise close it (the camera goes off)."""
     if _toggle_action is not None:
         _toggle_action.setChecked(settings(_config())["enabled"])
+    global _mac_told
     if settings(_config())["enabled"] and getattr(mw, "state", None) == "review":
+        if mac_camera_command():
+            if not _mac_told:   # once per session; the menu item explains
+                _mac_told = True
+                tooltip("Head gestures: on this Mac, start Anki from Terminal to use the camera "
+                        "(AIConnector > Head gestures says how).", period=6000)
+            return
         open_window()
     else:
         close_window()
@@ -402,9 +543,68 @@ def toggle(checked: bool | None = None) -> None:
         showWarning("Head tracking is missing from this copy of the add-on (the head_gestures_bundle folder). "
                     "Reinstall the add-on to use head gestures.", title=MENU_TITLE)
         return
+    command = mac_camera_command() if on else None
+    if command:
+        if _toggle_action is not None:
+            _toggle_action.setChecked(settings(_config())["enabled"])
+        show_mac_help(command)
+        return
     set_enabled(on)
     if on and getattr(mw, "state", None) != "review":
         tooltip("Head gestures are on. The camera turns on when you review.")
+
+
+def show_mac_help(command: str) -> None:
+    """Anki's Mac app can't use the camera when started from the Dock or Finder: say how to start it from Terminal."""
+    box = QMessageBox(mw)
+    box.setWindowTitle(MENU_TITLE)
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setText("On a Mac, Anki can only use the camera when it's started from Terminal.")
+    box.setInformativeText("macOS only lets an app use the camera if the app says why, and Anki's app doesn't. "
+                           "Started from Terminal, macOS asks you to let Terminal use the camera instead.\n\n"
+                           "1. Quit Anki.\n2. Open Terminal and run the command below (Copy puts it on the "
+                           "clipboard).\n3. Click OK when macOS asks about the camera, then turn on "
+                           "AIConnector > Head gestures.\n\n" + command)
+    copy = box.addButton("Copy command", QMessageBox.ButtonRole.ActionRole)
+    box.addButton(QMessageBox.StandardButton.Close)
+    copy.clicked.connect(lambda: QApplication.clipboard().setText(command))
+    box.exec()
+
+
+if mw is not None:
+    class _GestureChoice(QWidget):
+        """One gesture's setting: an action from the list, or "Keyboard shortcut..." and the shortcut."""
+
+        def __init__(self, parent, action: str) -> None:
+            super().__init__(parent)
+            self.box = QComboBox(self)
+            for key, name in ACTION_NAMES.items():
+                self.box.addItem(name, key)
+            self.box.addItem("Keyboard shortcut...", "key")
+            self.keys = QKeySequenceEdit(self)
+            self.keys.setToolTip("Click, then press the shortcut")
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(self.box, 1)
+            layout.addWidget(self.keys, 1)
+            self.box.currentIndexChanged.connect(lambda _i: self.keys.setVisible(self.box.currentData() == "key"))
+            self.set(action)
+
+        def set(self, action: str) -> None:
+            if action.startswith(KEY_PREFIX):
+                self.keys.setKeySequence(QKeySequence(action[len(KEY_PREFIX):]))
+                action = "key"
+            else:
+                self.keys.clear()
+            self.box.setCurrentIndex(max(0, self.box.findData(action)))
+            self.keys.setVisible(action == "key")
+
+        def value(self) -> str:
+            action = self.box.currentData()
+            if action != "key":
+                return action
+            keys = self.keys.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
+            return KEY_PREFIX + keys if keys else "none"
 
 
 def show_settings() -> None:
@@ -412,39 +612,44 @@ def show_settings() -> None:
     d = QDialog(mw)
     d.setWindowTitle("Head gesture settings")
     layout = QVBoxLayout(d)
-    layout.addWidget(QLabel("While reviewing, a nod or a turn of your head presses a button. Left and right are "
-                            "your left and right."))
-    boxes: dict[tuple[str, str], QComboBox] = {}
-    for side, title, allowed in (("question", "On the question", QUESTION_ACTIONS),
-                                 ("answer", "On the answer", ANSWER_ACTIONS)):
+    layout.addWidget(QLabel("While reviewing, each nod or turn of your head does what you choose here. Left and "
+                            "right are your left and right."))
+    choices: dict[tuple[str, str], _GestureChoice] = {}
+    for side, title in (("question", "On the question"), ("answer", "On the answer")):
         group = QGroupBox(title, d)
         form = QFormLayout(group)
         for direction in DIRECTIONS:
-            box = QComboBox(group)
-            for action in allowed:
-                box.addItem(ACTION_NAMES[action], action)
-            box.setCurrentIndex(allowed.index(s[side][direction]))
-            box.setObjectName(f"{side}_{direction}")
-            form.addRow(DIRECTION_NAMES[direction], box)
-            boxes[(side, direction)] = box
+            choice = _GestureChoice(group, s[side][direction])
+            choice.setObjectName(f"{side}_{direction}")
+            form.addRow(DIRECTION_NAMES[direction], choice)
+            choices[(side, direction)] = choice
         layout.addWidget(group)
-    slider = QSlider(Qt.Orientation.Horizontal, d)
-    slider.setObjectName("sensitivity")
-    slider.setRange(1, 10)
-    slider.setValue(s["sensitivity"])
+    sensitivity = QComboBox(d)
+    sensitivity.setObjectName("sensitivity")
+    for key, (name, _threshold) in SENSITIVITIES.items():
+        sensitivity.addItem(name, key)
+    sensitivity.setCurrentIndex(sensitivity.findData(s["sensitivity"]))
+    sensitivity.setToolTip("Less sensitive: only bigger head movements count. More sensitive: smaller ones count too.")
     form = QFormLayout()
-    form.addRow("Sensitivity (small moves count →)", slider)
+    form.addRow("How big a movement counts", sensitivity)
     layout.addLayout(form)
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, d)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+                               | QDialogButtonBox.StandardButton.RestoreDefaults, d)
     buttons.accepted.connect(d.accept)
     buttons.rejected.connect(d.reject)
+
+    def restore() -> None:
+        for (side, direction), choice in choices.items():
+            choice.set((DEFAULT_QUESTION if side == "question" else DEFAULT_ANSWER)[direction])
+        sensitivity.setCurrentIndex(sensitivity.findData(DEFAULT_SENSITIVITY))
+    buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(restore)
     layout.addWidget(buttons)
     if d.exec() != QDialog.DialogCode.Accepted:
         return
     config = _config()
     for side in ("question", "answer"):
-        config[f"head_gestures_{side}"] = {dn: boxes[(side, dn)].currentData() for dn in DIRECTIONS}
-    config["head_gestures_sensitivity"] = slider.value()
+        config[f"head_gestures_{side}"] = {dn: choices[(side, dn)].value() for dn in DIRECTIONS}
+    config["head_gestures_sensitivity"] = sensitivity.currentData()
     mw.addonManager.writeConfig(ADDON_KEY, config)
     apply_config()
 
@@ -474,6 +679,9 @@ def add_menu_items(menu) -> None:
 
 
 def init(menu) -> None:
+    # Anki's web server asks Python for a file's type; on Windows that can come from the registry, which may not
+    # know .wasm. The page's WebAssembly needs the right type, so say it here, for every computer.
+    mimetypes.add_type("application/wasm", ".wasm")
     mw.addonManager.setWebExports(ADDON_KEY, WEB_EXPORTS)
     add_menu_items(menu)
     gui_hooks.state_did_change.append(_on_state_change)

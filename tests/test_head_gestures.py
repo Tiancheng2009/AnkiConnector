@@ -15,7 +15,8 @@ import tempfile
 CAMERA = os.path.join(tempfile.mkdtemp(), "camera.mjpeg")   # Chromium's fake camera plays .mjpeg files: one JPEG is one
 with open(FACE, "rb") as src, open(CAMERA, "wb") as dst:  # frame, shown over and over
     dst.write(src.read())
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if sys.platform.startswith("linux"):   # Windows and macOS runners have a screen
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
                                             + " --use-fake-device-for-media-stream"
                                             # no internet: every request but 127.0.0.1 goes to a proxy that isn't there
@@ -23,7 +24,7 @@ os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (os.environ.get("QTWEBENGINE_CHROMIUM
                                             # MediaPipe needs WebGL; with no GPU here, Chromium's software one
                                             + " --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
                                             + f" --use-file-for-fake-video-capture={CAMERA}")
-import http.server, importlib.util, json, threading, time
+import http.server, importlib.util, json, plistlib, shutil, threading, time
 import traceback, types
 
 import socket
@@ -84,8 +85,14 @@ mw.addonManager = types.SimpleNamespace(getConfig=lambda k: json.loads(json.dump
 mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f),
                                    run_in_background=lambda work, done: done(types.SimpleNamespace(result=work)))
 mw.state = "deckBrowser"
-mw.reviewer = types.SimpleNamespace(state="question", _showAnswer=lambda: pressed.append("show_answer"),
-                                    _answerCard=lambda ease: pressed.append(ease))
+def _show_answer():
+    pressed.append("show_answer"); mw.reviewer.state = "answer"
+mw.reviewer = types.SimpleNamespace(state="question", _showAnswer=_show_answer,
+                                    _answerCard=lambda ease: pressed.append(ease),
+                                    set_flag_on_current_card=lambda n: pressed.append(f"flag {n}"),
+                                    toggle_mark_on_current_note=lambda: pressed.append("mark"),
+                                    bury_current_card=lambda: pressed.append("bury"),
+                                    replayAudio=lambda: pressed.append("replay"))
 mw.undo = lambda: pressed.append("undo")
 aqt.mw = mw
 mw.show()
@@ -94,7 +101,8 @@ mw.show()
 addon = os.path.join(tempfile.mkdtemp(), "claude_anki_mcp")
 os.makedirs(os.path.join(addon, "user_files"))
 for name in ("head_gestures.html", "head_gestures_bundle"):
-    os.symlink(os.path.join(ROOT, name), os.path.join(addon, name))
+    copy = shutil.copytree if os.path.isdir(os.path.join(ROOT, name)) else shutil.copy   # no symlinks: Windows
+    copy(os.path.join(ROOT, name), os.path.join(addon, name))
 served = []
 
 # Anki's web server, for the add-on's web exports (http://127.0.0.1:<port>/_addons/<folder>/...).
@@ -140,32 +148,39 @@ def move(to, n=4, frm=(0.0, 0.05)):
     return there + there[::-1][1:] + [frm] * 10
 
 print("Detector")
-d = hg.Detector(5)
+d = hg.Detector()
 check("nothing until straight ahead is known", run(d, still(hg.Detector.CALIBRATION_FRAMES - 1)) == [] and not d.calibrated)
-d = hg.Detector(5)
+d = hg.Detector()
 T = d.threshold
 seq = still() + move((T * 1.6, 0.05)) + move((-T * 1.6, 0.05)) + move((0.0, 0.05 + T * 0.7 * 1.6)) \
       + move((0.0, 0.05 - T * 0.7 * 1.6))
-check("turn right, turn left, nod down, nod up", run(d, seq) == ["right", "left", "down", "up"], run(hg.Detector(5), seq))
-check("a small movement isn't a gesture", run(hg.Detector(5), still() + move((T * 0.8, 0.05)) * 3) == [])
-check("a diagonal movement isn't a gesture", run(hg.Detector(5), still() + move((T * 1.5, 0.05 + T * 0.7 * 1.5))) == [])
+check("turn right, turn left, nod down, nod up", run(d, seq) == ["right", "left", "down", "up"], run(hg.Detector(), seq))
+check("a small movement isn't a gesture", run(hg.Detector(), still() + move((T * 0.8, 0.05)) * 3) == [])
+check("a diagonal movement isn't a gesture", run(hg.Detector(), still() + move((T * 1.5, 0.05 + T * 0.7 * 1.5))) == [])
 # Coming back fast from a nod and overshooting the other way is still one nod.
 overshoot = still() + [(0, 0.05 + T * 0.7 * k) for k in (0.5, 1.2, 1.6, 0.8, 0.0, -1.3, -0.4)] + still(10)
-check("coming back from a nod (even overshooting) is one nod", run(hg.Detector(5), overshoot) == ["down"],
-      run(hg.Detector(5), overshoot))
-check("holding the head turned gives one gesture", run(hg.Detector(5), still() + [(T * 1.5, 0.05)] * 30) == ["right"])
-d = hg.Detector(5)
+check("coming back from a nod (even overshooting) is one nod", run(hg.Detector(), overshoot) == ["down"],
+      run(hg.Detector(), overshoot))
+check("holding the head turned gives one gesture", run(hg.Detector(), still() + [(T * 1.5, 0.05)] * 30) == ["right"])
+d = hg.Detector()
 run(d, still() + [(T * 1.5, 0.05)] * int(15 * (hg.Detector.REBASE_AFTER + 1)))
 check("holding a new position for a while makes it straight ahead",
       d.calibrated and d.state == "ready" and abs(d.baseline[0] - T * 1.5) < 1e-9, (d.state, d.baseline))
-d = hg.Detector(5)
+d = hg.Detector()
 check("slow drift (leaning, slouching) follows along without gestures",
       run(d, still() + [(k * T * 0.005, 0.05 + k * T * 0.0025) for k in range(400)]) == [])
-check("sensitivity: 10 counts smaller moves than 1",
-      hg.Detector(10).threshold < hg.Detector(5).threshold < hg.Detector(1).threshold)
-check("a small turn counts at high sensitivity only",
-      run(hg.Detector(10), still() + move((0.08, 0.05))) == ["right"] and run(hg.Detector(1), still() + move((0.08, 0.05))) == [])
-check("bad sensitivity values fall back", hg.Detector("x").sensitivity == 5 and hg.Detector(99).sensitivity == 10)
+check("sensitivity: more sensitive counts smaller moves, less sensitive only bigger ones",
+      hg.Detector("more").threshold < hg.Detector("regular").threshold < hg.Detector("less").threshold
+      and hg.Detector().sensitivity == "regular")
+small, medium, big = (0.095, 0.05), (0.14, 0.05), (0.2, 0.05)
+check("a small turn counts only when more sensitive",
+      [bool(run(hg.Detector(k), still() + move(small))) for k in ("less", "regular", "more")] == [False, False, True])
+check("a medium turn counts when regular or more sensitive",
+      [bool(run(hg.Detector(k), still() + move(medium))) for k in ("less", "regular", "more")] == [False, True, True])
+check("a big turn counts at every setting",
+      [bool(run(hg.Detector(k), still() + move(big))) for k in ("less", "regular", "more")] == [True, True, True])
+check("unknown sensitivity values mean regular", hg.Detector("x").sensitivity == "regular"
+      and hg.Detector(9).sensitivity == "regular")
 
 print("settings")
 s = hg.settings(config)
@@ -173,11 +188,54 @@ check("off by default", s["enabled"] is False)
 check("defaults: any gesture shows the answer; left Again, up Hard, down Good, right Easy",
       s["question"] == dict.fromkeys(hg.DIRECTIONS, "show_answer")
       and s["answer"] == {"left": "again", "up": "hard", "down": "good", "right": "easy"}, s)
-bad = hg.settings({"head_gestures": "yes", "head_gestures_question": {"up": "again", "down": "rm -rf"},
+custom = hg.settings({"head_gestures_question": {"up": "again", "down": "key:Ctrl+Shift+H", "left": "flag_3",
+                                                 "right": "none"},
+                      "head_gestures_answer": {"up": "show_answer", "down": "bury_card", "left": "undo",
+                                               "right": "key:F5"},
+                      "head_gestures_sensitivity": "less"})
+check("fully customizable: any action (or shortcut) on any gesture, on either side",
+      custom["question"] == {"up": "again", "down": "key:Ctrl+Shift+H", "left": "flag_3", "right": "none"}
+      and custom["answer"] == {"up": "show_answer", "down": "bury_card", "left": "undo", "right": "key:F5"}
+      and custom["sensitivity"] == "less", custom)
+bad = hg.settings({"head_gestures": "yes", "head_gestures_question": {"up": "rm -rf", "down": "key:", "left": 3},
                    "head_gestures_answer": [], "head_gestures_sensitivity": True})
-check("unknown or misplaced actions fall back to the defaults",
-      bad["enabled"] is False and bad["question"]["up"] == "show_answer" and bad["question"]["down"] == "show_answer"
-      and bad["answer"] == hg.DEFAULT_ANSWER and bad["sensitivity"] == 5, bad)
+check("unknown actions and settings fall back to the defaults",
+      bad["enabled"] is False and bad["question"] == hg.DEFAULT_QUESTION and bad["answer"] == hg.DEFAULT_ANSWER
+      and bad["sensitivity"] == "regular", bad)
+check("every action has a name; shortcuts are named by their keys",
+      hg.action_name("flag_1") == "Flag red" and hg.action_name("key:Ctrl+Shift+H") == "Press Ctrl+Shift+H")
+
+print("Mac and Windows")
+def fake_app(with_reason):
+    app_dir = os.path.join(tempfile.mkdtemp(), "Anki.app")
+    os.makedirs(os.path.join(app_dir, "Contents", "MacOS"))
+    info = {"CFBundleExecutable": "launcher"}
+    if with_reason:
+        info["NSCameraUsageDescription"] = "Head gestures"
+    with open(os.path.join(app_dir, "Contents", "Info.plist"), "wb") as f:
+        plistlib.dump(info, f)
+    return app_dir
+no_reason, with_reason = fake_app(False), fake_app(True)
+command = hg.mac_camera_command("darwin", {}, no_reason)
+check("Mac, Anki started from the Dock (app doesn't say why it wants the camera): the Terminal command to start it",
+      command == os.path.join(no_reason, "Contents", "MacOS", "launcher") or command.endswith("/Contents/MacOS/launcher'"),
+      command)
+check("Mac, Anki started from Terminal: fine", hg.mac_camera_command("darwin", {"TERM_PROGRAM": "Apple_Terminal"},
+                                                                   no_reason) is None)
+check("Mac, an Anki that says why: fine", hg.mac_camera_command("darwin", {}, with_reason) is None)
+check("Windows and Linux: fine", hg.mac_camera_command("win32", {}, no_reason) is None
+      and hg.mac_camera_command("linux", {}, no_reason) is None)
+check("the outermost .app is Anki's (not Qt's helper inside it)",
+      hg._outer_app(os.path.join(no_reason, "Contents", "Frameworks", "QtWebEngineProcess.app", "Contents", "MacOS",
+                                 "QtWebEngineProcess")) == no_reason)
+check("camera refused, on a Mac: where to allow it",
+      "System Settings > Privacy & Security > Camera" in hg.camera_hint("NotAllowedError", "darwin"))
+check("camera refused, on Windows: where to allow it, desktop apps included",
+      "Let desktop apps access your camera" in hg.camera_hint("NotAllowedError", "win32"))
+check("camera busy, on Windows: other apps, then the privacy setting (Windows reports both the same way)",
+      "Zoom" in hg.camera_hint("NotReadableError", "win32")
+      and "desktop apps" in hg.camera_hint("NotReadableError", "win32"))
+check("no camera", "No camera" in hg.camera_hint("NotFoundError", "win32"))
 check("action for each side", hg.action_for("left", "answer", s) == "again"
       and hg.action_for("left", "question", s) == "show_answer" and hg.action_for("left", "transition", s) == "none")
 
@@ -207,9 +265,60 @@ check("the page and MediaPipe are served to the page, nothing else",
       and __import__("re").fullmatch(hg.WEB_EXPORTS, "head_gestures.py") is None
       and __import__("re").fullmatch(hg.WEB_EXPORTS, "head_gestures_bundle/../user_files/token.txt") is None
       and __import__("re").fullmatch(hg.WEB_EXPORTS, "user_files/token.txt") is None, web_exports)
+import mimetypes
+check("WebAssembly is served as WebAssembly, whatever Windows' registry says",
+      mimetypes.guess_type("x/vision_wasm_internal.wasm")[0] == "application/wasm")
 check("menu: Head gestures (a tick) and its settings",
       [a.text() for a in menu.actions() if a.text()] == ["Head gestures", "Head gesture settings..."]
       and hg._toggle_action.isCheckable() and not hg._toggle_action.isChecked())
+
+from aqt.qt import QDialog, QDialogButtonBox, QComboBox, QKeySequence, QTimer
+def in_settings(do):
+    def run_it():
+        d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+        do(d)
+    QTimer.singleShot(300, run_it)
+    hg.show_settings()
+
+def customize(d):
+    up = d.findChild(QWidget, "question_up")
+    up.box.setCurrentIndex(up.box.findData("key"))
+    up.keys.setKeySequence(QKeySequence("Ctrl+Shift+J"))
+    down = d.findChild(QWidget, "answer_down")
+    down.box.setCurrentIndex(down.box.findData("flag_2"))
+    sens = d.findChild(QComboBox, "sensitivity")
+    seen["names"] = [sens.itemText(i) for i in range(sens.count())]
+    seen["actions"] = [down.box.itemData(i) for i in range(down.box.count())]
+    sens.setCurrentIndex(sens.findData("less"))
+    d.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+from aqt.qt import QWidget
+seen = {}
+in_settings(customize)
+check("settings: three sensitivity choices", seen.get("names") == ["Less sensitive", "Regular", "More sensitive"],
+      seen.get("names"))
+check("settings: every action, and a keyboard shortcut, offered for each gesture",
+      seen.get("actions") == list(hg.ACTION_NAMES) + ["key"], seen.get("actions"))
+check("settings saved: a shortcut on the question, Flag orange on the answer, less sensitive",
+      config["head_gestures_question"]["up"] == "key:Ctrl+Shift+J" and config["head_gestures_answer"]["down"] == "flag_2"
+      and config["head_gestures_sensitivity"] == "less",
+      (config["head_gestures_question"], config["head_gestures_answer"], config["head_gestures_sensitivity"]))
+def restore(d):
+    box = d.findChild(QDialogButtonBox)
+    box.button(QDialogButtonBox.StandardButton.RestoreDefaults).click()
+    box.button(QDialogButtonBox.StandardButton.Save).click()
+in_settings(restore)
+check("Restore defaults", config["head_gestures_question"] == hg.DEFAULT_QUESTION
+      and config["head_gestures_answer"] == hg.DEFAULT_ANSWER and config["head_gestures_sensitivity"] == "regular")
+
+mac_help = []
+real_mac, real_help = hg.mac_camera_command, hg.show_mac_help
+hg.mac_camera_command = lambda: "/Applications/Anki.app/Contents/MacOS/launcher"
+hg.show_mac_help = mac_help.append
+hg.toggle(True)
+check("Mac app that can't use the camera: says how to start Anki from Terminal, stays off",
+      mac_help == ["/Applications/Anki.app/Contents/MacOS/launcher"] and config["head_gestures"] is False
+      and not hg._toggle_action.isChecked(), mac_help)
+hg.mac_camera_command, hg.show_mac_help = real_mac, real_help
 
 real_ok = hg.bundle_ok
 hg.bundle_ok = lambda *a, **k: False
@@ -295,14 +404,39 @@ check("nothing pressed while you're in another app", pressed == [], pressed)
 hg.QApplication = types.SimpleNamespace(activeModalWidget=lambda: None, activeWindow=lambda: mw)
 
 config["head_gestures_answer"] = {"up": "none", "down": "undo", "left": "good", "right": "none"}
-config["head_gestures_sensitivity"] = 9
+config["head_gestures_sensitivity"] = "more"
 hg.apply_config()
-check("new settings apply to the open window", win.detector.threshold == hg.Detector(9).threshold)
+check("new settings apply to the open window", win.detector.threshold == hg.Detector("more").threshold)
 gesture("left"); gesture("down"); gesture("up")
 check("changed buttons: left Good, down Undo, up nothing", pressed == [3, "undo"], pressed)
 
+pressed.clear()
+fired = []
+from aqt.qt import QShortcut
+QShortcut(QKeySequence("Ctrl+Shift+H"), mw, activated=lambda: fired.append("Ctrl+Shift+H"))
+config["head_gestures_question"] = {"up": "good", "down": "key:Ctrl+Shift+H", "left": "flag_1", "right": "mark_note"}
+config["head_gestures_answer"] = {"up": "show_answer", "down": "bury_card", "left": "key:Ctrl+Alt+F12",
+                                  "right": "replay_audio"}
+hg.apply_config()
+mw.reviewer.state = "question"
+gesture("down"); gesture("left"); gesture("right")
+check("on the question: a shortcut (pressed in Anki), Flag red, Mark note",
+      fired == ["Ctrl+Shift+H"] and pressed == ["flag 1", "mark"], (fired, pressed))
+pressed.clear()
+gesture("up")
+check("a rating on the question shows the answer, then rates", pressed == ["show_answer", 3], pressed)
+pressed.clear()
+mw.reviewer.state = "answer"
+gesture("up"); gesture("left"); gesture("down"); gesture("right")
+check("on the answer: Show answer does nothing, an unused shortcut does nothing, Bury card, Replay audio",
+      pressed == ["bury", "replay"] and fired == ["Ctrl+Shift+H"], (pressed, fired))
+check("the window shows what each gesture did",
+      [g for g in win.gestures[-4:]] == [("up", "none"), ("left", "none"), ("down", "bury_card"),
+                                         ("right", "replay_audio")], win.gestures[-4:])
+
 win.on_message({"kind": "error", "where": "camera", "name": "NotAllowedError", "message": "Permission denied"})
-check("camera refused: says where to allow it", "privacy settings" in (win.error or ""), win.error)
+check("camera refused: the window says what to do, for this computer",
+      win.error == hg.camera_hint("NotAllowedError") and "camera" in win.error, win.error)
 win.on_message({"kind": "error", "where": "tracker", "name": "TypeError",
                 "message": "Cannot read properties of undefined (reading 'activeTexture')"})
 check("no WebGL: says what to change", "Video driver" in (win.error or ""), win.error)
