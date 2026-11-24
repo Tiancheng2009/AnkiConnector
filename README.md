@@ -82,8 +82,7 @@ needs an internet connection: while Anki can't reach the matching service the me
    - **Offline (grey):** only when SapBERT isn't set up (`sapbert_url` empty); nothing leaves your computer.
 
    **Advanced** (bottom right, folded away) lets you change both numbers for this window (the results update at
-   once; the next window starts at 0.70 / 0.90 again) and has a box that shows the **Show in Browser** and
-   **Copy results** buttons.
+   once; the next window starts at 0.70 / 0.90 again).
 
    Offline, matching runs in two passes:
    - **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords
@@ -96,8 +95,7 @@ needs an internet connection: while Anki can't reach the matching service the me
      offline, in about a second for a deck of 1,500 notes.
 
    You get the AnKing systems that fit the deck best and, for each of your cards, the closest AnKing card with
-   its topic **Score** and **Concept match** (0-1, the chance they test the same concept). **Show in Browser** (Advanced) opens the matched AnKing cards; **Copy
-   results** (Advanced) copies the table.
+   its topic **Score** and **Concept match** (0-1, the chance they test the same concept).
 4. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
    new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
    `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. It moves the matches sitting directly
@@ -105,7 +103,7 @@ needs an internet connection: while Anki can't reach the matching service the me
    Cards in a filtered deck at the time are left alone.
    The same click tidies **your** deck: your cards that have a matching AnKing card are **suspended** (AnKing covers
    them), and your cards with no matching AnKing card are **unsuspended** (you study those yourself). Only cards in
-   the deck(s) you picked change, and a buried card stays buried.
+   the deck you picked change, and a buried card stays buried.
    If something went wrong, **AIConnector > Revert last AnKing subdeck move...** puts the cards from the most recent
    Move to subdeck back where they were, undoes its suspending/unsuspending, and removes the subdeck it created (if
    it's empty), even after other edits.

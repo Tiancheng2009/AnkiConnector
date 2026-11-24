@@ -126,7 +126,7 @@ check("matches at 0.70 and up are kept, including one already in a subdeck below
 check("a match at 0.65 isn't kept, new or not", per[1] == [other_sub])
 check("a card with nothing above its cutoff is unmatched", per[2] == [] and kept["selection"]["unmatched"] == [2])
 check("both cutoffs are reported for the headline", kept["min_score"] == 0.70 and kept["subdeck_min_score"] == 0.90
-      and "0.70+. Ones already in another subdeck are ticked to move from 0.90" in af.deck_note(0.70, 0.90))
+      and "from 0.70; ticked in another subdeck from 0.90" in af.deck_note(0.70, 0.90))
 check("the results themselves are kept whole (the cutoffs can change without asking SapBERT again)",
       len(kept["results"][0]["matches"]) == 2 and kept["results"] is found["results"])
 looser = af.apply_cutoffs(found, in_sub, 0.60, 0.80)

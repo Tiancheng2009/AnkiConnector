@@ -299,7 +299,7 @@ allowed = {cols.index(c) for c in ("did", "mod", "usn")}
 check("moved cards: only their deck changed (scheduling, history, flags untouched)", all(
       [v for i, v in enumerate(after_cards[c]) if i not in allowed] == [v for i, v in enumerate(before_cards[c]) if i not in allowed]
       for c in moved_ids))
-check("asked about suspending your matched card too", "suspend 1 card of yours that has a matching AnKing card" in asked[0])
+check("asked about suspending your matched card too", "suspend 1 matched card of yours" in asked[0])
 check("your card with a matching AnKing card is suspended", all(col.get_card(c).queue == -1 for c in suspended_ids))
 allowed_s = {cols.index(c) for c in ("queue", "mod", "usn")}
 check("suspended cards: only their queue changed", all(

@@ -4,6 +4,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Find matching AnKing cards is leaner.** The "Also match a second deck" option and the **Show in Browser** /
+  **Copy results** buttons are gone, and the window's text is much shorter.
+
 - **Find matching AnKing cards: Move to subdeck now also suspends / unsuspends your own cards.** In the deck you
   picked, a card that has a matching AnKing card is suspended, and a card with no matching AnKing card is unsuspended.
   It asks first, it's the same Edit > Undo step as the move, and **Revert last AnKing subdeck move** puts it back too.
