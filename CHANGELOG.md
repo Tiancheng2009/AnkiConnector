@@ -4,6 +4,12 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Find matching AnKing cards: Move to subdeck now also suspends / unsuspends your own cards.** In the deck you
+  picked, a card that has a matching AnKing card is suspended, and a card with no matching AnKing card is unsuspended.
+  It asks first, it's the same Edit > Undo step as the move, and **Revert last AnKing subdeck move** puts it back too.
+  Cards outside the picked deck are never touched, and a buried card stays buried. With no matches at all, the button
+  still shows, to unsuspend your unmatched cards.
+
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.
 

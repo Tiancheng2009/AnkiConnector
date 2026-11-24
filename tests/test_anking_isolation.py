@@ -7,7 +7,9 @@ feature end to end, and checks that nothing else moved:
 - startup: nothing is imported or loaded until the menu item is used
 - collection access only on the main thread; no network; no files written; no threads left running
 - the add-on's MCP tools: same list and same answers before and after
-- Move to subdeck works offline right after Find matches (no network) and changes only the moved cards' deck
+- Move to subdeck works offline right after Find matches (no network) and changes only the moved cards' deck, and
+  suspends the picked deck's cards that have a matching AnKing card (nothing else in your deck changes: the unmatched
+  ones aren't suspended, so there is nothing to unsuspend)
 - the release .ankiaddon: still has every earlier file, and the feature works from the installed copy
 
 Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
@@ -249,6 +251,7 @@ col.add_note(n, col.decks.id("AnKing Step Deck"))
 col.db.execute("update notes set id=? where id=?", lith, n.id)
 col.db.execute("update cards set nid=? where nid=?", lith, n.id)
 moved_ids = set(col.db.list("select id from cards where nid=?", lith))
+suspended_ids = set(mine[1].card_ids())   # your lithium card: it has a matching AnKing card now
 
 # Column names are read once, before moving: Anki treats a non-SELECT statement (even a pragma) as a possible
 # write and clears the undo history, which would hide the move's undo step.
@@ -296,8 +299,15 @@ allowed = {cols.index(c) for c in ("did", "mod", "usn")}
 check("moved cards: only their deck changed (scheduling, history, flags untouched)", all(
       [v for i, v in enumerate(after_cards[c]) if i not in allowed] == [v for i, v in enumerate(before_cards[c]) if i not in allowed]
       for c in moved_ids))
-check("every other card is exactly as before", {k: v for k, v in after_cards.items() if k not in moved_ids}
-      == {k: v for k, v in before_cards.items() if k not in moved_ids})
+check("asked about suspending your matched card too", "suspend 1 card of yours that has a matching AnKing card" in asked[0])
+check("your card with a matching AnKing card is suspended", all(col.get_card(c).queue == -1 for c in suspended_ids))
+allowed_s = {cols.index(c) for c in ("queue", "mod", "usn")}
+check("suspended cards: only their queue changed", all(
+      [v for i, v in enumerate(after_cards[c]) if i not in allowed_s] == [v for i, v in enumerate(before_cards[c]) if i not in allowed_s]
+      for c in suspended_ids))
+changed = moved_ids | suspended_ids
+check("every other card is exactly as before (your unmatched cards stay unsuspended; other decks untouched)",
+      {k: v for k, v in after_cards.items() if k not in changed} == {k: v for k, v in before_cards.items() if k not in changed})
 _, before_decks = before_tables["decks"]
 _, after_decks = rows("decks")
 new_decks = [after_decks[k] for k in set(after_decks) - set(before_decks)]

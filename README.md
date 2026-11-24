@@ -103,8 +103,12 @@ needs an internet connection: while Anki can't reach the matching service the me
    `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. It moves the matches sitting directly
    in the AnKing deck plus the ticked ones from other subdecks; an unticked card already in a subdeck stays there.
    Cards in a filtered deck at the time are left alone.
+   The same click tidies **your** deck: your cards that have a matching AnKing card are **suspended** (AnKing covers
+   them), and your cards with no matching AnKing card are **unsuspended** (you study those yourself). Only cards in
+   the deck(s) you picked change, and a buried card stays buried.
    If something went wrong, **AIConnector > Revert last AnKing subdeck move...** puts the cards from the most recent
-   Move to subdeck back where they were and removes the subdeck it created (if it's empty), even after other edits.
+   Move to subdeck back where they were, undoes its suspending/unsuspending, and removes the subdeck it created (if
+   it's empty), even after other edits.
    Only that one move is remembered (a few KB in the add-on's `user_files`); each new move replaces it.
 
 If the connection drops partway, matching falls back to the offline passes on bundled data, and moving always happens in Anki.

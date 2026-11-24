@@ -196,9 +196,10 @@ check("banner: Online, and says card text is sent",
       seen["banner_before"].startswith("<b>Online") and "Card text is sent" in seen["banner_before"])
 check("banner still says Online after a SapBERT search", seen["banner_after"].startswith("<b>Online"))
 check("the offline-only Concept match column is hidden for SapBERT results", seen["concept_hidden"])
-check("cutoff 0.99: the matches drop out at once and there's nothing to move",
+check("cutoff 0.99: the matches drop out at once; Move to subdeck stays on only to unsuspend your unmatched cards",
       all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
-      and not seen["high_move"] and "scoring 0.99+" in seen["high_headline"])
+      and seen["high_move"] and "scoring 0.99+" in seen["high_headline"]
+      and "unsuspend your cards with no matching AnKing card" in seen["high_headline"])
 check("cutoff back to 0.50: they come back, each AnKing note on its own row",
       {t.split("\n")[0] for t in seen["low"][:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}
       and seen["low"][2].split("\n")[0] == af.plain(anking_text[lithium_true]))

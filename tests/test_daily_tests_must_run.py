@@ -46,5 +46,11 @@ out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70", "ankin
 check("finder with them, and both ran: ok", "status=0" in out)
 out = run(["anking_finder.py=NEW_CUTOFF_OLD = 1", "anking_concept.py"], ALL)
 check("a symbol is matched as a whole word only", "status=0" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
+          ALL + " test_anking_revert test_anking_defaults")
+check("finder with suspend / unsuspend: its suite must run", "status=1" in out and "test_anking_suspend" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
+          ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
+check("... and when it ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
