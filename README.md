@@ -134,8 +134,8 @@ by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_
 
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
 
-It isn't in the AIConnector menu. Like the AnkiTerminator add-on, it has its own submenu, **Tools > 🤖 AI sidebar**,
-and an **AI** link in Anki's top toolbar (after Sync) that opens the sidebar.
+Like the AnkiTerminator add-on, it has its own submenu, **Tools > 🤖 AI sidebar**, and an **AI** link in Anki's top
+toolbar (after Sync) that opens the sidebar. The AIConnector menu has one shortcut to it, **🤖 AI sidebar settings...**.
 
 1. **Pick your AI:** tick **Use Claude**, **Use Gemini** or **Use ChatGPT** in **Tools > 🤖 AI sidebar** (it switches
    at once), or choose it in **AI sidebar settings...**. Settings is also where you add your lecture PDFs and change what Explain asks (see below).
@@ -145,7 +145,7 @@ and an **AI** link in Anki's top toolbar (after Sync) that opens the sidebar.
 3. The first time, sign in to the AI inside the panel. It remembers you after that.
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
-press Explain. Close it with its **×** or untick **Tools > 🤖 AI sidebar > AI sidebar**. To have it open every time you
+press Explain. Close it with its **×** or untick **Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you
 start reviewing, tick that box in the settings.
 
 **What Explain asks for** (you can change it in the settings):

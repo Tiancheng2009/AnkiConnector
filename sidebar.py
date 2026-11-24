@@ -44,6 +44,7 @@ OLD_DEFAULT_PROMPTS = {"Help me understand this Anki flashcard:"}  # saved by ea
 DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
 PYCMD = "aiconnector:search_card"
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
+FOCUS_LOST = "The card wasn't sent: click once on the card or in Anki, then press Explain again."
 IMAGE_DELAY_MS = 900   # images take longer: the site reads and uploads them
 FIND_TRIES = 16        # a just-opened page needs a few seconds before its chat box exists
 SEND_POLL_MS = 300     # how often to look whether the card has gone out
@@ -602,8 +603,7 @@ class _Sender:
             if r.get("focused"):
                 return then()
             if not again:
-                return self._finish("Something else on the page took the focus, so the card wasn't sent. Press "
-                                    "Explain to try again.", error=True)
+                return self._finish(FOCUS_LOST, error=True)
             self._js(f"window.__aic.focus({self.args})",
                      lambda _r: self._js(f"window.__aic.focused({self.args})", lambda r2: check(r2, False)))
 
@@ -993,6 +993,8 @@ def show_settings() -> None:
 # Laid out like AnkiTerminator's: not in the add-on's own AIConnector menu, but in a submenu of Anki's Tools menu,
 # plus an "AI" link in Anki's top toolbar (after Sync) that opens the sidebar.
 MENU_TITLE = "🤖 AI sidebar"
+SHOW_LABEL = "Show AI sidebar"           # the submenu's on/off item (not just "AI sidebar", the submenu's own name)
+SIGNPOST_LABEL = "🤖 AI sidebar settings..."  # in the AIConnector menu, where people look first
 TOOLBAR_LABEL = "AI"
 TOOLBAR_ID = "aic-sidebar-toolbar"
 TOOLBAR_CMD = "aiconnector_sidebar_toolbar_clicked"
@@ -1014,7 +1016,7 @@ def add_menu_items(menu: Any = None) -> None:
     if _menu_actions:
         return  # already added
     menu = menu if menu is not None else tools_menu()
-    show_action = QAction("AI sidebar", menu)
+    show_action = QAction(SHOW_LABEL, menu)
     show_action.setCheckable(True)
     show_action.toggled.connect(toggle)
     menu.addAction(show_action)
@@ -1108,11 +1110,21 @@ BUTTON_JS = """
   // The side cells are narrow table cells with the answer buttons centred between them. A button added in the
   // flow widens the left cell, which pushes the answer buttons to the right. So take it out of the flow: it sits
   // just right of Edit, over the empty space, and takes no width from the cell.
+  // The wrapper must not be positioned itself: then the button is placed relative to the cell, where Edit's offsets
+  // are measured. (A positioned wrapper added Edit's offsets a second time: the button sat far right of Edit and
+  // dropped below the bar, cut off.) Placed again whenever the layout can change: fonts loading, resizing.
   if (edit) {
     cell.style.position = "relative";
+    wrap.style.position = "static";
     b.style.position = "absolute";
-    b.style.left = (edit.offsetLeft + edit.offsetWidth + 4) + "px";
-    b.style.top = edit.offsetTop + "px";
+    var place = function () {
+      b.style.left = (edit.offsetLeft + edit.offsetWidth + 4) + "px";
+      b.style.top = edit.offsetTop + "px";
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("load", place);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(place);
   }
 })();
 </script>
@@ -1147,10 +1159,25 @@ def init_toolbar() -> None:
         gui_hooks.top_toolbar_did_init_links.append(_toolbar_link)
 
 
+def add_signpost() -> None:
+    """One entry in the AIConnector menu that opens the AI sidebar settings, so people who look there first find the
+    sidebar. Its full menu stays in Tools > 🤖 AI sidebar (the tooltip says so)."""
+    menu = getattr(mw.form, "menuAIConnector", None)
+    if menu is None or _menu_actions.get("signpost") is not None:
+        return
+    action = QAction(SIGNPOST_LABEL, menu)
+    action.setToolTip("The Explain button and AI panel. Its full menu is in Tools > 🤖 AI sidebar.")
+    action.triggered.connect(show_settings)
+    menu.addSeparator()
+    menu.addAction(action)
+    _menu_actions["signpost"] = action
+
+
 def init() -> None:
     """Tools > 🤖 AI sidebar, the Explain button and opening when reviewing. The toolbar's AI link is hooked in
     earlier (init_toolbar), when the add-on loads, so it's there the first time Anki draws the toolbar."""
     add_menu_items()
+    add_signpost()
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.webview_will_set_content.append(_bottom_bar_button)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)
