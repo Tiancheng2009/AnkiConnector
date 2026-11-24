@@ -40,6 +40,16 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Per-row "Move to subdeck" checkbox** in Find matching AnKing cards: a match that already sits in an AnKing subdeck
   gets an unchecked checkbox; ticking it only selects the card, and **Move to subdeck** then moves it into the subdeck named like your deck together with the cards still in the master deck (ticking moves nothing by itself). A card with several AnKing matches now shows each match on its own row (its text on the
   first row only, the rest blank), so every row, and every checkbox, is for exactly one AnKing note.
+- **Connect to AI is easier to start with.** While it's off, the window says what ticking the box does. Once you
+  have an address, Enter copies it and the Copy button has the focus, so a stray key can no longer start
+  **Get a new address**.
+- **Connection Status is always in the AIConnector menu**, so it can be found before access is switched on (it then
+  says access is off and how to switch it on).
+- **Allow/Deny prompts count down.** The boxes asking you to approve an app or a deletion now show how long until
+  they answer Deny by themselves.
+- **One name: AIConnector.** The add-on is listed as **AIConnector** in Tools > Add-ons (matching its menu), and the
+  Claude desktop extension shows as **Anki (AIConnector)**. The download files keep their names.
+- **README: the install step links straight to the latest release.**
 
 ## 0.2.0
 

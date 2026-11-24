@@ -38,7 +38,7 @@ If it fails, open the red step:
 ## Step 3. Switch it on in the add-on
 
 **Try it yourself first (no release needed):**
-1. In Anki: **Tools** > **Add-ons** > select **AI Assistant Connector** > **Config**.
+1. In Anki: **Tools** > **Add-ons** > select **AIConnector** > **Config**.
 2. Change `"sapbert_url": ""` to `"sapbert_url": "relay"` and click **OK**. `relay_url` must still be your relay's
    address (it already is).
 3. Open **AIConnector > Find matching AnKing cards...**, pick a deck and click **Find matches**. The banner says
