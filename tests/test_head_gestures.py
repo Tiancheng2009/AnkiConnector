@@ -106,7 +106,10 @@ for name in ("head_gestures.html", "head_gestures_bundle"):
 served = []
 
 # Anki's web server, for the add-on's web exports (http://127.0.0.1:<port>/_addons/<folder>/...).
+import aqt.mediasrv
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def guess_type(self, path):   # the file types Anki's web server sends (not this computer's registry)
+        return aqt.mediasrv._mime_for_path(path)
     def translate_path(self, path):
         prefix = "/_addons/claude_anki_mcp/"
         path = path.split("?")[0]
@@ -218,7 +221,7 @@ def fake_app(with_reason):
 no_reason, with_reason = fake_app(False), fake_app(True)
 command = hg.mac_camera_command("darwin", {}, no_reason)
 check("Mac, Anki started from the Dock (app doesn't say why it wants the camera): the Terminal command to start it",
-      command == os.path.join(no_reason, "Contents", "MacOS", "launcher") or command.endswith("/Contents/MacOS/launcher'"),
+      command == __import__("shlex").quote(os.path.join(no_reason, "Contents", "MacOS", "launcher")),
       command)
 check("Mac, Anki started from Terminal: fine", hg.mac_camera_command("darwin", {"TERM_PROGRAM": "Apple_Terminal"},
                                                                    no_reason) is None)
@@ -337,11 +340,13 @@ hg._on_state_change("review", "overview")
 win = hg._window
 check("reviewing opens the camera window", win is not None and win.isVisible())
 kinds = lambda: [m.get("kind") for m in win.messages]
-check("the page gets the camera", wait_until(lambda: "camera" in kinds() or "error" in kinds(), 30), win.messages[-3:])
-check("MediaPipe loads (offline, from the add-on's folder)",
-      wait_until(lambda: "ready" in kinds() or "error" in kinds(), 60), win.messages[-3:])
-check("and finds the face in the camera picture", wait_until(lambda: "pose" in kinds() or "error" in kinds(), 30),
-      win.messages[-3:])
+def reached(kind, timeout):
+    """The page got to this step (and didn't stop with an error on the way)."""
+    wait_until(lambda: kind in kinds() or "error" in kinds(), timeout)
+    return kind in kinds() and "error" not in kinds()
+check("the page gets the camera", reached("camera", 30), win.messages[-3:])
+check("MediaPipe loads (offline, from the add-on's folder)", reached("ready", 60), win.messages[-3:])
+check("and finds the face in the camera picture", reached("pose", 30), win.messages[-3:])
 check("everything the page loaded came from the add-on's folder, through Anki",
       set(served) <= {"/_addons/claude_anki_mcp/head_gestures.html"}
       | {f"/_addons/claude_anki_mcp/head_gestures_bundle/{n}" for n in hg.BUNDLE}
