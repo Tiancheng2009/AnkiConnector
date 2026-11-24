@@ -68,9 +68,7 @@ needs an internet connection: while Anki can't reach the matching service the me
 
 1. Pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
-2. Optionally tick the systems it covers (Cardio, Renal, ...) in the **Systems** list. Leave them all unticked and
-   each card is routed to its likely systems by itself.
-3. Click **Find matches**. A banner at the top of the window always says which way it matches:
+2. Click **Find matches**. A banner at the top of the window always says which way it matches:
    - **Online (green):** each of your cards is compared with *all* of AnKing by SapBERT, a biomedical meaning
      model, on the add-on's own service (always used; there's no switch). The Score column is SapBERT's (about a
      minute for a 2,400-card deck). Your deck's card text is sent to that service, which keeps nothing.
@@ -96,7 +94,7 @@ needs an internet connection: while Anki can't reach the matching service the me
 
    You get the AnKing systems that fit the deck best and, for each of your cards, the closest AnKing card with
    its topic **Score** and **Concept match** (0-1, the chance they test the same concept).
-4. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
+3. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
    new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
    `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. It moves the matches sitting directly
    in the AnKing deck plus the ticked ones from other subdecks; an unticked card already in a subdeck stays there.

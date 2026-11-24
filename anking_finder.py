@@ -1,5 +1,4 @@
-"""AIConnector > Find matching AnKing cards...: pick one of your own decks (not the AnKing deck), optionally tick the
-body systems it covers, and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
+"""AIConnector > Find matching AnKing cards...: pick one of your own decks (not the AnKing deck), and the bundled AnKing Step 1 v12 matcher (anking_bundle/) finds the notes in your AnKing deck
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
 Default: Find matches sends the deck's card text to SapBERT in the cloud (sapbert_client.py, through the relay), which
@@ -160,13 +159,12 @@ def _import_matcher() -> Any:
         sys.path[:] = path_before
 
 
-def find_matches(texts: list[str], systems: list[str] | None,
-                 progress: Callable[[int, int], None] | None = None) -> dict:
-    """Pass 1, the index. systems = the ticked hints (None/[] = work them out per card).
+def find_matches(texts: list[str], progress: Callable[[int, int], None] | None = None) -> dict:
+    """Pass 1, the index (each card routed to its likely systems by itself).
     Returns {"results": per card, "selection": AnKingIndex.select(...) with up to CANDIDATES per card,
     "best_systems": [(system, n_cards)]}. refine_by_concept() then runs pass 2 on the candidates."""
     idx = load_index()
-    results = idx.match_cards(texts, systems=systems or None, top_k=CANDIDATES, progress=progress)
+    results = idx.match_cards(texts, top_k=CANDIDATES, progress=progress)
     selection = idx.select(results, min_score=MIN_SCORE, top_k=CANDIDATES, rel_margin=CANDIDATE_MARGIN)
     return {"results": results, "selection": selection, "best_systems": best_systems(results, selection)}
 
@@ -226,13 +224,12 @@ def refine_by_concept(found: dict, texts: list[str], lookup: dict[int, str], mat
             "concept_scores": scores, "concept_dropped": dropped, "concept_unmatched": concept_unmatched}
 
 
-def sapbert_matches(texts: list[str], systems: list[str] | None, lookup: dict[int, str],
+def sapbert_matches(texts: list[str], lookup: dict[int, str],
                     service: Callable[[], tuple[str, str]],
                     progress: Callable[[int, int], None] | None = None, min_score: float | None = None) -> dict:
     """Find matches with SapBERT in the cloud (sapbert_client): every card compared with all of AnKing. lookup =
     {AnKing note id: Text field} of EVERY note in the user's AnKing deck (only those can be matched). service()
-    gives (url, key) and may contact the relay, so call this off the main thread. Ticked systems keep only matches
-    in them (or with no system). Raises sapbert_client.SapbertError when the service can't help; the window then
+    gives (url, key) and may contact the relay, so call this off the main thread. Raises sapbert_client.SapbertError when the service can't help; the window then
     matches offline. Returns the same shape as refine_by_concept, plus "engine": "sapbert" and "seconds"."""
     from . import sapbert_client as sc
 
@@ -242,14 +239,9 @@ def sapbert_matches(texts: list[str], systems: list[str] | None, lookup: dict[in
     systems_of = {int(gi.ids[d]): idx.systems[gi.sysc[d]] for d in range(len(gi.ids)) if gi.sysc[d] >= 0}
     n = len(texts)
     out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
-                 lambda: idx.match_cards(texts, systems=systems or None, top_k=sc.SHORTLIST), systems_of,
+                 lambda: idx.match_cards(texts, top_k=sc.SHORTLIST), systems_of,
                  progress=(lambda i, total: progress(min(i * sc.MAX_QUERIES, n), n)) if progress else None)
-    results = out["results"]
-    if systems:
-        wanted = set(systems) | {"Unassigned"}
-        for r in results:
-            r["matches"] = [m for m in r["matches"] if m.get("system") in wanted]
-    found = {"results": results, "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [],
+    found = {"results": out["results"], "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [],
              "engine": "sapbert", "seconds": out["seconds"]}
     return reselect(found, min_score)
 
@@ -985,7 +977,7 @@ def _deck_picker(names: list[str]):
 def show_window() -> None:
     from aqt import mw
     from aqt.qt import (QAbstractItemView, QColor, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
-                        QFormLayout, QLabel, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QSplitter, Qt,
+                        QFormLayout, QLabel, QProgressBar, QPushButton, Qt,
                         QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning
 
@@ -1030,19 +1022,6 @@ def show_window() -> None:
     target.setWordWrap(True)
     layout.addWidget(target)
 
-    splitter = QSplitter(Qt.Orientation.Horizontal)
-    hints_panel = QWidget()
-    hints_layout = QVBoxLayout(hints_panel)
-    hints_layout.setContentsMargins(0, 0, 0, 0)
-    hints_label = QLabel("<b>Systems (optional)</b>")
-    hints_label.setWordWrap(True)
-    hints_layout.addWidget(hints_label)
-    hints = QListWidget()
-    hints.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-    hints_layout.addWidget(hints, 1)
-    clear_hints = QPushButton("Untick all")
-    hints_layout.addWidget(clear_hints)
-    splitter.addWidget(hints_panel)
 
     results_panel = QWidget()
     results_layout = QVBoxLayout(results_panel)
@@ -1063,10 +1042,7 @@ def show_window() -> None:
     header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
-    splitter.addWidget(results_panel)
-    splitter.setStretchFactor(1, 1)
-    splitter.setSizes([220, 640])
-    layout.addWidget(splitter, 1)
+    layout.addWidget(results_panel, 1)
 
     progress_bar = QProgressBar()
     progress_bar.hide()
@@ -1159,23 +1135,6 @@ def show_window() -> None:
         table.blockSignals(False)
         table.resizeRowsToContents()
 
-    def fill_hints(systems: list[tuple[str, int]]) -> None:
-        hints.clear()
-        for name, count in systems:
-            item = QListWidgetItem(f"{name}  ({count:,} cards)")
-            item.setData(Qt.ItemDataRole.UserRole, name)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Unchecked)
-            hints.addItem(item)
-
-    def ticked() -> list[str]:
-        return [hints.item(i).data(Qt.ItemDataRole.UserRole) for i in range(hints.count())
-                if hints.item(i).checkState() == Qt.CheckState.Checked]
-
-    def untick_all() -> None:
-        for i in range(hints.count()):
-            hints.item(i).setCheckState(Qt.CheckState.Unchecked)
-
     def deck_changed() -> None:
         if mw.col is None:
             return
@@ -1190,8 +1149,6 @@ def show_window() -> None:
         deck_box.setEnabled(not busy)
         new_cutoff.setEnabled(not busy)
         sub_cutoff.setEnabled(not busy)
-        hints.setEnabled(not busy)
-        clear_hints.setEnabled(not busy)
         progress_bar.setVisible(busy)
 
     def show_results(nids: list[int], texts: list[str], answers: list, found: dict, lookup: dict[int, str]) -> None:
@@ -1270,7 +1227,6 @@ def show_window() -> None:
         deck = deck_box.currentText()          # also names the subdeck
         nids = _deck_note_ids(mw.col, deck)
         texts, answers = _note_parts(mw.col, nids)
-        systems = ticked()
         table.setRowCount(0)
         state["deck"] = deck
         state["nids"], state["matched_mine"] = [], set()
@@ -1307,7 +1263,7 @@ def show_window() -> None:
             # (answers) in the background again.
             if service is not None:
                 try:
-                    found = sapbert_matches(texts, systems, everything, service, progress)
+                    found = sapbert_matches(texts, everything, service, progress)
                     return mw.taskman.run_on_main(
                         lambda: (set_busy(False), show_results(nids, texts, answers, found, everything)))
                 except Exception as e:  # noqa: BLE001 - match offline instead, and say why
@@ -1316,7 +1272,7 @@ def show_window() -> None:
                     mw.taskman.run_on_main(lambda: (show_mode("fallback", why), progress_bar.setValue(0), headline.setText(
                         f"Matching {len(texts):,} cards offline...")))
             try:
-                found = find_matches(texts, systems, progress)
+                found = find_matches(texts, progress)
             except Exception as e:  # noqa: BLE001 - never crash Anki
                 return stopped(e)
             mw.taskman.run_on_main(lambda: fetch_anking(found))
@@ -1394,30 +1350,22 @@ def show_window() -> None:
         move.setEnabled(False)
 
     deck_box.currentIndexChanged.connect(lambda _i: deck_changed())
-    clear_hints.clicked.connect(untick_all)
     find.clicked.connect(run)
     move.clicked.connect(move_to_subdeck)
     table.itemChanged.connect(move_row)
 
-    # The list of systems comes from the index; load it in the background so the window opens at once.
-    hints.addItem("Loading...")
-    hints.setEnabled(False)
+    # Load the index in the background so the window opens at once.
     find.setEnabled(False)
 
     def load() -> None:
         try:
-            systems = load_index().list_systems()
+            load_index()
         except Exception as e:  # noqa: BLE001
             err = e
             mw.taskman.run_on_main(lambda: headline.setText(f"Couldn't load the AnKing index: {err}"))
             return
 
-        def ready() -> None:
-            fill_hints(systems)
-            hints.setEnabled(True)
-            find.setEnabled(bool(anking))
-
-        mw.taskman.run_on_main(ready)
+        mw.taskman.run_on_main(lambda: find.setEnabled(bool(anking) and not state["running"]))
 
     threading.Thread(target=load, name="aiconnector-anking-load", daemon=True).start()
     deck_changed()

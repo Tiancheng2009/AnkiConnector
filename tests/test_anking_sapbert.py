@@ -2,8 +2,7 @@
 collection, against a SapBERT service on this computer that holds an AnKing index (stand-in model).
 
 - With sapbert_url set, SapBERT is always used (there is no switch): Find matches sends the deck to SapBERT
-  (whole-AnKing search) and shows its matches and scores, so Move to subdeck works on them. Ticked system hints
-  filter SapBERT's matches.
+  (whole-AnKing search) and shows its matches and scores, so Move to subdeck works on them.
 - Two cutoffs, in the folded-away Advanced section: matches are kept from 0.70; matches already in another subdeck
   are shown too, and start ticked to move from 0.90. Changing them updates the results without asking SapBERT again, and each
   window opening starts at the defaults again.
@@ -124,7 +123,7 @@ def open_window(steps):
     def drive():
         d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
         try:
-            parts = {"dialog": d, "table": d.findChild(QTableWidget), "hints": d.findChild(QListWidget),
+            parts = {"dialog": d, "table": d.findChild(QTableWidget), 
                      "checkboxes": [c.text() for c in d.findChildren(QCheckBox)],
                      "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
                      "cutoff": d.findChild(QDoubleSpinBox, "new_cutoff"), "sub": d.findChild(QDoubleSpinBox, "subdeck_cutoff"),
@@ -179,13 +178,6 @@ def with_sapbert(p, seen):
     to_move.clear()
     p["buttons"]["Move to subdeck"].click(); app.processEvents()
     seen["to_move"] = set(to_move[-1]) if to_move else set()
-    # Tick a system none of the matches is in: SapBERT's matches are filtered by it.
-    h = p["hints"]
-    for i in range(h.count()):
-        h.item(i).setCheckState(Qt.CheckState.Checked if h.item(i).data(Qt.ItemDataRole.UserRole) == "Cardio"
-                                else Qt.CheckState.Unchecked)
-    find(p)
-    seen["cardio_rows"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
 seen = open_window(with_sapbert)
 check("no switch for SapBERT: it is simply used", seen["no_switch"])
 check("the cutoffs are folded away under Advanced", seen["cutoff_folded"])
@@ -220,8 +212,6 @@ check("the nonsense card has no match", rows[3][1] in ("No close match", "No AnK
 check("one card, many AnKing cards: Move to subdeck would move both digoxin AnKing cards (and the lithium one)",
       seen["to_move"] >= {digoxin_true, digoxin_also, lithium_true})
 check("Move to subdeck is ready", seen["move"])
-check("a ticked system hint filters SapBERT's matches (only the Cardio card keeps its match)",
-      seen["cardio_rows"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and "No close match" in seen["cardio_rows"][1:])
 check("finding matches didn't change the collection", snapshot() == before)
 
 print("== matches already in another subdeck: always shown, ticked to move from the subdeck cutoff")

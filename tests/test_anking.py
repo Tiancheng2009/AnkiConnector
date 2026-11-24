@@ -59,14 +59,11 @@ cards = ["{{c1::Digoxin}} inhibits the Na+/K+ ATPase, increasing intracellular {
          "The best way to pick a study schedule is to ask a friend"]
 t = time.time(); systems = af.load_index().list_systems(); load_s = time.time() - t
 check(f"index loads quickly ({load_s:.2f}s) and lists the 14 systems", len(systems) == 14 and load_s < 5)
-found = af.find_matches(cards, None)
+found = af.find_matches(cards)
 sel = found["selection"]
 check("auto mode: the nonsense card has no match, the others do", sel["unmatched"] == [3] and all(sel["per_card"][:3]))
 check("auto mode: fitting systems are counted per matched card",
       dict(found["best_systems"]) == {"Cardio": 1, "Renal": 1, "Endocrine": 1})
-hinted = af.find_matches(cards[:1], ["Cardio"])
-check("hint limits the search to the ticked system", hinted["results"][0]["systems"] == ["Cardio"]
-      and all(m["system"] in ("Cardio", "Unassigned") for m in hinted["results"][0]["matches"]))
 
 print("== the window")
 tmp = tempfile.mkdtemp()
@@ -120,14 +117,13 @@ seen = {}
 def drive():
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     try:
-        box, hints, table = d.findChild(QComboBox), d.findChild(QListWidget), d.findChild(QTableWidget)
+        box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
         buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        seen["no_systems"] = d.findChild(QListWidget) is None and "Untick all" not in buttons
         seen["title"] = d.windowTitle()
         seen["decks"] = [box.itemText(i) for i in range(box.count())]
         seen["target"] = " ".join(l.text() for l in d.findChildren(QLabel))
         pump(lambda: buttons["Find matches"].isEnabled())
-        seen["hints"] = [hints.item(i).data(Qt.ItemDataRole.UserRole) for i in range(hints.count())]
-        seen["checkable"] = all(hints.item(i).flags() & Qt.ItemFlag.ItemIsUserCheckable for i in range(hints.count()))
         # The dropdown is a deck tree: Peds::Renal sits under Peds, collapsed; click it there.
         from aqt.qt import QTreeWidget
         from PyQt6.QtTest import QTest
@@ -171,13 +167,6 @@ def drive():
         seen["advanced_folded"] = panel.isHidden()
         adv.click(); app.processEvents()
         seen["advanced_open"] = not panel.isHidden()
-        # With a hint ticked, only that system is searched.
-        for i in range(hints.count()):
-            if hints.item(i).data(Qt.ItemDataRole.UserRole) == "Cardio":
-                hints.item(i).setCheckState(Qt.CheckState.Checked)
-        buttons["Find matches"].click()
-        pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() == 4)
-        seen["hinted_systems"] = {table.item(r, 4).text() for r in range(4)} - {""}
     finally:
         d.accept()
 
@@ -193,7 +182,7 @@ check("clicking a subdeck in the tree picks it (full name) and closes the dropdo
 check("closing and at once reopening the dropdown keeps the new one open", seen["reopened"])
 check("typing in the dropdown filters it; Enter picks the match", seen["filtered"] == "My Step 1 deck")
 check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing Step Deck</b>" in seen["target"])
-check("hint list: the 14 systems, each tickable", len(seen["hints"]) == 14 and "Cardio" in seen["hints"] and seen["checkable"])
+check("no Systems hint list", seen["no_systems"])
 check("shows how many notes the deck has", seen["count"])
 check("every card of the deck has a row (a card with several matches has one row per match)",
       sum(1 for r in seen["rows"] if r[0]) == 4 and len(seen["rows"]) >= 4)
@@ -208,7 +197,6 @@ check("headline names the best fitting systems", "top: Cardio (1), Renal (1)" in
       and "3/4 cards matched" in seen["headline"])
 check("no Show in Browser, Copy results or second-deck checkbox", seen["no_extras"])
 check("Advanced is folded by default and unfolds", seen["advanced_folded"] and seen["advanced_open"])
-check("with Cardio ticked, matches come only from Cardio", seen["hinted_systems"] <= {"Cardio", "Unassigned"} and seen["hinted_systems"])
 check("the collection was not changed by matching", col.note_count() == 8)
 print("== moving matches to a subdeck")
 def deck_of(nid):
@@ -326,9 +314,10 @@ col.decks.remove([col.decks.id_for_name("AnKing Step Deck")])
 def drive_none():
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     try:
-        hints = d.findChild(QListWidget)
-        pump(lambda: hints.isEnabled())
         buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        pump(lambda: af._index is not None)   # the index has loaded, so Find matches would be on if it could be
+        for _ in range(10):
+            app.processEvents()
         seen["none_find"] = buttons["Find matches"].isEnabled()
         seen["none_text"] = " ".join(l.text() for l in d.findChildren(QLabel))
     finally:
