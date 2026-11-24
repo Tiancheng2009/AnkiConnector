@@ -30,4 +30,7 @@ Development happens off `main`, but a feature's tests move with it:
 Whenever the version changes (`python scripts/package.py --set-version X.Y.Z`, or any edit to `human_version` in
 `manifest.json`), run the `release-instructions-updater` agent before committing or pushing the bump. It brings the
 release's Download text (`RELEASE_NOTES` in `scripts/package.py`), the README's Install section, the `.mcpb` README
-and the CHANGELOG section in line with the new version.
+and the CHANGELOG section in line with the new version, then records the version in
+`.claude/release-instructions-version`. This runs by itself: a Stop hook (`.claude/settings.json`) has Claude run the
+agent before a session ends whenever `manifest.json`'s version and that file disagree, and a daily scheduled Claude
+session does the same for bumps made outside Claude. Don't edit that file by hand.
