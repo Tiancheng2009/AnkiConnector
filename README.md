@@ -1,4 +1,4 @@
-# AI Assistant Connector (Anki add-on)
+# AIConnector (Anki add-on)
 
 Lets **ChatGPT** and **Claude** chats read and change your Anki cards, safely. Ask things like "quiz me on today's
 cards" or "fix the typos in tomorrow's cards". Works on Windows, macOS and Linux, with the chats on your computer,
@@ -9,7 +9,7 @@ in the browser, or on your phone, as long as Anki is open.
 #### First, in Anki
 
 1. **Install:** **Tools > Add-ons > Install from file...**, pick **ai_assistant_connector.ankiaddon** (from the
-   latest release), then restart Anki.
+   [latest release](https://github.com/Tiancheng2009/AnkiConnector/releases/latest)), then restart Anki.
 2. **Turn on:** **AIConnector > Connect to AI...**, tick the switch, and click **Copy** to copy your
    address.
 
@@ -218,13 +218,13 @@ In short: you approve every app in Anki, you can undo its changes, and it's off 
   open.
 - **You approve every app.** Your address alone isn't enough: each app has to be approved in Anki by you, at your
   computer. Anki shows the app's real web address, warns you if it isn't ChatGPT or Claude, and assumes "Deny" if
-  you don't answer. You can remove an app at any time; it loses access immediately.
+  you don't answer within 2 minutes (the prompt shows a countdown). You can remove an app at any time; it loses access immediately.
 - **Your address is private.** It's long and random. If you think someone else has it, click **Get a new address**;
   the old one stops working.
 - **Deleting cards and changing note types need your OK.** Before ChatGPT or Claude deletes notes, decks or card
   types, or changes a note type, Anki shows exactly what would happen (for example "Claude wants to delete 12 notes
   from Biology::Cells", with examples) and waits for you to click **Allow**. **Deny** is the default, and no answer
-  within 2 minutes counts as Deny. This happens whatever the chat app's own settings are.
+  within 2 minutes counts as Deny (the prompt counts down). This happens whatever the chat app's own settings are.
 - **You can undo its changes.** Each change the assistant makes is a single step in **Edit > Undo**, and Anki
   backs up your collection before big changes such as deleting. The exceptions are syncing with AnkiWeb and the
   raw database tool (which is off unless you turn it on).
@@ -284,7 +284,7 @@ When remote access is on, the add-on keeps one WebSocket open to the **AIConnect
 
 To save battery, macOS puts apps you aren't looking at to sleep ("App Nap"). While Anki is in the background,
 the assistant's Anki actions can then be slow. The `macos_power_saving` setting
-(Tools > Add-ons > AI Assistant Connector > Config) controls this:
+(Tools > Add-ons > AIConnector > Config) controls this:
 
 - `true` (default) – normal macOS behaviour; Anki may nap in the background.
 - `false` – Anki stays responsive in the background. Uses a little more battery; the Mac can still sleep.

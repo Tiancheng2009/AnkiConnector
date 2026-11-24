@@ -63,8 +63,13 @@ build.py, bridge.sh, bridge.ps1).
      user-facing text); report it plainly if you could not run them.
    - Delete `dist/` if the build created it and it was not there before.
 
-6. **Commit, don't push.** Commit only the files you changed (`scripts/package.py`, `README.md`, `CHANGELOG.md`,
-   and version files if step 1 fixed them) with a message like `Release instructions for 0.3.0`. Follow the push
+6. **Record the version.** Write the new version (just `X.Y.Z` and a newline) to
+   `.claude/release-instructions-version`, even if no text needed changing. The Stop hook
+   (`.claude/hooks/version_bump_check.py`) and the daily scheduled check run you whenever that file and
+   `manifest.json` disagree, so this is what marks the version as done.
+
+7. **Commit, don't push.** Commit only the files you changed (`scripts/package.py`, `README.md`, `CHANGELOG.md`,
+   `.claude/release-instructions-version`, and version files if step 1 fixed them) with a message like `Release instructions for 0.3.0`. Follow the push
    rules in `CLAUDE.md` – never push to `main` – and leave pushing to whoever called you unless they told you to push.
 
 ## Report
