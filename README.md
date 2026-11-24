@@ -206,6 +206,32 @@ only if they fail.
 As with any app, other add-ons you install and anything else running as you on your computer can read your files,
 including that folder. Only install add-ons you trust.
 
+## Head gestures
+
+Answer cards without touching the keyboard: nod or turn your head in front of your computer's camera.
+
+1. **AIConnector > Head gestures** turns it on. The first time, it asks to download head tracking (Google's
+   MediaPipe, about 14 MB), once. It runs on your computer; no picture leaves it.
+2. Start reviewing. A small camera window opens in the corner; look straight at the screen for a moment until it
+   says **Ready**. A dot shows where your head points; past the dashed circle is a gesture.
+3. Defaults (left and right are *your* left and right):
+
+   | | Nod up | Nod down | Turn left | Turn right |
+   |---|---|---|---|---|
+   | **Question** | Show answer | Show answer | Show answer | Show answer |
+   | **Answer** | Hard | Good | Again | Easy |
+
+   Change them, and how big a move counts, in **AIConnector > Head gesture settings...** (Undo is a choice too).
+
+- The camera is only on while that window is open, which is only while you review. Closing it turns head gestures
+  off; leaving the reviewer just closes it.
+- Each gesture counts once: come back to looking straight ahead before the next one. If you sit differently, hold
+  still for a few seconds (or click **Recenter**) and that becomes straight ahead.
+- Nothing is pressed while a dialog is open or another app is in front.
+- Camera not allowed? Allow Anki in your computer's privacy settings (macOS: **System Settings > Privacy &
+  Security > Camera**). Head tracking needs graphics acceleration; if the window says so, try another
+  **Video driver** in **Tools > Preferences**.
+
 ## Is it safe?
 
 In short: you approve every app in Anki, you can undo its changes, and it's off until you turn it on.
@@ -311,6 +337,10 @@ The setting is ignored on Windows and Linux.
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
   button and attachments are; `sidebar_sites.py` loads it and fetches newer copies from this repository's `main`.
+- `head_gestures.py` – AIConnector > Head gestures: the camera window, turning head movements into reviewer buttons,
+  and downloading MediaPipe (pinned version, checked against its SHA-256) into `user_files/head_gestures`.
+  `head_gestures.html` is the window's page, served by Anki's own web server; MediaPipe's Face Landmarker tracks
+  the head there.
 
 ## Changing it
 

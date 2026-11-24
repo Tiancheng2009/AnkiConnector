@@ -1,0 +1,114 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Head gestures</title>
+<style>
+  html, body { margin: 0; background: #1e1e1e; color: #eee; font: 12px system-ui, sans-serif; overflow: hidden; }
+  #wrap { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #000; }
+  video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }  /* a mirror, like a selfie */
+  #ring { position: absolute; left: 50%; top: 50%; width: 46%; height: 46%; transform: translate(-50%, -50%);
+          border: 2px dashed rgba(255, 255, 255, .35); border-radius: 50%; }
+  #dot { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px;
+         border-radius: 50%; background: #4caf50; display: none; }
+  #flash { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+           font-size: 22px; font-weight: 600; text-shadow: 0 0 6px #000; opacity: 0; transition: opacity .6s; }
+  #flash.on { opacity: 1; transition: none; }
+  #bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px; }
+  #status { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { font: inherit; padding: 2px 8px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <video id="video" autoplay playsinline muted></video>
+  <div id="ring"></div><div id="dot"></div><div id="flash"></div>
+</div>
+<div id="bar"><span id="status">Starting the camera…</span><button id="recenter" title="Look straight at the screen, then click">Recenter</button></div>
+<script type="module">
+// Head tracking is Google's MediaPipe Face Landmarker; this page only turns its landmarks into two numbers and hands
+// them to Anki (head_gestures.py), which decides what counts as a nod or a turn. Messages go out through the console,
+// which the add-on's page reads.
+const send = (kind, data = {}) => console.log("headgestures:" + JSON.stringify({ kind, ...data }));
+const $ = (id) => document.getElementById(id);
+let flashTimer = 0;
+window.hg = {
+  status(text) { $("status").textContent = text; },
+  // x, y: where the head points, -1..1 of the way to a gesture (null hides the dot). Mirrored, like the video.
+  dot(x, y) {
+    const d = $("dot");
+    if (x === null) { d.style.display = "none"; return; }
+    const c = (v) => Math.max(-1.3, Math.min(1.3, v));
+    d.style.display = "block";
+    d.style.left = (50 + c(x) * 23) + "%";
+    d.style.top = (50 + c(y) * 23) + "%";
+    d.style.background = Math.max(Math.abs(x), Math.abs(y)) >= 1 ? "#ff9800" : "#4caf50";
+  },
+  flash(text) {
+    const f = $("flash");
+    f.textContent = text; f.classList.add("on");
+    clearTimeout(flashTimer); flashTimer = setTimeout(() => f.classList.remove("on"), 50);
+  },
+};
+$("recenter").onclick = () => send("recenter");
+
+// MediaPipe's face mesh: 1 nose tip, 234/454 the sides of the face, 10 top of the forehead, 152 chin.
+function pose(p) {
+  const left = p[234], right = p[454], top = p[10], chin = p[152], nose = p[1];
+  const width = Math.hypot(right.x - left.x, right.y - left.y);
+  const height = Math.hypot(chin.x - top.x, chin.y - top.y);
+  if (width < 1e-3 || height < 1e-3) return null;
+  // The camera faces you, so turning to *your* right moves your nose to the left of the (unmirrored) picture.
+  const yaw = -(nose.x - (left.x + right.x) / 2) / width;
+  const pitch = (nose.y - (top.y + chin.y) / 2) / height;   // looking down moves the nose toward the chin
+  return { yaw, pitch };
+}
+window.hg.pose = pose;
+
+async function start() {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(
+      { video: { width: { ideal: 320 }, height: { ideal: 240 }, facingMode: "user" }, audio: false });
+  } catch (e) {
+    send("error", { where: "camera", name: e.name || "Error", message: String(e.message || e) });
+    return;
+  }
+  const video = $("video");
+  video.srcObject = stream;
+  await video.play().catch(() => {});
+  send("camera");
+  let landmarker;
+  try {
+    const { FaceLandmarker, FilesetResolver } = await import("./user_files/head_gestures/vision_bundle.mjs");
+    const files = await FilesetResolver.forVisionTasks("./user_files/head_gestures/wasm");
+    landmarker = await FaceLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: "./user_files/head_gestures/face_landmarker.task", delegate: "CPU" },
+      runningMode: "VIDEO", numFaces: 1,
+    });
+  } catch (e) {
+    send("error", { where: "tracker", name: e.name || "Error", message: String(e.message || e) });
+    return;
+  }
+  send("ready");
+  let lastTime = -1;
+  // A timer, not requestAnimationFrame: animation frames stop while the window is covered.
+  const timer = setInterval(() => {
+    if (video.readyState < 2 || video.currentTime === lastTime) return;
+    lastTime = video.currentTime;
+    let result;
+    try { result = landmarker.detectForVideo(video, performance.now()); }
+    catch (e) {
+      clearInterval(timer);
+      send("error", { where: "tracker", name: e.name || "Error", message: String(e.message || e) });
+      return;
+    }
+    const face = result.faceLandmarks && result.faceLandmarks[0];
+    const p = face && pose(face);
+    send(p ? "pose" : "noface", p || {});
+  }, 66);
+}
+start();
+</script>
+</body>
+</html>

@@ -91,3 +91,14 @@ off. While it's set, **Find matching AnKing cards** is left out of the AIConnect
 service can't be reached; empty, it matches offline and is always in the menu. For testing a service of your own, its address, for example `http://localhost:8080`.
 
 **sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.
+
+**head_gestures** – `false` (default). `true` opens a small camera window while you review, and nodding or turning
+your head presses a reviewer button. Use **AIConnector > Head gestures** to turn it on: the first time, that
+downloads head tracking (MediaPipe, about 14 MB). Closing the camera window sets this back to `false`.
+
+**head_gestures_question** / **head_gestures_answer** – what each gesture (`up`, `down`, `left`, `right`; left and
+right are your own) does on the question and on the answer. Question: `show_answer`, `undo` or `none` (default: all
+`show_answer`). Answer: `again`, `hard`, `good`, `easy`, `undo` or `none` (default: up `hard`, down `good`, left
+`again`, right `easy`). Anything else falls back to the default. **AIConnector > Head gesture settings...** sets these.
+
+**head_gestures_sensitivity** – `1` to `10` (default `5`): higher counts smaller head movements.
