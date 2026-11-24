@@ -130,6 +130,23 @@ def scenario():
     from anki.collection import ImportAnkiPackageRequest, ImportAnkiPackageOptions
     m = sb()
     patch_sites()
+    # Where the sidebar lives in Anki, like AnkiTerminator: Tools > 🤖 AI sidebar and an AI link in the top toolbar,
+    # not the AIConnector menu.
+    subs = [a.menu() for a in mw.form.menuTools.actions() if a.menu() is not None]
+    ours = [sm for sm in subs if sm.title() == "🤖 AI sidebar"]
+    main = getattr(mw.form, "menuAIConnector", None)
+    link = yield ("js", mw.toolbar.web, "(() => { const a = document.getElementById('aic-sidebar-toolbar');"
+                  " return a ? {text: a.textContent, title: a.title} : null })()")
+    results.append({"step": "where it lives",
+                    "tools_submenu": [a.text() for a in ours[0].actions()] if ours else None,
+                    "in_aiconnector_menu": [a.text() for a in main.actions() if "sidebar" in a.text().lower()]
+                    if main is not None else None,
+                    "toolbar_link": link})
+    if link:
+        mw.toolbar.web.eval("document.getElementById('aic-sidebar-toolbar').click()")
+        yield ("until", lambda: m._dock is not None and m._dock.isVisible(), 10)
+        results.append({"step": "toolbar link opens it", "open": m._dock is not None and m._dock.isVisible()})
+        m.show(False)
     mw.col.import_anki_package(ImportAnkiPackageRequest(package_path=DECK, options=ImportAnkiPackageOptions(with_scheduling=False)))
     did = mw.col.decks.id_for_name("AI sidebar - try it")
     mw.col.decks.select(did)

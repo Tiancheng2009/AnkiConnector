@@ -7,7 +7,9 @@ feature end to end, and checks that nothing else moved:
 - startup: nothing is imported or loaded until the menu item is used
 - collection access only on the main thread; no network; no files written; no threads left running
 - the add-on's MCP tools: same list and same answers before and after
-- Move to subdeck works offline right after Find matches (no network) and changes only the moved cards' deck
+- Move to subdeck works offline right after Find matches (no network) and changes only the moved cards' deck, and
+  suspends the picked deck's cards that have a matching AnKing card (nothing else in your deck changes: the unmatched
+  ones aren't suspended, so there is nothing to unsuspend)
 - the release .ankiaddon: still has every earlier file, and the feature works from the installed copy
 
 Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
@@ -138,8 +140,7 @@ other_addon_module = types.ModuleType("cardbreakdown"); other_addon_module.OWNER
 sys.modules["cardbreakdown"] = other_addon_module
 
 print("== startup is unaffected")
-check("the feature isn't imported at startup", not any(m.startswith(("claude_anki_mcp.anking", "claude_anki_mcp.pdf"))
-      for m in sys.modules) and "pypdf" not in sys.modules)
+check("the feature isn't imported at startup", not any(m.startswith("claude_anki_mcp.anking") for m in sys.modules))
 check("the AnKing index isn't loaded at startup", "claude_anki_mcp.anking_finder" not in sys.modules)
 menu = mw.form.menuAIConnector
 check("menu bar: Tools, AIConnector, Help (Anki's own menus untouched)",
@@ -242,6 +243,7 @@ check("no errors in any window", not slot_errors)
 
 print("== Move to subdeck changes only the moved cards")
 af = sys.modules["claude_anki_mcp.anking_finder"]
+af.SNAPSHOT_FILE = os.path.join(tempfile.mkdtemp(), "anking_last_move.json")  # not into the repo
 # An AnKing note (two cards) directly in the AnKing deck that matches "Pharm::Cardio"'s lithium card.
 lith = af.find_matches([af.note_text(list(mine[1].items()))], None)["results"][0]["matches"][0]["note_id"]
 n = col.new_note(cloze); n["Text"] = "{{c1::Lithium}} causes {{c2::nephrogenic diabetes insipidus}}"
@@ -249,6 +251,7 @@ col.add_note(n, col.decks.id("AnKing Step Deck"))
 col.db.execute("update notes set id=? where id=?", lith, n.id)
 col.db.execute("update cards set nid=? where nid=?", lith, n.id)
 moved_ids = set(col.db.list("select id from cards where nid=?", lith))
+suspended_ids = set(mine[1].card_ids())   # your lithium card: it has a matching AnKing card now
 
 # Column names are read once, before moving: Anki treats a non-SELECT statement (even a pragma) as a possible
 # write and clears the undo history, which would hide the move's undo step.
@@ -296,8 +299,15 @@ allowed = {cols.index(c) for c in ("did", "mod", "usn")}
 check("moved cards: only their deck changed (scheduling, history, flags untouched)", all(
       [v for i, v in enumerate(after_cards[c]) if i not in allowed] == [v for i, v in enumerate(before_cards[c]) if i not in allowed]
       for c in moved_ids))
-check("every other card is exactly as before", {k: v for k, v in after_cards.items() if k not in moved_ids}
-      == {k: v for k, v in before_cards.items() if k not in moved_ids})
+check("asked about suspending your matched card too", "suspend 1 card of yours that has a matching AnKing card" in asked[0])
+check("your card with a matching AnKing card is suspended", all(col.get_card(c).queue == -1 for c in suspended_ids))
+allowed_s = {cols.index(c) for c in ("queue", "mod", "usn")}
+check("suspended cards: only their queue changed", all(
+      [v for i, v in enumerate(after_cards[c]) if i not in allowed_s] == [v for i, v in enumerate(before_cards[c]) if i not in allowed_s]
+      for c in suspended_ids))
+changed = moved_ids | suspended_ids
+check("every other card is exactly as before (your unmatched cards stay unsuspended; other decks untouched)",
+      {k: v for k, v in after_cards.items() if k not in changed} == {k: v for k, v in before_cards.items() if k not in changed})
 _, before_decks = before_tables["decks"]
 _, after_decks = rows("decks")
 new_decks = [after_decks[k] for k in set(after_decks) - set(before_decks)]
@@ -339,9 +349,9 @@ check("the feature and its index are in the release", all(f in names for f in [
       "anking_finder.py", "anking_concept.py", "anking_embed.py", "anking_bundle/__init__.py",
       "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz",
       "anking_bundle/embed_pubmedbert.bin.gz", "anking_bundle/embed_sapbert.bin.gz", "anking_bundle/EMBEDDINGS_NOTICE.txt"]))
-check("the PDF finder and its bundled pypdf are in the release", all(f in names for f in [
-      "pdf_finder.py", "pdf_bundle/__init__.py", "pdf_bundle/pypdf/__init__.py", "pdf_bundle/pypdf/LICENSE",
-      "pdf_bundle/pypdf/_page.py"]) and not any("__pycache__" in f or f.endswith(".pyc") for f in names))
+check("the removed PDF finder isn't in the release (nor its pypdf), and no caches are",
+      not any(f.startswith(("pdf_finder", "pdf_bundle/")) for f in names)
+      and not any("__pycache__" in f or f.endswith(".pyc") for f in names))
 installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))
 code = ("import sys, types, importlib; pkg = types.ModuleType('addon_1234'); pkg.__path__ = [sys.argv[1]]; "

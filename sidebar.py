@@ -4,7 +4,7 @@ and images) into the chat and sends it. No API key: the user signs in to the cha
 stays signed in.
 
 - The panel is only the chat site itself, so it looks and works like the normal chat. Which AI, the text put before
-  the card, and whether the panel opens on its own are chosen in AIConnector > AI sidebar settings....
+  the card, and whether the panel opens on its own are chosen in Tools > 🤖 AI sidebar > AI sidebar settings....
 - The card goes in like the user pasting by hand: it goes onto the clipboard, the chat box is focused, and Qt
   WebEngine pastes it, so the site handles it as an ordinary paste (images included). The user's clipboard is put
   back afterwards. If the text didn't land, sidebar_paste.js types it in instead. Then Enter is pressed in the box,
@@ -26,7 +26,8 @@ from typing import Any, Callable
 
 from aqt import gui_hooks, mw
 from aqt.qt import (QAction, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QEvent,
-                    QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMimeData, QTimer, Qt, QVBoxLayout, QWidget)
+                    QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMenu, QMimeData, QTimer, Qt, QVBoxLayout,
+                    QWidget)
 
 from . import card_front, sidebar_sites
 
@@ -56,6 +57,7 @@ SIDEBAR_START_WIDTH = 480  # the panel's usual width (the daily site check looks
 _dock: Any = None
 _sites: dict | None = None
 _menu_actions: dict[str, QAction] = {}
+_tools_menu: Any = None
 
 
 # ---------------------------------------------------------------- settings
@@ -167,9 +169,11 @@ def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
     """Delete the saved sign-in, retrying until it's gone. Chromium keeps writing to the folder for a moment after the
     sidebar closes (seconds on a slow machine): a delete can fail half way, or the folder can come back right after
     it. So keep trying every half second until it's gone and stays gone, for up to 30 seconds. If that runs out, the
-    marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again (opening
-    it already deleted the folder, and its new browser now owns it)."""
-    if _dock is not None:
+    marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again with
+    "Keep me signed in" on (opening it already deleted the folder, and its new browser now owns it). A sidebar opened
+    with it off keeps nothing on disk and doesn't own the folder, so the deleting goes on: otherwise the closed
+    browser's last writes would leave the saved sign-in behind."""
+    if _dock is not None and not _dock.profile.isOffTheRecord():
         return
     gone = _forget_saved_sign_in()
     if waited_ms >= FORGET_RETRY_FOR_MS:
@@ -985,8 +989,29 @@ def show_settings() -> None:
 
 # ---------------------------------------------------------------- menu and hooks
 
-def add_menu_items(menu: Any) -> None:
-    """The AI sidebar's entries in the AIConnector menu."""
+# Laid out like AnkiTerminator's: not in the add-on's own AIConnector menu, but in a submenu of Anki's Tools menu,
+# plus an "AI" link in Anki's top toolbar (after Sync) that opens the sidebar.
+MENU_TITLE = "🤖 AI sidebar"
+TOOLBAR_LABEL = "AI"
+TOOLBAR_ID = "aic-sidebar-toolbar"
+TOOLBAR_CMD = "aiconnector_sidebar_toolbar_clicked"
+TOOLBAR_INDEX = 5  # after Decks, Add, Browse, Stats and Sync
+
+
+def tools_menu() -> QMenu:
+    """Tools > 🤖 AI sidebar, made the first time it's needed."""
+    global _tools_menu
+    if not isinstance(_tools_menu, QMenu):
+        _tools_menu = QMenu(MENU_TITLE, mw)
+        mw.form.menuTools.addMenu(_tools_menu)
+    return _tools_menu
+
+
+def add_menu_items(menu: Any = None) -> None:
+    """The AI sidebar's entries, in Tools > 🤖 AI sidebar (or the menu given)."""
+    if _menu_actions:
+        return  # already added
+    menu = menu if menu is not None else tools_menu()
     show_action = QAction("AI sidebar", menu)
     show_action.setCheckable(True)
     show_action.toggled.connect(toggle)
@@ -1002,6 +1027,20 @@ def add_menu_items(menu: Any) -> None:
     sign_out_action.triggered.connect(lambda: sign_out(True))
     menu.addAction(sign_out_action)
     _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action)
+
+
+def _toolbar_clicked() -> None:
+    show(True)
+
+
+def _toolbar_link(links: list, toolbar: Any) -> None:
+    """The "AI" link in Anki's top toolbar, like AnkiTerminator's: it opens the sidebar."""
+    try:
+        link = toolbar.create_link(TOOLBAR_CMD, TOOLBAR_LABEL, _toolbar_clicked,
+                                   tip=f"Open the AI sidebar (Explain: {_shortcut()})", id=TOOLBAR_ID)
+        links.insert(min(TOOLBAR_INDEX, len(links)), link)
+    except Exception as e:  # noqa: BLE001 - never break Anki's toolbar
+        print(f"AI Assistant Connector: could not add the AI link to the toolbar: {e}")
 
 
 # The "Explain" button, put next to Edit in the review screen's bottom bar.
@@ -1035,6 +1074,15 @@ BUTTON_JS = """
   css.textContent = "#aic-search-card-small{display:none;position:fixed;left:6px;bottom:6px;z-index:5}" +
                     "@media(max-width:583px){#aic-search-card-small{display:inline-block}}";
   document.head.appendChild(css);
+  // The side cells are narrow table cells with the answer buttons centred between them. A button added in the
+  // flow widens the left cell, which pushes the answer buttons to the right. So take it out of the flow: it sits
+  // just right of Edit, over the empty space, and takes no width from the cell.
+  if (edit) {
+    cell.style.position = "relative";
+    b.style.position = "absolute";
+    b.style.left = (edit.offsetLeft + edit.offsetWidth + 4) + "px";
+    b.style.top = edit.offsetTop + "px";
+  }
 })();
 </script>
 """
@@ -1062,7 +1110,16 @@ def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tup
     return True, None
 
 
+def init_toolbar() -> None:
+    """Called when the add-on loads, before Anki's main window (and its top toolbar) is drawn."""
+    if _toolbar_link not in gui_hooks.top_toolbar_did_init_links._hooks:
+        gui_hooks.top_toolbar_did_init_links.append(_toolbar_link)
+
+
 def init() -> None:
+    """Tools > 🤖 AI sidebar, the Explain button and opening when reviewing. The toolbar's AI link is hooked in
+    earlier (init_toolbar), when the add-on loads, so it's there the first time Anki draws the toolbar."""
+    add_menu_items()
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.webview_will_set_content.append(_bottom_bar_button)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)

@@ -4,9 +4,31 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Find matching AnKing cards: Move to subdeck now also suspends / unsuspends your own cards.** In the deck you
+  picked, a card that has a matching AnKing card is suspended, and a card with no matching AnKing card is unsuspended.
+  It asks first, it's the same Edit > Undo step as the move, and **Revert last AnKing subdeck move** puts it back too.
+  Cards outside the picked deck are never touched, and a buried card stays buried. With no matches at all, the button
+  still shows, to unsuspend your unmatched cards.
+
+- **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
+  **Find matching AnKing cards** (your own decks) is unchanged.
+
+- **The AI sidebar moved out of the AIConnector menu.** Like AnkiTerminator, it now has its own submenu,
+  **Tools > 🤖 AI sidebar** (open it, Explain, settings, sign out), and an **AI** link in Anki's top toolbar opens it.
 - **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
   stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
   A page that isn't on the sidebar's list is blocked and named, so it can be added.
+
+- **Find matching AnKing cards is simpler.** It always uses SapBERT in the cloud (the "Use SapBERT in the cloud"
+  box is gone), so the menu item only shows while Anki can reach the matching service. Matches are kept from a
+  score of **0.70**; AnKing cards already in another subdeck are shown too, ticked in the **Move to subdeck**
+  column from **0.90** (so one click moves them) and unticked below. Shorter, plain-language wording throughout.
+- **Advanced** (folded away at the bottom of the window): change both numbers for that window, and show the
+  **Show in Browser** and **Copy results** buttons, which are now hidden by default.
+
+- **Revert last AnKing subdeck move** (AIConnector menu): before each **Move to subdeck**, the add-on remembers which deck each of those cards was in. The new menu item
+  puts them back and removes the subdeck the move created if it's left empty, as one Edit > Undo step. Only the most
+  recent move is kept (card and deck ids only, a few KB); each new move replaces it, and reverting deletes it.
 
 - **Connecting Claude or ChatGPT is faster and doesn't fail on retries.** The Allow/Deny prompt in Anki now
   stays on top of your browser, and clicking Connect again replaces a prompt you missed instead of waiting behind it

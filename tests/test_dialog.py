@@ -115,8 +115,11 @@ setup.init()
 menu = mw.form.menuAIConnector
 check("AIConnector has its own menu, between Tools and Help", [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
 visible = lambda: [a.text() for a in menu.actions() if a.isVisible() and not a.isSeparator()]
-SIDEBAR_ITEMS = ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."]
-check("before turning on, only Connect, the AnKing finders and the AI sidebar are in the menu", visible() == ["Connect to AI...", "Find matching AnKing cards...", "Find AnKing cards for a PDF..."] + SIDEBAR_ITEMS)
+check("before turning on, only Connect and the AnKing finder items are in the menu",
+      visible() == ["Connect to AI...", "Find matching AnKing cards...", "Revert last AnKing subdeck move..."])
+check("the AI sidebar isn't in the AIConnector menu (it's under Tools, like AnkiTerminator)",
+      not any("sidebar" in a.text().lower() for a in menu.actions()))
+check("the menu doesn't end with a separator", not menu.actions()[-1].isSeparator())
 check("nothing for developers in the menu", not any(w in a.text() for a in menu.actions() for w in ("Code", "Codex", "token", "details")))
 setup.add_menu()
 check("adding it twice doesn't duplicate the menu", [a.text() for a in bar.actions()].count("AIConnector") == 1)
@@ -161,7 +164,7 @@ def turn_on(d):
     buttons["More help ▸"].click(); pump(); seen["exact"] = parts(d)[3]
 with_window(turn_on)
 check("setting saved as on", config["remote_access"] is True)
-check("after turning on, Connection Status appears in the menu", visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards...", "Find AnKing cards for a PDF..."] + SIDEBAR_ITEMS)
+check("after turning on, Connection Status appears in the menu", visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards...", "Revert last AnKing subdeck move..."])
 check("your own address appears", seen["shown"] and seen["address"] == "https://relay.example/u/install00000000000000001/mcp")
 import re as _re
 check("status says it's connected, with the exact local time",
@@ -271,7 +274,7 @@ def turn_off(d):
 with_window(turn_off)
 check("setting saved as off, address hidden, status Off", seen["saved"] is False and not seen["shown"] and "Off" in seen["labels"])
 check("background connection stopped", setup._client.status == "off")
-check("after turning off, Connection Status is hidden again", visible() == ["Connect to AI...", "Find matching AnKing cards...", "Find AnKing cards for a PDF..."] + SIDEBAR_ITEMS)
+check("after turning off, Connection Status is hidden again", visible() == ["Connect to AI...", "Find matching AnKing cards...", "Revert last AnKing subdeck move..."])
 
 print("== Connection Status")
 diag = sys.modules["claude_anki_mcp.diagnostics"]

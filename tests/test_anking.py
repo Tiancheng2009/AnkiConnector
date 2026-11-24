@@ -28,6 +28,7 @@ def check(label, cond):
 pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["claude_anki_mcp"] = pkg
 spec = importlib.util.spec_from_file_location("claude_anki_mcp.anking_finder", os.path.join(ROOT, "anking_finder.py"))
 af = importlib.util.module_from_spec(spec); sys.modules[spec.name] = af; spec.loader.exec_module(af)
+af.SNAPSHOT_FILE = os.path.join(tempfile.mkdtemp(), "anking_last_move.json")  # not into the repo
 
 print("== helpers")
 names = ["AnKing Step Deck", "AnKing Step Deck::Cardio", "ankingmed", "AnKing::Renal", "My AnKing notes",
@@ -168,6 +169,16 @@ def drive():
         seen["rows"] = [[table.item(r, c).text() for c in range(4)] for r in range(table.rowCount())]
         seen["nrows"] = table.rowCount()
         seen["headline"] = labels()
+        # Show in Browser and Copy results are tucked away: Advanced > tick the box to show them.
+        from aqt.qt import QToolButton, QWidget
+        adv, panel = d.findChild(QToolButton, "advanced"), d.findChild(QWidget, "advanced_panel")
+        extra = d.findChild(QCheckBox, "extra_buttons")
+        seen["extras_hidden"] = buttons["Show in Browser"].isHidden() and buttons["Copy results"].isHidden()
+        seen["advanced_folded"] = panel.isHidden() and not extra.isChecked()
+        adv.click(); app.processEvents()
+        seen["advanced_open"] = not panel.isHidden()
+        extra.setChecked(True); app.processEvents()
+        seen["extras_shown"] = not buttons["Show in Browser"].isHidden() and not buttons["Copy results"].isHidden()
         seen["browse"] = buttons["Show in Browser"].isEnabled()
         buttons["Show in Browser"].click()
         buttons["Copy results"].click()
@@ -205,8 +216,11 @@ check("the matched AnKing note's text is shown when it's in the AnKing deck",
       any(r[1].startswith("Minimal change disease is the top cause") for r in seen["rows"]))
 check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing note {digoxin_best} (not in your AnKing deck)"
       for r in seen["rows"]) and not any(r[1].startswith("Digoxin copy") for r in seen["rows"]))
-check("headline names the best fitting systems", "Best fitting AnKing systems: Cardio (1 card), Renal (1 card)" in seen["headline"]
-      and "3 of your 4 cards matched" in seen["headline"])
+check("headline names the best fitting systems", "Top systems: Cardio (1), Renal (1)" in seen["headline"]
+      and "3 of 4 cards matched" in seen["headline"])
+check("Show in Browser and Copy results are hidden by default", seen["extras_hidden"] and seen["advanced_folded"])
+check("Advanced unfolds; its checkbox shows Show in Browser and Copy results",
+      seen["advanced_open"] and seen["extras_shown"])
 check("Show in Browser opens the matched AnKing notes", seen["browse"] and len(opened) == 1 and opened[0][0] == "Browser"
       and sorted(col.find_notes(opened[0][1]["search"][0])) == sorted([nephro_best, lithium_best]))
 check("Copy results gives a table", seen["clip"].startswith("Your card\tBest AnKing match") and len(seen["clip"].splitlines()) == seen["nrows"] + 1)
@@ -246,7 +260,7 @@ before = {nid: deck_of(nid) for nid in (nephro_best, lithium_best)}
 drive_move("Peds", False)
 check("Move to subdeck is hidden until Find matches is clicked, and there is no Check with AI or Reload button",
       seen["hidden_before"] and seen["no_ai_buttons"] and "AI check" not in seen["columns"])
-check("right after Find, Move to subdeck is on", seen["after_find"] == (True, True) and "works offline" in seen["find_headline"])
+check("right after Find, Move to subdeck is on", seen["after_find"] == (True, True) and 'Click Move to subdeck to put them in "AnKing Step Deck::' in seen["find_headline"])
 check("it asks first, naming the new subdeck", asked and 'into "AnKing Step Deck::Peds"?' in asked[-1]
       and "Edit > Undo" in asked[-1])
 check("answering No moves nothing", {nid: deck_of(nid) for nid in before} == before
@@ -258,13 +272,19 @@ check("answering Yes moves the match into a new subdeck named like your deck (of
 check("the window says what moved, and the button turns off", "Moved 1 card into AnKing Step Deck::Peds" in
       seen["move_headline"] and seen["move_after"] is False)
 check("one Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
+snap = af.load_snapshot(col)
+check("clicking Move to subdeck first saved where the moved cards were (for Revert last AnKing subdeck move)",
+      snap is not None and set(map(int, snap["cards"])) == set(col.get_note(nephro_best).card_ids())
+      and set(snap["cards"].values()) == {ak} and snap["created"] == ["AnKing Step Deck::Peds"])
 
 drive_move("My Step 1 deck", True)
 check("overlapping deck: the card already in a subdeck stays where it is", deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
 check("overlapping deck: the new match moves, with all its cards",
       deck_of(lithium_best) == ["AnKing Step Deck::My Step 1 deck"] and len(col.get_note(lithium_best).card_ids()) == 2)
-check("it says which cards stay", "1 card is already in a subdeck of the AnKing deck" in asked[-1]
+check("it says which cards stay", "1 card is already in a subdeck and stays there" in asked[-1]
       and "already in a subdeck" in seen["move_headline"])
+check("the next move replaces that snapshot: only the most recent move is kept",
+      set(map(int, af.load_snapshot(col)["cards"])) == set(col.get_note(lithium_best).card_ids()))
 check("cards outside the AnKing deck are never moved", deck_of(digoxin_best) == ["Someone else's copy"])
 check("your own decks are never touched", {col.decks.name(col.get_card(c).did) for nid in col.find_notes('"deck:My Step 1 deck"')
       for c in col.get_note(nid).card_ids()} == {"My Step 1 deck"})

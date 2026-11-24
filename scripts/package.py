@@ -27,12 +27,8 @@ ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.
                "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
                "sapbert_client.py",
                "anking_bundle/__init__.py", "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py",
-               "anking_bundle/anking_index.bin.gz", "pdf_finder.py", "pdf_bundle/__init__.py",
+               "anking_bundle/anking_index.bin.gz",
                "anking_bundle/embed_pubmedbert.bin.gz", "anking_bundle/embed_sapbert.bin.gz", "anking_bundle/EMBEDDINGS_NOTICE.txt"]
-# pypdf, vendored for pdf_finder.py: every file in pdf_bundle/pypdf/ (no caches).
-ADDON_FILES += sorted(os.path.relpath(os.path.join(d, f), ROOT).replace(os.sep, "/")
-                      for d, _, fs in os.walk(os.path.join(ROOT, "pdf_bundle", "pypdf")) if "__pycache__" not in d
-                      for f in fs if not f.endswith(".pyc"))
 # Every place the version is written: (file, regex whose group 1 is the version).
 VERSION_SPOTS = [
     ("manifest.json", r'"human_version":\s*"([^"]+)"'),

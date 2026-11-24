@@ -20,7 +20,9 @@ loop = "\n".join(l[10:] for l in m.group(1).splitlines()) if m else ""
 def run(files, ran):
     with tempfile.TemporaryDirectory() as d:
         for f in files:
-            open(os.path.join(d, f), "w").close()
+            name, _, body = f.partition("=")   # "anking_finder.py=NEW_CUTOFF ..." writes that text into the file
+            with open(os.path.join(d, name), "w") as fh:
+                fh.write(body)
         script = f'status=0\nran=" {ran}"\n{loop}\necho status=$status'
         out = subprocess.run(["bash", "-c", script], cwd=d, capture_output=True, text=True).stdout
         return out
@@ -33,5 +35,22 @@ out = run(["anking_finder.py", "anking_concept.py"], "test_anking test_anking_is
 check("everything ran: ok", "status=0" in out)
 out = run([], "")
 check("branch without the finder: nothing demanded", "status=0" in out)
+ALL = "test_anking test_anking_isolation test_anking_concept"
+out = run(["anking_finder.py", "anking_concept.py"], ALL)
+check("finder without the revert / default-mode features: their suites aren't demanded", "status=0" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70", "anking_concept.py"], ALL)
+check("finder with them: both suites must run",
+      "status=1" in out and "test_anking_revert" in out and "test_anking_defaults" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70", "anking_concept.py"],
+          ALL + " test_anking_revert test_anking_defaults")
+check("finder with them, and both ran: ok", "status=0" in out)
+out = run(["anking_finder.py=NEW_CUTOFF_OLD = 1", "anking_concept.py"], ALL)
+check("a symbol is matched as a whole word only", "status=0" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
+          ALL + " test_anking_revert test_anking_defaults")
+check("finder with suspend / unsuspend: its suite must run", "status=1" in out and "test_anking_suspend" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
+          ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
+check("... and when it ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

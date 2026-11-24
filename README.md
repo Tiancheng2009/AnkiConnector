@@ -63,20 +63,27 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
 
 ## Find matching AnKing cards
 
-**AIConnector > Find matching AnKing cards...** compares one of your own decks with **AnKing Step 1 v12**:
+**AIConnector > Find matching AnKing cards...** compares one of your own decks with **AnKing Step 1 v12**. It
+needs an internet connection: while Anki can't reach the matching service the menu item isn't shown.
 
 1. Pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
-2. Optionally tick the systems it covers (Cardio, Renal, ...) in the **Hints** list. Leave them all unticked and
+2. Optionally tick the systems it covers (Cardio, Renal, ...) in the **Systems** list. Leave them all unticked and
    each card is routed to its likely systems by itself.
 3. Click **Find matches**. A banner at the top of the window always says which way it matches:
-   - **Online (green): SapBERT in the cloud.** With internet, each of your cards is compared with *all* of AnKing
-     by SapBERT, a biomedical meaning model, on the add-on's own service. The Score column is SapBERT's (0.80 and
-     up = the same fact; about a minute for a 2,400-card deck). Your deck's card text is sent to that service,
-     which keeps nothing; untick **Use SapBERT in the cloud** next to Find matches to match offline instead.
-   - **Offline (grey):** nothing leaves your computer; the steps below.
-   - **Offline (amber):** SapBERT couldn't be reached (the banner says why), so these results come from the
-     offline matcher. Click Find matches again once you're back online.
+   - **Online (green):** each of your cards is compared with *all* of AnKing by SapBERT, a biomedical meaning
+     model, on the add-on's own service (always used; there's no switch). The Score column is SapBERT's (about a
+     minute for a 2,400-card deck). Your deck's card text is sent to that service, which keeps nothing.
+     Matches scoring **0.70** and up are kept. AnKing cards already in another AnKing subdeck are shown too, with a
+     box in the **Move to subdeck** column: ticked from **0.90**, unticked below. Move to subdeck moves the ticked
+     ones too; change the ticks as you like.
+   - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so these
+     results come from the offline matcher. Click Find matches again once you're back online.
+   - **Offline (grey):** only when SapBERT isn't set up (`sapbert_url` empty); nothing leaves your computer.
+
+   **Advanced** (bottom right, folded away) lets you change both numbers for this window (the results update at
+   once; the next window starts at 0.70 / 0.90 again) and has a box that shows the **Show in Browser** and
+   **Copy results** buttons.
 
    Offline, matching runs in two passes:
    - **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords
@@ -89,15 +96,22 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
      offline, in about a second for a deck of 1,500 notes.
 
    You get the AnKing systems that fit the deck best and, for each of your cards, the closest AnKing card with
-   its topic **Score** and **Concept match** (0-1, the chance they test the same concept). **Show in Browser** opens the matched AnKing cards; **Copy
-   results** copies the table.
+   its topic **Score** and **Concept match** (0-1, the chance they test the same concept). **Show in Browser** (Advanced) opens the matched AnKing cards; **Copy
+   results** (Advanced) copies the table.
 4. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
    new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
-   `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. Only cards sitting directly in the
-   AnKing deck move: if two of your decks overlap, a card already moved into a subdeck for the first one stays
-   there. Cards in a filtered deck at the time are left alone.
+   `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. It moves the matches sitting directly
+   in the AnKing deck plus the ticked ones from other subdecks; an unticked card already in a subdeck stays there.
+   Cards in a filtered deck at the time are left alone.
+   The same click tidies **your** deck: your cards that have a matching AnKing card are **suspended** (AnKing covers
+   them), and your cards with no matching AnKing card are **unsuspended** (you study those yourself). Only cards in
+   the deck(s) you picked change, and a buried card stays buried.
+   If something went wrong, **AIConnector > Revert last AnKing subdeck move...** puts the cards from the most recent
+   Move to subdeck back where they were, undoes its suspending/unsuspending, and removes the subdeck it created (if
+   it's empty), even after other edits.
+   Only that one move is remembered (a few KB in the add-on's `user_files`); each new move replaces it.
 
-Everything above works with **no internet**: offline, both matching passes run on bundled data, and moving happens in Anki. With internet, Find matches uses SapBERT in the cloud unless you untick it.
+If the connection drops partway, matching falls back to the offline passes on bundled data, and moving always happens in Anki.
 
 Finding matches only reads your collection; moving changes nothing but the moved cards'
 deck. `tests/test_anking_isolation.py`
@@ -116,36 +130,14 @@ topic score on real cards. Embeddings rate related but different findings (hyper
 so some related matches get through. Refit with `scripts/fit_concept_match.py`; the model files are made
 by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
 
-## Find AnKing cards for a PDF
-
-**AIConnector > Find AnKing cards for a PDF...** does the same for a PDF (lecture slides, notes, a review chapter)
-instead of one of your decks:
-
-1. Click **Choose PDF...**. The PDF's text is read (with pypdf, bundled in `pdf_bundle/` since Anki has no PDF
-   reader) and cut into card-sized passages of a sentence or two. Page numbers and headers/footers that repeat on
-   most pages are left out. A scanned PDF (pictures of pages) has no text: run it through OCR first.
-2. Optionally tick the systems the PDF covers, then click **Find matches**. **This needs internet: with no
-   Wi-Fi it stops and says so** (the deck window falls back to offline matching; the PDF window doesn't).
-   Each passage is compared with all of AnKing by **SapBERT in the cloud**, the same service and the same
-   `sapbert_url` / `sapbert_min_score` settings as Find matching AnKing cards (through your relay, so there is no
-   token to set). Only AnKing notes **in your AnKing deck that carry a Step 1 tag** (for example
-   `#AK_Step1_v12::...`) count. The table shows each passage with its page and its best match.
-3. A **Cutoff** box (the same setting as in the deck window, `sapbert_min_score`) sets the SapBERT score a match
-   needs; changing it updates the table at once without asking SapBERT again. A passage keeps every Step 1 match
-   at or above the cutoff (the table shows the best, with "+N more" under it). Nothing goes to an AI.
-4. **Move to subdeck** (on right after Find matches) moves all the kept AnKing cards into a new subdeck named after the PDF: matches for
-   `Cardio lecture 3.pdf` go to `AnKing Step Deck::Cardio lecture 3`. It asks first and is one **Edit > Undo**
-   step; the same rules as for decks apply (only cards directly in the AnKing deck move).
-
-Reading the PDF is offline and never changes the collection; matching needs internet. Only the PDF's passages are
-sent, never your own decks. `tests/test_pdf_finder.py` covers it end to end with real PDFs (written by `tests/pdf_maker.py`) and a fake
-SapBERT service.
-
 ## AI sidebar: Explain
 
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
 
-1. **Pick your AI:** **AIConnector > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
+It isn't in the AIConnector menu. Like the AnkiTerminator add-on, it has its own submenu, **Tools > 🤖 AI sidebar**,
+and an **AI** link in Anki's top toolbar (after Sync) that opens the sidebar.
+
+1. **Pick your AI:** **Tools > 🤖 AI sidebar > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
    add your lecture PDFs and change what Explain asks (see below).
 2. **While reviewing, click Explain** at the bottom of the screen, next to **Edit** (or press
    **Ctrl+Shift+K**, which Anki doesn't use). The AI opens in a panel beside the card, the front of the card (text
@@ -153,7 +145,7 @@ Ask ChatGPT, Claude or Gemini about the card you're studying without typing it o
 3. The first time, sign in to the AI inside the panel. It remembers you after that.
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
-press Explain. Close it with its **×** or untick **AIConnector > AI sidebar**. To have it open every time you
+press Explain. Close it with its **×** or untick **Tools > 🤖 AI sidebar > AI sidebar**. To have it open every time you
 start reviewing, tick that box in the settings.
 
 **What Explain asks for** (you can change it in the settings):
@@ -194,7 +186,7 @@ never to this add-on:
 - **No passwords are stored:** the panel has no password saving. What keeps you signed in is the site's sign-in
   cookie, kept in a separate browser profile apart from Anki's own pages (where card templates run their own
   scripts). It's stored in `user_files/sidebar_browser`, a folder only your computer account can open.
-- **Sign out any time:** **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in from this computer.
+- **Sign out any time:** **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in from this computer.
   Or untick **Keep me signed in after closing Anki** in the settings: then nothing about your sign-in is ever written
   to disk, and closing Anki signs you out.
 - **Card text is only ever text:** it's never built into code that runs on the AI's page, and never inserted as HTML,
@@ -315,7 +307,7 @@ The setting is ignored on Windows and Linux.
 - `diagnostics.py` – AIConnector > Connection Status: every check, in plain words, with what to do.
 - `relay/` – the relay (Cloudflare Worker). Not part of the add-on download.
 - `appnap.py` – applies the macOS power saving setting.
-- `anking_finder.py` – AIConnector > Find matching AnKing cards. `pdf_finder.py` – Find AnKing cards for a PDF (reuses anking_finder and the SapBERT cloud matcher; `pdf_bundle/` is the vendored pypdf). `anking_concept.py` is its second pass, the
+- `anking_finder.py` – AIConnector > Find matching AnKing cards. `anking_concept.py` is its second pass, the
   concept check, and `anking_embed.py` runs the two bundled embedding models (stdlib only, no Anki). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.

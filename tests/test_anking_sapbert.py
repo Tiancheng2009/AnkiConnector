@@ -1,12 +1,14 @@
 """AIConnector > Find matching AnKing cards with SapBERT in the cloud: the real window (Anki's Qt, no screen) on a real
 collection, against a SapBERT service on this computer that holds an AnKing index (stand-in model).
 
-- With sapbert_url set, "Use SapBERT in the cloud" shows next to Find matches, ticked; Find matches then sends the
-  deck to SapBERT (whole-AnKing search), shows SapBERT's matches and scores, says so, and saves them to the match
-  cache, so Move to subdeck works on them. Ticked system hints filter SapBERT's matches.
-- Unticked: matches offline, with no request to the service.
-- Service down: says why and matches offline instead.
-- No sapbert_url: no checkbox, offline as before.
+- With sapbert_url set, SapBERT is always used (there is no switch): Find matches sends the deck to SapBERT
+  (whole-AnKing search) and shows its matches and scores, so Move to subdeck works on them. Ticked system hints
+  filter SapBERT's matches.
+- Two cutoffs, in the folded-away Advanced section: matches are kept from 0.70; matches already in another subdeck
+  are shown too, and start ticked to move from 0.90. Changing them updates the results without asking SapBERT again, and each
+  window opening starts at the defaults again.
+- Service down: says so and matches offline instead.
+- No sapbert_url: offline as before.
 - The collection isn't changed by finding matches.
 Needs `pip install anki aqt==<Anki version> numpy` and, on Linux, libegl1. Run from the repo root."""
 import os
@@ -19,7 +21,7 @@ import numpy as np
 import aqt
 from anki.collection import Collection
 from aqt.qt import (QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QLabel, QListWidget, QMainWindow, QObject, QPushButton,
-                    QTableWidget, QTimer, Qt, pyqtSignal)
+                    QTableWidget, QTimer, QToolButton, QWidget, Qt, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
 ok = fail = 0
@@ -113,6 +115,9 @@ to_move = []   # what Move to subdeck is handed; its question is answered No, so
 _plan_move = af.plan_move
 af.plan_move = lambda col_, src, anking, note_ids: (to_move.append(list(note_ids)), _plan_move(col_, src, anking, note_ids))[1]
 af.ask_move = lambda text: False
+ticked_moves = []   # the ticked "Move to subdeck" boxes that Move to subdeck is handed
+_add_ticked = af.add_ticked
+af.add_ticked = lambda col_, plan, entries: (ticked_moves.append(entries), _add_ticked(col_, plan, entries))[1]
 
 def open_window(steps):
     seen = {}
@@ -120,8 +125,10 @@ def open_window(steps):
         d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
         try:
             parts = {"dialog": d, "table": d.findChild(QTableWidget), "hints": d.findChild(QListWidget),
-                     "cloud": next((c for c in d.findChildren(QCheckBox) if c.text() == "Use SapBERT in the cloud"), None), "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
-                     "cutoff": d.findChild(QDoubleSpinBox, "sapbert_cutoff"),
+                     "checkboxes": [c.text() for c in d.findChildren(QCheckBox)],
+                     "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
+                     "cutoff": d.findChild(QDoubleSpinBox, "new_cutoff"), "sub": d.findChild(QDoubleSpinBox, "subdeck_cutoff"),
+                     "advanced": d.findChild(QToolButton, "advanced"), "panel": d.findChild(QWidget, "advanced_panel"),
                      "headline": lambda: " ".join(l.text() for l in d.findChildren(QLabel)),
                      "banner": lambda: d.findChild(QLabel, "mode_banner").text()}
             pump(lambda: parts["buttons"]["Find matches"].isEnabled())
@@ -142,15 +149,15 @@ def find(parts):
 
 before = snapshot()
 
-print("== SapBERT in the cloud (default when set up)")
+print("== SapBERT in the cloud (always, when set up)")
 def with_sapbert(p, seen):
-    seen["cloud_shown"] = p["cloud"] is not None and p["cloud"].isVisible() and p["cloud"].isChecked()
-    seen["cutoff_shown"] = p["cutoff"].isVisible()
-    seen["cutoff_default"] = p["cutoff"].value()
+    seen["no_switch"] = not any("SapBERT" in t or "cloud" in t.lower() for t in p["checkboxes"])
+    seen["cutoff_folded"] = p["panel"].isHidden() and not p["cutoff"].isVisible()
+    seen["cutoff_default"] = (p["cutoff"].value(), p["sub"].value())
+    p["advanced"].click(); app.processEvents()
+    seen["cutoff_shown"] = p["cutoff"].isVisible() and p["sub"].isVisible()
     p["cutoff"].setValue(0.5)   # the stand-in model's word-overlap scores run lower than SapBERT's
     seen["banner_before"] = p["banner"]()
-    p["cloud"].setChecked(False); seen["banner_unticked"] = p["banner"]()
-    p["cloud"].setChecked(True); seen["banner_reticked"] = p["banner"]()
     find(p)
     seen["banner_after"] = p["banner"]()
     seen["concept_hidden"] = p["table"].isColumnHidden(af.COLUMNS.index("Concept match"))
@@ -167,7 +174,7 @@ def with_sapbert(p, seen):
     p["cutoff"].setValue(0.5); app.processEvents()
     seen["low"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
     seen["requests_for_cutoff"] = len(requests_seen) - n
-    seen["saved"] = config.get("sapbert_min_score")
+    seen["saved"] = "sapbert_min_score" in config
     # What Move to subdeck would move (answering No to its question, so nothing moves).
     to_move.clear()
     p["buttons"]["Move to subdeck"].click(); app.processEvents()
@@ -180,27 +187,29 @@ def with_sapbert(p, seen):
     find(p)
     seen["cardio_rows"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
 seen = open_window(with_sapbert)
-check("'Use SapBERT in the cloud' shows next to Find matches, ticked", seen["cloud_shown"])
-check("the Cutoff box shows next to it, at 0.80 by default", seen["cutoff_shown"] and seen["cutoff_default"] == 0.80)
-check("banner: Online, SapBERT in the cloud, and says card text is sent",
-      seen["banner_before"].startswith("<b>Online") and "card text is sent" in seen["banner_before"])
-check("banner switches to Offline as soon as the box is unticked, and back when ticked",
-      seen["banner_unticked"].startswith("<b>Offline: matching on this computer")
-      and seen["banner_reticked"].startswith("<b>Online"))
+check("no switch for SapBERT: it is simply used", seen["no_switch"])
+check("the cutoffs are folded away under Advanced", seen["cutoff_folded"])
+check("default cutoffs: 0.70 to keep a match, 0.90 to tick one already in a subdeck",
+      seen["cutoff_default"] == (0.70, 0.90))
+check("Advanced unfolds to show both cutoffs", seen["cutoff_shown"])
+check("banner: Online, and says card text is sent",
+      seen["banner_before"].startswith("<b>Online") and "Card text is sent" in seen["banner_before"])
 check("banner still says Online after a SapBERT search", seen["banner_after"].startswith("<b>Online"))
 check("the offline-only Concept match column is hidden for SapBERT results", seen["concept_hidden"])
-check("cutoff 0.99: the matches drop out at once and there's nothing to move",
+check("cutoff 0.99: the matches drop out at once; Move to subdeck stays on only to unsuspend your unmatched cards",
       all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
-      and not seen["high_move"] and "Score 0.99 and up" in seen["high_headline"])
+      and seen["high_move"] and "scoring 0.99+" in seen["high_headline"]
+      and "unsuspend your cards with no matching AnKing card" in seen["high_headline"])
 check("cutoff back to 0.50: they come back, each AnKing note on its own row",
       {t.split("\n")[0] for t in seen["low"][:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}
       and seen["low"][2].split("\n")[0] == af.plain(anking_text[lithium_true]))
 check("changing the cutoff doesn't ask SapBERT again", seen["requests_for_cutoff"] == 0)
-check("the cutoff is remembered in the add-on's config", seen["saved"] == 0.5)
+check("the cutoffs aren't written to the add-on's config (each window starts at the defaults)", not seen["saved"])
 check("image occlusion ids aren't shown as card text",
       af.plain("804ebe4b7bdc446089cd6ca5c1e1e32b-ao-1 Lymph Node - Paracortex") == "Lymph Node - Paracortex")
 check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
-check("the headline says SapBERT compared each card with all of AnKing", af.SAPBERT_NOTE in seen["headline"])
+check("the headline says which cutoffs are in use",
+      "Showing matches scoring 0.50+. Ones already in another subdeck are ticked to move from 0.90." in seen["headline"])
 rows = seen["rows"]
 check("digoxin card: its two AnKing cards, one per row, each with a SapBERT score",
       {r[1] for r in rows[:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])} and all(float(r[2]) >= 0.5 for r in rows[:2]))
@@ -215,26 +224,51 @@ check("a ticked system hint filters SapBERT's matches (only the Cardio card keep
       seen["cardio_rows"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and "No close match" in seen["cardio_rows"][1:])
 check("finding matches didn't change the collection", snapshot() == before)
 
-print("== unticked: offline")
-def unticked(p, seen):
-    seen["cutoff_reopened"] = p["cutoff"].value()
-    p["cloud"].setChecked(False)
-    seen["cutoff_hidden"] = not p["cutoff"].isVisible()
-    n = len(requests_seen)
+print("== matches already in another subdeck: always shown, ticked to move from the subdeck cutoff")
+renal = col.decks.id("AnKing Step Deck::Renal")
+lithium_cards = list(col.get_note(lithium_true).card_ids())
+col.set_deck(lithium_cards, renal)    # moved there earlier, for another deck of yours
+def in_subdeck(p, seen):
+    seen["reopened"] = (p["cutoff"].value(), p["sub"].value())
+    p["advanced"].click(); app.processEvents()
+    p["cutoff"].setValue(0.5)
+    p["sub"].setValue(0.99)
     find(p)
-    seen["calls"] = len(requests_seen) - n
-    seen["concept_hidden"] = p["table"].isColumnHidden(af.COLUMNS.index("Concept match"))
-    seen["headline"] = p["headline"]()
-    seen["banner"] = p["banner"]()
-seen = open_window(unticked)
-check("no request to SapBERT", seen["calls"] == 0)
-check("reopening the window keeps the saved cutoff", seen["cutoff_reopened"] == 0.5)
-check("the Cutoff box hides when SapBERT is unticked", seen["cutoff_hidden"])
-check("offline results show the Concept match column again", not seen["concept_hidden"])
-check("banner: Offline, nothing leaves the computer", seen["banner"].startswith("<b>Offline: matching on this computer")
-      and "nothing leaves" in seen["banner"])
-check("offline results, without the SapBERT note", af.SAPBERT_NOTE not in seen["headline"]
-      and "matched" in seen["headline"])
+    t = p["table"]
+    texts = lambda: [t.item(r, 1).text() for r in range(t.rowCount())]
+    def lithium_box():
+        row = next((r for r in range(t.rowCount()) if t.item(r, 1).text() == af.plain(anking_text[lithium_true])), None)
+        return row, (t.item(row, len(af.COLUMNS)) if row is not None else None)
+    def moved_now():
+        ticked_moves.clear(); to_move.clear()
+        p["buttons"]["Move to subdeck"].click(); app.processEvents()
+        return ({c for e in (ticked_moves[-1] if ticked_moves else []) for c in e["cards"]},
+                set(to_move[-1]) if to_move else set())
+    seen["strict"] = texts()
+    row, box = lithium_box()
+    seen["strict_box"] = box is not None and bool(box.flags() & Qt.ItemFlag.ItemIsUserCheckable) \
+        and box.checkState() == Qt.CheckState.Unchecked
+    seen["strict_moved"] = moved_now()
+    n = len(requests_seen)
+    p["sub"].setValue(0.5); app.processEvents()
+    seen["requests"] = len(requests_seen) - n
+    row, box = lithium_box()
+    seen["ticked"] = box is not None and box.checkState() == Qt.CheckState.Checked
+    others = [t.item(r, len(af.COLUMNS)) for r in range(t.rowCount()) if r != row]
+    seen["others_no_box"] = all(not (b.flags() & Qt.ItemFlag.ItemIsUserCheckable) for b in others)
+    seen["ticked_moved"], seen["master_moved"] = moved_now()
+seen = open_window(in_subdeck)
+check("reopening the window starts at the default cutoffs again", seen["reopened"] == (0.70, 0.90))
+check("below the subdeck cutoff, a match already in another subdeck is still shown, with its box unticked",
+      af.plain(anking_text[lithium_true]) in seen["strict"] and seen["strict_box"])
+check("... and Move to subdeck leaves it where it is", seen["strict_moved"][0] == set()
+      and not set(lithium_cards) & seen["strict_moved"][1])
+check("at or above the subdeck cutoff it starts ticked (no new request to SapBERT); master-deck matches have no box",
+      seen["ticked"] and seen["others_no_box"] and seen["requests"] == 0)
+check("Move to subdeck takes the ticked match along with the master-deck ones",
+      seen["ticked_moved"] == set(lithium_cards) and {digoxin_true, digoxin_also} <= seen["master_moved"])
+col.set_deck(lithium_cards, ak)
+before = snapshot()
 
 print("== service down: offline, and says why")
 srv.shutdown(); srv.server_close()
@@ -244,11 +278,12 @@ def down(p, seen):
     seen["rows"] = p["table"].rowCount()
     seen["banner"] = p["banner"]()
 seen = open_window(down)
-check("says SapBERT wasn't available and matched offline", "wasn't available" in seen["headline"]
-      and "Matched offline instead" in seen["headline"])
+check("says the matching service wasn't available and these are offline matches",
+      "wasn't available, so these are offline matches" in seen["headline"])
 check("still shows results", seen["rows"] >= len(cards))
-check("banner: Offline because SapBERT couldn't be reached, with the reason",
-      seen["banner"].startswith("<b>Offline: SapBERT couldn't be reached (") and "internet" in seen["banner"])
+check("banner: couldn't reach the service, with the reason, showing offline matches",
+      seen["banner"].startswith("<b>Couldn't reach the matching service (") and "internet" in seen["banner"]
+      and "offline matches" in seen["banner"])
 
 print("== never through chat (ChatGPT / Claude)")
 tools = importlib.import_module("claude_anki_mcp.tools"); server = importlib.import_module("claude_anki_mcp.server")
@@ -272,20 +307,22 @@ config.update(relay_url="")
 check("relay mode without a relay_url: not set up (offline)", af._sapbert_service() is None)
 remote.load_state = real_load
 
-print("== not set up: no checkbox, offline as before")
+print("== not set up: offline as before")
 config.clear()
 def not_set_up(p, seen):
-    seen["cloud_shown"] = p["cloud"] is not None and p["cloud"].isVisible()
     seen["banner"] = p["banner"]()
+    n = len(requests_seen)
     find(p)
+    seen["calls"] = len(requests_seen) - n
+    seen["concept_hidden"] = p["table"].isColumnHidden(af.COLUMNS.index("Concept match"))
     seen["headline"] = p["headline"]()
 seen = open_window(not_set_up)
-check("no SapBERT checkbox", not seen["cloud_shown"])
-check("the window's default cutoff is SapBERT's", af.DEFAULT_CUTOFF == sc.MIN_SCORE)
-check("saved cutoffs are kept in range", (af.clamp_cutoff("abc"), af.clamp_cutoff(2), af.clamp_cutoff(0.1),
-      af.clamp_cutoff(float("nan")), af.clamp_cutoff(0.856)) == (0.8, 0.99, 0.5, 0.8, 0.86))
-check("banner: Offline", seen["banner"].startswith("<b>Offline: matching on this computer"))
-check("offline results", af.SAPBERT_NOTE not in seen["headline"] and "wasn't available" not in seen["headline"])
+check("no request to SapBERT", seen["calls"] == 0)
+check("offline results show the Concept match column", not seen["concept_hidden"])
+check("the defaults: keep from 0.70, tick subdeck matches from 0.90", (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.70, 0.90))
+check("banner: Offline, nothing is sent", seen["banner"].startswith("<b>Offline.") and "nothing is sent" in seen["banner"])
+check("offline results", "Showing matches scoring" not in seen["headline"] and "wasn't available" not in seen["headline"]
+      and "matched" in seen["headline"])
 check("the collection is still unchanged", snapshot() == before)
 
 print(f"\n{ok} passed, {fail} failed")
