@@ -2,13 +2,12 @@
 
 - the Detector turning head positions into nods and turns (and not into double or accidental ones);
 - the settings, and pressing the right reviewer button on the question and the answer;
-- downloading MediaPipe: checked against its hashes, only the needed files written;
-- end to end: the camera window opens when reviewing, gets the camera (Chromium's fake camera, showing a face photo,
+- the bundled MediaPipe is the pinned, unchanged one, and ships in the release;
+- end to end, offline (Chromium can reach nothing but the stand-in for Anki's web server): the camera window opens when reviewing, gets the camera (Chromium's fake camera, showing a face photo,
   tests/head_gestures_face.jpg, a NASA portrait in the public domain), MediaPipe really finds the face, and the
   window closes (camera off) when reviewing ends. A page from another address doesn't get the camera.
 
-Needs `pip install aqt==<Anki version>`, on Linux libegl1, and the internet (MediaPipe is downloaded once, as the
-add-on does). Run from the repo root."""
+Needs `pip install aqt==<Anki version>` and, on Linux, libegl1. No internet. Run from the repo root."""
 import os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FACE = os.path.join(ROOT, "tests", "head_gestures_face.jpg")
@@ -19,11 +18,21 @@ with open(FACE, "rb") as src, open(CAMERA, "wb") as dst:  # frame, shown over an
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
                                             + " --use-fake-device-for-media-stream"
+                                            # no internet: every request but 127.0.0.1 goes to a proxy that isn't there
+                                            + " --proxy-server=http://127.0.0.1:9"
                                             # MediaPipe needs WebGL; with no GPU here, Chromium's software one
                                             + " --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
                                             + f" --use-file-for-fake-video-capture={CAMERA}")
-import hashlib, http.server, importlib.util, io, json, shutil, tarfile, threading, time
+import http.server, importlib.util, json, threading, time
 import traceback, types
+
+import socket
+_real_connect = socket.socket.connect
+def _offline_connect(sock, address):   # and nothing in Python reaches the internet either
+    if isinstance(address, tuple) and address[0] not in ("127.0.0.1", "localhost", "::1"):
+        raise OSError(f"test is offline: {address}")
+    return _real_connect(sock, address)
+socket.socket.connect = _offline_connect
 
 import aqt
 from aqt.qt import QApplication, QCoreApplication, QMainWindow, QObject, Qt, QUrl, pyqtSignal
@@ -81,16 +90,19 @@ mw.undo = lambda: pressed.append("undo")
 aqt.mw = mw
 mw.show()
 
-# The add-on folder: the page from the repo, MediaPipe downloaded into user_files, as in Anki.
+# The add-on folder, as installed: the page and the bundled MediaPipe.
 addon = os.path.join(tempfile.mkdtemp(), "claude_anki_mcp")
 os.makedirs(os.path.join(addon, "user_files"))
-os.symlink(os.path.join(ROOT, "head_gestures.html"), os.path.join(addon, "head_gestures.html"))
+for name in ("head_gestures.html", "head_gestures_bundle"):
+    os.symlink(os.path.join(ROOT, name), os.path.join(addon, name))
+served = []
 
 # Anki's web server, for the add-on's web exports (http://127.0.0.1:<port>/_addons/<folder>/...).
 class Handler(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, path):
         prefix = "/_addons/claude_anki_mcp/"
         path = path.split("?")[0]
+        served.append(path)
         return os.path.join(addon, path[len(prefix):]) if path.startswith(prefix) else "/nonexistent"
     def log_message(self, *a):
         pass
@@ -103,7 +115,6 @@ pkg = types.ModuleType("claude_anki_mcp"); pkg.__path__ = [ROOT]; sys.modules["c
 spec = importlib.util.spec_from_file_location("claude_anki_mcp.head_gestures", os.path.join(ROOT, "head_gestures.py"))
 hg = importlib.util.module_from_spec(spec); sys.modules[spec.name] = hg; spec.loader.exec_module(hg)
 hg.HERE = addon
-hg.askUser = lambda *a, **k: True
 hg.tooltip = lambda *a, **k: None
 warnings = []
 hg.showWarning = lambda text, **k: warnings.append(text)
@@ -171,40 +182,17 @@ check("action for each side", hg.action_for("left", "answer", s) == "again"
       and hg.action_for("left", "question", s) == "show_answer" and hg.action_for("left", "transition", s) == "none")
 
 
-# ---------------------------------------------------------------- downloading MediaPipe
+# ---------------------------------------------------------------- the bundled MediaPipe
 
-print("download")
-def fake_package(extra=None):
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name in list(hg.PACKAGE_FILES) + list(extra or []):
-            data = name.encode()
-            info = tarfile.TarInfo(name); info.size = len(data); tar.addfile(info, io.BytesIO(data))
-    return buf.getvalue()
-
-package, model = fake_package(["../../evil.txt", "package/README.md"]), b"model"
-real = (hg.TASKS_VISION_SHA256, hg.MODEL_SHA256)
-hg.TASKS_VISION_SHA256, hg.MODEL_SHA256 = hashlib.sha256(package).hexdigest(), hashlib.sha256(model).hexdigest()
-files = {hg.TASKS_VISION_URL: package, hg.MODEL_URL: model}
-target = os.path.join(tempfile.mkdtemp(), "user_files", "head_gestures")
-hg.download_assets(target, opener=files.__getitem__)
-check("downloaded and ready", hg.assets_ready(target))
-written = sorted(os.path.relpath(os.path.join(r, f), target) for r, _, fs in os.walk(target) for f in fs)
-check("only the files the page needs are written",
-      written == sorted(list(hg.PACKAGE_FILES.values()) + ["face_landmarker.task", "ready.json"]), written)
-check("nothing written outside the folder", not os.path.exists(os.path.join(os.path.dirname(target), "evil.txt"))
-      and not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(target)), "evil.txt")))
-shutil.rmtree(target)
-try:
-    hg.download_assets(target, opener={hg.TASKS_VISION_URL: package, hg.MODEL_URL: b"tampered"}.__getitem__)
-    refused = False
-except ValueError:
-    refused = True
-check("a file that doesn't match its checksum is refused, and nothing is left behind",
-      refused and not hg.assets_ready(target) and os.listdir(os.path.dirname(target)) == [],
-      os.listdir(os.path.dirname(target)))
-hg.TASKS_VISION_SHA256, hg.MODEL_SHA256 = real
-check("checksums pinned for the pinned version", len(hg.TASKS_VISION_SHA256) == 64 and len(hg.MODEL_SHA256) == 64)
+print("bundled MediaPipe")
+check("the bundled files are MediaPipe's, unchanged (pinned hashes)", hg.bundle_ok(check_hashes=True))
+check("the update script pins the same version",
+      f'VERSION = "{hg.TASKS_VISION_VERSION}"' in open(os.path.join(ROOT, "scripts", "update_head_gestures_bundle.py")).read())
+check("license notice included", "Apache License" in open(os.path.join(ROOT, "head_gestures_bundle", "NOTICE.txt")).read())
+check("the page loads nothing from the internet",
+      not __import__("re").search(r"https?://", open(os.path.join(ROOT, "head_gestures.html")).read()))
+missing = tempfile.mkdtemp()
+check("a missing file is noticed", not hg.bundle_ok(missing))
 
 
 # ---------------------------------------------------------------- turning it on, in the stand-in Anki
@@ -215,17 +203,24 @@ menu = QMenu("AIConnector", mw)
 hg.init(menu)
 check("the page and MediaPipe are served to the page, nothing else",
       web_exports.get("claude_anki_mcp") == hg.WEB_EXPORTS
+      and all(__import__("re").fullmatch(hg.WEB_EXPORTS, f"head_gestures_bundle/{n}") for n in hg.BUNDLE)
       and __import__("re").fullmatch(hg.WEB_EXPORTS, "head_gestures.py") is None
+      and __import__("re").fullmatch(hg.WEB_EXPORTS, "head_gestures_bundle/../user_files/token.txt") is None
       and __import__("re").fullmatch(hg.WEB_EXPORTS, "user_files/token.txt") is None, web_exports)
 check("menu: Head gestures (a tick) and its settings",
       [a.text() for a in menu.actions() if a.text()] == ["Head gestures", "Head gesture settings..."]
       and hg._toggle_action.isCheckable() and not hg._toggle_action.isChecked())
 
-t = time.time()
-hg.toggle(True)   # asks first (answered yes here), then downloads MediaPipe for real
-print(f"  (download took {time.time() - t:.1f}s)")
-check("turning it on downloads MediaPipe once, checked", hg.assets_ready() and not warnings, warnings)
-check("and turns it on", config["head_gestures"] is True and hg._toggle_action.isChecked())
+real_ok = hg.bundle_ok
+hg.bundle_ok = lambda *a, **k: False
+hg.toggle(True)
+check("a copy without MediaPipe says to reinstall, and stays off",
+      warnings and "Reinstall" in warnings[0] and config["head_gestures"] is False and not hg._toggle_action.isChecked())
+hg.bundle_ok = real_ok
+warnings.clear()
+hg.toggle(True)
+check("turning it on: no download, no questions", config["head_gestures"] is True and hg._toggle_action.isChecked()
+      and not warnings, warnings)
 check("no camera until reviewing", hg._window is None)
 
 mw.state = "review"
@@ -234,10 +229,14 @@ win = hg._window
 check("reviewing opens the camera window", win is not None and win.isVisible())
 kinds = lambda: [m.get("kind") for m in win.messages]
 check("the page gets the camera", wait_until(lambda: "camera" in kinds() or "error" in kinds(), 30), win.messages[-3:])
-check("MediaPipe loads (served locally, from the download)",
+check("MediaPipe loads (offline, from the add-on's folder)",
       wait_until(lambda: "ready" in kinds() or "error" in kinds(), 60), win.messages[-3:])
 check("and finds the face in the camera picture", wait_until(lambda: "pose" in kinds() or "error" in kinds(), 30),
       win.messages[-3:])
+check("everything the page loaded came from the add-on's folder, through Anki",
+      set(served) <= {"/_addons/claude_anki_mcp/head_gestures.html"}
+      | {f"/_addons/claude_anki_mcp/head_gestures_bundle/{n}" for n in hg.BUNDLE}
+      and "/_addons/claude_anki_mcp/head_gestures_bundle/face_landmarker.task" in served, sorted(set(served)))
 poses = [m for m in win.messages if m.get("kind") == "pose"]
 check("a face looking straight ahead reads as straight ahead",
       poses and all(abs(p["yaw"]) < 0.1 and abs(p["pitch"]) < 0.15 for p in poses), poses[-3:])
@@ -342,9 +341,12 @@ other.close()
 
 spec = importlib.util.spec_from_file_location("package", os.path.join(ROOT, "scripts", "package.py"))
 package_py = importlib.util.module_from_spec(spec); spec.loader.exec_module(package_py)
-check("the release includes head gestures (MediaPipe itself is downloaded, not shipped)",
-      {"head_gestures.py", "head_gestures.html"} <= set(package_py.ADDON_FILES)
+check("the release includes head gestures and MediaPipe, so it works offline",
+      {"head_gestures.py", "head_gestures.html", "head_gestures_bundle/NOTICE.txt"}
+      | {f"head_gestures_bundle/{n}" for n in hg.BUNDLE} <= set(package_py.ADDON_FILES)
       and not any("user_files" in f or "tests/" in f for f in package_py.ADDON_FILES))
+build_py = open(os.path.join(ROOT, "build.py")).read()
+check("so does the build from inside Anki", "head_gestures_bundle" in build_py)
 
 check("no errors inside Qt handlers", not slot_errors, slot_errors)
 print(f"\n{ok} passed, {fail} failed")

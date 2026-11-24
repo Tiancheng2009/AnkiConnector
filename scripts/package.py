@@ -26,6 +26,9 @@ ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.
                "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_concept.py", "anking_embed.py",
                "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
                "sapbert_client.py", "head_gestures.py", "head_gestures.html",
+               "head_gestures_bundle/vision_bundle.mjs", "head_gestures_bundle/vision_wasm_internal.js",
+               "head_gestures_bundle/vision_wasm_internal.wasm", "head_gestures_bundle/face_landmarker.task",
+               "head_gestures_bundle/NOTICE.txt",
                "anking_bundle/__init__.py", "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py",
                "anking_bundle/anking_index.bin.gz",
                "anking_bundle/embed_pubmedbert.bin.gz", "anking_bundle/embed_sapbert.bin.gz", "anking_bundle/EMBEDDINGS_NOTICE.txt"]

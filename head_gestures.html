@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Head gestures</title>
+<link rel="icon" href="data:,">
 <style>
   html, body { margin: 0; background: #1e1e1e; color: #eee; font: 12px system-ui, sans-serif; overflow: hidden; }
   #wrap { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #000; }
@@ -80,10 +81,12 @@ async function start() {
   send("camera");
   let landmarker;
   try {
-    const { FaceLandmarker, FilesetResolver } = await import("./user_files/head_gestures/vision_bundle.mjs");
-    const files = await FilesetResolver.forVisionTasks("./user_files/head_gestures/wasm");
+    // Everything from the add-on's own folder (head_gestures_bundle), through Anki: nothing from the internet.
+    const here = (name) => new URL("./head_gestures_bundle/" + name, location.href).href;
+    const { FaceLandmarker } = await import(here("vision_bundle.mjs"));
+    const files = { wasmLoaderPath: here("vision_wasm_internal.js"), wasmBinaryPath: here("vision_wasm_internal.wasm") };
     landmarker = await FaceLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: "./user_files/head_gestures/face_landmarker.task", delegate: "CPU" },
+      baseOptions: { modelAssetPath: here("face_landmarker.task"), delegate: "CPU" },
       runningMode: "VIDEO", numFaces: 1,
     });
   } catch (e) {

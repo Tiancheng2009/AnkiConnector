@@ -210,8 +210,8 @@ including that folder. Only install add-ons you trust.
 
 Answer cards without touching the keyboard: nod or turn your head in front of your computer's camera.
 
-1. **AIConnector > Head gestures** turns it on. The first time, it asks to download head tracking (Google's
-   MediaPipe, about 14 MB), once. It runs on your computer; no picture leaves it.
+1. **AIConnector > Head gestures** turns it on. Head tracking (Google's MediaPipe) comes with the add-on and runs
+   on your computer, so it works offline; no picture leaves it.
 2. Start reviewing. A small camera window opens in the corner; look straight at the screen for a moment until it
    says **Ready**. A dot shows where your head points; past the dashed circle is a gesture.
 3. Defaults (left and right are *your* left and right):
@@ -337,10 +337,10 @@ The setting is ignored on Windows and Linux.
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
   button and attachments are; `sidebar_sites.py` loads it and fetches newer copies from this repository's `main`.
-- `head_gestures.py` – AIConnector > Head gestures: the camera window, turning head movements into reviewer buttons,
-  and downloading MediaPipe (pinned version, checked against its SHA-256) into `user_files/head_gestures`.
-  `head_gestures.html` is the window's page, served by Anki's own web server; MediaPipe's Face Landmarker tracks
-  the head there.
+- `head_gestures.py` – AIConnector > Head gestures: the camera window and turning head movements into reviewer
+  buttons. `head_gestures.html` is the window's page, served by Anki's own web server; MediaPipe's Face Landmarker
+  tracks the head there. `head_gestures_bundle/` holds MediaPipe itself (Apache 2.0, unchanged; pinned SHA-256s in
+  `head_gestures.py`), refreshed by `scripts/update_head_gestures_bundle.py`.
 
 ## Changing it
 

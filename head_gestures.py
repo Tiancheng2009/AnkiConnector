@@ -5,10 +5,10 @@ turn to your left or right presses a reviewer button (Show answer, then Again / 
 AIConnector > Head gesture settings... The camera is only on while that window is open, which is only while reviewing.
 
 Head tracking is Google's MediaPipe Face Landmarker (@mediapipe/tasks-vision), run in the window's web page
-(head_gestures.html) on this computer; no picture leaves it. MediaPipe isn't shipped with the add-on (it's ~25 MB):
-the first time head gestures are turned on it's downloaded once, from npm and Google, checked against the hashes below,
-and kept in user_files/head_gestures. Anki's own web server hands it to the page, so the page is a local secure origin
-(needed for the camera) and the window works offline afterwards.
+(head_gestures.html) on this computer; no picture leaves it. MediaPipe ships with the add-on, in
+head_gestures_bundle/ (refreshed by scripts/update_head_gestures_bundle.py), so it works offline from the first use.
+Anki's own web server hands the page and those files to the window, which makes the page a local secure origin
+(needed for the camera); nothing is fetched from the internet.
 
 The page reports where the head points (yaw, pitch); `Detector` here turns that into gestures. Kept free of Qt so
 tests can drive it directly.
@@ -17,36 +17,22 @@ tests can drive it directly.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
-import shutil
 import statistics
-import tarfile
-import tempfile
 import time
-import urllib.request
-from typing import Callable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADDON_KEY = __name__.split(".")[0]
-ASSET_DIR_NAME = "head_gestures"
-
+BUNDLE_DIR = "head_gestures_bundle"
 TASKS_VISION_VERSION = "0.10.35"
-TASKS_VISION_URL = f"https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-{TASKS_VISION_VERSION}.tgz"
-TASKS_VISION_SHA256 = "84597a25e13d123b5f4cbe768bb72e97a2c28c7a465f0ace287d8cbe5246bff0"
-MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/"
-             "face_landmarker.task")
-MODEL_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
-# The files the page loads, from the npm package. The "nosimd" build is for older processors.
-PACKAGE_FILES = {
-    "package/vision_bundle.mjs": "vision_bundle.mjs",
-    "package/wasm/vision_wasm_internal.js": "wasm/vision_wasm_internal.js",
-    "package/wasm/vision_wasm_internal.wasm": "wasm/vision_wasm_internal.wasm",
-    "package/wasm/vision_wasm_nosimd_internal.js": "wasm/vision_wasm_nosimd_internal.js",
-    "package/wasm/vision_wasm_nosimd_internal.wasm": "wasm/vision_wasm_nosimd_internal.wasm",
+# The files the page loads, unchanged from MediaPipe (see head_gestures_bundle/NOTICE.txt), and their SHA-256.
+BUNDLE = {
+    "vision_bundle.mjs": "55d7ab624fbb70dcc5adc4ae6d7ea9cfcb569139d3dbfbf2b1deafcb966bc0fe",
+    "vision_wasm_internal.js": "e7fd9858e8e8f221d9b96eddc11f8e077f263e0b7bbd79d3cbe882b134274f8c",
+    "vision_wasm_internal.wasm": "6a5c64584c2ab61c763b6e204afbdbc7ce1caf7f5216187322bca8df94f646bc",
+    "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
 }
-DOWNLOAD_MB = 14
 
 DIRECTIONS = ("up", "down", "left", "right")
 DIRECTION_NAMES = {"up": "Nod up", "down": "Nod down", "left": "Turn left", "right": "Turn right"}
@@ -170,66 +156,20 @@ def action_for(direction: str, reviewer_state: str, s: dict) -> str:
     return s[side].get(direction, "none") if side else "none"
 
 
-# ---------------------------------------------------------------- downloading MediaPipe once
+# ---------------------------------------------------------------- the bundled MediaPipe
 
-def asset_dir() -> str:
-    return os.path.join(HERE, "user_files", ASSET_DIR_NAME)
-
-
-def assets_ready(folder: str | None = None) -> bool:
-    folder = folder or asset_dir()
-    try:
-        with open(os.path.join(folder, "ready.json"), encoding="utf-8") as f:
-            ready = json.load(f)
-    except (OSError, ValueError):
-        return False
-    files = list(PACKAGE_FILES.values()) + ["face_landmarker.task"]
-    return (ready.get("tasks_vision") == TASKS_VISION_VERSION and ready.get("model") == MODEL_SHA256
-            and all(os.path.isfile(os.path.join(folder, f)) for f in files))
-
-
-def _fetch(url: str, sha256: str, opener: Callable[[str], bytes]) -> bytes:
-    data = opener(url)
-    if hashlib.sha256(data).hexdigest() != sha256:
-        raise ValueError(f"{url} isn't the expected file (its checksum doesn't match), so it wasn't used.")
-    return data
-
-
-def _urlopen(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "Anki add-on"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return response.read()
-
-
-def download_assets(folder: str | None = None, opener: Callable[[str], bytes] = _urlopen) -> str:
-    """Download MediaPipe's tracker and face model, check them, and put them in place. Safe to call again."""
-    folder = folder or asset_dir()
-    package = _fetch(TASKS_VISION_URL, TASKS_VISION_SHA256, opener)
-    model = _fetch(MODEL_URL, MODEL_SHA256, opener)
-    parent = os.path.dirname(folder)
-    os.makedirs(parent, exist_ok=True)
-    work = tempfile.mkdtemp(prefix=".head_gestures-", dir=parent)
-    try:
-        with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as tar:
-            for member, target in PACKAGE_FILES.items():
-                source = tar.extractfile(member)   # read by name only: nothing else in the archive is written
-                if source is None:
-                    raise ValueError(f"{member} is missing from the MediaPipe package.")
-                path = os.path.join(work, target)
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "wb") as out:
-                    shutil.copyfileobj(source, out)
-        with open(os.path.join(work, "face_landmarker.task"), "wb") as out:
-            out.write(model)
-        with open(os.path.join(work, "ready.json"), "w", encoding="utf-8") as out:
-            json.dump({"tasks_vision": TASKS_VISION_VERSION, "model": MODEL_SHA256}, out)
-        if os.path.isdir(folder):
-            shutil.rmtree(folder)
-        os.replace(work, folder)
-    finally:
-        if os.path.isdir(work):
-            shutil.rmtree(work, ignore_errors=True)
-    return folder
+def bundle_ok(folder: str | None = None, check_hashes: bool = False) -> bool:
+    """Whether MediaPipe's files are there (and, if asked, exactly the pinned ones)."""
+    folder = folder or os.path.join(HERE, BUNDLE_DIR)
+    for name, sha256 in BUNDLE.items():
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path):
+            return False
+        if check_hashes:
+            with open(path, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() != sha256:
+                    return False
+    return True
 
 
 # ---------------------------------------------------------------- Anki: the camera window and the menu
@@ -239,11 +179,11 @@ try:
     from aqt.qt import (QAction, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QSlider,
                         QUrl, QVBoxLayout, QWidget, Qt, QGroupBox)
     from aqt.qt import QWebEnginePage, QWebEngineView
-    from aqt.utils import askUser, showWarning, tooltip
-except ImportError:  # the Detector and downloads above are tested without Anki
+    from aqt.utils import showWarning, tooltip
+except ImportError:  # the Detector above is tested without Anki
     mw = None
 
-WEB_EXPORTS = r"(head_gestures\.html|user_files/head_gestures/.+)"
+WEB_EXPORTS = r"(head_gestures\.html|head_gestures_bundle/[A-Za-z0-9_.]+)"
 MENU_TITLE = "Head gestures"
 CAMERA_HINTS = {
     "NotAllowedError": "Anki isn't allowed to use the camera. Allow it in your computer's privacy settings "
@@ -254,7 +194,6 @@ CAMERA_HINTS = {
 
 _window = None
 _toggle_action = None
-_downloading = False
 
 
 def page_url() -> str:
@@ -442,7 +381,7 @@ def _update() -> None:
     """Open the camera window while reviewing with head gestures on; otherwise close it (the camera goes off)."""
     if _toggle_action is not None:
         _toggle_action.setChecked(settings(_config())["enabled"])
-    if settings(_config())["enabled"] and assets_ready() and getattr(mw, "state", None) == "review":
+    if settings(_config())["enabled"] and getattr(mw, "state", None) == "review":
         open_window()
     else:
         close_window()
@@ -455,46 +394,17 @@ def set_enabled(on: bool) -> None:
     _update()
 
 
-def _download_then_enable() -> None:
-    global _downloading
-    if _downloading:
-        return
-    _downloading = True
-    tooltip(f"Downloading head tracking (about {DOWNLOAD_MB} MB)…", period=4000)
-
-    def done(future) -> None:
-        global _downloading
-        _downloading = False
-        try:
-            future.result()
-        except Exception as e:  # noqa: BLE001
-            showWarning(f"Head tracking couldn't be downloaded, so head gestures are still off.\n\n{e}",
-                        title=MENU_TITLE)
-            _update()
-            return
-        set_enabled(True)
-        if getattr(mw, "state", None) != "review":
-            tooltip("Head gestures are on. The camera turns on when you review.")
-
-    mw.taskman.run_in_background(download_assets, done)
-
-
 def toggle(checked: bool | None = None) -> None:
     on = not settings(_config())["enabled"] if checked is None else bool(checked)
-    if not on:
-        set_enabled(False)
+    if on and not bundle_ok():
+        if _toggle_action is not None:
+            _toggle_action.setChecked(False)
+        showWarning("Head tracking is missing from this copy of the add-on (the head_gestures_bundle folder). "
+                    "Reinstall the add-on to use head gestures.", title=MENU_TITLE)
         return
-    if assets_ready():
-        set_enabled(True)
-        if getattr(mw, "state", None) != "review":
-            tooltip("Head gestures are on. The camera turns on when you review.")
-        return
-    if _toggle_action is not None:
-        _toggle_action.setChecked(False)
-    if askUser("Head gestures use your camera to see your head move. Head tracking (Google's MediaPipe, about "
-               f"{DOWNLOAD_MB} MB) is downloaded once and then runs on this computer; no picture leaves it.\n\n"
-               "Download it now?", title=MENU_TITLE):
-        _download_then_enable()
+    set_enabled(on)
+    if on and getattr(mw, "state", None) != "review":
+        tooltip("Head gestures are on. The camera turns on when you review.")
 
 
 def show_settings() -> None:
@@ -567,5 +477,3 @@ def init(menu) -> None:
     mw.addonManager.setWebExports(ADDON_KEY, WEB_EXPORTS)
     add_menu_items(menu)
     gui_hooks.state_did_change.append(_on_state_change)
-    if settings(_config())["enabled"] and not assets_ready():
-        set_enabled(False)  # the download was lost (e.g. user_files deleted): turning it on again downloads it

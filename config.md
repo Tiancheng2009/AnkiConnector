@@ -93,8 +93,8 @@ service can't be reached; empty, it matches offline and is always in the menu. F
 **sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.
 
 **head_gestures** – `false` (default). `true` opens a small camera window while you review, and nodding or turning
-your head presses a reviewer button. Use **AIConnector > Head gestures** to turn it on: the first time, that
-downloads head tracking (MediaPipe, about 14 MB). Closing the camera window sets this back to `false`.
+your head presses a reviewer button (**AIConnector > Head gestures** sets it). Works offline: head tracking
+(MediaPipe) comes with the add-on. Closing the camera window sets this back to `false`.
 
 **head_gestures_question** / **head_gestures_answer** – what each gesture (`up`, `down`, `left`, `right`; left and
 right are your own) does on the question and on the answer. Question: `show_answer`, `undo` or `none` (default: all
