@@ -100,6 +100,7 @@ Call a write twice in a row (idempotence: the second call should change nothing 
   - 2026-11-18: Answer, Rewind, Answer -> nothing (answer, undo, answer again keeps revlog and card in step).
   - 2026-11-19: The Boomerang Shelf, Stringly Reverse Gear -> nothing (`cards_reposition` step 0 is read as 1: left, minor).
   - 2026-11-23: Zero-Day Boomerang, Stringly Typed Pendulum -> nothing (set_due "0"/forget twice change nothing more; rename by "<id>" and " <id> " returns home).
+  - 2026-11-24: Umlaut Tag Boomerang, Field Musical Chairs Return Trip -> nothing (NFD tag added/removed as one NFC tag; field reposition and a Front/Back swap done twice return home).
 
 ### S7. Description versus behaviour (was C4)
 Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
@@ -113,6 +114,7 @@ Read a tool's description and check each promise in it on purpose: return fields
   - 2026-11-13: The Double-Booked Note -> found `update_notes` with two updates for one note saved the second over the first ("only listed fields change"), fix `e23c7aa`. Defaults Detective -> nothing.
   - 2026-11-14: Shuffle Without Neighbours -> nothing (`cards_reposition` touches only what it says).
   - 2026-11-15: Undo Receipt Printer, Tag Yo-Yo With Fine Print -> nothing.
+  - 2026-11-24: The Field Name From a Scanned Worksheet -> found `add_notes`/`update_notes` refused a field key in NFD ("'Größe' not in note type (has ['Größe'])") while sibling tools accept it, fix `14df102`.
 
 ### S8. Count versus reality (was C6)
 Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `deleted_notes`) with what actually changed, using inputs that match nothing, duplicates and nonexistent names.
@@ -127,6 +129,7 @@ Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `d
   - 2026-11-17: The Honest Receipt Printer -> nothing new; Filtered Deck Detour Roulette -> `cards_reposition` said "repositioned: 1" for a review card Anki did not move (count now Anki's, fix `07bc702`).
   - 2026-11-18: Exact Change Cashier -> nothing (counts for no-match queries are 0; `cards_move` to a new deck with no cards still creates the deck: left).
   - 2026-11-21: Media Lint Roller -> nothing (see false alarms).
+  - 2026-11-24: Zero-Width Study Room -> nothing (`cards_flag` on a no-match query counts 0).
 
 ### S9. Look-alike names (new 2026-11-11)
 Pass a name that Anki treats as the same as an existing one but Python doesn't: other case ("spanish" for "Spanish"),
@@ -144,6 +147,7 @@ the name each tool reports back and whether it found the same object Anki would.
   - 2026-11-20: Phone-Keypad Deck Names -> found "１" (full-width digit) read as deck id 1 (same fix as S4, `9117ebb`). Reading the Manual to a Twin -> nothing.
   - 2026-11-21: Note Type by Badge Number -> found spaced/float note type ids not found (see S2, `62eaf62`).
   - 2026-11-22: Kärtchen Twins -> found NFD twins in note type tools (see S2, `66ecda9`). Nested Study Room -> nothing new on twins (`filtered_deck` "cram" renames "Cram": left).
+  - 2026-11-24: Größe Duplicate Patrol -> found `find_duplicates` with the field named in NFD failed with Anki's bare KeyError, fix `30df73e`. Umlaut Tag Boomerang -> nothing.
 
 ### S10. One bad apple in a batch (was C7, new 2026-11-12)
 Give a batch or multi-part call one invalid item after valid ones (an unknown id, a missing template/field after a
@@ -170,6 +174,7 @@ silently replaces.
   - 2026-11-14: Preset Photocopy Return -> with S13, found `update_deck_options` {"id": <other preset>} overwrote that other preset and said "Nothing was changed", fix `ffe5bb2`.
   - 2026-11-15: Template Rename Relay -> nothing (rename there and back keeps one template after a cache drop).
   - 2026-11-18: Regex Mirror Hall, Answer, Rewind, Answer -> nothing new (card and revlog match after reload).
+  - 2026-11-24: Rename, Forget, Reread -> nothing (template rename survives a cache drop).
 
 ### S12. Same target, two spellings (new 2026-11-13)
 Name one target twice in a single call under different spellings: a note id as a number and as a string, a deck by
@@ -190,6 +195,7 @@ counts the target once.
   - 2026-11-21: Two Spellings at the Tag Desk, One Card, Three Name Tags at the Review Desk -> nothing.
   - 2026-11-22: Two Postmarks, One Letter -> nothing (media/template/deck twins counted once).
   - 2026-11-23: Blueprint With Twin Rooms -> found `create_note_type` fields ["A", "a"] (or NFD/spaced twins) saved "A+", templates "C", "c " saved "C+", fix `a270277`. Options in Two Voices -> found `update_deck_options` {"New": ...}/{"new": {"perday": 30}} stored unused look-alike keys and said "updated", fix `3e34fb2`. Same Card, Four Passports -> nothing.
+  - 2026-11-24: Preset by Its Badge Number -> found `set_deck_preset` with a preset id from `get_deck_options` (1 or " 1 ") created a new preset named "1", fix `a8ecb4f`.
 
 ### S13. Write back what you read (new 2026-11-14)
 Take a read tool's output and pass it, whole or with one value changed, to the matching write tool
@@ -268,6 +274,16 @@ Find every integer argument that ends up as a Python slice bound or list positio
 last", and a past-the-end insert as "at the end", silently.
 - How to apply: grep the handler for `[:`, `[`, `.insert(`, `.pop(` on a value from the arguments; call with -1, -2, len+5 and compare with `total`/the order asked.
 - Found: 2026-11-21: The Last Row Always Leaves, Musical Chairs for Fields -> `sql_query`/`list_media` limit -1 hid the last item (`5cbccea`, `0397ea1`); `note_type_fields` reposition -1/9 silently (`01bf6a0`).
+  - 2026-11-24: Field Musical Chairs Return Trip -> nothing (`search_notes` limit -1 offset -2 returns all).
+
+### S21. Rename into a look-alike, your own or a sibling's (was C19, new 2026-11-24)
+Rename each named object to a twin of its own name and to a twin (other case, NFD, spaces) of a *sibling's* name
+(template "Card 1" -> "card 2", two renames onto "X" and "x "): each must rename cleanly or refuse, never add
+a "+" copy or rename the other object.
+- How to apply: per name kind, rename A onto B's twin, and two objects onto one name in one call; list and compare.
+- Found: 2026-11-24: Musical Labels for Card Types -> `update_note_type` template "Card 1" -> "card 2" made Anki
+  rename the other template "Card 2+", fix `6ea2780`. Mirror Rename Hour -> nothing (note type onto "basic" gets
+  Anki's suffix and the tool reports it).
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -311,12 +327,14 @@ is not undoable and silently clears the undo history.
 - How to apply: loop over every write tool in one script with a probe `add_tags` before each.
 - Tried: 2026-11-19: (sweep after Typed Ballot Recount) -> confirmed S16's `update_deck_options` find and showed `set_deck_preset` with a new preset did the same (same fix `2b0dcf2`); all other writes are single undo steps (`check_media`, `store_media`, `delete_media` are declared non-undoable).
   - 2026-11-22: Undo Ledger for Every Drawer -> nothing (27 write tools, including the new scratch-collection checks, are one undo step each).
+  - 2026-11-24: Preset by Its Badge Number -> nothing (`set_deck_preset` by id is one undo step).
 
 ### C16. Parents and children (new 2026-11-20)
 Give `::` hierarchies (deck `Par::Kid::Grand`, tag `med::cardio::ecg`, plus a prefix look-alike `Parallel`/`medic`) to every tool that
 renames, removes, counts or configures by name, and check the children are treated as described and the look-alike is never touched.
 - How to apply: one three-level deck and tag tree and one prefix twin; after each call list decks/tags and compare counts with what changed.
 - Tried: 2026-11-20: (extra check after the 10 workflows) -> nothing (rename_deck/rename_tag move children, `Parallel`/`medic` untouched; `remove_tags ["med"]` also removes `med::cardio` and `delete_decks` counts named decks, not subdecks: see false alarms).
+  - 2026-11-24: Grandchild Preset Inheritance -> nothing (preset on "Par" leaves children and "Parallel"; rename_tag/delete_decks as described).
 
 ### C18. Make Anki say no (new 2026-11-21)
 For each write tool, find an input the tool passes through but Anki's backend refuses (a child of a filtered deck,
@@ -325,6 +343,7 @@ afterwards. Anki discards the whole undo history whenever one of its own operati
 such refusal must be caught by the tool before Anki is called.
 - How to apply: one script, probe `add_tags` then the refused call, for every write tool; any `undo` of '' is a find.
 - Tried: 2026-11-21: (sweep after Undo Insurance Audit) -> widened S16's find to `cards_move`/`add_notes` creating a deck under a filtered deck (same fix `7d9a1df`); `cards_move` into a filtered deck, `cards_flag 9`, `cards_set_due "abc"` and `cards_reposition -1` keep undo (Anki checks those before its transaction).
+  - 2026-11-24: Musical Labels for Card Types, Zero-Width Study Room -> nothing (refused template rename and filtered-parent look-alikes keep undo).
 
 ### C19. Rename into your own look-alike (new 2026-11-22)
 Rename each kind of named object to a twin of its own name (deck "Bio"->"bio", tag "Exam"->"exam", note type
@@ -332,6 +351,7 @@ Rename each kind of named object to a twin of its own name (deck "Bio"->"bio", t
 "Cram"->"CRAM", media "A.txt" then "a.txt"): each must rename cleanly or refuse, never add a "+" copy or a second object.
 - How to apply: one rename per name kind, then list that kind and count the objects.
 - Tried: 2026-11-22: (extra check after the 10 workflows) -> nothing (all rename in place; "Back " is stored as "Back").
+- Moved to Proven as S21 on 2026-11-24.
 
 ### C20. Wrong kind of id (new 2026-11-23)
 Pass an id of one kind where another is expected: a note type id as a deck, a deck id as a note type, a preset id
@@ -340,6 +360,14 @@ or create one named after the number.
 - How to apply: collect one id of each kind (deck, note type, preset, note, card) and give each to every id argument.
 - Tried: 2026-11-23: (extra check after the 10 workflows) -> nothing (all refused as "not found"; a card id that
   equals its note's id finds the note in `get_notes`: Anki gives both the same timestamp).
+
+### C21. Pre-check versus Anki's normalizer (new 2026-11-24)
+Wherever a tool checks a name in Python before Anki sees it (`_require_no_filtered_parent` splitting on `::`,
+casefold twins, digit-only ids), feed a name Anki normalizes differently: NFD, spaces around `::`, `A::::B`,
+a no-break space, a zero-width space. The pre-check must reach the same verdict as Anki.
+- How to apply: one probe write, then the call with each spelling; check the result and `undo_status().undo`.
+- Tried: 2026-11-24: Zero-Width Study Room -> nothing (NFD, spaced, `::::` and no-break-space children of a filtered
+  deck are refused before Anki; a zero-width space is a truly different deck name).
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -373,6 +401,7 @@ or create one named after the number.
 - `filtered_deck_action` rebuild of a filtered deck whose search now matches nothing succeeds with 0 cards (Anki's own; only creating one with no cards is refused). `add_notes` with a note type whose template shows only an empty field adds the note (Anki adds a blank card).
 - Local harness: plain `python` here may be 3.11 (the suites need 3.12+ f-strings, CI uses 3.13): install deps for `python3.13` and run the suites with it.
 - Local harness: `test_remote.py` leaves `wrangler dev` processes running; after several full runs they fill memory and the sidebar suites get killed. `pkill -f "wrangler-dist/cli.js dev"` between runs.
+- 2026-11-24: `test_sidebar_attacks.py` "Explain still works afterwards" failed in about half the local runs, even alone on an idle machine and with tools.py at HEAD; passes on re-run (timing flake, not a tools bug).
 
 - `rename_deck` onto a taken deck name stores "Name+" (Anki's own; the tool reports the real name); `rename_deck` "Chem" to "Chem::Bio::Chem" re-creates the missing parents (Anki's own). `answer_card` on a buried card unburies it (as with suspended). After `cards_edit` set `did` to a filtered deck (raw, "written as given"), `cards_set_due` fails with "home deck is filtered" and loses undo: misuse of the raw tool, not a bug.
 
