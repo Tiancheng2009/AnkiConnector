@@ -265,7 +265,10 @@ check("search_notes fields given in NFD ('Größe' decomposed) returns that fiel
 _grn2 = mk("big", nt="Units")
 import anki.lang; anki.lang.set_lang("en")  # real Anki always sets a language; find_dupes needs one
 check("find_duplicates with the field named in NFD finds the twins (Anki failed with a bare KeyError)", lambda: call("find_duplicates", {"field": unicodedata.normalize("NFD", "Größe"), "query": "note:Units"}) == [{"value": "big", "note_ids": sorted([_grn.id, _grn2.id])}] or 1/0)
-col.remove_notes([_grn.id, _grn2.id]); col.models.remove(_gr)
+_gra = call("add_notes", {"notes": [{"note_type": "Units", "fields": {unicodedata.normalize("NFD", "Größe"): "nfd"}}]})["results"][0]
+check("add_notes with a field named in NFD fills that field (was refused: 'Größe' not in note type, has ['Größe'])", lambda: col.get_note(_gra["note_id"])["Größe"] == "nfd" or 1/0)
+check("update_notes with a field named in NFD edits that field", lambda: call("update_notes", {"updates": [{"note_id": _grn.id, "fields": {unicodedata.normalize("NFD", "Größe"): "huge"}}]}) and col.get_note(_grn.id)["Größe"] == "huge" or 1/0)
+col.remove_notes([_grn.id, _grn2.id] + ([_gra["note_id"]] if "note_id" in _gra else [])); col.models.remove(_gr)
 check("invalid search syntax raises", lambda: raises(lambda: call("search_notes", {"query": 'deck:"unterminated'})))
 raises(lambda: call("search_cards", {"query": "", "order": "c.id; drop table notes"}))
 check("order-by injection can't drop tables", lambda: (col.db.scalar("select count() from notes") > 0) or 1/0)
