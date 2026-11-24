@@ -262,7 +262,10 @@ check("search_notes fields ['front'] returns the Front field (field names ignore
 _gr = call("create_note_type", {"name": "Units", "fields": ["Größe"], "templates": [{"name": "C", "front": "{{Größe}}", "back": "x"}]})["id"]
 _grn = mk("big", nt="Units")
 check("search_notes fields given in NFD ('Größe' decomposed) returns that field", lambda: call("search_notes", {"query": f"nid:{_grn.id}", "fields": [unicodedata.normalize("NFD", "Größe")]})["notes"][0]["fields"] == {"Größe": "big"} or 1/0)
-col.remove_notes([_grn.id]); col.models.remove(_gr)
+_grn2 = mk("big", nt="Units")
+import anki.lang; anki.lang.set_lang("en")  # real Anki always sets a language; find_dupes needs one
+check("find_duplicates with the field named in NFD finds the twins (Anki failed with a bare KeyError)", lambda: call("find_duplicates", {"field": unicodedata.normalize("NFD", "Größe"), "query": "note:Units"}) == [{"value": "big", "note_ids": sorted([_grn.id, _grn2.id])}] or 1/0)
+col.remove_notes([_grn.id, _grn2.id]); col.models.remove(_gr)
 check("invalid search syntax raises", lambda: raises(lambda: call("search_notes", {"query": 'deck:"unterminated'})))
 raises(lambda: call("search_cards", {"query": "", "order": "c.id; drop table notes"}))
 check("order-by injection can't drop tables", lambda: (col.db.scalar("select count() from notes") > 0) or 1/0)

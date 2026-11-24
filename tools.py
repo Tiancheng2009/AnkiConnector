@@ -775,7 +775,8 @@ def review_history(col, a):
       {"field": S("Field name to compare."), "query": S("Limit to notes matching this search (e.g. 'note:Basic').")},
       required=("field",))
 def find_duplicates(col, a):
-    groups = col.find_dupes(a["field"], a.get("query") or "")
+    # Anki stores field names in NFC; a decomposed "Größe" made Anki fail with a bare KeyError.
+    groups = col.find_dupes(unicodedata.normalize("NFC", str(a["field"])), a.get("query") or "")
     return [{"value": v, "note_ids": list(nids)} for v, nids in groups]
 
 
