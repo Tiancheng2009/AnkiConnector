@@ -322,7 +322,13 @@ for trigger in ("box.addEventListener('paste', () => setTimeout(() => location.r
     check(f"search ends ({trigger[:30]}...)", dock.sender is None)
     check("user's clipboard is back", QApplication.clipboard().text() == "user-password-XYZ",
           QApplication.clipboard().text())
-open_page(chat_page())
+# A reload the last page started just before it was replaced can cancel the new page and load the reloading one again.
+# Open the plain page until it's the one that stays.
+for _ in range(10):
+    open_page(chat_page())
+    pump(0.6)  # longer than the 400 ms reload timer
+    if js("document.documentElement.outerHTML.includes('location.reload')") is False:
+        break
 show_card("After the reloads")
 search()
 check("Explain still works afterwards", "After the reloads" in sent_text()[0], sent_text()[1])
@@ -457,11 +463,22 @@ wait_until(lambda: not os.path.exists(folder), 8)
 pump(1.0)
 check("the closed browser is fully shut down before sign out stops trying", sidebar._closing_profiles[0] == 0,
       sidebar._closing_profiles)
+# Let sign-out finish (gone, and staying gone) before the next browser opens, so anything on disk below is that one's.
+stable = []
+wait_until(lambda: stable.append(os.path.exists(folder)) or (len(stable) >= 150 and not any(stable[-150:])), 15)
 config["sidebar_stay_signed_in"] = False
 dock = sidebar.show(True)
 pump(1.0)
 check("'Keep me signed in' off: the browser keeps nothing on disk",
       dock.profile.isOffTheRecord() and not os.path.exists(folder), (dock.profile.isOffTheRecord(), os.path.exists(folder)))
+# Turning it off and opening the sidebar again at once: the closed browser can still write the folder back, and the
+# new (off the record) sidebar must not stop sign-out deleting it.
+os.makedirs(os.path.join(folder, "Cookies"))
+sidebar._forget_saved_sign_in_soon()
+pump(0.1)
+os.makedirs(os.path.join(folder, "Session Storage"))  # written back by the closed browser
+check("an off-the-record sidebar doesn't stop sign-out deleting a written-back sign-in",
+      wait_until(lambda: not os.path.exists(folder), 5), os.path.exists(folder))
 set_site("chatgpt")
 open_page(chat_page())
 show_card("Still works signed-out-on-close")

@@ -6,7 +6,7 @@ offline.
 
 Checked: the button next to Edit; a plain card; the front only while the answer shows (Basic and Cloze); a picture;
 a cloze; a draft in the box is never sent; hidden text never sent; code-looking text arrives as text and runs
-nothing; switching to Claude; the keyboard shortcut; the user's clipboard put back; signing out; and at a narrow
+nothing; switching to Claude from the Tools menu; the keyboard shortcut; the user's clipboard put back; signing out; and at a narrow
 window (where Anki hides the bottom bar's side buttons) the small Explain button.
 
 Needs `pip install aqt==<Anki version>` and, on Linux, libegl1, libnss3 and libxkbfile1. Run from the repo root."""
@@ -96,8 +96,9 @@ def sent(name):
     return r
 where = steps.get("where it lives") or {}
 check("in real Anki: Tools > 🤖 AI sidebar has the sidebar's entries",
-      where.get("tools_submenu") == ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...",
-                                     "Sign out of AI sidebar..."], where)
+      [t for t in where.get("tools_submenu") or [] if t] == [
+          "AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar...",
+          "Use Claude", "Use Gemini", "Use ChatGPT"], where)
 check("and none are in the AIConnector menu", where.get("in_aiconnector_menu") == [], where)
 check("an AI link is in Anki's top toolbar", (where.get("toolbar_link") or {}).get("text") == "AI", where)
 check("clicking it opens the sidebar", (steps.get("toolbar link opens it") or {}).get("open") is True)
@@ -118,8 +119,11 @@ check("a draft in the box is never sent, and the user is told",
       "already has text" in draft.get("status", "") and draft.get("sent_count") == 5, draft)
 check("hidden text never sent", sent("4b hidden-text card").get("text") == PROMPT + "What is preload?",
       sent("4b hidden-text card"))
-check("switching AI in the settings opens it",
-      (steps.get("switched AI") or {}).get("title") == "Claude" and "claude.ai" in (steps.get("switched AI") or {}).get("url", ""))
+switched = steps.get("switched AI") or {}
+check("Tools > 🤖 AI sidebar > Use Claude switches the sidebar to Claude, saves it and ticks it",
+      switched.get("title") == "Claude" and "claude.ai" in switched.get("url", "")
+      and switched.get("saved") == "claude"
+      and [t for t in switched.get("ticked") or [] if t.startswith("Use ")] == ["Use Claude"], switched)
 check("the shortcut is Ctrl+Shift+K", (steps.get("shortcut") or {}).get("keys") == "Ctrl+Shift+K")
 code = sent("5 code-looking card: shortcut, Claude").get("text", "")
 check("code-looking text arrives as plain text",

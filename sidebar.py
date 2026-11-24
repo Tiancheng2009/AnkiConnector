@@ -25,7 +25,7 @@ import time
 from typing import Any, Callable
 
 from aqt import gui_hooks, mw
-from aqt.qt import (QAction, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QEvent,
+from aqt.qt import (QAction, QActionGroup, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QEvent,
                     QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMenu, QMimeData, QTimer, Qt, QVBoxLayout,
                     QWidget)
 
@@ -169,9 +169,11 @@ def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
     """Delete the saved sign-in, retrying until it's gone. Chromium keeps writing to the folder for a moment after the
     sidebar closes (seconds on a slow machine): a delete can fail half way, or the folder can come back right after
     it. So keep trying every half second until it's gone and stays gone, for up to 30 seconds. If that runs out, the
-    marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again (opening
-    it already deleted the folder, and its new browser now owns it)."""
-    if _dock is not None:
+    marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again with
+    "Keep me signed in" on (opening it already deleted the folder, and its new browser now owns it). A sidebar opened
+    with it off keeps nothing on disk and doesn't own the folder, so the deleting goes on: otherwise the closed
+    browser's last writes would leave the saved sign-in behind."""
+    if _dock is not None and not _dock.profile.isOffTheRecord():
         return
     gone = _forget_saved_sign_in()
     if waited_ms >= FORGET_RETRY_FOR_MS:
@@ -869,6 +871,7 @@ def apply_config() -> None:
     """Called when the add-on's config changes (settings window or Tools > Add-ons > Config)."""
     if _dock is not None:
         _dock.open_site(chosen_site())
+    _sync_ai_menu()
     action = _menu_actions.get("send")
     if action is not None:
         _set_shortcut(action)
@@ -994,6 +997,7 @@ TOOLBAR_LABEL = "AI"
 TOOLBAR_ID = "aic-sidebar-toolbar"
 TOOLBAR_CMD = "aiconnector_sidebar_toolbar_clicked"
 TOOLBAR_INDEX = 5  # after Decks, Add, Browse, Stats and Sync
+MENU_AI_ORDER = ("claude", "gemini", "chatgpt")  # the AI choices in Tools > 🤖 AI sidebar, in this order
 
 
 def tools_menu() -> QMenu:
@@ -1025,6 +1029,35 @@ def add_menu_items(menu: Any = None) -> None:
     sign_out_action.triggered.connect(lambda: sign_out(True))
     menu.addAction(sign_out_action)
     _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action)
+    # Which AI the sidebar uses, chosen right here (the same choice as in AI sidebar settings).
+    menu.addSeparator()
+    group = QActionGroup(menu)
+    group.setExclusive(True)
+    for key in MENU_AI_ORDER:
+        action = QAction(f"Use {sidebar_sites.SITES[key]['name']}", menu)
+        action.setCheckable(True)
+        action.triggered.connect(lambda _checked=False, k=key: choose_ai(k))
+        group.addAction(action)
+        menu.addAction(action)
+        _menu_actions[f"ai_{key}"] = action
+    _sync_ai_menu()
+
+
+def choose_ai(key: str) -> None:
+    """Switch the sidebar to this AI (from the menu): saved like the settings window's choice."""
+    if key not in sidebar_sites.SITES:
+        return
+    if key != chosen_site():
+        _save_config(sidebar_ai=key)
+    apply_config()
+
+
+def _sync_ai_menu() -> None:
+    chosen = chosen_site()
+    for key in sidebar_sites.SITES:
+        action = _menu_actions.get(f"ai_{key}")
+        if action is not None:
+            action.setChecked(key == chosen)
 
 
 def _toolbar_clicked() -> None:
