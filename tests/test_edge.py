@@ -338,6 +338,12 @@ check("template name in other case edits that template without confirmation", la
 check("the edit reached Card 1", lambda: col.models.by_name("Basic")["tmpls"][0]["afmt"].endswith("{{Back}}!") or 1/0)
 check("rename, then an entry for the old name, unconfirmed: refused (it would add a template)", lambda: call("update_note_type", {"name": "Basic", "templates": [{"name": "Card 1", "new_name": "Ask"}, {"name": "card 1", "front": "{{Front}}?"}]}), "full sync")
 check("still just Card 1 after the refused rename-and-edit", lambda: [t["name"] for t in col.models.by_name("Basic")["tmpls"]] == ["Card 1"] or 1/0)
+_rev = "Basic (and reversed card)"
+check("renaming a template onto its sibling's name in other case is refused (Anki would rename the sibling 'Card 2+')", lambda: call("update_note_type", {"name": _rev, "templates": [{"name": "Card 1", "new_name": "card 2"}]}), "Two templates would be named")
+check("two renames onto one name (case and space twins) are refused too", lambda: call("update_note_type", {"name": _rev, "templates": [{"name": "Card 1", "new_name": "X"}, {"name": "Card 2", "new_name": "x "}]}), "Two templates would be named")
+check("... and both templates keep their names", lambda: (col.models._clear_cache(), [t["name"] for t in col.models.by_name(_rev)["tmpls"]])[1] == ["Card 1", "Card 2"] or 1/0)
+check("renaming a template to its own name in other case still works", lambda: call("update_note_type", {"name": _rev, "templates": [{"name": "Card 2", "new_name": "card 2"}]})["templates"] == ["Card 1", "card 2"] or 1/0)
+call("update_note_type", {"name": _rev, "templates": [{"name": "card 2", "new_name": "Card 2"}]})
 check("unknown sort_field: clear error", lambda: call("update_note_type", {"name": "Basic", "sort_field": "back"}), "No field named back")
 call("update_note_type", {"name": "Basic", "sort_field": "Back"})
 _sf = call("get_note_type", {"name": "Basic"})["sort_field"]

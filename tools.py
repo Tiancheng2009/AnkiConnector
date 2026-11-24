@@ -1443,6 +1443,14 @@ def update_note_type(col, a):
         if tmpl is None:
             raise ToolError(f"No template named {name}")
         mm.remove_template(m, tmpl)
+    # A rename onto another template's name (in any case, NFD or with spaces): Anki would quietly rename that
+    # other template to "Card 2+".
+    key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731
+    tnames = [t["name"] for t in m["tmpls"]]
+    twins = [n for i, n in enumerate(tnames) if any(key(n) == key(x) for x in tnames[:i])]
+    if twins:
+        raise ToolError(f"Two templates would be named {twins[0]} (names ignore case and spaces). "
+                        "Nothing was changed.")
     sort_field = a.get("sort_field")
     if sort_field is not None and sort_field != "":
         names = [f["name"] for f in m["flds"]]
