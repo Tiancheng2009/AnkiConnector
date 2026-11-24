@@ -1267,7 +1267,7 @@ def _not_stored(changes: dict, stored: dict, prefix: str = "") -> list[str]:
 
 @tool("set_deck_preset", "Make decks use a named options preset (created by cloning the first deck's preset if missing). "
       "Refused if it would change a deck's FSRS settings (those are read-only).",
-      {"decks": STRS("Deck names or ids."), "preset": S("Preset name.")}, required=("decks", "preset"), writes=True)
+      {"decks": STRS("Deck names or ids."), "preset": S("Preset name (or id).")}, required=("decks", "preset"), writes=True)
 def set_deck_preset(col, a):
     dids = list(dict.fromkeys(_preset_deck_id(col, d) for d in a["decks"]))  # "Bio", "bio" and its id are one deck
     if not dids:
@@ -1275,6 +1275,10 @@ def set_deck_preset(col, a):
     # A name typed in decomposed Unicode (NFD "Prä") would otherwise make a second preset that looks the same.
     name = unicodedata.normalize("NFC", str(a["preset"]))
     conf = next((c for c in col.decks.all_config() if unicodedata.normalize("NFC", c["name"]) == name), None)
+    # A preset id, as get_deck_options lists it (all_presets), names that preset; it must not make a new preset
+    # called "1". A preset really named "1" wins, as a deck named "1" does.
+    if conf is None and not isinstance(a["preset"], bool) and name.strip().isascii() and name.strip().isdigit():
+        conf = next((c for c in col.decks.all_config() if c["id"] == int(name)), None)
     source = conf if conf is not None else col.decks.config_dict_for_deck_id(dids[0])
     target = _fsrs_view(source)
     changed = [col.decks.name(d) for d in dids if _fsrs_view(col.decks.config_dict_for_deck_id(d)) != target]
