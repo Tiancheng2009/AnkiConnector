@@ -97,8 +97,12 @@ your head presses a reviewer button (**AIConnector > Head gestures** sets it). W
 (MediaPipe) comes with the add-on. Closing the camera window sets this back to `false`.
 
 **head_gestures_question** / **head_gestures_answer** – what each gesture (`up`, `down`, `left`, `right`; left and
-right are your own) does on the question and on the answer. Question: `show_answer`, `undo` or `none` (default: all
-`show_answer`). Answer: `again`, `hard`, `good`, `easy`, `undo` or `none` (default: up `hard`, down `good`, left
-`again`, right `easy`). Anything else falls back to the default. **AIConnector > Head gesture settings...** sets these.
+right are your own) does on the question and on the answer. Any of: `none`, `show_answer`, `again`, `hard`, `good`,
+`easy` (on the question: show the answer, then rate), `undo`, `replay_audio`, `pause_audio`, `mark_note`,
+`flag_1` … `flag_7` (red, orange, green, blue, pink, turquoise, purple), `bury_card`, `bury_note`, `suspend_card`,
+`suspend_note`, `edit_note`, `card_info`, or `key:<shortcut>` to press a keyboard shortcut (for example
+`key:Ctrl+Shift+H`). Defaults: question, all `show_answer`; answer, up `hard`, down `good`, left `again`, right
+`easy`. Anything else falls back to the default. **AIConnector > Head gesture settings...** sets these.
 
-**head_gestures_sensitivity** – `1` to `10` (default `5`): higher counts smaller head movements.
+**head_gestures_sensitivity** – how big a head movement counts: `"less"` (only clear nods and turns),
+`"regular"` (default) or `"more"` (small movements count too).

@@ -4,11 +4,14 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
-- **New: Head gestures (AIConnector > Head gestures).** Answer cards by nodding or turning your head in front of
-  your computer's camera: by default any gesture shows the answer, then turn left = Again, nod up = Hard,
-  nod down = Good, turn right = Easy (change them in **Head gesture settings...**). A small camera window shows
-  while you review; the camera is off otherwise. Head tracking is Google's MediaPipe, which comes with the add-on
-  (it's about 7 MB bigger) and runs on your computer, offline: no picture leaves it.
+- **New: Head gestures (AIConnector > Head gestures).** Review by nodding or turning your head in front of your
+  computer's camera, on Windows, macOS and Linux. By default any gesture shows the answer, then turn left = Again,
+  nod up = Hard, nod down = Good, turn right = Easy. All of it is yours to change in **Head gesture settings...**:
+  any gesture, on the question or the answer, can do any reviewer action (rate, undo, flag, mark, bury, suspend,
+  replay audio, edit...) or press any keyboard shortcut, and how big a movement counts is **Less sensitive**,
+  **Regular** or **More sensitive**. A small camera window shows while you review; the camera is off otherwise.
+  Head tracking is Google's MediaPipe, which comes with the add-on (it's about 7 MB bigger) and runs on your
+  computer, offline: no picture leaves it. On a Mac, start Anki from Terminal to use it (the add-on shows how).
 
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.

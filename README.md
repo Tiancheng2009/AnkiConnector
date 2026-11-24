@@ -208,29 +208,43 @@ including that folder. Only install add-ons you trust.
 
 ## Head gestures
 
-Answer cards without touching the keyboard: nod or turn your head in front of your computer's camera.
+Review without touching the keyboard: nod or turn your head in front of your computer's camera. Works on Windows,
+macOS and Linux.
 
 1. **AIConnector > Head gestures** turns it on. Head tracking (Google's MediaPipe) comes with the add-on and runs
    on your computer, so it works offline; no picture leaves it.
 2. Start reviewing. A small camera window opens in the corner; look straight at the screen for a moment until it
    says **Ready**. A dot shows where your head points; past the dashed circle is a gesture.
-3. Defaults (left and right are *your* left and right):
+3. What each gesture does is up to you, in **AIConnector > Head gesture settings...**. The defaults (left and
+   right are *your* left and right):
 
    | | Nod up | Nod down | Turn left | Turn right |
    |---|---|---|---|---|
    | **Question** | Show answer | Show answer | Show answer | Show answer |
    | **Answer** | Hard | Good | Again | Easy |
 
-   Change them, and how big a move counts, in **AIConnector > Head gesture settings...** (Undo is a choice too).
+   Any gesture, on the question or the answer, can instead do any of: Show answer, Again, Hard, Good, Easy (on the
+   question these show the answer and rate), Undo, Replay or Pause audio, Mark note, a flag, Bury or Suspend the card
+   or note, Edit note, Card info, Nothing, or **Keyboard shortcut...**: press any shortcut, so anything that has one
+   (in Anki or another add-on) can go on a gesture. **Restore defaults** puts the table above back.
+
+   **How big a movement counts:** **Less sensitive** (only clear nods and turns), **Regular** (default) or
+   **More sensitive** (small movements count too).
 
 - The camera is only on while that window is open, which is only while you review. Closing it turns head gestures
   off; leaving the reviewer just closes it.
 - Each gesture counts once: come back to looking straight ahead before the next one. If you sit differently, hold
   still for a few seconds (or click **Recenter**) and that becomes straight ahead.
 - Nothing is pressed while a dialog is open or another app is in front.
-- Camera not allowed? Allow Anki in your computer's privacy settings (macOS: **System Settings > Privacy &
-  Security > Camera**). Head tracking needs graphics acceleration; if the window says so, try another
-  **Video driver** in **Tools > Preferences**.
+- **Mac:** Anki's Mac app doesn't tell macOS why it would use the camera, so macOS won't let it when Anki is
+  started from the Dock or Finder. Start Anki from Terminal instead: **Head gestures** shows the command (with a
+  **Copy** button), and macOS then asks to let Terminal use the camera. If you've already said no, allow Terminal
+  in **System Settings > Privacy & Security > Camera**.
+- **Windows:** if the camera doesn't start, turn on **Camera access** and **Let desktop apps access your camera** in
+  **Settings > Privacy & security > Camera**, and close other apps using the camera (Windows lets only one at a
+  time).
+- Head tracking needs graphics acceleration; if the window says so, try another **Video driver** in
+  **Tools > Preferences**.
 
 ## Is it safe?
 
