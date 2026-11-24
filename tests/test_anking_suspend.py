@@ -70,7 +70,8 @@ check("a note that isn't one of the matched cards' notes is ignored",
 print("== the confirmation and the result")
 full = af.plan_move(col, "Pharm", ["AnKing Step Deck"], [ank.id]); full.update(plan)
 text = af.move_text(full)
-check("asks about the move and the suspensions", 'Move 1 matched AnKing card into "AnKing Step Deck::Pharm"?' in text
+check("asks about the move and the suspensions",
+      'Move 1 AnKing card (the cards of the matched AnKing notes) into "AnKing Step Deck::Pharm"?' in text
       and "Also suspend 3 matched cards of yours and unsuspend 2 unmatched cards of yours." in text)
 only = {"move": {}, "already": [], "filtered": [], "existing": [], **plan}
 check("with nothing to move, it asks only about the suspensions",

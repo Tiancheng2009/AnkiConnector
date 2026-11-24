@@ -153,11 +153,19 @@ def drive():
         app.processEvents()
         seen["filtered"] = box.currentText()
         labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
-        seen["count"] = "4 notes" in labels()
+        _n_cards = len(col.find_cards('"deck:My Step 1 deck"'))
+        seen["count"] = f"4 notes ({_n_cards} cards)" in labels() and _n_cards > 4   # cloze siblings: more cards than notes
         buttons["Find matches"].click()
         pump(lambda: table.rowCount() >= 4 and buttons["Find matches"].isEnabled())
         seen["rows"] = [[table.item(r, c).text() for c in range(4)] for r in range(table.rowCount())]
         seen["nrows"] = table.rowCount()
+        seen["tips"] = {table.horizontalHeaderItem(i).text(): table.horizontalHeaderItem(i).toolTip()
+                        for i in range(table.columnCount())}
+        seen["row_labels"] = [table.verticalHeaderItem(r).text() for r in range(table.rowCount())]
+        seen["blank_tips"] = [table.item(r, 0).toolTip() for r in range(table.rowCount()) if not table.item(r, 0).text()]
+        from aqt.qt import QLabel as _QL
+        seen["cutoffs_note"] = (lambda n: n is not None and not n.isHidden())(d.findChild(_QL, "cutoffs_note"))
+        seen["cutoffs_enabled"] = [b.isEnabled() for b in d.findChildren(__import__("aqt.qt", fromlist=["QDoubleSpinBox"]).QDoubleSpinBox)]
         seen["headline"] = labels()
         # No Show in Browser / Copy results buttons, and no second-deck picker; Advanced folds out the cutoffs.
         from aqt.qt import QToolButton, QWidget
@@ -183,7 +191,16 @@ check("closing and at once reopening the dropdown keeps the new one open", seen[
 check("typing in the dropdown filters it; Enter picks the match", seen["filtered"] == "My Step 1 deck")
 check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing Step Deck</b>" in seen["target"])
 check("no Systems hint list", seen["no_systems"])
-check("shows how many notes the deck has", seen["count"])
+check("shows how many notes the deck has, and how many cards (what Anki's deck list counts)", seen["count"])
+check("every column header explains itself in a tooltip", all(seen["tips"].values()) and len(seen["tips"]) == 6
+      and "Closer to 1" in seen["tips"]["Score"] and "already in another AnKing subdeck" in seen["tips"]["Move to subdeck"])
+check("row numbers count your notes: an extra match of the note above gets no number",
+      [x for x in seen["row_labels"] if x] == ["1", "2", "3", "4"]
+      and all(not seen["row_labels"][r] for r, row in enumerate(seen["rows"]) if not row[0]))
+check("a blank card cell says it's another match for the note above",
+      seen["blank_tips"] and all(t == af.SAME_CARD_TIP for t in seen["blank_tips"]))
+check("offline, the cut-offs are greyed out with a note that they apply online only",
+      seen["cutoffs_note"] and seen["cutoffs_enabled"] == [False, False])
 check("every card of the deck has a row (a card with several matches has one row per match)",
       sum(1 for r in seen["rows"] if r[0]) == 4 and len(seen["rows"]) >= 4)
 check("rows with a blank card cell are extra matches of the card above, each with its own AnKing note",
@@ -194,7 +211,7 @@ check("the matched AnKing note's text is shown when it's in the AnKing deck",
 check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing note {digoxin_best} (not in your AnKing deck)"
       for r in seen["rows"]) and not any(r[1].startswith("Digoxin copy") for r in seen["rows"]))
 check("headline names the best fitting systems", "top: Cardio (1), Renal (1)" in seen["headline"]
-      and "3/4 cards matched" in seen["headline"])
+      and "3/4 notes matched" in seen["headline"])
 check("no Show in Browser, Copy results or second-deck checkbox", seen["no_extras"])
 check("Advanced is folded by default and unfolds", seen["advanced_folded"] and seen["advanced_open"])
 check("the collection was not changed by matching", col.note_count() == 8)

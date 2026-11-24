@@ -64,7 +64,8 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
 ## Find matching AnKing cards
 
 **AIConnector > Find matching AnKing cards...** compares one of your own decks with **AnKing Step 1 v12**. It
-needs an internet connection: while Anki can't reach the matching service the menu item isn't shown.
+needs an internet connection: while Anki can't reach the matching service the menu item is greyed out and says
+**(needs internet)**.
 
 1. Pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
@@ -80,7 +81,8 @@ needs an internet connection: while Anki can't reach the matching service the me
    - **Offline (grey):** only when SapBERT isn't set up (`sapbert_url` empty); nothing leaves your computer.
 
    **Advanced** (bottom right, folded away) lets you change both numbers for this window (the results update at
-   once; the next window starts at 0.70 / 0.90 again).
+   once; the next window starts at 0.70 / 0.90 again). They only steer online matching, so offline they're greyed
+   out with a note saying so.
 
    Offline, matching runs in two passes:
    - **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords
@@ -93,16 +95,19 @@ needs an internet connection: while Anki can't reach the matching service the me
      offline, in about a second for a deck of 1,500 notes.
 
    You get the AnKing systems that fit the deck best and, for each of your cards, the closest AnKing card with
-   its topic **Score** and **Concept match** (0-1, the chance they test the same concept).
+   its topic **Score** and **Concept match** (0-1, the chance they test the same concept). Hover over a column
+   header for what it means. Counts are of notes ("8 notes (9 cards)" next to the deck); row numbers count your
+   notes, and a row with a blank card cell is another match for the note above.
 3. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
    new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
-   `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. It moves the matches sitting directly
+   `AnKing Step Deck::Pharm`. It asks first (the question defaults to **No**), and it's one **Edit > Undo** step. It moves the matches sitting directly
    in the AnKing deck plus the ticked ones from other subdecks; an unticked card already in a subdeck stays there.
    Cards in a filtered deck at the time are left alone.
    The same click tidies **your** deck: your cards that have a matching AnKing card are **suspended** (AnKing covers
    them), and your cards with no matching AnKing card are **unsuspended** (you study those yourself). Only cards in
    the deck you picked change, and a buried card stays buried.
-   If something went wrong, **AIConnector > Revert last AnKing subdeck move...** puts the cards from the most recent
+   If something went wrong, **AIConnector > Revert last AnKing subdeck move...** (greyed out, "nothing to revert
+   yet", until there's a move) puts the cards from the most recent
    Move to subdeck back where they were, undoes its suspending/unsuspending, and removes the subdeck it created (if
    it's empty), even after other edits.
    Only that one move is remembered (a few KB in the add-on's `user_files`); each new move replaces it.

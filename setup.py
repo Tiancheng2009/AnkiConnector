@@ -515,10 +515,14 @@ def _show_anking_window() -> None:
     anking_finder.show_window()
 
 
-# "Find matching AnKing cards" uses SapBERT in the cloud by default, so the menu item is only in the menu while this
-# computer can reach that service (any internet connection: Wi-Fi or cable); offline it disappears. Checked in the background when the add-on
-# starts and each time the AIConnector menu opens; the menu never waits for it.
+# "Find matching AnKing cards" uses SapBERT in the cloud by default, so the menu item can only be clicked while this
+# computer can reach that service (any internet connection: Wi-Fi or cable). Offline it stays in the menu, greyed out
+# and saying it needs internet, so people can still find it. Checked in the background when the add-on starts and each
+# time the AIConnector menu opens; the menu never waits for it.
 ANKING_TITLE = "Find matching AnKing cards..."
+ANKING_TITLE_OFFLINE = "Find matching AnKing cards... (needs internet)"
+REVERT_TITLE = "Revert last AnKing subdeck move..."
+REVERT_TITLE_NOTHING = "Revert last AnKing subdeck move (nothing to revert yet)"
 _anking_action: Any = None
 _online_check: threading.Thread | None = None
 
@@ -554,7 +558,10 @@ def _can_reach(address: tuple[str, int]) -> bool:
 def _set_anking_online(online: bool) -> None:
     if _anking_action is None:
         return
-    _anking_action.setVisible(online)
+    _anking_action.setVisible(True)
+    _anking_action.setEnabled(online)
+    _anking_action.setText(ANKING_TITLE if online else ANKING_TITLE_OFFLINE)
+    _anking_action.setToolTip("" if online else "Connect to the internet, then open this menu again.")
 
 
 def check_online() -> None:
@@ -586,9 +593,11 @@ def _update_revert_action(action: Any) -> None:
     try:
         from . import anking_finder
 
-        action.setEnabled(anking_finder.can_revert())
+        can = anking_finder.can_revert()
     except Exception:  # noqa: BLE001 - leave it clickable; it says so if there is nothing to revert
-        action.setEnabled(True)
+        can = True
+    action.setEnabled(can)
+    action.setText(REVERT_TITLE if can else REVERT_TITLE_NOTHING)   # a greyed-out item says why
 
 
 def update_menu() -> None:
@@ -603,6 +612,7 @@ def add_menu() -> QMenu:
     if existing is not None:
         return existing
     menu = QMenu(MENU_TITLE, mw)
+    menu.setToolTipsVisible(True)         # Qt menus hide tooltips unless asked; ours explain greyed-out items
     global _check_action
     connect_action = QAction("Connect to AI...", menu)
     connect_action.triggered.connect(show_connect_window)
@@ -616,10 +626,8 @@ def add_menu() -> QMenu:
     anking_action.triggered.connect(_show_anking_window)
     menu.addAction(anking_action)
     _anking_action = anking_action
-    if _sapbert_address() is not None:
-        anking_action.setVisible(False)   # until the first check (a moment after startup) says the service is reachable
     menu.aboutToShow.connect(check_online)
-    revert_action = QAction("Revert last AnKing subdeck move...", menu)
+    revert_action = QAction(REVERT_TITLE, menu)
     revert_action.setToolTip("Put the AnKing cards back where they were before the last Move to subdeck")
     revert_action.triggered.connect(_revert_anking_move)
     menu.addAction(revert_action)

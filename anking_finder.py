@@ -380,7 +380,7 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
     if not best:
         return " ".join(filter(None, [f"No close AnKing matches for your {n_cards} cards.", dropped]))
     top = ", ".join(f"{s} ({n})" for s, n in best[:3])
-    lines = [f"{n_cards - n_unmatched}/{n_cards} cards matched {n_notes} AnKing card{'s' if n_notes != 1 else ''}"
+    lines = [f"{n_cards - n_unmatched}/{n_cards} notes matched {n_notes} AnKing note{'s' if n_notes != 1 else ''}"
              f" · top: {top}"]
     if n_present < n_notes:
         lines.append(f"{n_notes - n_present} not in your AnKing deck.")
@@ -391,6 +391,22 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
 
 COLUMNS = ["Your card", "Best AnKing match", "Score", "Concept match", "System"]
 MOVE_COLUMN = "Move to subdeck"   # extra column: a checkbox only on rows whose match is in a subdeck
+COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
+    "Your card": "One of your notes. A blank cell is another AnKing match for the note above.",
+    "Best AnKing match": "The AnKing note that seems to test the same fact.",
+    "Score": "How close the two cards are, from 0 to 1. Closer to 1 = closer match.",
+    "Concept match": "How likely the two cards test the same idea, from 0 to 1 (offline matching only).",
+    "System": "The AnKing body system of the match.",
+    MOVE_COLUMN: "Only for AnKing notes already in another AnKing subdeck. Ticked: Move to subdeck moves it too. "
+                 "Unticked: it stays where it is.",
+}
+SAME_CARD_TIP = "Another AnKing match for the note above."
+CUTOFFS_OFFLINE_NOTE = "These cut-offs apply to online matching only; offline matches use their own checks."
+
+
+def deck_count_text(n_notes: int, n_cards: int) -> str:
+    """Next to the deck picker: notes (what's matched) and cards (what Anki's deck list counts)."""
+    return f"{n_notes:,} note{'s' if n_notes != 1 else ''} ({n_cards:,} card{'s' if n_cards != 1 else ''})"
 
 
 # ---------------------------------------------------------------- the window (needs Anki)
@@ -399,6 +415,12 @@ def _deck_note_ids(col: Any, deck: str) -> list[int]:
     from anki.collection import SearchNode
 
     return list(col.find_notes(col.build_search_string(SearchNode(deck=deck))))
+
+
+def _deck_card_count(col: Any, deck: str) -> int:
+    from anki.collection import SearchNode
+
+    return len(col.find_cards(col.build_search_string(SearchNode(deck=deck))))
 
 
 def _note_parts(col: Any, nids: list[int]) -> tuple[list[str], list[list[list[str]]]]:
@@ -566,7 +588,7 @@ def move_text(plan: dict) -> str:
     n = sum(len(c) for c in plan["move"].values())
     lines = []
     if plan["move"]:
-        lines.append(f"Move {n} matched AnKing card{'s' if n != 1 else ''} into "
+        lines.append(f"Move {n} AnKing card{'s' if n != 1 else ''} (the cards of the matched AnKing notes) into "
                      + ", ".join(f'"{t}"' for t in plan["move"]) + "?")
         lines += _deck_note(plan)
     lines += _suspend_note(plan, ask=not plan["move"])
@@ -808,7 +830,7 @@ def revert_last_move() -> None:
     if snap is None:
         showInfo("There is no Move to subdeck to revert.", parent=mw, title=REVERT_LABEL)
         return
-    confirm = ask_move or (lambda text: askUser(text, parent=mw, title=REVERT_LABEL))
+    confirm = ask_move or (lambda text: askUser(text, parent=mw, title=REVERT_LABEL, defaultno=True))
     if not confirm(revert_text(snap)):
         return
     result = revert_move(mw.col, snap)
@@ -1032,6 +1054,8 @@ def show_window() -> None:
     results_layout.addWidget(headline)
     table = QTableWidget(0, len(COLUMNS) + 1)
     table.setHorizontalHeaderLabels(COLUMNS + [MOVE_COLUMN])
+    for i, name in enumerate(COLUMNS + [MOVE_COLUMN]):
+        table.horizontalHeaderItem(i).setToolTip(COLUMN_TIPS[name])
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setWordWrap(True)
     header = table.horizontalHeader()
@@ -1094,6 +1118,12 @@ def show_window() -> None:
     sub_cutoff = cutoff_box("subdeck_cutoff", SUBDECK_CUTOFF, "Matches in another subdeck start ticked from this score.")
     form.addRow("Cutoff for new matches:", new_cutoff)
     form.addRow("Tick matches already in a subdeck from:", sub_cutoff)
+    cutoffs_note = QLabel(CUTOFFS_OFFLINE_NOTE)
+    cutoffs_note.setObjectName("cutoffs_note")
+    cutoffs_note.setWordWrap(True)
+    cutoffs_note.setStyleSheet("color: gray")
+    cutoffs_note.hide()
+    form.addRow(cutoffs_note)
     advanced_panel.hide()
     layout.addWidget(advanced_panel)
 
@@ -1122,6 +1152,8 @@ def show_window() -> None:
                     item.setToolTip(value)
                 if r > 0 and not row[0] and state["row_notes"][r] is not None:   # another match of the card above
                     item.setBackground(QColor(128, 128, 128, 40))
+                    if c == 0:
+                        item.setToolTip(SAME_CARD_TIP)
                 table.setItem(r, c, item)
             box = QTableWidgetItem("")
             entries = state["row_moves"][r] if r < len(state["row_moves"]) else []
@@ -1132,14 +1164,24 @@ def show_window() -> None:
             else:
                 box.setFlags(Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS), box)
+        # Row numbers count your notes, not matches: a note's extra matches get no number of their own.
+        labels, n = [], 0
+        for r, row in enumerate(rows):
+            if r == 0 or row[0] or state["row_notes"][r] is None:
+                n += 1
+                labels.append(str(n))
+            else:
+                labels.append("")
+        table.setVerticalHeaderLabels(labels)
         table.blockSignals(False)
         table.resizeRowsToContents()
 
     def deck_changed() -> None:
         if mw.col is None:
             return
-        n = len(_deck_note_ids(mw.col, deck_box.currentText()))
-        deck_count.setText(f"{n:,} note{'s' if n != 1 else ''}")
+        nids = _deck_note_ids(mw.col, deck_box.currentText())
+        n_cards = _deck_card_count(mw.col, deck_box.currentText())
+        deck_count.setText(deck_count_text(len(nids), n_cards))
 
     def set_busy(busy: bool) -> None:
         state["running"] = busy
@@ -1147,8 +1189,8 @@ def show_window() -> None:
         if busy:
             move.setEnabled(False)
         deck_box.setEnabled(not busy)
-        new_cutoff.setEnabled(not busy)
-        sub_cutoff.setEnabled(not busy)
+        new_cutoff.setEnabled(not busy and state.get("cutoffs_apply", True))
+        sub_cutoff.setEnabled(not busy and state.get("cutoffs_apply", True))
         progress_bar.setVisible(busy)
 
     def show_results(nids: list[int], texts: list[str], answers: list, found: dict, lookup: dict[int, str]) -> None:
@@ -1206,6 +1248,12 @@ def show_window() -> None:
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
                             len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
+        # The two cut-offs (Advanced) only steer online matching: offline, grey them out and say so, rather than show a
+        # 0.70 cut-off next to kept matches scoring 0.37.
+        state["cutoffs_apply"] = found.get("engine") == "sapbert"
+        new_cutoff.setEnabled(state["cutoffs_apply"] and not state["running"])
+        sub_cutoff.setEnabled(state["cutoffs_apply"] and not state["running"])
+        cutoffs_note.setVisible(not state["cutoffs_apply"])
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
         if found.get("engine") == "sapbert":
             text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"])
@@ -1341,7 +1389,8 @@ def show_window() -> None:
             headline.setText("\n".join(["Nothing to move."] + _left_alone(plan)))
             move.setEnabled(False)
             return
-        confirm = ask_move or (lambda text: askUser(text, parent=dialog, title="Move matched AnKing cards"))
+        confirm = ask_move or (lambda text: askUser(text, parent=dialog, title="Move matched AnKing cards",
+                                                    defaultno=True))   # Enter never moves cards by accident
         if not confirm(move_text(plan)):
             return
         moved = move_and_remember(mw.col, plan)

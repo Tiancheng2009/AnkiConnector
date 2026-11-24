@@ -51,21 +51,25 @@ dialed = []
 setup._can_reach = lambda address: (dialed.append(address), reachable["now"])[1]
 menu = setup.add_menu()
 action = next(a for a in menu.actions() if a.text() == "Find matching AnKing cards...")
-check("until the first check answers, it isn't in the menu", not action.isVisible() or dialed)
+check("it's in the menu from the start (found even before the first check answers)", action.isVisible())
+check("the menu shows tooltips (they explain greyed-out items)", menu.toolTipsVisible())
 pump(lambda: setup._online_check is not None and not setup._online_check.is_alive())
 app.processEvents()
 check("it checks the SapBERT service's own host (the relay), nothing else",
       dialed and set(dialed) == {("relay.example", 443)})
-check("offline: it disappears from the menu", not action.isVisible())
+check("offline: it stays in the menu, greyed out, saying it needs internet",
+      action.isVisible() and not action.isEnabled() and action.text() == "Find matching AnKing cards... (needs internet)"
+      and "internet" in action.toolTip())
 reachable["now"] = True
 menu.aboutToShow.emit()
-pump(lambda: action.isVisible())
-check("back online: opening the menu checks again and it's back, clickable",
+pump(lambda: action.isEnabled())
+check("back online: opening the menu checks again and it's clickable again",
       action.isVisible() and action.isEnabled() and action.text() == "Find matching AnKing cards...")
 reachable["now"] = False
 menu.aboutToShow.emit()
-pump(lambda: not action.isVisible())
-check("losing the connection removes it again the next time the menu opens", not action.isVisible())
+pump(lambda: not action.isEnabled())
+check("losing the connection greys it out again the next time the menu opens",
+      action.isVisible() and not action.isEnabled())
 n = len(dialed)
 started = threading.Event()
 def slow(address):
@@ -74,12 +78,22 @@ setup._can_reach = slow
 menu.aboutToShow.emit(); started.wait(2); menu.aboutToShow.emit(); menu.aboutToShow.emit()
 check("the menu never waits for the check, and checks don't pile up",
       len([t for t in threading.enumerate() if t.name == "aiconnector-online-check"]) <= 1)
-pump(lambda: action.isVisible())
+pump(lambda: action.isEnabled())
 revert = next(a for a in menu.actions() if a.text().startswith("Revert last AnKing subdeck move"))
 setup._can_reach = lambda address: False
 menu.aboutToShow.emit()
-pump(lambda: not action.isVisible())
+pump(lambda: not action.isEnabled())
 check("Revert last AnKing subdeck move doesn't need internet (it stays in the menu offline)", revert.isVisible())
+af_menu = sys.modules.get("claude_anki_mcp.anking_finder") or load("anking_finder")
+_saved_can = af_menu.can_revert
+af_menu.can_revert = lambda: False
+menu.aboutToShow.emit(); app.processEvents()
+check("with nothing to revert, Revert is greyed out and says why",
+      not revert.isEnabled() and revert.text() == "Revert last AnKing subdeck move (nothing to revert yet)")
+af_menu.can_revert = lambda: True
+menu.aboutToShow.emit(); app.processEvents()
+check("after a move it's clickable, with its normal name", revert.isEnabled() and revert.text() == "Revert last AnKing subdeck move...")
+af_menu.can_revert = _saved_can
 check("the PDF finder is gone from the menu", not any("PDF" in a.text() for a in menu.actions()))
 
 print("== no SapBERT set up: the offline matcher needs no internet")
@@ -88,7 +102,7 @@ dialed.clear()
 setup._can_reach = lambda address: (dialed.append(address), False)[1]
 menu.aboutToShow.emit()
 app.processEvents()
-check("always in the menu, and nothing is dialed", action.isVisible() and dialed == [])
+check("always in the menu and clickable, and nothing is dialed", action.isVisible() and action.isEnabled() and dialed == [])
 config.update(sapbert_url="http://localhost:8080")
 check("a SapBERT service of your own: its host is checked", setup._sapbert_address() == ("localhost", 8080))
 config.update(sapbert_url="relay", relay_url="")
@@ -148,7 +162,9 @@ for mode in ("online", "offline", "fallback"):
     check(f"the {mode} banner has no jargon and is short", "SapBERT" not in text and "bundled" not in text
           and len(text) < 160)
 check("the summary is short and plain", af.summary_text([("Cardio", 2), ("Renal", 1)], 4, 1, 3, 3)
-      == "3/4 cards matched 3 AnKing cards · top: Cardio (2), Renal (1)")
+      == "3/4 notes matched 3 AnKing notes · top: Cardio (2), Renal (1)")
+check("the deck's count names notes and cards", af.deck_count_text(8, 9) == "8 notes (9 cards)"
+      and af.deck_count_text(1, 1) == "1 note (1 card)")
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)
