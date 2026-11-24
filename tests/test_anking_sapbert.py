@@ -198,7 +198,7 @@ check("banner still says Online after a SapBERT search", seen["banner_after"].st
 check("the offline-only Concept match column is hidden for SapBERT results", seen["concept_hidden"])
 check("cutoff 0.99: the matches drop out at once; Move to subdeck stays on only to unsuspend your unmatched cards",
       all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
-      and seen["high_move"] and "Matches from 0.99" in seen["high_headline"]
+      and seen["high_move"] and "Scores 0.99+" in seen["high_headline"]
       and "unsuspends your unmatched cards" in seen["high_headline"])
 check("cutoff back to 0.50: they come back, each AnKing note on its own row",
       {t.split("\n")[0] for t in seen["low"][:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}
@@ -209,7 +209,7 @@ check("image occlusion ids aren't shown as card text",
       af.plain("804ebe4b7bdc446089cd6ca5c1e1e32b-ao-1 Lymph Node - Paracortex") == "Lymph Node - Paracortex")
 check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
 check("the headline says which cutoffs are in use",
-      "Matches from 0.50; ticked in another subdeck from 0.90." in seen["headline"])
+      "Scores 0.50+ (0.90+ if already in another subdeck)." in seen["headline"])
 rows = seen["rows"]
 check("digoxin card: its two AnKing cards, one per row, each with a SapBERT score",
       {r[1] for r in rows[:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])} and all(float(r[2]) >= 0.5 for r in rows[:2]))
@@ -321,7 +321,7 @@ check("no request to SapBERT", seen["calls"] == 0)
 check("offline results show the Concept match column", not seen["concept_hidden"])
 check("the defaults: keep from 0.70, tick subdeck matches from 0.90", (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.70, 0.90))
 check("banner: Offline, nothing is sent", seen["banner"].startswith("<b>Offline.") and "nothing is sent" in seen["banner"])
-check("offline results", "Matches from" not in seen["headline"] and "unavailable" not in seen["headline"]
+check("offline results", "Scores 0." not in seen["headline"] and "unavailable" not in seen["headline"]
       and "matched" in seen["headline"])
 check("the collection is still unchanged", snapshot() == before)
 

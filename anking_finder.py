@@ -375,7 +375,7 @@ def banner(mode: str, why: str = "") -> tuple[str, str]:
 
 def deck_note(new_cutoff: float, subdeck_cutoff: float) -> str:
     """The line above the results with the cutoffs in use (this window)."""
-    return f"Matches from {new_cutoff:.2f}; ticked in another subdeck from {subdeck_cutoff:.2f}."
+    return f"Scores {new_cutoff:.2f}+ ({subdeck_cutoff:.2f}+ if already in another subdeck)."
 
 
 def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
@@ -388,9 +388,8 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
     if not best:
         return " ".join(filter(None, [f"No close AnKing matches for your {n_cards} cards.", dropped]))
     top = ", ".join(f"{s} ({n})" for s, n in best[:3])
-    lines = [f"{n_cards - n_unmatched} of {n_cards} cards matched {n_notes} AnKing card{'s' if n_notes != 1 else ''}"
-             + (f" ({n_unmatched} had no match)." if n_unmatched else "."),
-             f"Top systems: {top}."]
+    lines = [f"{n_cards - n_unmatched}/{n_cards} cards matched {n_notes} AnKing card{'s' if n_notes != 1 else ''}"
+             f" · top: {top}"]
     if n_present < n_notes:
         lines.append(f"{n_notes - n_present} not in your AnKing deck.")
     if dropped:
@@ -1252,14 +1251,16 @@ def show_window() -> None:
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
         if found.get("engine") == "sapbert":
-            text = deck_note(found["min_score"], found["subdeck_min_score"]) + "\n" + text
+            text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"])
         elif state.get("offline_note"):
             text = state["offline_note"] + "\n" + text
         if state["present"]:
             target_name = f"{anking[0]}::{state['deck']}" if anking else state["deck"]
-            text += f'\nMove to subdeck: into "{target_name}"; suspends your matched cards, unsuspends the rest.'
+            text += (f'\nMove to subdeck → "{target_name.split("::")[-1]}"'
+                     + (" (suspends your matched cards, unsuspends the rest)." if texts else "."))
+            headline.setToolTip(target_name)
         elif texts:
-            text += "\nMove to subdeck: unsuspends your unmatched cards."
+            text += "\nMove to subdeck unsuspends your unmatched cards."
         headline.setText(text)
         move.setEnabled(bool(state["present"]) or bool(texts))
 
