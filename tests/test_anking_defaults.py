@@ -126,7 +126,7 @@ check("matches at 0.70 and up are kept, including one already in a subdeck below
 check("a match at 0.65 isn't kept, new or not", per[1] == [other_sub])
 check("a card with nothing above its cutoff is unmatched", per[2] == [] and kept["selection"]["unmatched"] == [2])
 check("both cutoffs are reported for the headline", kept["min_score"] == 0.70 and kept["subdeck_min_score"] == 0.90
-      and "0.70+. Ones already in another subdeck are ticked to move from 0.90" in af.deck_note(0.70, 0.90))
+      and af.deck_note(0.70, 0.90) == "Scores 0.70+ (0.90+ if already in another subdeck).")
 check("the results themselves are kept whole (the cutoffs can change without asking SapBERT again)",
       len(kept["results"][0]["matches"]) == 2 and kept["results"] is found["results"])
 looser = af.apply_cutoffs(found, in_sub, 0.60, 0.80)
@@ -148,7 +148,7 @@ for mode in ("online", "offline", "fallback"):
     check(f"the {mode} banner has no jargon and is short", "SapBERT" not in text and "bundled" not in text
           and len(text) < 160)
 check("the summary is short and plain", af.summary_text([("Cardio", 2), ("Renal", 1)], 4, 1, 3, 3)
-      == "3 of 4 cards matched 3 AnKing cards (1 had no match).\nTop systems: Cardio (2), Renal (1).")
+      == "3/4 cards matched 3 AnKing cards · top: Cardio (2), Renal (1)")
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

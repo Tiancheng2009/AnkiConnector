@@ -216,8 +216,8 @@ check("the matched AnKing note's text is shown when it's in the AnKing deck",
       any(r[1].startswith("Minimal change disease is the top cause") for r in seen["rows"]))
 check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing note {digoxin_best} (not in your AnKing deck)"
       for r in seen["rows"]) and not any(r[1].startswith("Digoxin copy") for r in seen["rows"]))
-check("headline names the best fitting systems", "Top systems: Cardio (1), Renal (1)" in seen["headline"]
-      and "3 of 4 cards matched" in seen["headline"])
+check("headline names the best fitting systems", "top: Cardio (1), Renal (1)" in seen["headline"]
+      and "3/4 cards matched" in seen["headline"])
 check("Show in Browser and Copy results are hidden by default", seen["extras_hidden"] and seen["advanced_folded"])
 check("Advanced unfolds; its checkbox shows Show in Browser and Copy results",
       seen["advanced_open"] and seen["extras_shown"])
@@ -260,7 +260,7 @@ before = {nid: deck_of(nid) for nid in (nephro_best, lithium_best)}
 drive_move("Peds", False)
 check("Move to subdeck is hidden until Find matches is clicked, and there is no Check with AI or Reload button",
       seen["hidden_before"] and seen["no_ai_buttons"] and "AI check" not in seen["columns"])
-check("right after Find, Move to subdeck is on", seen["after_find"] == (True, True) and 'Click Move to subdeck to put them in "AnKing Step Deck::' in seen["find_headline"])
+check("right after Find, Move to subdeck is on", seen["after_find"] == (True, True) and 'Move to subdeck → "' in seen["find_headline"])
 check("it asks first, naming the new subdeck", asked and 'into "AnKing Step Deck::Peds"?' in asked[-1]
       and "Edit > Undo" in asked[-1])
 check("answering No moves nothing", {nid: deck_of(nid) for nid in before} == before
