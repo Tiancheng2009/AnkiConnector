@@ -1117,6 +1117,7 @@ BUTTON_JS = """
     cell.style.position = "relative";
     wrap.style.position = "static";
     b.style.position = "absolute";
+    b.style.margin = "0";        // Edit's offsets already include its margin; ours would shift the button again
     var place = function () {
       b.style.left = (edit.offsetLeft + edit.offsetWidth + 4) + "px";
       b.style.top = edit.offsetTop + "px";
