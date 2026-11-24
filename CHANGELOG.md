@@ -9,6 +9,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 - **The AI sidebar moved out of the AIConnector menu.** Like AnkiTerminator, it now has its own submenu,
   **Tools > 🤖 AI sidebar** (open it, Explain, settings, sign out), and an **AI** link in Anki's top toolbar opens it.
+- **AI sidebar: pick the AI straight from the menu.** **Tools > 🤖 AI sidebar** now ends with **Use Claude**,
+  **Use Gemini** and **Use ChatGPT**; the ticked one is the AI in use, and choosing another switches the sidebar at once.
 - **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
   stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
   A page that isn't on the sidebar's list is blocked and named, so it can be added.
