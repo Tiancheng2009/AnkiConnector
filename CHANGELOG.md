@@ -17,6 +17,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.
 
+- **AI sidebar: Explain no longer says "click once on the card" right after a page reloads.** A page that had just
+  loaded could leave the sidebar without keyboard focus, so Explain refused to send; it now takes the focus itself.
 - **The AI sidebar moved out of the AIConnector menu.** Like AnkiTerminator, it now has its own submenu,
   **Tools > 🤖 AI sidebar** (open it, Explain, settings, sign out), and an **AI** link in Anki's top toolbar opens it.
 - **AI sidebar: pick the AI straight from the menu.** **Tools > 🤖 AI sidebar** now ends with **Use Claude**,
