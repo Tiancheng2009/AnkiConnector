@@ -855,6 +855,14 @@ def delete_notes(col, a):
        "match_case": B("Case sensitive.")}, required=("search", "replacement"), writes=True)
 def find_replace(col, a):
     nids = _note_ids(col, a)
+    if a.get("regex"):
+        # Anki discards the whole undo history when its own regex parser refuses the pattern mid-operation:
+        # try the pattern on an empty string first (the same engine, but outside the operation).
+        try:
+            col.db.scalar("select '' regexp ?", "(?i)" + str(a["search"]))
+        except Exception as e:
+            raise ToolError("Invalid regular expression: " + re.sub(r"<[^>]+>|\s+", " ", str(e)).strip()
+                            + " Nothing was changed.")
     out = col.find_and_replace(note_ids=nids, search=a["search"], replacement=a["replacement"],
                                regex=bool(a.get("regex")), field_name=a.get("field") or None,
                                match_case=bool(a.get("match_case")))
