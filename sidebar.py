@@ -560,8 +560,15 @@ class _Sender:
             self._finish("The page changed while the card was going in. Press Explain to try again.",
                          error=True)
 
+    def _focus_page(self) -> None:
+        # setFocus() does nothing when the Qt view already has the focus, even if the page inside it lost
+        # its own focus (a page loaded in place does that), so let go first.
+        view = self.dock.view
+        view.clearFocus()
+        view.setFocus()
+
     def _find(self) -> None:
-        self.dock.view.setFocus()
+        self._focus_page()
         if not self.dock.loaded:
             return self._retry_find()
         if not self.dock.on_chat_page():
@@ -609,7 +616,7 @@ class _Sender:
 
         if not self.dock.on_chat_page():
             return self._finish("The page changed while the card was going in.", error=True)
-        self.dock.view.setFocus()
+        self._focus_page()
         self._js(f"window.__aic.focused({self.args})", lambda r: check(r, True))
 
     def _paste(self, fill: Callable[[QMimeData], None], then: Callable[[], None]) -> None:
