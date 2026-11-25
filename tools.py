@@ -793,6 +793,9 @@ def add_notes(col, a):
         try:
             m = _notetype(col, spec.get("note_type") or spec.get("model") or "Basic")
             note = col.new_note(m)
+            if spec.get("fields") and not isinstance(spec["fields"], dict):
+                raise ToolError("fields must be an object {field name: text} (got "
+                                + type(spec["fields"]).__name__ + ").")
             for k, v in (spec.get("fields") or {}).items():
                 k = unicodedata.normalize("NFC", k) if isinstance(k, str) else k   # Anki stores names in NFC
                 if k not in note:
@@ -826,6 +829,8 @@ def update_notes(col, a):
         # Key by the real id, whatever its spelling (123, "123", " 123", 123.0).
         note = _note(col, u["note_id"])
         note = notes.get(note.id, note)
+        if u.get("fields") and not isinstance(u["fields"], dict):
+            raise ToolError("fields must be an object {field name: text} (got " + type(u["fields"]).__name__ + ").")
         for k, v in (u.get("fields") or {}).items():
             k = unicodedata.normalize("NFC", k) if isinstance(k, str) else k   # a decomposed "Größe" too
             if k not in note:
