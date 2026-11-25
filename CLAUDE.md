@@ -33,4 +33,6 @@ release's Download text (`RELEASE_NOTES` in `scripts/package.py`), the README's 
 and the CHANGELOG section in line with the new version, then records the version in
 `.claude/release-instructions-version`. This runs by itself: a Stop hook (`.claude/settings.json`) has Claude run the
 agent before a session ends whenever `manifest.json`'s version and that file disagree, and a daily scheduled Claude
-session does the same for bumps made outside Claude. Don't edit that file by hand.
+session does the same for bumps made outside Claude. The Release workflow enforces it too: it won't publish a new
+version until that file matches `manifest.json` (`scripts/check_release_instructions.py`). Don't edit that file by
+hand.

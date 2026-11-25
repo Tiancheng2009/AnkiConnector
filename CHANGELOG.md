@@ -4,8 +4,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
-- **AI sidebar: Explain no longer says "click once on the card" right after a page reloads.** A page that had just
-  loaded could leave the sidebar without keyboard focus, so Explain refused to send; it now takes the focus itself.
+- **Find matching AnKing cards is leaner.** The "Also match a second deck" option and the **Show in Browser** /
+  **Copy results** buttons are gone, and so is the **Systems** hint list (SapBERT compares each card with all
+  of AnKing, so the hints could only hide matches). The window's text is much shorter.
 
 - **Find matching AnKing cards: Move to subdeck now also suspends / unsuspends your own cards.** In the deck you
   picked, a card that has a matching AnKing card is suspended, and a card with no matching AnKing card is unsuspended.
@@ -16,6 +17,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.
 
+- **AI sidebar: Explain no longer says "click once on the card" right after a page reloads.** A page that had just
+  loaded could leave the sidebar without keyboard focus, so Explain refused to send; it now takes the focus itself.
 - **The AI sidebar moved out of the AIConnector menu.** Like AnkiTerminator, it now has its own submenu,
   **Tools > 🤖 AI sidebar** (open it, Explain, settings, sign out), and an **AI** link in Anki's top toolbar opens it.
 - **AI sidebar: pick the AI straight from the menu.** **Tools > 🤖 AI sidebar** now ends with **Use Claude**,
@@ -36,6 +39,12 @@ Each version's section becomes the "What's new" part of its GitHub release.
   column from **0.90** (so one click moves them) and unticked below. Shorter, plain-language wording throughout.
 - **Advanced** (folded away at the bottom of the window): change both numbers for that window, and show the
   **Show in Browser** and **Copy results** buttons, which are now hidden by default.
+- **Find matching AnKing cards is clearer.** Offline, the menu item stays in the menu, greyed out and saying
+  **(needs internet)**, instead of disappearing; **Revert last AnKing subdeck move** says "(nothing to revert yet)"
+  while it's greyed out. **Move to subdeck** and **Revert** now default to **No**, so Enter never moves cards by
+  accident. Counts say notes throughout ("8 notes (9 cards)", "7/8 notes matched 16 AnKing notes"), every column
+  header explains itself on hover, row numbers count your notes (a note's extra matches get no number), and offline
+  the Advanced cut-offs are greyed out with a note, since they only apply to online matching.
 
 - **Revert last AnKing subdeck move** (AIConnector menu): before each **Move to subdeck**, the add-on remembers which deck each of those cards was in. The new menu item
   puts them back and removes the subdeck the move created if it's left empty, as one Edit > Undo step. Only the most
