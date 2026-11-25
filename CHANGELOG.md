@@ -4,6 +4,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: Explain no longer says "click once on the card" right after a page reloads.** A page that had just
+  loaded could leave the sidebar without keyboard focus, so Explain refused to send; it now takes the focus itself.
+
 - **Find matching AnKing cards: Move to subdeck now also suspends / unsuspends your own cards.** In the deck you
   picked, a card that has a matching AnKing card is suspended, and a card with no matching AnKing card is unsuspended.
   It asks first, it's the same Edit > Undo step as the move, and **Revert last AnKing subdeck move** puts it back too.

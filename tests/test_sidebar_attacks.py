@@ -337,13 +337,7 @@ for _ in range(10):
         break
 check("the plain page stays loaded after the reloading ones", stable)
 show_card("After the reloads")
-# A page loaded in place leaves Chromium's page unfocused even though the Qt view has the focus, and Explain then
-# (rightly) refuses to send: "click once on the card". Do that click: give the focus to the page again.
-for _ in range(5):
-    dock.view.clearFocus(); dock.view.setFocus()
-    pump(0.3)
-    if js("document.hasFocus()"):
-        break
+# A page loaded in place leaves Chromium's page unfocused though the Qt view has the focus: Explain must still work.
 search()
 check("Explain still works afterwards", "After the reloads" in sent_text()[0], (sent_text()[1], dock.status.text()))
 
