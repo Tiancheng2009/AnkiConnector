@@ -97,13 +97,18 @@ def sent(name):
 where = steps.get("where it lives") or {}
 check("in real Anki: Tools > 🤖 AI sidebar has the sidebar's entries",
       [t for t in where.get("tools_submenu") or [] if t] == [
-          "AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar...",
+          "Show AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar...",
           "Use Claude", "Use Gemini", "Use ChatGPT"], where)
-check("and none are in the AIConnector menu", where.get("in_aiconnector_menu") == [], where)
+check("the AIConnector menu has one signpost to the AI sidebar settings, nothing more",
+      where.get("in_aiconnector_menu") == ["🤖 AI sidebar settings..."], where)
 check("an AI link is in Anki's top toolbar", (where.get("toolbar_link") or {}).get("text") == "AI", where)
 check("clicking it opens the sidebar", (steps.get("toolbar link opens it") or {}).get("open") is True)
 check("Explain is in the bottom bar, right after Edit",
-      (steps.get("button in the bottom bar") or {}).get("result") == {"text": "Explain", "nextToEdit": True})
+      {k: v for k, v in ((steps.get("button in the bottom bar") or {}).get("result") or {}).items() if k != "rect"}
+      == {"text": "Explain", "nextToEdit": True})
+_rect = ((steps.get("button in the bottom bar") or {}).get("result") or {}).get("rect") or {}
+check("and it lines up with Edit: same height, just to its right, not cut off by the window",
+      _rect.get("dTop") == 0 and 0 <= (_rect.get("gap") or -1) <= 12 and _rect.get("inside") is True, _rect)
 check("plain card sent", sent("1 plain card: button").get("text") == PROMPT + "What does the mitral valve prevent?")
 check("answer showing: only the front is sent (Basic)",
       sent("1b plain card: answer showing").get("text") == PROMPT + "What does the mitral valve prevent?")

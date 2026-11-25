@@ -20,6 +20,12 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
   stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
   A page that isn't on the sidebar's list is blocked and named, so it can be added.
+- **AI sidebar: the Explain button lines up with Edit.** It used to sit lower than the other bottom-bar buttons, cut
+  off at the bottom, and too far right; it's now placed level with Edit, just to its right, and stays there when
+  the window is resized.
+- **AI sidebar: easier to find and clearer to use.** The AIConnector menu has a shortcut, **🤖 AI sidebar settings...**;
+  the on/off item in **Tools > 🤖 AI sidebar** is now called **Show AI sidebar**; and when the card can't be sent
+  because something else had the focus, the panel says what to do: click once on the card, then press Explain again.
 
 - **Find matching AnKing cards is simpler.** It always uses SapBERT in the cloud (the "Use SapBERT in the cloud"
   box is gone), so the menu item only shows while Anki can reach the matching service. Matches are kept from a
