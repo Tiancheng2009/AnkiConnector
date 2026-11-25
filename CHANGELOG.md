@@ -4,6 +4,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+## 0.2.1
+
 - **Find matching AnKing cards is leaner.** The "Also match a second deck" option and the **Show in Browser** /
   **Copy results** buttons are gone, and so is the **Systems** hint list (SapBERT compares each card with all
   of AnKing, so the hints could only hide matches). The window's text is much shorter.
