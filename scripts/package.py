@@ -45,7 +45,7 @@ Lets Claude read and change your Anki collection: notes, cards, decks, note type
 statistics and Anki's own windows. FSRS settings and memory states are read-only. Raw Python / SQL writes are off
 unless you enable them in the add-on's config.
 
-This extension is only the Claude desktop app side. It needs the **AI Assistant Connector** Anki add-on
+This extension is only the Claude desktop app side. It needs the **AIConnector** Anki add-on
 (ai_assistant_connector.ankiaddon). Anki must be open on this computer while you use it; nothing works without it.
 
 If Anki is installed somewhere unusual, set the environment variable ANKI_MCP_ADDON_DIR to the add-on folder.
@@ -115,7 +115,7 @@ def manifest(version: str) -> dict:
     return {
         "manifest_version": "0.3",
         "name": "anki-plus",
-        "display_name": "Anki (anki-plus)",
+        "display_name": "Anki (AIConnector)",
         "version": version,
         "description": "Read/write control of your open Anki collection from Claude (FSRS read-only).",
         "long_description": (
@@ -124,7 +124,7 @@ def manifest(version: str) -> dict:
             "media; and study statistics. FSRS settings and memory states are read-only, and raw Python / SQL "
             "writes are off unless enabled in the add-on config. Every change is one Anki undo step, and risky "
             "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires "
-            "the 'AI Assistant Connector' Anki add-on (ai_assistant_connector.ankiaddon). Keep Anki open while using it."),
+            "the 'AIConnector' Anki add-on (ai_assistant_connector.ankiaddon). Keep Anki open while using it."),
         "author": {"name": "Tiancheng Zheng"},
         "license": "MIT",
         "icon": "icon.png",

@@ -169,15 +169,33 @@ sidebar.init_toolbar()
 sidebar.init()
 sidebar.init()  # twice: still one submenu, one set of entries
 main_labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
-check("the AIConnector menu has no AI sidebar entries", not any("sidebar" in t.lower() for t in main_labels), main_labels)
+check("the AIConnector menu has just one AI sidebar entry: a signpost that opens its settings",
+      [t for t in main_labels if "sidebar" in t.lower()] == ["🤖 AI sidebar settings..."], main_labels)
+_sign = sidebar._menu_actions.get("signpost")
+check("the signpost says where the full menu is", _sign is not None and "Tools > 🤖 AI sidebar" in _sign.toolTip())
 check("the AIConnector menu doesn't end with a separator", not mw.form.menuAIConnector.actions()[-1].isSeparator())
 subs = [a.menu() for a in mw.form.menuTools.actions() if a.menu() is not None]
 check("Tools has one submenu, 🤖 AI sidebar", [m.title() for m in subs] == ["🤖 AI sidebar"], [m.title() for m in subs])
 labels = [a.text() for a in subs[0].actions() if not a.isSeparator()] if subs else []
-check("it has the sidebar, Explain, settings and sign out",
-      labels == ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."],
-      labels)
+check("it has the sidebar, Explain, settings, sign out, then which AI: Claude, Gemini, ChatGPT",
+      labels == ["Show AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar...",
+                 "Use Claude", "Use Gemini", "Use ChatGPT"], labels)
+ai_actions = {k: sidebar._menu_actions[f"ai_{k}"] for k in ("claude", "gemini", "chatgpt")}
+check("the AI choices are a single choice, ticking the one in use",
+      all(a.isCheckable() and a.actionGroup() is not None and a.actionGroup().isExclusive() for a in ai_actions.values())
+      and [k for k, a in ai_actions.items() if a.isChecked()] == [sidebar.chosen_site()],
+      {k: a.isChecked() for k, a in ai_actions.items()})
 check("startup didn't open the sidebar or load a web page", sidebar._dock is None)
+start_ai = config.get("sidebar_ai")
+ai_actions["gemini"].trigger()
+check("choosing an AI in the menu before the sidebar is open saves it without opening the sidebar",
+      config["sidebar_ai"] == "gemini" and sidebar._dock is None and ai_actions["gemini"].isChecked())
+config["sidebar_ai"] = "claude"; sidebar.apply_config()  # as after Tools > Add-ons > Config
+check("a change made in the add-on's config moves the tick", ai_actions["claude"].isChecked()
+      and not ai_actions["gemini"].isChecked())
+sidebar.choose_ai("not-an-ai")
+check("an unknown AI is ignored", config["sidebar_ai"] == "claude" and ai_actions["claude"].isChecked())
+config["sidebar_ai"] = start_ai; sidebar.apply_config()
 from aqt import gui_hooks
 from aqt.toolbar import Toolbar
 check("the toolbar link is hooked in once", gui_hooks.top_toolbar_did_init_links._hooks.count(sidebar._toolbar_link) == 1)
@@ -593,6 +611,21 @@ check("settings saved", config["sidebar_ai"] == "claude" and config["sidebar_sho
       and config["sidebar_prompt"] == "Quiz me on this:", {k: v for k, v in config.items() if "sidebar" in k})
 check("sidebar switched to the chosen AI", dock.site_key == "claude" and dock.windowTitle() == "Claude",
       (dock.site_key, dock.windowTitle()))
+check("the menu ticks the AI chosen in settings", ai_actions["claude"].isChecked()
+      and not ai_actions["gemini"].isChecked() and not ai_actions["chatgpt"].isChecked())
+ai_actions["gemini"].trigger()
+check("choosing Gemini in the menu saves it and switches the sidebar", config["sidebar_ai"] == "gemini"
+      and dock.site_key == "gemini" and dock.windowTitle() == "Gemini" and ai_actions["gemini"].isChecked()
+      and not ai_actions["claude"].isChecked(), (config["sidebar_ai"], dock.site_key))
+ai_actions["chatgpt"].trigger()
+check("and ChatGPT", config["sidebar_ai"] == "chatgpt" and dock.site_key == "chatgpt"
+      and dock.site_url == sidebar_sites.SITES["chatgpt"]["url"] and ai_actions["chatgpt"].isChecked())
+ai_actions["claude"].trigger()
+check("and back to Claude, opening its project again", config["sidebar_ai"] == "claude"
+      and dock.site_url == "https://claude.ai/project/0193-histology" and ai_actions["claude"].isChecked())
+check("the projects and other settings are left as they were",
+      config["sidebar_projects"] == {"claude": "https://claude.ai/project/0193-histology"}
+      and config["sidebar_prompt"] == "Quiz me on this:")
 dock.hide()
 sidebar._on_state_change("review", "overview")
 check("opens on its own when reviewing, if asked to", dock.isVisible())

@@ -79,6 +79,11 @@ mw = QMainWindow(); mw.col = col; aqt.mw = mw
 shown, asked = [], []
 aqt.utils.showInfo = lambda text, **kw: shown.append(text)
 check("the menu item is clickable now", af.can_revert())
+af.ask_move = None
+_ask_kw = []
+aqt.utils.askUser = lambda text, **kw: (_ask_kw.append(kw), False)[1]
+af.revert_last_move()
+check("the real question defaults to No (Enter never reverts by accident)", _ask_kw and _ask_kw[-1].get("defaultno") is True)
 af.ask_move = lambda text: (asked.append(text), False)[1]
 af.revert_last_move()
 check("it asks first; No changes nothing", asked and "Put 4 AnKing cards back" in asked[-1]

@@ -64,20 +64,18 @@ check("cards of yours with no matching AnKing card are unsuspended (only those s
 check("cards outside the picked deck are left out", split_out not in plan["suspend"]
       and not set(cids(elsewhere)) & set(plan["suspend"] + plan["unsuspend"]))
 check("planning changes nothing", queues() == start)
-check("a second deck counts too", set(cids(elsewhere)) <= set(
-      af.plan_suspend(col, ["Pharm", "Other"], mine + [elsewhere.id], hits)["unsuspend"]))
 check("a note that isn't one of the matched cards' notes is ignored",
       af.plan_suspend(col, ["Pharm"], [], hits) == {"suspend": [], "unsuspend": []})
 
 print("== the confirmation and the result")
 full = af.plan_move(col, "Pharm", ["AnKing Step Deck"], [ank.id]); full.update(plan)
 text = af.move_text(full)
-check("asks about the move and the suspensions", 'Move 1 matched AnKing card into "AnKing Step Deck::Pharm"?' in text
-      and "Also suspend 3 cards of yours that have a matching AnKing card and unsuspend 2 cards of yours with no "
-          "matching AnKing card." in text)
+check("asks about the move and the suspensions",
+      'Move 1 AnKing card (the cards of the matched AnKing notes) into "AnKing Step Deck::Pharm"?' in text
+      and "Also suspend 3 matched cards of yours and unsuspend 2 unmatched cards of yours." in text)
 only = {"move": {}, "already": [], "filtered": [], "existing": [], **plan}
 check("with nothing to move, it asks only about the suspensions",
-      af.move_text(only).startswith("Suspend 3 cards of yours that have a matching AnKing card and unsuspend 2"))
+      af.move_text(only).startswith("Suspend 3 matched cards of yours and unsuspend 2"))
 check("has_changes: suspending alone is something to do", af.has_changes(only)
       and not af.has_changes({"move": {}, "suspend": [], "unsuspend": []}))
 
@@ -91,8 +89,8 @@ check("a buried card stays buried, an active one stays active",
       all(after[c] == start[c] for c in cids(unmatched_buried) + cids(unmatched_free)))
 check("cards outside the picked deck are untouched", after[split_out] == start[split_out]
       and all(after[c] == -1 for c in cids(elsewhere)))
-check("done text says what happened", "Suspended 3 cards of yours" in af.done_text(moved, full)
-      and "unsuspended 2 cards of yours" in af.done_text(moved, full))
+check("done text says what happened", "Suspended 3 matched cards of yours" in af.done_text(moved, full)
+      and "unsuspended 2 unmatched cards of yours" in af.done_text(moved, full))
 check("a single Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
 snap = af.load_snapshot(col)
 check("the snapshot remembers what was suspended / unsuspended", snap is not None

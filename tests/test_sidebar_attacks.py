@@ -322,16 +322,24 @@ for trigger in ("box.addEventListener('paste', () => setTimeout(() => location.r
     check(f"search ends ({trigger[:30]}...)", dock.sender is None)
     check("user's clipboard is back", QApplication.clipboard().text() == "user-password-XYZ",
           QApplication.clipboard().text())
-# A reload the last page started just before it was replaced can cancel the new page and load the reloading one again.
-# Open the plain page until it's the one that stays.
+# A reload the last page started just before it was replaced can cancel the new page and load the reloading one again,
+# or fire during the search that follows. Open the plain page (marked, so a reloaded page can't pass for it) until it
+# has stayed loaded and unreloaded across two waits, each longer than the 400 ms reload timer.
+stable = False
 for _ in range(10):
-    open_page(chat_page())
-    pump(0.6)  # longer than the 400 ms reload timer
-    if js("document.documentElement.outerHTML.includes('location.reload')") is False:
+    open_page(chat_page(extra="<script>window.__plain = 1</script>"))
+    pump(0.6)
+    if js("window.__plain") != 1:
+        continue
+    pump(0.6)
+    if js("window.__plain") == 1:
+        stable = True
         break
+check("the plain page stays loaded after the reloading ones", stable)
 show_card("After the reloads")
+# A page loaded in place leaves Chromium's page unfocused though the Qt view has the focus: Explain must still work.
 search()
-check("Explain still works afterwards", "After the reloads" in sent_text()[0], sent_text()[1])
+check("Explain still works afterwards", "After the reloads" in sent_text()[0], (sent_text()[1], dock.status.text()))
 
 # ---------------------------------------------------------------- 8
 print("8. a frame on the chat page grabbing focus")

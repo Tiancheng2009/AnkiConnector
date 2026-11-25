@@ -2,8 +2,7 @@
 collection, against a SapBERT service on this computer that holds an AnKing index (stand-in model).
 
 - With sapbert_url set, SapBERT is always used (there is no switch): Find matches sends the deck to SapBERT
-  (whole-AnKing search) and shows its matches and scores, so Move to subdeck works on them. Ticked system hints
-  filter SapBERT's matches.
+  (whole-AnKing search) and shows its matches and scores, so Move to subdeck works on them.
 - Two cutoffs, in the folded-away Advanced section: matches are kept from 0.70; matches already in another subdeck
   are shown too, and start ticked to move from 0.90. Changing them updates the results without asking SapBERT again, and each
   window opening starts at the defaults again.
@@ -124,7 +123,7 @@ def open_window(steps):
     def drive():
         d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
         try:
-            parts = {"dialog": d, "table": d.findChild(QTableWidget), "hints": d.findChild(QListWidget),
+            parts = {"dialog": d, "table": d.findChild(QTableWidget), 
                      "checkboxes": [c.text() for c in d.findChildren(QCheckBox)],
                      "buttons": {b.text(): b for b in d.findChildren(QPushButton)},
                      "cutoff": d.findChild(QDoubleSpinBox, "new_cutoff"), "sub": d.findChild(QDoubleSpinBox, "subdeck_cutoff"),
@@ -179,13 +178,6 @@ def with_sapbert(p, seen):
     to_move.clear()
     p["buttons"]["Move to subdeck"].click(); app.processEvents()
     seen["to_move"] = set(to_move[-1]) if to_move else set()
-    # Tick a system none of the matches is in: SapBERT's matches are filtered by it.
-    h = p["hints"]
-    for i in range(h.count()):
-        h.item(i).setCheckState(Qt.CheckState.Checked if h.item(i).data(Qt.ItemDataRole.UserRole) == "Cardio"
-                                else Qt.CheckState.Unchecked)
-    find(p)
-    seen["cardio_rows"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
 seen = open_window(with_sapbert)
 check("no switch for SapBERT: it is simply used", seen["no_switch"])
 check("the cutoffs are folded away under Advanced", seen["cutoff_folded"])
@@ -198,8 +190,8 @@ check("banner still says Online after a SapBERT search", seen["banner_after"].st
 check("the offline-only Concept match column is hidden for SapBERT results", seen["concept_hidden"])
 check("cutoff 0.99: the matches drop out at once; Move to subdeck stays on only to unsuspend your unmatched cards",
       all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
-      and seen["high_move"] and "scoring 0.99+" in seen["high_headline"]
-      and "unsuspend your cards with no matching AnKing card" in seen["high_headline"])
+      and seen["high_move"] and "Scores 0.99+" in seen["high_headline"]
+      and "unsuspends your unmatched cards" in seen["high_headline"])
 check("cutoff back to 0.50: they come back, each AnKing note on its own row",
       {t.split("\n")[0] for t in seen["low"][:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}
       and seen["low"][2].split("\n")[0] == af.plain(anking_text[lithium_true]))
@@ -209,7 +201,7 @@ check("image occlusion ids aren't shown as card text",
       af.plain("804ebe4b7bdc446089cd6ca5c1e1e32b-ao-1 Lymph Node - Paracortex") == "Lymph Node - Paracortex")
 check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
 check("the headline says which cutoffs are in use",
-      "Showing matches scoring 0.50+. Ones already in another subdeck are ticked to move from 0.90." in seen["headline"])
+      "Scores 0.50+ (0.90+ if already in another subdeck)." in seen["headline"])
 rows = seen["rows"]
 check("digoxin card: its two AnKing cards, one per row, each with a SapBERT score",
       {r[1] for r in rows[:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])} and all(float(r[2]) >= 0.5 for r in rows[:2]))
@@ -220,8 +212,6 @@ check("the nonsense card has no match", rows[3][1] in ("No close match", "No AnK
 check("one card, many AnKing cards: Move to subdeck would move both digoxin AnKing cards (and the lithium one)",
       seen["to_move"] >= {digoxin_true, digoxin_also, lithium_true})
 check("Move to subdeck is ready", seen["move"])
-check("a ticked system hint filters SapBERT's matches (only the Cardio card keeps its match)",
-      seen["cardio_rows"][0].split("\n")[0] in ({af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}) and "No close match" in seen["cardio_rows"][1:])
 check("finding matches didn't change the collection", snapshot() == before)
 
 print("== matches already in another subdeck: always shown, ticked to move from the subdeck cutoff")
@@ -278,12 +268,12 @@ def down(p, seen):
     seen["rows"] = p["table"].rowCount()
     seen["banner"] = p["banner"]()
 seen = open_window(down)
-check("says the matching service wasn't available and these are offline matches",
-      "wasn't available, so these are offline matches" in seen["headline"])
+check("says the matching service was unavailable and these are offline matches",
+      "Matching service unavailable: offline matches." in seen["headline"])
 check("still shows results", seen["rows"] >= len(cards))
 check("banner: couldn't reach the service, with the reason, showing offline matches",
       seen["banner"].startswith("<b>Couldn't reach the matching service (") and "internet" in seen["banner"]
-      and "offline matches" in seen["banner"])
+      and "Offline matches" in seen["banner"])
 
 print("== never through chat (ChatGPT / Claude)")
 tools = importlib.import_module("claude_anki_mcp.tools"); server = importlib.import_module("claude_anki_mcp.server")
@@ -321,7 +311,7 @@ check("no request to SapBERT", seen["calls"] == 0)
 check("offline results show the Concept match column", not seen["concept_hidden"])
 check("the defaults: keep from 0.70, tick subdeck matches from 0.90", (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.70, 0.90))
 check("banner: Offline, nothing is sent", seen["banner"].startswith("<b>Offline.") and "nothing is sent" in seen["banner"])
-check("offline results", "Showing matches scoring" not in seen["headline"] and "wasn't available" not in seen["headline"]
+check("offline results", "Scores 0." not in seen["headline"] and "unavailable" not in seen["headline"]
       and "matched" in seen["headline"])
 check("the collection is still unchanged", snapshot() == before)
 
