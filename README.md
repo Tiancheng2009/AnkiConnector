@@ -336,6 +336,10 @@ When a new version lands on `main`, GitHub Actions runs the tests, builds `ai_as
 `anki-plus.mcpb`, and publishes them as the `vX.Y.Z` release (`.github/workflows/release.yml`). Nothing is
 published if a test fails, and a version that already has a release is skipped. The release text comes from that
 version's section in `CHANGELOG.md`, so add one before bumping the version (editing it later updates the text).
+A new version is also held back until its downloadable instructions were updated for it: the
+`release-instructions-updater` agent records the version in `.claude/release-instructions-version`, and
+`scripts/check_release_instructions.py` stops the release while that file and `manifest.json` disagree. Merging the
+agent's update into `main` then publishes it.
 
 ```
 python scripts/package.py --set-version 0.2.0
