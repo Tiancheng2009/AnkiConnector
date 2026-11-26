@@ -312,7 +312,7 @@ def drive_checkbox():
             it = table.item(r, c)
             rows[r] = (table.item(r, 1).text(), bool(it.flags() & Qt.ItemFlag.ItemIsUserCheckable), it.checkState())
         seen["cb_rows"] = rows
-        r = next(r for r, v in rows.items() if v[1])
+        r = next(r for r, v in rows.items() if v[1] and v[0].startswith("Minimal change disease"))
         seen["cb_before"] = deck_of(nephro_best)
         table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
         seen["cb_ticked"] = deck_of(nephro_best)
@@ -328,10 +328,14 @@ def drive_checkbox():
         d.accept()
 QTimer.singleShot(50, drive_checkbox)
 af.show_window()
-boxes = [v for v in seen["cb_rows"].values() if v[1]]
+boxes = [v for v in seen["cb_rows"].values() if v[1] and v[0].startswith("Minimal change disease")]
+others_cb = [v for v in seen["cb_rows"].values() if v[0] and not v[0].startswith("Minimal change disease")
+             and not v[0].startswith(("No close match", "No AnKing match", "AnKing note "))]
 check("the checkbox column exists", seen["header"] == "Move to subdeck")
-check("only the match already in a subdeck gets a checkbox, unchecked", len(boxes) == 1
-      and boxes[0][2] == Qt.CheckState.Unchecked and boxes[0][0].startswith("Minimal change disease"))
+check("the match already in a subdeck gets a checkbox, unchecked", len(boxes) == 1
+      and boxes[0][2] == Qt.CheckState.Unchecked)
+check("every other matched row (master deck) gets a checkbox too, ticked", bool(others_cb)
+      and all(v[1] and v[2] == Qt.CheckState.Checked for v in others_cb))
 check("ticking moves nothing by itself", seen["cb_before"] == seen["cb_ticked"] == ["AnKing Step Deck::Peds"])
 check("unticking moves nothing either", seen["cb_unticked"] == ["AnKing Step Deck::Peds"])
 check("Move to subdeck moves the ticked card from its old subdeck to the target",
@@ -426,7 +430,14 @@ top = int(mcol.decks.id_for_name("AnKing Step Deck"))
 mcol.set_deck(list(mcol.get_note(mn[2]).card_ids()), sub)
 mcol.set_deck(list(mcol.get_note(mn[1]).card_ids()), top)
 rm = af.plan_subdeck_moves(mcol, "Peds", ["AnKing Step Deck"], mn[:3])
-check("checkbox only for notes whose cards are in a subdeck", mn[2] in rm and mn[1] not in rm)
+check("a checkbox for every note with cards that can move: subdeck ones and master-deck ones", mn[2] in rm and mn[1] in rm)
+check("... a master-deck note lists its cards as master (default move), a subdeck note as cards",
+      rm[mn[1]]["master"] == list(mcol.get_note(mn[1]).card_ids()) and not rm[mn[1]]["cards"]
+      and rm[mn[2]]["master"] == [] and rm[mn[2]]["cards"])
+mf = mcol.new_note(mcloze); mf["Text"] = "{{c1::filtered}}"; mcol.add_note(mf, mak)
+mcol.db.execute("update cards set odid = did where nid = ?", mf.id)
+check("a note whose only card is in a filtered deck has no checkbox", mf.id not in af.plan_subdeck_moves(mcol, "Peds", ["AnKing Step Deck"], [mf.id]))
+mcol.db.execute("update cards set odid = 0 where nid = ?", mf.id); mcol.remove_notes([mf.id])
 ent = rm[mn[2]]
 check("target is the AnKing deck's subdeck named like the deck", ent["target"] == "AnKing Step Deck::Peds"
       and set(ent["cards"].values()) == {sub})
@@ -443,6 +454,15 @@ check("unticked subdeck cards are not in the plan", not sub_cards & set(sum(plan
 af.add_ticked(mcol, plan, [ent])
 check("ticked subdeck cards are added to the plan",
       sub_cards <= set(plan["move"]["AnKing Step Deck::Peds"]) and not sub_cards & set(plan["already"]))
+# Unticked master-deck boxes drop their cards from the plan (ticked ones move as before).
+plan = af.plan_move(mcol, "Peds", ["AnKing Step Deck"], mn[:3])
+m1 = set(rm[mn[1]]["master"])
+check("master-deck cards are in the plan by default", m1 <= set(plan["move"]["AnKing Step Deck::Peds"]))
+af.drop_unticked(plan, [rm[mn[1]]])
+check("unticking the box takes them out of the plan", not m1 & set(sum(plan["move"].values(), [])))
+only = af.plan_move(mcol, "Zzz", ["AnKing Step Deck"], mn[1:2])
+af.drop_unticked(only, [rm[mn[1]]])
+check("unticking the only match leaves nothing to move (no empty subdeck is made)", only["move"] == {} and only["existing"] == [])
 mcol.close()
 
 check("no errors inside the window", not slot_errors)

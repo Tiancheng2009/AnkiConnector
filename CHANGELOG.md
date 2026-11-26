@@ -4,6 +4,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Find matching AnKing cards: the "Move to subdeck" checkbox is now on every matched AnKing card**, not only those
+  already in a subdeck. A match still in the master deck starts ticked (it moves, as before); untick it to keep it out
+  of the move. Matches already in another subdeck keep their score-based default. Nothing moves until you click
+  **Move to subdeck**.
+
 - **Find matching AnKing cards: Move to subdeck now also suspends / unsuspends your own cards.** In the deck you
   picked, a card that has a matching AnKing card is suspended, and a card with no matching AnKing card is unsuspended.
   It asks first, it's the same Edit > Undo step as the move, and **Revert last AnKing subdeck move** puts it back too.
