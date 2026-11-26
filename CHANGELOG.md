@@ -13,6 +13,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
   Head tracking is Google's MediaPipe, which comes with the add-on (it's about 7 MB bigger) and runs on your
   computer, offline: no picture leaves it. On a Mac, start Anki from Terminal to use it (the add-on shows how).
 
+- **Find matching AnKing cards: the "Move to subdeck" checkbox is now on every matched AnKing card**, not only those
+  already in a subdeck. A match still in the master deck starts ticked (it moves, as before); untick it to keep it out
+  of the move. Matches already in another subdeck keep their score-based default. Nothing moves until you click
+  **Move to subdeck**.
+
 ## 0.2.2
 
 - **The install steps now come with pictures.** The Install steps in the README and on each release page are written
