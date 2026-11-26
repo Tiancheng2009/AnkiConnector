@@ -765,7 +765,7 @@ def review_history(col, a):
     kinds = {0: "learn", 1: "review", 2: "relearn", 3: "filtered", 4: "manual", 5: "rescheduled"}
     rows = col.db.all(
         f"select id, cid, ease, ivl, lastIvl, factor, time, type from revlog where cid in "
-        f"({','.join(str(int(c)) for c in cids) or '0'}) order by id desc limit ?", int(a.get("limit") or 500))
+        f"({','.join(str(int(c)) for c in cids) or '0'}) order by id desc limit ?", min(int(a.get("limit") or 500), 10**9))
     return [{"time": datetime.datetime.fromtimestamp(r[0] / 1000).isoformat(timespec="seconds"), "card_id": r[1],
              "rating": r[2], "interval": r[3], "last_interval": r[4], "ease": r[5] / 1000 if r[5] else None,
              "seconds": r[6] / 1000, "kind": kinds.get(r[7], r[7])} for r in rows]
@@ -1071,7 +1071,7 @@ def study_stats(col, a):
     days = int(a.get("days") or 0) or 1   # "0" and 0 both mean the default
     if days < 0:
         raise ToolError("days must be 1 or more.")
-    since = (col.sched.day_cutoff - 86400 * days) * 1000
+    since = max(0, col.sched.day_cutoff - 86400 * min(days, 10**6)) * 1000   # a huge window overflowed SQLite's integers
     where = ""
     if a.get("query"):
         where = f" and cid in ({','.join(map(str, col.find_cards(a['query']))) or '0'})"
