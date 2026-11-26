@@ -210,13 +210,16 @@ def scenario():
     next_card()
     yield ("sleep", 3.5)
 
-    # 5. Code-looking card, after switching to Claude in the settings, using the keyboard shortcut
-    cfg = mw.addonManager.getConfig("claude_anki_mcp"); cfg["sidebar_ai"] = "claude"
-    mw.addonManager.writeConfig("claude_anki_mcp", cfg)
-    m.apply_config()
+    # 5. Code-looking card, after switching to Claude with Tools > 🤖 AI sidebar > Use Claude, using the keyboard
+    # shortcut
+    use_claude = [a for a in ours[0].actions() if a.text() == "Use Claude"] if ours else []
+    if use_claude:
+        use_claude[0].trigger()  # what clicking it in the menu does
     yield ("until", lambda: m._dock.loaded and m._dock.site_key == "claude", 10)
     yield ("sleep", 1)
-    results.append({"step": "switched AI", "title": m._dock.windowTitle(), "url": m._dock.view.url().toString()})
+    results.append({"step": "switched AI", "title": m._dock.windowTitle(), "url": m._dock.view.url().toString(),
+                    "saved": (mw.addonManager.getConfig("claude_anki_mcp") or {}).get("sidebar_ai"),
+                    "ticked": [a.text() for a in ours[0].actions() if a.isChecked()] if ours else None})
     def shortcut():
         act = m._menu_actions["send"]
         results.append({"step": "shortcut", "keys": act.shortcut().toString()})
