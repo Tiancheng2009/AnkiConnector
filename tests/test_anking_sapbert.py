@@ -115,6 +115,9 @@ _plan_move = af.plan_move
 af.plan_move = lambda col_, src, anking, note_ids: (to_move.append(list(note_ids)), _plan_move(col_, src, anking, note_ids))[1]
 af.ask_move = lambda text: False
 ticked_moves = []   # the ticked "Move to subdeck" boxes that Move to subdeck is handed
+plans_seen = []   # the plan Move to subdeck asks about (after ticked boxes were added and unticked ones dropped)
+_move_text = af.move_text
+af.move_text = lambda plan: (plans_seen.append(plan), _move_text(plan))[1]
 _add_ticked = af.add_ticked
 af.add_ticked = lambda col_, plan, entries: (ticked_moves.append(entries), _add_ticked(col_, plan, entries))[1]
 
@@ -244,17 +247,35 @@ def in_subdeck(p, seen):
     seen["requests"] = len(requests_seen) - n
     row, box = lithium_box()
     seen["ticked"] = box is not None and box.checkState() == Qt.CheckState.Checked
-    others = [t.item(r, len(af.COLUMNS)) for r in range(t.rowCount()) if r != row]
-    seen["others_no_box"] = all(not (b.flags() & Qt.ItemFlag.ItemIsUserCheckable) for b in others)
+    in_deck = {af.plain(tx) for tx in anking_text.values()}
+    others = [t.item(r, len(af.COLUMNS)) for r in range(t.rowCount()) if r != row and t.item(r, 1).text() in in_deck]
+    seen["others_box"] = bool(others) and all(b.flags() & Qt.ItemFlag.ItemIsUserCheckable
+                                              and b.checkState() == Qt.CheckState.Checked for b in others)
     seen["ticked_moved"], seen["master_moved"] = moved_now()
+    # Untick a master-deck match: its cards stay out of the move.
+    other_rows = [r for r in range(t.rowCount()) if r != row and t.item(r, len(af.COLUMNS)).flags() & Qt.ItemFlag.ItemIsUserCheckable]
+    seen["unticked_text"] = t.item(other_rows[0], 1).text()
+    t.item(other_rows[0], len(af.COLUMNS)).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
+    plans_seen.clear()
+    p["buttons"]["Move to subdeck"].click(); app.processEvents()
+    seen["after_untick"] = {c for cs in plans_seen[-1]["move"].values() for c in cs} if plans_seen else None
+    seen["unticked_cards"] = set(col.get_note(next(n for n, tx in anking_text.items()
+                                                    if af.plain(tx) == seen["unticked_text"])).card_ids())
+    plans_seen.clear()
+    t.item(other_rows[0], len(af.COLUMNS)).setCheckState(Qt.CheckState.Checked); app.processEvents()
+    p["buttons"]["Move to subdeck"].click(); app.processEvents()
+    seen["after_retick"] = {c for cs in plans_seen[-1]["move"].values() for c in cs} if plans_seen else None
 seen = open_window(in_subdeck)
 check("reopening the window starts at the default cutoffs again", seen["reopened"] == (0.70, 0.90))
 check("below the subdeck cutoff, a match already in another subdeck is still shown, with its box unticked",
       af.plain(anking_text[lithium_true]) in seen["strict"] and seen["strict_box"])
 check("... and Move to subdeck leaves it where it is", seen["strict_moved"][0] == set()
       and not set(lithium_cards) & seen["strict_moved"][1])
-check("at or above the subdeck cutoff it starts ticked (no new request to SapBERT); master-deck matches have no box",
-      seen["ticked"] and seen["others_no_box"] and seen["requests"] == 0)
+check("at or above the subdeck cutoff it starts ticked (no new request to SapBERT); master-deck matches have a ticked box too",
+      seen["ticked"] and seen["others_box"] and seen["requests"] == 0)
+check("unticking a master-deck match keeps its cards out of Move to subdeck",
+      seen["after_untick"] is not None and seen["unticked_cards"]
+      and not seen["unticked_cards"] & seen["after_untick"] and seen["unticked_cards"] <= seen["after_retick"])
 check("Move to subdeck takes the ticked match along with the master-deck ones",
       seen["ticked_moved"] == set(lithium_cards) and {digoxin_true, digoxin_also} <= seen["master_moved"])
 col.set_deck(lithium_cards, ak)
