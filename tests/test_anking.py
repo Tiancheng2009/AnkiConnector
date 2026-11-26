@@ -193,7 +193,7 @@ check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing
 check("no Systems hint list", seen["no_systems"])
 check("shows how many notes the deck has, and how many cards (what Anki's deck list counts)", seen["count"])
 check("every column header explains itself in a tooltip", all(seen["tips"].values()) and len(seen["tips"]) == 6
-      and "Closer to 1" in seen["tips"]["Score"] and "already in another AnKing subdeck" in seen["tips"]["Move to subdeck"])
+      and "Closer to 1" in seen["tips"]["Score"] and "stays where it is" in seen["tips"]["Move to subdeck"])
 check("row numbers count your notes: an extra match of the note above gets no number",
       [x for x in seen["row_labels"] if x] == ["1", "2", "3", "4"]
       and all(not seen["row_labels"][r] for r, row in enumerate(seen["rows"]) if not row[0]))
