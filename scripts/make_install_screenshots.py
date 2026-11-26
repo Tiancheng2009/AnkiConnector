@@ -7,9 +7,11 @@ page, in Claude and in ChatGPT need a signed-in account, so they are drawn as si
     python scripts/make_install_screenshots.py            # writes docs/install/*.png
     python scripts/make_install_screenshots.py --out DIR  # somewhere else
 
-Needs `pip install anki==26.9.3 aqt==26.9.3 pillow` (the Anki version the tests use) and, on Linux, libegl1
-libxkbcommon0 libnss3, fonts-dejavu and fonts-noto-color-emoji. Runs offline: scripts/screenshot_driver/ fakes the
-"turned on" state of Connect to AI and the address is blurred.
+Needs `pip install anki==26.9.3 aqt==26.9.3 pillow numpy` (the Anki version the tests use; numpy is for the AnKing
+index the Find matching AnKing cards window loads) and, on Linux, libegl1 libxkbcommon0 libnss3, fonts-dejavu and
+fonts-noto-color-emoji. Runs offline: scripts/screenshot_driver/ fakes the "turned on" state of Connect to AI (the
+address is blurred) and uses SAMPLE data for the AnKing pictures: a made-up deck and a made-up AnKing deck, with canned
+matching scores instead of the matching service.
 
 Run it again whenever a menu, window or setup step changes, and with every version bump (the
 release-instructions-updater agent does).
@@ -125,10 +127,12 @@ def badge(draw: ImageDraw.ImageDraw, left: float, cy: float, number: str, label:
     draw.text((cx + BADGE_R + 16, cy), label, font=f, fill=(20, 20, 20), anchor="lm")
 
 
-def annotate(raw: str, out: str, name: str, shot: dict, marks: list[tuple[str, str, str]]) -> None:
-    """marks: (target, number, label). Darkens all but the targets and boxes each in red. Its label sits right next
+def annotate(raw: str, out: str, name: str, shot: dict, marks: list[tuple]) -> None:
+    """marks: (target, number, label[, where]). Darkens all but the targets and boxes each in red. Its label sits next
     to it, with a short arrow: above the picture for a menu-bar title (target "menu"), to the right of it for anything
-    else, so no arrow runs across anything. The canvas grows to fit the labels."""
+    else, so no arrow runs across anything. `where` overrides that: ("at", x, y) puts the label's left edge at x and its
+    middle at y (in the window's own units), over a part of the picture that isn't being pointed at (it is darkened
+    anyway), with the arrow running to the box. The canvas grows to fit the labels."""
     s = shot.get("scale") or SCALE
     px = lambda rect, pad: (rect[0] * s - pad, rect[1] * s - pad, (rect[0] + rect[2]) * s + pad,
                             (rect[1] + rect[3]) * s + pad)
@@ -138,7 +142,7 @@ def annotate(raw: str, out: str, name: str, shot: dict, marks: list[tuple[str, s
         img.paste(img.crop(b).filter(ImageFilter.GaussianBlur(14)), b[:2])
         ImageDraw.Draw(img).text(((b[0] + b[2]) / 2, (b[1] + b[3]) / 2), "(your own address shows here)",
                                  font=font(24, False), fill=(50, 50, 50), anchor="mm")
-    boxes = [px(shot["targets"][t], 8) for t, _, _ in marks]
+    boxes = [px(shot["targets"][mark[0]], 8) for mark in marks]
     shade = Image.new("L", img.size, 95)
     sd = ImageDraw.Draw(shade)
     for b in boxes:
@@ -149,10 +153,32 @@ def annotate(raw: str, out: str, name: str, shot: dict, marks: list[tuple[str, s
     probe = ImageDraw.Draw(img)
     half = BADGE_R + 12
     placed = []      # (box, label left, label centre y, arrow start, arrow end)
-    for (target, number, label), b in zip(marks, boxes):
+    for mark, b in zip(marks, boxes):
+        target, number, label = mark[:3]
+        where = mark[3] if len(mark) > 3 else None
         w = badge_width(probe, label)
         cy = (b[1] + b[3]) / 2
-        if target == "menu":       # a menu-bar title: label above the picture, arrow straight down
+        if where and where[0] == "at":
+            left, ly = where[1] * s, where[2] * s
+            clamp = lambda v, lo, hi: max(lo, min(hi, v))
+            def vertical_x() -> float:
+                """Where a straight arrow between the label and the box can go: as near the label's middle as the box
+                allows (and the other way round if they don't overlap, then the arrow leans)."""
+                lo, hi = max(left + 30, b[0] + 12), min(left + w - 30, b[2] - 12)
+                if lo <= hi:
+                    return clamp(left + w / 2, lo, hi)
+                return clamp((b[0] + b[2]) / 2, left + 30, left + w - 30)
+            if ly + half < b[1]:       # the label is above the box: arrow down
+                ax = vertical_x()
+                start, end = (ax, ly + half), (clamp(ax, b[0] + 12, b[2] - 12), b[1] - 4)
+            elif ly - half > b[3]:     # below it: arrow up
+                ax = vertical_x()
+                start, end = (ax, ly - half), (clamp(ax, b[0] + 12, b[2] - 12), b[3] + 4)
+            elif left >= b[2]:         # to its right: arrow left
+                start, end = (left - 4, ly), (b[2] + 8, clamp(ly, b[1] + 12, b[3] - 12))
+            else:                      # to its left: arrow right
+                start, end = (left + w + 4, ly), (b[0] - 8, clamp(ly, b[1] + 12, b[3] - 12))
+        elif target == "menu":     # a menu-bar title: label above the picture, arrow straight down
             left, ly = b[0] + 30, -half - 70
             start, end = (b[0] + 60, ly + half), (b[0] + 60, b[1] - 4)
         else:                      # label to the right, arrow pointing left at the box
@@ -247,6 +273,16 @@ MARKS = {
     "6-allow-claude": [("allow", "!", "Click Allow")],
     "7-allow-chatgpt": [("allow", "!", "Click Allow")],
     "8-connection-status": [("menu", "1", "Click AIConnector"), ("item", "2", "Click Connection Status")],
+    # Matching your deck with AnKing (sample data); label positions are in the window's own units.
+    "anking-1-menu": [("menu", "1", "Click AIConnector"), ("item", "2", "Click Find matching AnKing cards...")],
+    "anking-2-window": [("deck", "1", "Click here, pick YOUR deck", ("at", 175, 215)),
+                        ("find", "2", "Then click Find matches", ("at", 180, 505))],
+    "anking-3-results": [("match", "1", "Your card, and its AnKing match", ("at", 188, 400)),
+                         ("score", "2", "Closer to 1.00 = closer match", ("at", 573, 520))],
+    "anking-4-move": [("move", "1", "Click Move to subdeck", ("at", 330, 520))],
+    "anking-5-confirm": [("yes", "!", "Click Yes (Enter means No)")],
+    "anking-6-revert": [("menu", "1", "Click AIConnector"),
+                        ("item", "2", "Click Revert last AnKing subdeck move...")],
 }
 
 
