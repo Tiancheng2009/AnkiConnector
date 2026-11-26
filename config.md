@@ -66,7 +66,7 @@ normally don't change it. Empty means remote access isn't available.
 
 Turn power saving off if the assistant's Anki actions are slow while Anki isn't the front window.
 
-**AI sidebar** – ChatGPT, Claude or Gemini in a panel beside the reviewer, with a **Explain** button at the
+**AI sidebar** – ChatGPT, Claude or Gemini in a panel beside the reviewer, with an **Explain** button at the
 bottom of the review screen that asks the AI about the front of the card you're on. Easiest to change from
 **Tools > 🤖 AI sidebar > AI sidebar settings...**.
 

@@ -1,5 +1,5 @@
 {
     "package": "claude_anki_mcp",
-    "name": "AI Assistant Connector",
-    "human_version": "0.2.0"
+    "name": "AIConnector",
+    "human_version": "0.2.2"
 }
