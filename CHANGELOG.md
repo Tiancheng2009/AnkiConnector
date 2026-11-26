@@ -4,6 +4,15 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **New: Head gestures (AIConnector > Head gestures).** Review by nodding or turning your head in front of your
+  computer's camera, on Windows, macOS and Linux. By default any gesture shows the answer, then turn left = Again,
+  nod up = Hard, nod down = Good, turn right = Easy. All of it is yours to change in **Head gesture settings...**:
+  any gesture, on the question or the answer, can do any reviewer action (rate, undo, flag, mark, bury, suspend,
+  replay audio, edit...) or press any keyboard shortcut, and how big a movement counts is **Less sensitive**,
+  **Regular** or **More sensitive**. A small camera window shows while you review; the camera is off otherwise.
+  Head tracking is Google's MediaPipe, which comes with the add-on (it's about 7 MB bigger) and runs on your
+  computer, offline: no picture leaves it. On a Mac, start Anki from Terminal to use it (the add-on shows how).
+
 - **Find matching AnKing cards: the "Move to subdeck" checkbox is now on every matched AnKing card**, not only those
   already in a subdeck. A match still in the master deck starts ticked (it moves, as before); untick it to keep it out
   of the move. Matches already in another subdeck keep their score-based default. Nothing moves until you click
