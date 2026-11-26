@@ -330,6 +330,63 @@ in it.
 
 You can ignore the "Source code" downloads; GitHub adds them to every release.
 
+## Match your deck with AnKing (optional)
+
+This is for medical students who use the **AnKing Step 1** deck. If you have a deck of your own (for example cards
+from a lecture), this finds the AnKing cards that cover the same facts. It takes about 2 minutes. You need the AnKing
+deck in Anki already, and an internet connection.
+
+The pictures use made-up sample cards. Yours will show your own.
+
+1. At the top of the Anki window, click **AIConnector**.
+2. Click **Find matching AnKing cards...**. A window opens. (Is it grey, and does it say **needs internet**? Connect
+   to the internet, then open the menu again.)
+
+![In Anki, click AIConnector, then click Find matching AnKing cards...](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-1-menu.png)
+
+3. Next to **Your deck**, click the long box and choose **your own** deck, not an AnKing one. Next to it you see how
+   many notes it has.
+4. Click **Find matches**. A big deck can take about a minute.
+
+![Click the box next to Your deck and choose your deck, then click Find matches](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-2-window.png)
+
+5. The results appear. Each row has one of your cards and, next to it, the AnKing card that says the same thing.
+   **Score** shows how close the two are: the closer to 1.00, the closer the match. **No close match** means AnKing
+   has nothing for that card.
+
+![The results: your card, the AnKing card that matches it, and a score](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-3-results.png)
+
+Nothing has changed yet: finding matches only looks at your cards. If you like the results:
+
+6. Click **Move to subdeck**.
+
+![Click Move to subdeck](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-4-move.png)
+
+7. Anki asks what it is about to do, in plain words. It moves the matching AnKing cards into a new **subdeck** (a
+   deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards that AnKing
+   already covers, so they stop coming up when you study. And it un-pauses your cards that AnKing doesn't cover, so
+   you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
+   accident.)
+
+![Anki asks what it will do; click Yes](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-5-confirm.png)
+
+Done! Open the AnKing deck: your new subdeck is inside it.
+
+Changed your mind?
+
+- Right away: click **Edit**, then **Undo**.
+- Later (even after other changes): click **AIConnector**, then **Revert last AnKing subdeck move...**. It puts
+  everything back.
+
+![After a move, AIConnector > Revert last AnKing subdeck move... puts everything back](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-6-revert.png)
+
+Good to know:
+
+- To find matches, the text of the cards in the deck you pick is sent over the internet to a matching service, which
+  doesn't keep it.
+- Only the cards in the deck you pick (paused or un-paused) and the matching AnKing cards (moved) change. If you had
+  paused some of your own cards on purpose and AnKing has no match for them, they are un-paused.
+
 ## Is it safe?
 
 - **Off until you turn it on,** and it only works while Anki is open.
