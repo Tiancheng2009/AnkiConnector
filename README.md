@@ -187,7 +187,8 @@ The pictures use made-up sample cards. Yours will show your own.
 
 Nothing has changed yet: finding matches only looks at your cards. If you like the results:
 
-6. Click **Move to subdeck**.
+6. Each matched AnKing card has a tick box in the **Move to subdeck** column. Untick any card you want to leave
+   where it is. Then click **Move to subdeck** at the bottom.
 
 ![Click Move to subdeck](docs/install/anking-4-move.png)
 

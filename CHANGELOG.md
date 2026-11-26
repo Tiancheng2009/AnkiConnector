@@ -2,7 +2,7 @@
 
 Each version's section becomes the "What's new" part of its GitHub release.
 
-## Unreleased
+## 0.2.3
 
 - **New: Head gestures (AIConnector > Head gestures).** Review by nodding or turning your head in front of your
   computer's camera, on Windows, macOS and Linux. By default any gesture shows the answer, then turn left = Again,
