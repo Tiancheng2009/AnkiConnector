@@ -169,13 +169,16 @@ sidebar.init_toolbar()
 sidebar.init()
 sidebar.init()  # twice: still one submenu, one set of entries
 main_labels = [a.text() for a in mw.form.menuAIConnector.actions() if not a.isSeparator()]
-check("the AIConnector menu has no AI sidebar entries", not any("sidebar" in t.lower() for t in main_labels), main_labels)
+check("the AIConnector menu has just one AI sidebar entry: a signpost that opens its settings",
+      [t for t in main_labels if "sidebar" in t.lower()] == ["🤖 AI sidebar settings..."], main_labels)
+_sign = sidebar._menu_actions.get("signpost")
+check("the signpost says where the full menu is", _sign is not None and "Tools > 🤖 AI sidebar" in _sign.toolTip())
 check("the AIConnector menu doesn't end with a separator", not mw.form.menuAIConnector.actions()[-1].isSeparator())
 subs = [a.menu() for a in mw.form.menuTools.actions() if a.menu() is not None]
 check("Tools has one submenu, 🤖 AI sidebar", [m.title() for m in subs] == ["🤖 AI sidebar"], [m.title() for m in subs])
 labels = [a.text() for a in subs[0].actions() if not a.isSeparator()] if subs else []
 check("it has the sidebar, Explain, settings, sign out, then which AI: Claude, Gemini, ChatGPT",
-      labels == ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar...",
+      labels == ["Show AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar...",
                  "Use Claude", "Use Gemini", "Use ChatGPT"], labels)
 ai_actions = {k: sidebar._menu_actions[f"ai_{k}"] for k in ("claude", "gemini", "chatgpt")}
 check("the AI choices are a single choice, ticking the one in use",

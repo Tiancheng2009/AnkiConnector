@@ -9,6 +9,15 @@ Each version's section becomes the "What's new" part of its GitHub release.
   of the move. Matches already in another subdeck keep their score-based default. Nothing moves until you click
   **Move to subdeck**.
 
+## 0.2.2
+
+- **The install steps now come with pictures.** The Install steps in the README and on each release page are written
+  for beginners: one action per step, with a screenshot of what to click (the add-on's own windows in real Anki, and
+  drawn "click path" cards for Claude, ChatGPT and the release page). The Claude desktop extension's README has the
+  same plain step-by-step words. The add-on itself is unchanged from 0.2.1.
+
+## 0.2.1
+
 - **Find matching AnKing cards is leaner.** The "Also match a second deck" option and the **Show in Browser** /
   **Copy results** buttons are gone, and so is the **Systems** hint list (SapBERT compares each card with all
   of AnKing, so the hints could only hide matches). The window's text is much shorter.
@@ -22,6 +31,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.
 
+- **AI sidebar: Explain no longer says "click once on the card" right after a page reloads.** A page that had just
+  loaded could leave the sidebar without keyboard focus, so Explain refused to send; it now takes the focus itself.
 - **The AI sidebar moved out of the AIConnector menu.** Like AnkiTerminator, it now has its own submenu,
   **Tools > 🤖 AI sidebar** (open it, Explain, settings, sign out), and an **AI** link in Anki's top toolbar opens it.
 - **AI sidebar: pick the AI straight from the menu.** **Tools > 🤖 AI sidebar** now ends with **Use Claude**,
@@ -29,6 +40,12 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
   stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
   A page that isn't on the sidebar's list is blocked and named, so it can be added.
+- **AI sidebar: the Explain button lines up with Edit.** It used to sit lower than the other bottom-bar buttons, cut
+  off at the bottom, and too far right; it's now placed level with Edit, just to its right, and stays there when
+  the window is resized.
+- **AI sidebar: easier to find and clearer to use.** The AIConnector menu has a shortcut, **🤖 AI sidebar settings...**;
+  the on/off item in **Tools > 🤖 AI sidebar** is now called **Show AI sidebar**; and when the card can't be sent
+  because something else had the focus, the panel says what to do: click once on the card, then press Explain again.
 
 - **Find matching AnKing cards is simpler.** It always uses SapBERT in the cloud (the "Use SapBERT in the cloud"
   box is gone), so the menu item only shows while Anki can reach the matching service. Matches are kept from a
@@ -55,6 +72,16 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Per-row "Move to subdeck" checkbox** in Find matching AnKing cards: a match that already sits in an AnKing subdeck
   gets an unchecked checkbox; ticking it only selects the card, and **Move to subdeck** then moves it into the subdeck named like your deck together with the cards still in the master deck (ticking moves nothing by itself). A card with several AnKing matches now shows each match on its own row (its text on the
   first row only, the rest blank), so every row, and every checkbox, is for exactly one AnKing note.
+- **Connect to AI is easier to start with.** While it's off, the window says what ticking the box does. Once you
+  have an address, Enter copies it and the Copy button has the focus, so a stray key can no longer start
+  **Get a new address**.
+- **Connection Status is always in the AIConnector menu**, so it can be found before access is switched on (it then
+  says access is off and how to switch it on).
+- **Allow/Deny prompts count down.** The boxes asking you to approve an app or a deletion now show how long until
+  they answer Deny by themselves.
+- **One name: AIConnector.** The add-on is listed as **AIConnector** in Tools > Add-ons (matching its menu), and the
+  Claude desktop extension shows as **Anki (AIConnector)**. The download files keep their names.
+- **README: the install step links straight to the latest release.**
 
 ## 0.2.0
 

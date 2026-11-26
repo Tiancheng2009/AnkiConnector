@@ -16,6 +16,7 @@ The AI sidebar (sidebar.py) is not in this menu: like AnkiTerminator, it has its
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 
 from aqt import mw
@@ -78,7 +79,7 @@ def stop_remote() -> None:
 def status() -> tuple[str, str]:
     """(status, message) for the window."""
     if not remote_on():
-        return "off", "Off"
+        return "off", OFF_MESSAGE
     if _client is None or _client.status == "off":
         return "connecting", "Starting..."
     if _client.status == "online":
@@ -87,6 +88,32 @@ def status() -> tuple[str, str]:
     if _client.status == "error":
         return "error", _client.error
     return "connecting", _client.error or "Connecting..."
+
+
+OFF_MESSAGE = ("Off. Tick the box above to get your private address, then paste it into Claude or ChatGPT "
+               "(the steps appear here).")
+
+
+def countdown_text(seconds_left: float) -> str:
+    """The line under an Allow/Deny prompt saying when it answers Deny by itself."""
+    s = max(0, int(seconds_left + 0.999))
+    return f"No answer means Deny, automatically in {s // 60}:{s % 60:02d}."
+
+
+def _start_countdown(box: Any, seconds: float) -> None:
+    """Show (and tick down, once a second) how long until the prompt answers Deny by itself."""
+    from aqt.qt import QTimer
+
+    end = time.monotonic() + seconds
+    timer = QTimer(box)
+    timer.setInterval(1000)
+
+    def tick() -> None:
+        box.setInformativeText(countdown_text(end - time.monotonic()))
+
+    timer.timeout.connect(tick)
+    tick()
+    timer.start()
 
 
 def init() -> None:
@@ -154,6 +181,7 @@ def ask_approval(name: str, host: str, known: bool) -> bool:
         allow = box.addButton("Allow", QMessageBox.ButtonRole.AcceptRole)
         deny = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(deny)
+        _start_countdown(box, remote.APPROVAL_WAIT)
         box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
         box.finished.connect(lambda _result: finished(box, allow))
         _open_prompt["box"] = mine["box"] = box
@@ -195,6 +223,7 @@ def ask_change(app: str, title: str, details: str, can_undo: bool) -> bool:
     deny = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(deny)
     box.setEscapeButton(deny)
+    _start_countdown(box, tools.ASK_TIMEOUT)
     QTimer.singleShot(int(tools.ASK_TIMEOUT * 1000), box.reject)
     mw.activateWindow()
     box.exec()
@@ -233,6 +262,7 @@ def show_connect_window() -> None:
     title_row.addStretch()
     new_address = QPushButton("Get a new address...")
     new_address.setToolTip("Stops your current address and gives you a new one. Connected apps are removed.")
+    new_address.setAutoDefault(False)     # never the button Enter presses: it replaces the address
     title_row.addWidget(new_address)
     on_layout.addLayout(title_row)
     row = QHBoxLayout()
@@ -240,6 +270,7 @@ def show_connect_window() -> None:
     address_box.setReadOnly(True)
     row.addWidget(address_box)
     copy = QPushButton("Copy")
+    copy.setAutoDefault(False)
     row.addWidget(copy)
     on_layout.addLayout(row)
     steps = []                           # one label per app, added straight to the window so each wraps properly
@@ -254,6 +285,7 @@ def show_connect_window() -> None:
     exact = QPushButton("More help ▸")
     exact.setCheckable(True)
     exact.setFlat(True)
+    exact.setAutoDefault(False)
     exact.setStyleSheet("text-align: left; padding: 2px 0")
     exact_text = QLabel("<b>Claude:</b> if no sign-in page opens, click Connect next to Anki in Settings &gt; "
                         "Connectors. Works on the website, desktop and phone apps.<br><br>"
@@ -286,6 +318,7 @@ def show_connect_window() -> None:
     close_row = QHBoxLayout()
     close_row.addStretch()
     close = QPushButton("Close")
+    close.setAutoDefault(False)
     close.clicked.connect(dialog.accept)
     close_row.addWidget(close)
     layout.addLayout(close_row)
@@ -302,6 +335,12 @@ def show_connect_window() -> None:
         address_box.setText(remote.address(state) or "")
         address_box.setCursorPosition(0)   # show the start of the address
         on_box.setVisible(on and bool(state.get("base")))
+        # Enter copies the address when there is one (the thing people came for), and closes the window otherwise.
+        # Keyboard focus starts on Copy too, so a stray key never lands on "Get a new address...".
+        has_address = on and bool(state.get("base"))
+        copy.setDefault(has_address)
+        close.setDefault(not has_address)
+        (copy if has_address else switch).setFocus()
         while apps_slot.count():
             old = apps_slot.takeAt(0).widget()
             if old:
@@ -322,6 +361,7 @@ def show_connect_window() -> None:
             line.addWidget(QLabel(f"{app['name']}" + (f"  <span style='color:gray'>since {since}</span>" if since else "")))
             line.addStretch()
             remove = QPushButton("Remove")
+            remove.setAutoDefault(False)
             remove.clicked.connect(lambda _=False, a=app: (
                 askUser(f"Remove {a['name']}? It will lose access to your Anki right away.", parent=dialog,
                         title="AIConnector") and remote.remove_app(a["client_id"])))
@@ -601,9 +641,10 @@ def _update_revert_action(action: Any) -> None:
 
 
 def update_menu() -> None:
-    """"Connection Status" only makes sense once ChatGPT/Claude access has been turned on."""
+    """"Connection Status" is always in the menu, so people can find it before switching access on: with access off
+    it says so and how to switch it on."""
     if _check_action is not None:
-        _check_action.setVisible(remote_on())
+        _check_action.setVisible(True)
 
 
 def add_menu() -> QMenu:

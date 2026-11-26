@@ -157,7 +157,10 @@ def scenario():
     yield ("sleep", 1.5)
 
     button = yield ("js", mw.reviewer.bottom.web, "(() => { const b = document.getElementById('aic-search-card');"
-                    " const e = b && b.parentNode.previousElementSibling; return b ? {text: b.textContent, nextToEdit: !!e && /edit/i.test(e.getAttribute('onclick') || '')} : null })()")
+                    " const e = b && b.parentNode.previousElementSibling; return b ? {text: b.textContent, nextToEdit: !!e && /edit/i.test(e.getAttribute('onclick') || ''), "
+                    "rect: (() => { const r = b.getBoundingClientRect(), q = e ? e.getBoundingClientRect() : null; "
+                    "return q ? {dTop: Math.round(r.top - q.top), gap: Math.round(r.left - q.right), "
+                    "inside: r.bottom <= window.innerHeight + 0.5} : null })()} : null })()")
     results.append({"step": "button in the bottom bar", "result": button})
     shot("00-review-before-search")
 

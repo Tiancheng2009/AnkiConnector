@@ -103,16 +103,16 @@ def edit_allowlist() -> set[str] | None:
 
 def _blocked_reason(t: Tool) -> str | None:
     if t.name in RAW_TOOLS and not raw_access_enabled():
-        return (f"{t.name} is disabled. The user can enable it in Tools > Add-ons > AI Assistant Connector > Config "
+        return (f"{t.name} is disabled. The user can enable it in Tools > Add-ons > AIConnector > Config "
                 "(enable_raw_access). Use the dedicated tools instead.")
     if t.name in GRAMMAR_TOOLS and not grammar_check_enabled():
-        return ("Grammar check is off. The user can turn it on in Tools > Add-ons > AI Assistant Connector > Config "
+        return ("Grammar check is off. The user can turn it on in Tools > Add-ons > AIConnector > Config "
                 "(grammar_check).")
     allowed = edit_allowlist()
     if t.edits and allowed is not None and t.name not in allowed:
         return (f"{t.name} is not one of the editing tools the user allowed (restrict_edits is on). Don't try to "
                 "make this change another way; tell the user, who can add it to allowed_edit_tools in Tools > "
-                "Add-ons > AI Assistant Connector > Config.")
+                "Add-ons > AIConnector > Config.")
     return None
 
 
