@@ -472,8 +472,22 @@ pump(1.0)
 check("the closed browser is fully shut down before sign out stops trying", sidebar._closing_profiles[0] == 0,
       sidebar._closing_profiles)
 # Let sign-out finish (gone, and staying gone) before the next browser opens, so anything on disk below is that one's.
-stable = []
-wait_until(lambda: stable.append(os.path.exists(folder)) or (len(stable) >= 150 and not any(stable[-150:])), 15)
+# "Staying gone" is measured on the clock, not by counting polls: a busy machine polls slowly, so a poll count with a
+# short time limit could end the wait while the closed browser was still writing its folder back, and the next check
+# then blamed the new browser for it (it failed in 3 of 5 runs on a loaded machine).
+def folder_stays_gone(quiet=3.0, timeout=60):
+    gone_since = []
+    def settled():
+        if os.path.exists(folder):
+            gone_since.clear()
+            return False
+        if not gone_since:
+            gone_since.append(time.time())
+        return time.time() - gone_since[0] >= quiet
+    return wait_until(settled, timeout)
+
+
+check("sign-out has finished: the saved sign-in is gone and stays gone", folder_stays_gone(), os.path.exists(folder))
 config["sidebar_stay_signed_in"] = False
 dock = sidebar.show(True)
 pump(1.0)

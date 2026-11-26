@@ -6,60 +6,217 @@ in the browser, or on your phone, as long as Anki is open.
 
 ## Install
 
-#### First, in Anki
+It takes about 5 minutes. You need Anki on a computer (Windows, Mac or Linux) and a Claude or ChatGPT account.
 
-1. **Install:** **Tools > Add-ons > Install from file...**, pick **ai_assistant_connector.ankiaddon** (from the
-   [latest release](https://github.com/Tiancheng2009/AnkiConnector/releases/latest)), then restart Anki.
-2. **Turn on:** **AIConnector > Connect to AI...**, tick the switch, and click **Copy** to copy your
-   address.
+#### Part 1: Download the add-on
 
-#### Then, for Claude
+An add-on is a small extra program for Anki. This one comes as a single file.
 
-1. In Claude, open **Settings > Connectors** and click **Add custom connector**.
-2. Name it `Anki`, paste your address, and click **Add**.
-3. When Anki asks, click **Allow**.
+1. On the release page (from the [latest release](https://github.com/Tiancheng2009/AnkiConnector/releases/latest)),
+   scroll down to **Assets**. If you don't see any file names under it, click **Assets** to open the list.
+2. Click **ai_assistant_connector.ankiaddon**. Your browser saves the file, usually in your **Downloads** folder.
+
+![On the release page, under Assets, click ai_assistant_connector.ankiaddon](docs/install/0-download.png)
+
+#### Part 2: Add it to Anki
+
+Open Anki. Then:
+
+1. At the top of the Anki window, click **Tools**. (On a Mac, the menus are at the very top of the screen.) A menu
+   opens.
+2. Click **Add-ons**. A window called **Add-ons** opens.
+
+![In Anki, click Tools, then click Add-ons](docs/install/1-tools-addons.png)
+
+3. On the right, click **Install from file...**.
+
+![In the Add-ons window, click Install from file...](docs/install/2-install-from-file.png)
+
+4. A window for choosing a file opens. Go to your **Downloads** folder and double-click
+   **ai_assistant_connector.ankiaddon**. **AIConnector** now shows in the list.
+5. Close Anki completely (on a Mac, press **⌘Q**), then open it again. A new menu called **AIConnector** is now at
+   the top.
+
+#### Part 3: Turn it on and copy your address
+
+1. At the top of the Anki window, click **AIConnector**.
+2. Click **Connect to AI...**. A window called **AIConnector: Connect to AI** opens.
+
+![Click AIConnector, then click Connect to AI...](docs/install/3-aiconnector-menu.png)
+
+3. Tick the box **Let my ChatGPT and Claude chats use Anki**. After a few seconds, **Your address** appears: a long
+   web link that belongs to you alone. It is how your chats find your Anki.
+
+![In the Connect to AI window, tick the box Let my ChatGPT and Claude chats use Anki](docs/install/4-turn-on.png)
+
+4. Click **Copy**, next to your address. Your address is now copied, ready to paste. Leave Anki open.
+
+![Click Copy, next to your address (the address itself is hidden in this picture)](docs/install/5-copy-address.png)
+
+Now follow the part for the chat you use: **Claude** or **ChatGPT**. You don't need both.
+
+#### Part 4 for Claude: add Anki to Claude
+
+Open Claude: the website (claude.ai), the desktop app or the phone app. Then:
+
+1. Click your name, in the bottom left corner.
+2. Click **Settings**.
+3. Click **Connectors**.
+4. Click **Add custom connector**. A small form with two boxes opens.
+
+![In Claude, click your name, then Settings, then Connectors, then Add custom connector](docs/install/claude-1-settings.png)
+
+Fill in the form:
+
+1. In the first box (**Name**), type `Anki`.
+2. Click the second box (the **URL**, which means web address). Paste your address: press **Ctrl+V** on Windows, or
+   **⌘V** on a Mac.
+3. Click **Add**.
+
+![Type Anki as the name, paste your address as the URL, then click Add](docs/install/claude-2-add.png)
+
+Let Claude in:
+
+1. Claude opens a new page and waits. If no page opens, click **Connect** next to **Anki** in **Settings >
+   Connectors**.
+2. Go back to Anki. A box asks if Claude may use your Anki. Click **Allow**. (No answer within 2 minutes counts as
+   **Deny**. Then just click **Connect** in Claude again.)
+
+![In Anki, the box says Claude is asking to use your Anki; click Allow](docs/install/6-allow-claude.png)
+
+Done! In a Claude chat, try "Quiz me on 5 cards from my Biology deck". If Claude doesn't use Anki in a chat, click
+**+** in that chat and turn on **Anki**.
 
 <details>
 <summary>More about Claude</summary>
 
-- Works on the Claude website, desktop app and phone app.
-- If Claude doesn't open a sign-in page by itself, click **Connect** next to Anki in **Settings > Connectors**.
-- If Claude doesn't use Anki in a chat, turn it on from the **+** menu in that chat.
-- Using the Claude desktop app and want it to work without the internet? Skip "Turn on" and the steps above:
-  download **anki-plus.mcpb** and double-click it.
+- Using the Claude desktop app and want it to work without the internet? Skip Part 3 and Part 4: download
+  **anki-plus.mcpb** from the same release page and double-click it.
+- Work or school account? Your admin may have to allow custom connectors first.
 </details>
 
-#### Or, for ChatGPT
+#### Part 4 for ChatGPT: add Anki to ChatGPT
 
-1. In ChatGPT, open **Settings > Apps** and click **Create**.
-2. Name it `Anki`, paste your address, choose **OAuth**, and click **Create**.
-3. When Anki asks, click **Allow**.
-4. In your chat, click **+** and turn on **Anki**.
+This needs a paid ChatGPT plan. Open ChatGPT. Then:
+
+1. Click your name, in the bottom left corner.
+2. Click **Settings**.
+3. Click **Apps**. (In some versions it's called **Connectors**.)
+4. Click **Create**. No **Create** button? In **Settings > Apps**, open **Advanced settings**, turn on
+   **Developer mode**, and look again.
+
+![In ChatGPT, click your name, then Settings, then Apps, then Create](docs/install/chatgpt-1-settings.png)
+
+Fill in the form:
+
+1. In **Name**, type `Anki`.
+2. Click the **URL** box (URL means web address). Paste your address: press **Ctrl+V** on Windows, or **⌘V** on a
+   Mac.
+3. Next to **Authentication**, choose **OAuth**.
+4. Click **Create**. If ChatGPT warns you about custom apps, accept the warning to go on.
+
+![Type Anki as the name, paste your address as the URL, choose OAuth, then click Create](docs/install/chatgpt-2-create.png)
+
+Let ChatGPT in:
+
+1. ChatGPT opens a new page and waits.
+2. Go back to Anki. A box asks if ChatGPT may use your Anki. Click **Allow**. (No answer within 2 minutes counts as
+   **Deny**. Then go back to ChatGPT and try again.)
+
+![In Anki, the box says ChatGPT is asking to use your Anki; click Allow](docs/install/7-allow-chatgpt.png)
+
+Turn Anki on in your chat (do this in each new chat where you want Anki):
+
+1. Click **+**, next to where you type.
+2. Turn on **Anki**.
+
+![In a ChatGPT chat, click +, then turn on Anki](docs/install/chatgpt-3-chat.png)
+
+Done! Try "Quiz me on 5 cards from my Biology deck".
 
 <details>
 <summary>More about ChatGPT</summary>
 
-- Needs a paid ChatGPT plan.
-- Don't see **Create**? Open **Settings > Apps > Advanced settings** and turn on **Developer mode**, then try again.
-  In some versions **Apps** is called **Connectors**.
-- ChatGPT shows a warning about custom connectors; accept it to continue.
-- Turn Anki on from the **+** menu in each new chat where you want it.
+- Work or school account? Your admin may have to allow custom apps first.
 </details>
+
+#### Stuck?
+
+Anki can check the connection for you:
+
+1. At the top of the Anki window, click **AIConnector**.
+2. Click **Connection Status**. It checks everything by itself and tells you what to do.
+
+![Click AIConnector, then click Connection Status](docs/install/8-connection-status.png)
+
+To ask someone for help, click **Copy report** in that window and send them what it copies. It has no passwords
+in it.
 
 #### Good to know
 
-Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection Status**.
-
-<details>
-<summary>More details</summary>
-
-- **Menus look different?** ChatGPT and Claude rename their menus from time to time. Look for "connector" or
-  "custom MCP server".
-- **Work or school account?** An admin may have to allow custom connectors.
-- **Connection Status** checks everything by itself and says what to do. **Copy report** gives a summary to send
-  for help (no passwords included).
+- **Keep Anki open while you chat.** Your chats can only reach Anki while it's open.
+- **Menus look different?** Claude and ChatGPT rename their menus from time to time. Look for the words
+  "connector", "app" or "custom MCP server" (all mean the same thing here).
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
-</details>
+
+## Match your deck with AnKing (optional)
+
+This is for medical students who use the **AnKing Step 1** deck. If you have a deck of your own (for example cards
+from a lecture), this finds the AnKing cards that cover the same facts. It takes about 2 minutes. You need the AnKing
+deck in Anki already, and an internet connection.
+
+The pictures use made-up sample cards. Yours will show your own.
+
+1. At the top of the Anki window, click **AIConnector**.
+2. Click **Find matching AnKing cards...**. A window opens. (Is it grey, and does it say **needs internet**? Connect
+   to the internet, then open the menu again.)
+
+![In Anki, click AIConnector, then click Find matching AnKing cards...](docs/install/anking-1-menu.png)
+
+3. Next to **Your deck**, click the long box and choose **your own** deck, not an AnKing one. Next to it you see how
+   many notes it has.
+4. Click **Find matches**. A big deck can take about a minute.
+
+![Click the box next to Your deck and choose your deck, then click Find matches](docs/install/anking-2-window.png)
+
+5. The results appear. Each row has one of your cards and, next to it, the AnKing card that says the same thing.
+   **Score** shows how close the two are: the closer to 1.00, the closer the match. **No close match** means AnKing
+   has nothing for that card.
+
+![The results: your card, the AnKing card that matches it, and a score](docs/install/anking-3-results.png)
+
+Nothing has changed yet: finding matches only looks at your cards. If you like the results:
+
+6. Click **Move to subdeck**.
+
+![Click Move to subdeck](docs/install/anking-4-move.png)
+
+7. Anki asks what it is about to do, in plain words. It moves the matching AnKing cards into a new **subdeck** (a
+   deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards that AnKing
+   already covers, so they stop coming up when you study. And it un-pauses your cards that AnKing doesn't cover, so
+   you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
+   accident.)
+
+![Anki asks what it will do; click Yes](docs/install/anking-5-confirm.png)
+
+Done! Open the AnKing deck: your new subdeck is inside it.
+
+Changed your mind?
+
+- Right away: click **Edit**, then **Undo**.
+- Later (even after other changes): click **AIConnector**, then **Revert last AnKing subdeck move...**. It puts
+  everything back.
+
+![After a move, AIConnector > Revert last AnKing subdeck move... puts everything back](docs/install/anking-6-revert.png)
+
+Good to know:
+
+- To find matches, the text of the cards in the deck you pick is sent over the internet to a matching service, which
+  doesn't keep it.
+- Only the cards in the deck you pick (paused or un-paused) and the matching AnKing cards (moved) change. If you had
+  paused some of your own cards on purpose and AnKing has no match for them, they are un-paused.
+
+More about it, for the curious: [Find matching AnKing cards](#find-matching-anking-cards) below.
 
 ## Find matching AnKing cards
 
@@ -211,6 +368,46 @@ only if they fail.
 As with any app, other add-ons you install and anything else running as you on your computer can read your files,
 including that folder. Only install add-ons you trust.
 
+## Head gestures
+
+Review without touching the keyboard: nod or turn your head in front of your computer's camera. Works on Windows,
+macOS and Linux.
+
+1. **AIConnector > Head gestures** turns it on. Head tracking (Google's MediaPipe) comes with the add-on and runs
+   on your computer, so it works offline; no picture leaves it.
+2. Start reviewing. A small camera window opens in the corner; look straight at the screen for a moment until it
+   says **Ready**. A dot shows where your head points; past the dashed circle is a gesture.
+3. What each gesture does is up to you, in **AIConnector > Head gesture settings...**. The defaults (left and
+   right are *your* left and right):
+
+   | | Nod up | Nod down | Turn left | Turn right |
+   |---|---|---|---|---|
+   | **Question** | Show answer | Show answer | Show answer | Show answer |
+   | **Answer** | Hard | Good | Again | Easy |
+
+   Any gesture, on the question or the answer, can instead do any of: Show answer, Again, Hard, Good, Easy (on the
+   question these show the answer and rate), Undo, Replay or Pause audio, Mark note, a flag, Bury or Suspend the card
+   or note, Edit note, Card info, Nothing, or **Keyboard shortcut...**: press any shortcut, so anything that has one
+   (in Anki or another add-on) can go on a gesture. **Restore defaults** puts the table above back.
+
+   **How big a movement counts:** **Less sensitive** (only clear nods and turns), **Regular** (default) or
+   **More sensitive** (small movements count too).
+
+- The camera is only on while that window is open, which is only while you review. Closing it turns head gestures
+  off; leaving the reviewer just closes it.
+- Each gesture counts once: come back to looking straight ahead before the next one. If you sit differently, hold
+  still for a few seconds (or click **Recenter**) and that becomes straight ahead.
+- Nothing is pressed while a dialog is open or another app is in front.
+- **Mac:** Anki's Mac app doesn't tell macOS why it would use the camera, so macOS won't let it when Anki is
+  started from the Dock or Finder. Start Anki from Terminal instead: **Head gestures** shows the command (with a
+  **Copy** button), and macOS then asks to let Terminal use the camera. If you've already said no, allow Terminal
+  in **System Settings > Privacy & Security > Camera**.
+- **Windows:** if the camera doesn't start, turn on **Camera access** and **Let desktop apps access your camera** in
+  **Settings > Privacy & security > Camera**, and close other apps using the camera (Windows lets only one at a
+  time).
+- Head tracking needs graphics acceleration; if the window says so, try another **Video driver** in
+  **Tools > Preferences**.
+
 ## Is it safe?
 
 In short: you approve every app in Anki, you can undo its changes, and it's off until you turn it on.
@@ -316,6 +513,10 @@ The setting is ignored on Windows and Linux.
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
   button and attachments are; `sidebar_sites.py` loads it and fetches newer copies from this repository's `main`.
+- `head_gestures.py` – AIConnector > Head gestures: the camera window and turning head movements into reviewer
+  buttons. `head_gestures.html` is the window's page, served by Anki's own web server; MediaPipe's Face Landmarker
+  tracks the head there. `head_gestures_bundle/` holds MediaPipe itself (Apache 2.0, unchanged; pinned SHA-256s in
+  `head_gestures.py`), refreshed by `scripts/update_head_gestures_bundle.py`.
 
 ## Changing it
 

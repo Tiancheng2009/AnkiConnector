@@ -12,7 +12,7 @@ import zipfile
 from aqt import mw
 from aqt.qt import QColor, QFont, QImage, QPainter, QRectF, Qt
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 ADDON = os.path.join(mw.addonManager.addonsFolder(), "claude_anki_mcp")
 OUT = os.path.dirname(os.path.abspath(BUILD_SCRIPT))  # noqa: F821 - set by the caller
 SKIP = {"meta.json", "user_files", "__pycache__", "build.py", ".gitignore", "CHANGELOG.md"}
@@ -29,6 +29,10 @@ def build_ankiaddon() -> str:
         for name in sorted(os.listdir(bundle)):
             if os.path.isfile(os.path.join(bundle, name)) and name.endswith((".py", ".gz", ".txt")):
                 z.write(os.path.join(bundle, name), f"anking_bundle/{name}")
+        heads = os.path.join(ADDON, "head_gestures_bundle")  # MediaPipe, for head_gestures.py (offline)
+        for name in sorted(os.listdir(heads)):
+            if os.path.isfile(os.path.join(heads, name)) and not name.endswith((".bak", ".tmp")):
+                z.write(os.path.join(heads, name), f"head_gestures_bundle/{name}")
     return path
 
 
