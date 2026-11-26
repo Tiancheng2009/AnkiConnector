@@ -4,6 +4,13 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+## 0.2.2
+
+- **The install steps now come with pictures.** The Install steps in the README and on each release page are written
+  for beginners: one action per step, with a screenshot of what to click (the add-on's own windows in real Anki, and
+  drawn "click path" cards for Claude, ChatGPT and the release page). The Claude desktop extension's README has the
+  same plain step-by-step words. The add-on itself is unchanged from 0.2.1.
+
 ## 0.2.1
 
 - **Find matching AnKing cards is leaner.** The "Also match a second deck" option and the **Show in Browser** /
