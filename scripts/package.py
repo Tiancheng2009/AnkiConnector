@@ -353,11 +353,12 @@ The pictures use made-up sample cards. Yours will show your own.
 
 ![Click the box next to Your deck and choose your deck, then click Find matches](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-2-window.png)
 
-5. The results appear. Each row has one of your cards and, next to it, the AnKing card that says the same thing.
-   **Score** shows how close the two are: the closer to 1.00, the closer the match. **No close match** means AnKing
-   has nothing for that card.
+5. The results appear. Each row has one of your cards and, next to it, the AnKing card that tests the same fact.
+   (A card can have more than one match: the extra ones are on the rows below it.) **Score** is the match chance:
+   how likely it is that the AnKing card tests the same fact as yours, from 0 to 1. The closer to 1, the surer the
+   match. **No close match** means AnKing has nothing for that card.
 
-![The results: your card, the AnKing card that matches it, and a score](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-3-results.png)
+![The results: your card, the AnKing card that matches it, and its match chance](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-3-results.png)
 
 Nothing has changed yet: finding matches only looks at your cards. If you like the results:
 
