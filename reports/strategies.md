@@ -85,6 +85,7 @@ as a query; empty `fields`/`tags`/`card_ids` lists.
   - 2026-11-23: Zero-Day Boomerang -> nothing (`review_history` limit -1 is all; offset 10**12 returns none).
   - 2026-11-18: Sleeping Card Hotel, Exact Change Cashier -> found `answer_card` seconds -1 or 10**9 failed with Anki's bare "Value out of range", fix `5560830`.
   - 2026-11-21: The Last Row Always Leaves, Peek at the Shelf With a Negative Ruler -> found `sql_query`/`list_media` limit -1 dropped the last row/file, fixes `5cbccea`, `0397ea1`. The Infinite Cram Session -> found `filtered_deck` limit 10**10 gave a bare "Value out of range" (Anki's window allows 1-99999), fix `8d31536`.
+  - 2026-11-27: Deepest Grandchild Limits -> nothing (perDay -1/10**6 refused clearly; filtered limit 1/99999 work, 100000 refused).
 
 ### S6. Repeat and reverse
 Call a write twice in a row (idempotence: the second call should change nothing or say so), and call its opposite
@@ -101,6 +102,7 @@ Call a write twice in a row (idempotence: the second call should change nothing 
   - 2026-11-19: The Boomerang Shelf, Stringly Reverse Gear -> nothing (`cards_reposition` step 0 is read as 1: left, minor).
   - 2026-11-23: Zero-Day Boomerang, Stringly Typed Pendulum -> nothing (set_due "0"/forget twice change nothing more; rename by "<id>" and " <id> " returns home).
   - 2026-11-24: Umlaut Tag Boomerang, Field Musical Chairs Return Trip -> nothing (NFD tag added/removed as one NFC tag; field reposition and a Front/Back swap done twice return home).
+  - 2026-11-27: Rename There and Back With a Twin -> nothing.
 
 ### S7. Description versus behaviour (was C4)
 Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
@@ -133,6 +135,7 @@ Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `d
   - 2026-11-21: Media Lint Roller -> nothing (see false alarms).
   - 2026-11-24: Zero-Width Study Room -> nothing (`cards_flag` on a no-match query counts 0).
   - 2026-11-26: Honest Receipt From the Tag Shelf -> nothing (`rename_tag` onto itself says notes_changed 4: Anki's own count; left).
+  - 2026-11-27: Roll Call of Twins, Honest Receipt From the Review Desk -> nothing.
 
 ### S9. Look-alike names (new 2026-11-11)
 Pass a name that Anki treats as the same as an existing one but Python doesn't: other case ("spanish" for "Spanish"),
@@ -151,6 +154,7 @@ the name each tool reports back and whether it found the same object Anki would.
   - 2026-11-21: Note Type by Badge Number -> found spaced/float note type ids not found (see S2, `62eaf62`).
   - 2026-11-22: Kärtchen Twins -> found NFD twins in note type tools (see S2, `66ecda9`). Nested Study Room -> nothing new on twins (`filtered_deck` "cram" renames "Cram": left).
   - 2026-11-24: Größe Duplicate Patrol -> found `find_duplicates` with the field named in NFD failed with Anki's bare KeyError, fix `30df73e`. Umlaut Tag Boomerang -> nothing.
+  - 2026-11-27: Roll Call of Twins -> nothing.
 
 ### S10. One bad apple in a batch (was C7, new 2026-11-12)
 Give a batch or multi-part call one invalid item after valid ones (an unknown id, a missing template/field after a
@@ -165,6 +169,7 @@ later (make an unrelated write afterwards and re-read from a fresh cache, e.g. `
   - 2026-11-18: Half-Built Duo Deck -> nothing.
   - 2026-11-19: Asterisk Assembly Line -> nothing (refused notes leave no decks; other batches refuse whole).
   - 2026-11-21: Musical Chairs for Fields -> with C17 found `note_type_fields` reposition -1/9 applied silently (Python insert semantics), fix `01bf6a0`. The Study Room That Never Opened -> see S1.
+  - 2026-11-27: One Rotten Label in the Tag Bag -> with C15 found a refused `store_media`/`delete_media` left its empty undo step, see S22.
 
 ### S11. Reload and compare (was C8, new 2026-11-12)
 After a call (successful or refused), drop Anki's Python-side caches or re-read from the backend and compare what is
@@ -230,6 +235,7 @@ each must either find the same object or refuse clearly; none may silently act o
   - 2026-11-22: Umlaut Field Roll Call -> found `search_notes` fields in NFD returned no fields silently (`find_replace` finds them), fix `1ff7ec2`. Präset Look-Alike Pageant -> found `set_deck_preset` "Prä" in NFD made a second, identical-looking preset, fix `59b39bb`. Rebuild the Wrong Room -> with S18, see S16. Oversized Odometer Options -> nothing.
   - 2026-11-25: Twin Tool Duel -> nothing (suspend/bury/flag touch only the queue/flag).
   - 2026-11-26: Sibling Tools Index Hunt -> nothing.
+  - 2026-11-27: Straße and STRASSE at the Deck Desk -> with C24 found `list_decks` filter missed ß/SS and final-sigma twins Anki treats as one deck, see S23. (Field "STRASSE" for "Straße" is refused clearly by `add_notes`/`note_type_fields` rename: left.)
 
 ### S15. Wrong-typed values inside free-form objects (new 2026-11-17)
 In the untyped note/update specs (`fields`, `tags`, `deck`) send a number, `None`, a list or a bool where text is expected, and check the tool either stores sensible text or refuses clearly (never a raw TypeError, never a half-written batch).
@@ -299,6 +305,20 @@ a "+" copy or rename the other object.
 - Found: 2026-11-24: Musical Labels for Card Types -> `update_note_type` template "Card 1" -> "card 2" made Anki
   rename the other template "Card 2+", fix `6ea2780`. Mirror Rename Hour -> nothing (note type onto "basic" gets
   Anki's suffix and the tool reports it).
+  - 2026-11-27: Rename There and Back With a Twin -> nothing.
+
+### S22. Every write is its own undo step (was C15, new 2026-11-27)
+See C15 below for how to apply it.
+- Found: 2026-11-27: Undo Ledger at the Photo Lab, One Rotten Label in the Tag Bag -> a refused `store_media`
+  (no source, missing file, bad base64) or `delete_media` kept its empty undo step, so `undo` "undid" it and
+  left the real change, fix `89580fc`.
+
+### S23. Case folding that differs from lower() (was C24, new 2026-11-27, found on its first try)
+Use names whose case forms differ in length or shape: "Straße"/"STRASSE", "ΟΔΟΣ"/"οδοσ" (final sigma), the Kelvin
+sign "K", Turkish "İ". Wherever a tool compares names in Python (`.lower()`, `.casefold()`, exact), its verdict
+must match Anki's (Anki equates "Straße" and "STRASSE" decks, but not "İstanbul" and "istanbul").
+- How to apply: create each name, then its twin, note what Anki returns; give the twin to every tool that takes or filters that kind of name.
+- Found: 2026-11-27: Straße and STRASSE at the Deck Desk -> `list_decks` filter "STRASSE"/"οδοσ" found nothing, fix `76cf303`. Tags: `add_tags` "STRASSE" joins "Straße" but `remove_tags` "strasse" removes nothing (Anki's own matcher; left).
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -329,6 +349,7 @@ After every write tool, compare a snapshot of *other* card attributes (queue, du
   - 2026-11-14: Accent Hunt Tag Sweep, Shuffle Without Neighbours, Flag, Peek, Unflag -> nothing.
   - 2026-11-17: Bystander Boundary Walk -> nothing.
   - 2026-11-25: Neighbour Watch, Description Auditor -> nothing (15 write tools changed only what they named).
+  - 2026-11-27: Neighbour Watch for a Note Type Swap -> nothing.
 
 ### C11. Blank names -> moved to Proven as S17 on 2026-11-19 (earlier tries kept here)
 - Tried:
@@ -345,6 +366,7 @@ is not undoable and silently clears the undo history.
 - Tried: 2026-11-19: (sweep after Typed Ballot Recount) -> confirmed S16's `update_deck_options` find and showed `set_deck_preset` with a new preset did the same (same fix `2b0dcf2`); all other writes are single undo steps (`check_media`, `store_media`, `delete_media` are declared non-undoable).
   - 2026-11-22: Undo Ledger for Every Drawer -> nothing (27 write tools, including the new scratch-collection checks, are one undo step each).
   - 2026-11-24: Preset by Its Badge Number -> nothing (`set_deck_preset` by id is one undo step).
+  - 2026-11-27: Undo Ledger at the Photo Lab, One Rotten Label in the Tag Bag -> found refused media writes kept their empty undo step, fix `89580fc`. Moved to Proven as S22.
 
 ### C16. Parents and children (new 2026-11-20)
 Give `::` hierarchies (deck `Par::Kid::Grand`, tag `med::cardio::ecg`, plus a prefix look-alike `Parallel`/`medic`) to every tool that
@@ -353,6 +375,7 @@ renames, removes, counts or configures by name, and check the children are treat
 - Tried: 2026-11-20: (extra check after the 10 workflows) -> nothing (rename_deck/rename_tag move children, `Parallel`/`medic` untouched; `remove_tags ["med"]` also removes `med::cardio` and `delete_decks` counts named decks, not subdecks: see false alarms).
   - 2026-11-24: Grandchild Preset Inheritance -> nothing (preset on "Par" leaves children and "Parallel"; rename_tag/delete_decks as described).
   - 2026-11-25: Wrong Badge Parade, Negative Index Tag Tree -> nothing.
+  - 2026-11-27: Grandparent by Badge Number, Prefix Twin Tag Pruning, Deepest Grandchild Limits -> nothing.
 
 ### C18. Make Anki say no (new 2026-11-21)
 For each write tool, find an input the tool passes through but Anki's backend refuses (a child of a filtered deck,
@@ -379,6 +402,7 @@ or create one named after the number.
 - Tried: 2026-11-23: (extra check after the 10 workflows) -> nothing (all refused as "not found"; a card id that
   equals its note's id finds the note in `get_notes`: Anki gives both the same timestamp).
   - 2026-11-25: Wrong Badge Parade -> nothing; a card/note-type id as a *string* deck name in `cards_move`/`add_notes` creates a deck named after the number (documented "created if missing"; a deck may be named "2024"; left, ambiguous).
+  - 2026-11-27: Grandparent by Badge Number -> nothing (see false alarms: ids made in one millisecond collide).
 
 ### C21. Pre-check versus Anki's normalizer (new 2026-11-24)
 Wherever a tool checks a name in Python before Anki sees it (`_require_no_filtered_parent` splitting on `::`,
@@ -399,6 +423,9 @@ before the write (check undo afterwards) and with a plain message. Validate by a
 Give every integer argument a value beyond 64 bits (10**30, 2**63): it ends up in SQLite or Anki's protobuf, which raise a raw TypeError/DBError/"Value out of range". Check for a clear refusal or a sensible clamp.
 - How to apply: loop over all tools with `{param: 10**30}` (limits, days, offsets) and list every error that is not a ToolError.
 - Tried: 2026-11-26: Giant Calendar Window -> found `study_stats` days and `review_history` limit crashed raw; fixed by clamping. `get_due_cards`/`cards_flag`/`cards_reposition` still give Anki's "Value out of range" (left).
+
+### C24. Case folding that differs from lower() (new 2026-11-27) -> moved to Proven as S23 on its first try.
+- Tried: 2026-11-27: Straße and STRASSE at the Deck Desk -> found `list_decks` filter, fix `76cf303`.
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -435,6 +462,9 @@ Give every integer argument a value beyond 64 bits (10**30, 2**63): it ends up i
 - 2026-11-24: `test_sidebar_attacks.py` "Explain still works afterwards" failed in about half the local runs, even alone on an idle machine and with tools.py at HEAD; passes on re-run (timing flake, not a tools bug).
 
 - `rename_deck` onto a taken deck name stores "Name+" (Anki's own; the tool reports the real name); `rename_deck` "Chem" to "Chem::Bio::Chem" re-creates the missing parents (Anki's own). `answer_card` on a buried card unburies it (as with suspended). After `cards_edit` set `did` to a filtered deck (raw, "written as given"), `cards_set_due` fails with "home deck is filtered" and loses undo: misuse of the raw tool, not a bug.
+
+- Harness: decks, notes and cards created in the same millisecond share an id, so a note id passed as a deck can "find" a deck (and the preset id 1 is the Default deck's id 1); `time.sleep(0.01)` between creations before testing wrong-kind ids. Unknown arguments are ignored (`study_stats` has `query`, not `deck`; `set_deck_preset` takes `decks`).
+- Arrays of strings given a `None` or a number (`add_tags ["a", 5]`, `delete_media [None]`) fail with a raw TypeError: client error (typed schema), like `tags: "exam"`.
 
 ## How to update this file (each daily run)
 
