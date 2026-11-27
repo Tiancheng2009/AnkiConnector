@@ -236,6 +236,8 @@ check("... and the spaced id made no deck named after it", lambda: str(_other) n
 col.set_deck([e1c], 1); col.decks.remove([col.decks.id_for_name("１")])
 check("deck id given as 1.0 is still Default", lambda: call("cards_move", {"card_ids": [e1c], "deck": 1.0})["deck"] == "Default" or 1/0)
 check("list_decks glob filter is case-insensitive",lambda: [d["name"] for d in call("list_decks", {"filter": "a::*"})] == ["A::B"] or 1/0)
+call("create_deck", {"name": "Straße"}); call("create_deck", {"name": "ΟΔΟΣ"})
+check("list_decks filter finds a deck by the name Anki treats as the same (STRASSE, οδοσ)", lambda: [d["name"] for d in call("list_decks", {"filter": "STRASSE"})] + [d["name"] for d in call("list_decks", {"filter": "οδοσ"})] == ["Straße", "ΟΔΟΣ"] or 1/0)
 
 print("== notes")
 an = lambda notes, **kw: call("add_notes", {"notes": notes, **kw})

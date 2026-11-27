@@ -1105,7 +1105,8 @@ def study_stats(col, a):
 def list_decks(col, a):
     decks = col.decks.all_names_and_ids()
     if a.get("filter"):
-        decks = [d for d in decks if fnmatch.fnmatch(d.name.lower(), a["filter"].lower())]
+        # casefold, not lower: Anki treats "Straße"/"STRASSE" and "ΟΔΟΣ"/"οδοσ" as one deck name.
+        decks = [d for d in decks if fnmatch.fnmatch(d.name.casefold(), a["filter"].casefold())]
     counts: dict[int, Any] = {}
     if a.get("include_stats"):
         def walk(node: Any) -> None:
