@@ -2,11 +2,14 @@
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
 Default: Find matches sends the deck's card text to SapBERT in the cloud (sapbert_client.py, through the relay), which
-compares each card with ALL of AnKing and returns the best AnKing notes with a SapBERT score. There is no switch for it:
+compares each card with ALL of AnKing; the MedCPT cross-encoder there then reads each card together with its top
+AnKing matches, and every match gets a match chance (0-1: the chance the AnKing card tests the same fact; see
+sapbert_client.py for how it was chosen). There is no switch for it:
 SapBERT is always used when sapbert_url is set (the default), and the AIConnector menu item is only clickable while
-the computer can reach the service (setup.py); offline it isn't in the menu at all. Matches are kept from NEW_CUTOFF (0.70); matches already in
-another AnKing subdeck are shown too and start ticked in the "Move to subdeck" column from SUBDECK_CUTOFF (0.90). The folded-away Advanced section changes both cutoffs (for that window only; the
-results update at once, without asking SapBERT again).
+the computer can reach the service (setup.py); offline it isn't in the menu at all. Matches are kept from a match chance
+of NEW_CUTOFF (0.15), as many per card as reach it (no top-3 limit); matches already in another AnKing subdeck are shown
+too and start ticked in the "Move to subdeck" column from SUBDECK_CUTOFF (0.50). The folded-away Advanced section
+changes both cutoffs (for that window only; the results update at once, without asking SapBERT again).
 If SapBERT can't be reached, Find matches says so and matches offline instead:
 
 Works fully offline: Find matches runs in two passes on the bundled data (no network) and never changes the
@@ -24,7 +27,7 @@ into a new subdeck of the AnKing deck with the same name as your deck: matches f
 A card with several AnKing matches gets one table row per match (its text only on the first row, the rest blank
 and shaded), so every row stands for exactly one AnKing note. Every result row whose match has cards that can move gets a "Move to subdeck" checkbox. A match still in the master
 deck starts ticked (it moves, as it always did; untick it to keep it out). A match already in another subdeck starts
-ticked for SapBERT matches scoring SUBDECK_CUTOFF or more, unticked below that and for offline matches. Ticking or
+ticked for SapBERT matches with a match chance of SUBDECK_CUTOFF or more, unticked below that and for offline matches. Ticking or
 unticking only selects the match: nothing moves until "Move to subdeck" is clicked, which then moves the ticked matches
 (out of their subdeck too) into the target subdeck.
 The same click also tidies your own deck (the one you picked): a card of yours that has a matching AnKing card (a
@@ -241,9 +244,10 @@ def sapbert_matches(texts: list[str], lookup: dict[int, str],
     n = len(texts)
     out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
                  lambda: idx.match_cards(texts, top_k=sc.SHORTLIST), systems_of,
-                 progress=(lambda i, total: progress(min(i * sc.MAX_QUERIES, n), n)) if progress else None)
+                 progress=(lambda i, total: progress(n * i // max(1, total), n)) if progress else None)
     found = {"results": out["results"], "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [],
-             "engine": "sapbert", "seconds": out["seconds"]}
+             "engine": "sapbert", "seconds": out["seconds"], "reranked": out.get("reranked", False),
+             "rerank_note": out.get("rerank_note", "")}
     return reselect(found, min_score)
 
 
@@ -257,13 +261,15 @@ def reselect(found: dict, min_score: float | None) -> dict:
             "min_score": cutoff}
 
 
-CUTOFF_RANGE = (0.50, 0.99)   # what the Advanced cutoff boxes allow
+CUTOFF_RANGE = (0.01, 0.99)   # what the Advanced cutoff boxes allow (match chance)
 
 
-# Two cutoffs, each window opening starting at these defaults; the Advanced section changes them for that window only.
-NEW_CUTOFF = 0.70       # a match is kept (shown, and moved if it's in the AnKing master deck) from this score up
-SUBDECK_CUTOFF = 0.90   # a match already in another AnKing subdeck starts ticked to move from this score up; below
-                        # it, it is still shown, unticked (nothing is hidden for being in a subdeck)
+# Two cutoffs on the match chance, each window opening starting at these defaults; the Advanced section changes them
+# for that window only. On hand-judged IIH decks, 0.15 kept as many true matches as the old SapBERT cutoff of 0.70 with
+# a third of the wrong ones; at 0.50, 8 in 10 matches were right.
+NEW_CUTOFF = 0.15       # a match is kept (shown, and moved if it's in the AnKing master deck) from this match chance up
+SUBDECK_CUTOFF = 0.50   # a match already in another AnKing subdeck starts ticked to move from this match chance up;
+                        # below it, it is still shown, unticked (nothing is hidden for being in a subdeck)
 
 
 def notes_in_other_subdecks(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> set[int]:
@@ -366,9 +372,11 @@ def banner(mode: str, why: str = "") -> tuple[str, str]:
             f"background: {bg}; color: {fg}; border-radius: 4px; padding: 6px 8px;")
 
 
-def deck_note(new_cutoff: float, subdeck_cutoff: float) -> str:
-    """The line above the results with the cutoffs in use (this window)."""
-    return f"Scores {new_cutoff:.2f}+ ({subdeck_cutoff:.2f}+ if already in another subdeck)."
+def deck_note(new_cutoff: float, subdeck_cutoff: float, rerank_note: str = "") -> str:
+    """The line above the results with the cutoffs in use (this window), and why matches weren't checked with MedCPT
+    when they weren't (the match chance then comes from SapBERT alone)."""
+    text = f"Match chance {new_cutoff:.2f}+ ({subdeck_cutoff:.2f}+ if already in another subdeck)."
+    return text + (f" Not checked with MedCPT: {rerank_note}." if rerank_note else "")
 
 
 def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
@@ -395,7 +403,8 @@ MOVE_COLUMN = "Move to subdeck"   # extra column: a checkbox on every row whose 
 COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
     "Your card": "One of your notes. A blank cell is another AnKing match for the note above.",
     "Best AnKing match": "The AnKing note that seems to test the same fact.",
-    "Score": "How close the two cards are, from 0 to 1. Closer to 1 = closer match.",
+    "Score": "Online: the match chance, how likely the AnKing card tests the same fact as yours. Offline: how close "
+             "the two cards are. From 0 to 1. Closer to 1 = surer match.",
     "Concept match": "How likely the two cards test the same idea, from 0 to 1 (offline matching only).",
     "System": "The AnKing body system of the match.",
     MOVE_COLUMN: "Ticked: Move to subdeck moves this AnKing note into your deck's subdeck. "
@@ -1136,8 +1145,10 @@ def show_window() -> None:
         box.setToolTip(tip)
         box.setMaximumWidth(90)
         return box
-    new_cutoff = cutoff_box("new_cutoff", NEW_CUTOFF, "Lowest score kept. Higher = fewer, surer matches.")
-    sub_cutoff = cutoff_box("subdeck_cutoff", SUBDECK_CUTOFF, "Matches in another subdeck start ticked from this score.")
+    new_cutoff = cutoff_box("new_cutoff", NEW_CUTOFF, "Lowest match chance kept. Higher = fewer, surer matches; "
+                            "lower = more matches to check.")
+    sub_cutoff = cutoff_box("subdeck_cutoff", SUBDECK_CUTOFF,
+                            "Matches in another subdeck start ticked from this match chance.")
     form.addRow("Cutoff for new matches:", new_cutoff)
     form.addRow("Tick matches already in a subdeck from:", sub_cutoff)
     cutoffs_note = QLabel(CUTOFFS_OFFLINE_NOTE)
@@ -1278,7 +1289,7 @@ def show_window() -> None:
         cutoffs_note.setVisible(not state["cutoffs_apply"])
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
         if found.get("engine") == "sapbert":
-            text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"])
+            text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"], found.get("rerank_note", ""))
         elif state.get("offline_note"):
             text = state["offline_note"] + "\n" + text
         if state["present"]:

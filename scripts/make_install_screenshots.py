@@ -278,7 +278,7 @@ MARKS = {
     "anking-2-window": [("deck", "1", "Click here, pick YOUR deck", ("at", 175, 215)),
                         ("find", "2", "Then click Find matches", ("at", 180, 505))],
     "anking-3-results": [("match", "1", "Your card, and its AnKing match", ("at", 188, 400)),
-                         ("score", "2", "Closer to 1.00 = closer match", ("at", 573, 520))],
+                         ("score", "2", "Match chance: closer to 1 = surer", ("at", 573, 520))],
     "anking-4-move": [("move", "1", "Click Move to subdeck", ("at", 330, 520))],
     "anking-5-confirm": [("yes", "!", "Click Yes (Enter means No)")],
     "anking-6-revert": [("menu", "1", "Click AIConnector"),

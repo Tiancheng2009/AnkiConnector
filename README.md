@@ -179,15 +179,17 @@ The pictures use made-up sample cards. Yours will show your own.
 
 ![Click the box next to Your deck and choose your deck, then click Find matches](docs/install/anking-2-window.png)
 
-5. The results appear. Each row has one of your cards and, next to it, the AnKing card that says the same thing.
-   **Score** shows how close the two are: the closer to 1.00, the closer the match. **No close match** means AnKing
-   has nothing for that card.
+5. The results appear. Each row has one of your cards and, next to it, the AnKing card that tests the same fact.
+   (A card can have more than one match: the extra ones are on the rows below it.) **Score** is the match chance:
+   how likely it is that the AnKing card tests the same fact as yours, from 0 to 1. The closer to 1, the surer the
+   match. **No close match** means AnKing has nothing for that card.
 
-![The results: your card, the AnKing card that matches it, and a score](docs/install/anking-3-results.png)
+![The results: your card, the AnKing card that matches it, and its match chance](docs/install/anking-3-results.png)
 
 Nothing has changed yet: finding matches only looks at your cards. If you like the results:
 
-6. Click **Move to subdeck**.
+6. Each matched AnKing card has a tick box in the **Move to subdeck** column. Untick any card you want to leave
+   where it is. Then click **Move to subdeck** at the bottom.
 
 ![Click Move to subdeck](docs/install/anking-4-move.png)
 
@@ -228,17 +230,20 @@ needs an internet connection: while Anki can't reach the matching service the me
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
 2. Click **Find matches**. A banner at the top of the window always says which way it matches:
    - **Online (green):** each of your cards is compared with *all* of AnKing by SapBERT, a biomedical meaning
-     model, on the add-on's own service (always used; there's no switch). The Score column is SapBERT's (about a
-     minute for a 2,400-card deck). Your deck's card text is sent to that service, which keeps nothing.
-     Matches scoring **0.70** and up are kept. AnKing cards already in another AnKing subdeck are shown too, with a
-     box in the **Move to subdeck** column: ticked from **0.90**, unticked below. Move to subdeck moves the ticked
-     ones too; change the ticks as you like.
+     model, on the add-on's own service (always used; there's no switch). There MedCPT, a second medical model,
+     then reads each card together with its top AnKing matches, and the Score column is the **match chance**: how
+     likely (0 to 1) the AnKing card tests the same fact as yours (about a minute for a 2,400-card deck). If the
+     service can't run MedCPT, the match chance comes from SapBERT alone and the window says so. Your deck's card
+     text is sent to that service, which keeps nothing. Every match with a match chance of **0.15** and up is kept
+     (no limit per card). AnKing cards already in another AnKing subdeck are shown too, with a box in the **Move to
+     subdeck** column: ticked from **0.50**, unticked below. Move to subdeck moves the ticked ones too; change the
+     ticks as you like.
    - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so these
      results come from the offline matcher. Click Find matches again once you're back online.
    - **Offline (grey):** only when SapBERT isn't set up (`sapbert_url` empty); nothing leaves your computer.
 
    **Advanced** (bottom right, folded away) lets you change both numbers for this window (the results update at
-   once; the next window starts at 0.70 / 0.90 again). They only steer online matching, so offline they're greyed
+   once; the next window starts at 0.15 / 0.50 again). They only steer online matching, so offline they're greyed
    out with a note saying so.
 
    Offline, matching runs in two passes:

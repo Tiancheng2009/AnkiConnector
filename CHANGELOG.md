@@ -2,7 +2,17 @@
 
 Each version's section becomes the "What's new" part of its GitHub release.
 
-## Unreleased
+## 0.2.4
+
+- **Find matching AnKing cards finds the right cards with far less pruning.** Each match now has a **match chance**
+  (0 to 1: how likely the AnKing card tests the same fact as yours) instead of SapBERT's closeness score. The matching
+  service's new second reader (MedCPT, trained on PubMed searches) reads your card and each of its top AnKing matches
+  together, and each match is judged against your card's other matches and your deck's other cards. On hand-checked
+  IIH Exam 2 decks it showed about half as many matches as the old 0.70 cutoff, a third as many wrong ones, and found
+  a right match for more cards. There is no "top 3" limit: every match above the cutoff is kept. Defaults: keep from
+  0.15, tick matches already in another subdeck from 0.50 (both still in **Advanced**).
+
+## 0.2.3
 
 - **New: Head gestures (AIConnector > Head gestures).** Review by nodding or turning your head in front of your
   computer's camera, on Windows, macOS and Linux. By default any gesture shows the answer, then turn left = Again,
