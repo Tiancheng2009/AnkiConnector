@@ -348,13 +348,18 @@ def call(name: str, args: dict, app: str = "An AI app") -> Any:
         return t.fn(col, args)
     # Merge everything this call changes into one undo step.
     pos = col.add_custom_undo_entry(f"AI assistant: {name}")
+    refused = True
     try:
-        return t.fn(col, args)
+        out = t.fn(col, args)
+        refused = False
+        return out
     finally:
         with contextlib.suppress(Exception):
             # A call that changed nothing (refused before touching anything) left only its empty entry on top; drop it,
-            # or the next undo would "undo" that nothing and leave the real change standing.
-            if name not in NO_UNDO_WRITES and col.undo_status().last_step == pos:
+            # or the next undo would "undo" that nothing and leave the real change standing. A media write keeps its
+            # entry when it ran (its file change can't be undone), but not when it was refused.
+            if (name not in NO_UNDO_WRITES or (refused and name not in RAW_TOOLS)) \
+                    and col.undo_status().last_step == pos:
                 col.undo()
             else:
                 col.merge_undo_entries(pos)

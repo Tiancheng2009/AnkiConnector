@@ -40,6 +40,12 @@ check("refused write fails", lambda: call("add_tags", {"note_ids": [999], "tags"
 check("a refused write leaves no undo step of its own", lambda: (col.undo_status().undo == "AI assistant: add_tags") or 1/0)
 call("undo", {})
 check("undo after them reverts the last real change", lambda: ("keep_me" not in col.get_note(e1.id).tags) or 1/0)
+call("add_tags", {"note_ids": [e1.id], "tags": ["keep_me2"]})
+check("refused store_media fails", lambda: call("store_media", {"filename": "a.png"}), "Pass data_base64")
+check("refused store_media (missing file) fails", lambda: call("store_media", {"filename": "a.png", "path": "/no/such/file.png"}), "No file at")
+check("refused media writes leave no undo step of their own", lambda: (col.undo_status().undo == "AI assistant: add_tags") or 1/0)
+call("undo", {})
+check("undo after them reverts the last real change", lambda: ("keep_me2" not in col.get_note(e1.id).tags) or 1/0)
 
 _tn = col.new_note(col.models.by_name("Basic")); _tn["Front"] = "tagtype"; col.add_note(_tn, 1)
 check("update_notes add_tags [None] refused, no 'None' tag", lambda: call("update_notes", {"updates": [{"note_id": _tn.id, "add_tags": [None]}]}), "must be text")
