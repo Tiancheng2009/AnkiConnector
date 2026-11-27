@@ -4,6 +4,15 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Find matching AnKing cards finds the right cards with far less pruning.** Each match now has a **match chance**
+  (0 to 1: how likely the AnKing card tests the same fact as yours) instead of SapBERT's closeness score. The matching
+  service's new second reader (MedCPT, trained on PubMed searches) reads your card and each of its top AnKing matches
+  together, and each match is judged against your card's other matches and your deck's other cards. On hand-checked
+  IIH Exam 2 decks it showed about half as many matches as the old 0.70 cutoff, a third as many wrong ones, and found
+  a right match for more cards. There is no "top 3" limit: every match above the cutoff is kept. Defaults: keep from
+  0.15, tick matches already in another subdeck from 0.50 (both still in **Advanced**). Until the matching service is
+  updated, the match chance comes from SapBERT alone and the window says so.
+
 - **Find matching AnKing cards: the "Move to subdeck" checkbox is now on every matched AnKing card**, not only those
   already in a subdeck. A match still in the master deck starts ticked (it moves, as before); untick it to keep it out
   of the move. Matches already in another subdeck keep their score-based default. Nothing moves until you click
