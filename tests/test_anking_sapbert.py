@@ -3,8 +3,9 @@ collection, against a SapBERT service on this computer that holds an AnKing inde
 
 - With sapbert_url set, SapBERT is always used (there is no switch): Find matches sends the deck to SapBERT
   (whole-AnKing search) and shows its matches and scores, so Move to subdeck works on them.
-- Two cutoffs, in the folded-away Advanced section: matches are kept from 0.70; matches already in another subdeck
-  are shown too, and start ticked to move from 0.90. Changing them updates the results without asking SapBERT again, and each
+- The service's MedCPT cross-encoder reads each card with its top matches; the window keeps matches by match chance.
+- Two cutoffs, in the folded-away Advanced section: matches are kept from a match chance of 0.15; matches already in
+  another subdeck are shown too, and start ticked to move from 0.50. Changing them updates the results without asking SapBERT again, and each
   window opening starts at the defaults again.
 - Service down: says so and matches offline instead.
 - No sapbert_url: offline as before.
@@ -84,10 +85,13 @@ def embed(texts):  # stand-in for SapBERT: word overlap
         for w in t.lower().replace("+", " ").replace("/", " ").split():
             out[i, int(hashlib.md5(w.strip(".,").encode()).hexdigest(), 16) % 256] += 1
     return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+def cross(pairs):  # stand-in for the MedCPT cross-encoder: shared words, on MedCPT's scale
+    words = lambda t: {w.strip(".,") for w in t.lower().replace("+", " ").replace("/", " ").split()}
+    return np.array([len(words(a) & words(b)) * 2.0 - 6 for a, b in pairs], dtype=np.float32)
 ids = list(anking_text)
 index = service.AnkingIndex(np.array(ids), embed([service.clean(anking_text[i]) for i in ids]), "test index")
 requests_seen = []
-Base = service.make_handler(embed, "k3y", index)
+Base = service.make_handler(embed, "k3y", index, cross)
 class Watching(Base):
     def do_POST(self):
         requests_seen.append(self.path); super().do_POST()
@@ -158,7 +162,6 @@ def with_sapbert(p, seen):
     seen["cutoff_default"] = (p["cutoff"].value(), p["sub"].value())
     p["advanced"].click(); app.processEvents()
     seen["cutoff_shown"] = p["cutoff"].isVisible() and p["sub"].isVisible()
-    p["cutoff"].setValue(0.5)   # the stand-in model's word-overlap scores run lower than SapBERT's
     seen["banner_before"] = p["banner"]()
     find(p)
     seen["banner_after"] = p["banner"]()
@@ -173,7 +176,7 @@ def with_sapbert(p, seen):
     seen["high"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
     seen["high_headline"] = p["headline"]()
     seen["high_move"] = p["buttons"]["Move to subdeck"].isEnabled()
-    p["cutoff"].setValue(0.5); app.processEvents()
+    p["cutoff"].setValue(0.15); app.processEvents()
     seen["low"] = [p["table"].item(r, 1).text() for r in range(p["table"].rowCount())]
     seen["requests_for_cutoff"] = len(requests_seen) - n
     seen["saved"] = "sapbert_min_score" in config
@@ -184,8 +187,8 @@ def with_sapbert(p, seen):
 seen = open_window(with_sapbert)
 check("no switch for SapBERT: it is simply used", seen["no_switch"])
 check("the cutoffs are folded away under Advanced", seen["cutoff_folded"])
-check("default cutoffs: 0.70 to keep a match, 0.90 to tick one already in a subdeck",
-      seen["cutoff_default"] == (0.70, 0.90))
+check("default cutoffs: match chance 0.15 to keep a match, 0.50 to tick one already in a subdeck",
+      seen["cutoff_default"] == (0.15, 0.50))
 check("Advanced unfolds to show both cutoffs", seen["cutoff_shown"])
 check("banner: Online, and says card text is sent",
       seen["banner_before"].startswith("<b>Online") and "Card text is sent" in seen["banner_before"])
@@ -193,9 +196,9 @@ check("banner still says Online after a SapBERT search", seen["banner_after"].st
 check("the offline-only Concept match column is hidden for SapBERT results", seen["concept_hidden"])
 check("cutoff 0.99: the matches drop out at once; Move to subdeck stays on only to unsuspend your unmatched cards",
       all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
-      and seen["high_move"] and "Scores 0.99+" in seen["high_headline"]
+      and seen["high_move"] and "Match chance 0.99+" in seen["high_headline"]
       and "unsuspends your unmatched cards" in seen["high_headline"])
-check("cutoff back to 0.50: they come back, each AnKing note on its own row",
+check("cutoff back to 0.15: they come back, each AnKing note on its own row",
       {t.split("\n")[0] for t in seen["low"][:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}
       and seen["low"][2].split("\n")[0] == af.plain(anking_text[lithium_true]))
 check("changing the cutoff doesn't ask SapBERT again", seen["requests_for_cutoff"] == 0)
@@ -203,11 +206,15 @@ check("the cutoffs aren't written to the add-on's config (each window starts at 
 check("image occlusion ids aren't shown as card text",
       af.plain("804ebe4b7bdc446089cd6ca5c1e1e32b-ao-1 Lymph Node - Paracortex") == "Lymph Node - Paracortex")
 check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
-check("the headline says which cutoffs are in use",
-      "Scores 0.50+ (0.90+ if already in another subdeck)." in seen["headline"])
+check("the headline says which cutoffs are in use, and the matches were checked with MedCPT",
+      "Match chance 0.15+ (0.50+ if already in another subdeck)." in seen["headline"]
+      and "Not checked with MedCPT" not in seen["headline"])
+check("Find matches asked the reranker too", requests_seen.count("/match") >= 2)
 rows = seen["rows"]
-check("digoxin card: its two AnKing cards, one per row, each with a SapBERT score",
-      {r[1] for r in rows[:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])} and all(float(r[2]) >= 0.5 for r in rows[:2]))
+check("digoxin card: its two AnKing cards, one per row, each with a match chance",
+      {r[1] for r in rows[:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])} and all(float(r[2]) >= 0.15 for r in rows[:2]))
+check("same-topic AnKing cards testing something else (ouabain, lithium as a mood stabilizer) aren't shown",
+      not {af.plain(anking_text[dig[0]]), af.plain(anking_text[lit[0]])} & {r[1] for r in rows})
 check("... the card's text is on the first row only; the second is blank filler",
       rows[0][0] != "" and rows[1][0] == "" and rows[2][0] != "")
 check("lithium card: its AnKing card", rows[2][1] == af.plain(anking_text[lithium_true]))
@@ -224,7 +231,6 @@ col.set_deck(lithium_cards, renal)    # moved there earlier, for another deck of
 def in_subdeck(p, seen):
     seen["reopened"] = (p["cutoff"].value(), p["sub"].value())
     p["advanced"].click(); app.processEvents()
-    p["cutoff"].setValue(0.5)
     p["sub"].setValue(0.99)
     find(p)
     t = p["table"]
@@ -266,7 +272,7 @@ def in_subdeck(p, seen):
     p["buttons"]["Move to subdeck"].click(); app.processEvents()
     seen["after_retick"] = {c for cs in plans_seen[-1]["move"].values() for c in cs} if plans_seen else None
 seen = open_window(in_subdeck)
-check("reopening the window starts at the default cutoffs again", seen["reopened"] == (0.70, 0.90))
+check("reopening the window starts at the default cutoffs again", seen["reopened"] == (0.15, 0.50))
 check("below the subdeck cutoff, a match already in another subdeck is still shown, with its box unticked",
       af.plain(anking_text[lithium_true]) in seen["strict"] and seen["strict_box"])
 check("... and Move to subdeck leaves it where it is", seen["strict_moved"][0] == set()
@@ -280,6 +286,22 @@ check("Move to subdeck takes the ticked match along with the master-deck ones",
       seen["ticked_moved"] == set(lithium_cards) and {digoxin_true, digoxin_also} <= seen["master_moved"])
 col.set_deck(lithium_cards, ak)
 before = snapshot()
+
+print("== a service deployed before the reranker: SapBERT-only match chance, and says so")
+old_srv = ThreadingHTTPServer(("127.0.0.1", 0), service.make_handler(embed, "k3y", index))
+threading.Thread(target=old_srv.serve_forever, daemon=True).start()
+config["sapbert_url"] = f"http://127.0.0.1:{old_srv.server_address[1]}"
+def no_reranker(p, seen):
+    find(p)
+    seen["headline"] = p["headline"]()
+    t = p["table"]
+    seen["texts"] = [t.item(r, 1).text() for r in range(t.rowCount())]
+seen = open_window(no_reranker)
+check("the headline says matches weren't checked with MedCPT", "Not checked with MedCPT" in seen["headline"]
+      and "Match chance 0.15+" in seen["headline"])
+check("... and the matches still come (from SapBERT alone)", af.plain(anking_text[lithium_true]) in seen["texts"])
+old_srv.shutdown(); old_srv.server_close()
+config["sapbert_url"] = URL
 
 print("== service down: offline, and says why")
 srv.shutdown(); srv.server_close()
@@ -330,9 +352,9 @@ def not_set_up(p, seen):
 seen = open_window(not_set_up)
 check("no request to SapBERT", seen["calls"] == 0)
 check("offline results show the Concept match column", not seen["concept_hidden"])
-check("the defaults: keep from 0.70, tick subdeck matches from 0.90", (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.70, 0.90))
+check("the defaults: keep from 0.15, tick subdeck matches from 0.50", (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.15, 0.50))
 check("banner: Offline, nothing is sent", seen["banner"].startswith("<b>Offline.") and "nothing is sent" in seen["banner"])
-check("offline results", "Scores 0." not in seen["headline"] and "unavailable" not in seen["headline"]
+check("offline results", "Match chance 0." not in seen["headline"] and "unavailable" not in seen["headline"]
       and "matched" in seen["headline"])
 check("the collection is still unchanged", snapshot() == before)
 
