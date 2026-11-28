@@ -828,6 +828,8 @@ def add_notes(col, a):
       {"updates": {"type": "array", "items": {"type": "object"}, "description": "Updates to apply."}},
       required=("updates",), writes=True)
 def update_notes(col, a):
+    if not a["updates"]:  # like the other note tools: an empty list is a mistake, and would leave an empty undo step
+        raise ToolError("Pass at least one update.")
     notes: dict[int, Any] = {}
     for u in a["updates"]:
         # Two updates for one note edit the same copy; separate copies would undo each other's changes when saved.
@@ -1146,6 +1148,8 @@ def rename_deck(col, a):
 @tool("delete_decks", "Delete decks, their subdecks and ALL cards in them.",
       {"decks": STRS("Deck names or ids.")}, required=("decks",), destructive=True)
 def delete_decks(col, a):
+    if not a["decks"]:
+        raise ToolError("Pass at least one deck.")
     dids = list(dict.fromkeys(_deck_id(col, d) for d in a["decks"]))  # "Bio" and "bio" are one deck
     out = col.decks.remove(dids)
     return {"deleted_decks": len(dids), "cards_deleted": getattr(out, "count", None)}
@@ -1707,6 +1711,8 @@ def get_media(col, a):
 @tool("delete_media", "Move media files to Anki's media trash.", {"filenames": STRS("File names.")},
       required=("filenames",), destructive=True)
 def delete_media(col, a):
+    if not a["filenames"]:
+        raise ToolError("Pass at least one file name.")
     folder = col.media.dir()
     existing, not_found = [], []
     for f in a["filenames"]:

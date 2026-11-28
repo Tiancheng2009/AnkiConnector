@@ -542,6 +542,11 @@ for bad in ("", "/", "*"):  # Anki cleans these to nothing and then fails to wri
     check(f"store_media name {bad!r} refused plainly", lambda: call("store_media", {"filename": bad, "data_base64": "eA=="}), "not a usable file name")
 for bad in ("", ".", "..", "a/"):  # these all point at the media folder itself
     check(f"get_media name {bad!r} is 'No media file'", lambda: call("get_media", {"filename": bad}), "No media file")
+call("add_tags", {"note_ids": [nid0], "tags": ["emptylist"]}) if (nid0 := col.find_notes("")[0]) else None
+for tname, targs, msg in (("update_notes", {"updates": []}, "at least one update"), ("delete_decks", {"decks": []}, "at least one deck"),
+                          ("delete_media", {"filenames": []}, "at least one file name")):
+    check(f"{tname} with an empty list is refused", lambda: call(tname, targs), msg)
+    check(f"{tname} refusal leaves the earlier write undoable", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 call("delete_media", {"filenames": ["up.png"]})
 check("delete_media removes the file from media", lambda: ("up.png" not in os.listdir(mdir)) or 1/0)
 check("list_media pattern", lambda: all(f.endswith(".png") for f in call("list_media", {"pattern": "*.PNG"})["files"]) or 1/0)
