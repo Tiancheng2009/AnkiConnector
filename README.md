@@ -472,7 +472,8 @@ When remote access is on, the add-on keeps one WebSocket open to the **AIConnect
 - The connection costs almost nothing while idle: the relay uses Cloudflare's WebSocket hibernation (no charge
   for waiting), and the add-on's once-a-minute "ping" is answered by Cloudflare without waking the relay. Each
   request from ChatGPT or Claude costs about one relay request. The add-on reconnects by itself after network
-  drops; if a second copy of Anki connects with the same address, the first one stops instead of fighting.
+  drops; if a second copy of Anki connects with the same address, the first one pauses instead of fighting
+  and takes the address back once the other copy closes.
 - The relay only passes messages along; it keeps no content, and it answers "Anki isn't open" when the add-on
   isn't connected. Limits: 120 requests a minute per address, 1 MB per message, 10 new addresses an hour per
   network.
