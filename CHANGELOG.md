@@ -2,7 +2,7 @@
 
 Each version's section becomes the "What's new" part of its GitHub release.
 
-## Unreleased
+## 0.2.5
 
 - **Your ChatGPT/Claude address stays the same.** Add it once: when the connection breaks (no internet, the
   computer slept, a Wi-Fi sign-in page or firewall got in the way, the relay had a bad moment), Anki keeps the
