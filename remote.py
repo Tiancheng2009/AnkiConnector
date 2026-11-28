@@ -36,6 +36,8 @@ PING_EVERY = 60                   # seconds between keep-alive pings (answered b
 PONG_WAIT = 10                    # seconds to wait for "pong" (Cloudflare answers it at once) before reconnecting
 WAKE_GAP = 40                     # a pause this long in the loop below means the computer slept: reconnect at once
 RETRY_MAX = 15                    # longest wait between reconnect attempts, so Anki is back soon after the network is
+RETRY_SLOW = 300                  # when the relay refused this address or another Anki holds it: check again this often
+REFRESH_GRACE = 300               # seconds a used refresh token still works, in case its answer was lost on the way
 KNOWN_APPS = {"chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "openai.com": "ChatGPT",
               "claude.ai": "Claude", "claude.com": "Claude"}
 
@@ -131,15 +133,16 @@ def _changed() -> None:
 
 def register(relay_url: str, http: Any) -> dict:
     """Get this install's own address from the relay (once; it then stays the same)."""
+    relay_url = relay_url.strip().rstrip("/")
     with _lock:
         state = load_state()
-        if state.get("base") and state.get("relay") == relay_url.rstrip("/"):
+        if state.get("base") and state.get("relay") == relay_url:
             return state
-        r = http.post(relay_url.rstrip("/") + "/api/register", timeout=20)
+        r = http.post(relay_url + "/api/register", timeout=20)
         if r.status_code != 201:
             raise RuntimeError(f"The relay refused to create an address (HTTP {r.status_code}).")
         data = r.json()
-        state = {"relay": relay_url.rstrip("/"), "id": data["id"], "secret": data["secret"], "base": data["base"],
+        state = {"relay": relay_url, "id": data["id"], "secret": data["secret"], "base": data["base"],
                  "clients": {}, "codes": {}, "tokens": {}}
         save_state(state)
     _changed()
@@ -150,6 +153,10 @@ def register(relay_url: str, http: Any) -> dict:
 
 class Closed(Exception):
     pass
+
+
+class AddressRefused(Exception):
+    """The relay itself said it doesn't know this address or its secret (not a proxy, portal or hiccup)."""
 
 
 class WebSocket:
@@ -183,12 +190,34 @@ class WebSocket:
         head = self._read_until(b"\r\n\r\n", limit=16384).decode("latin-1")
         status = int(head.split(" ", 2)[1]) if head.startswith("HTTP/") else 0
         if status != 101:
+            error = self._error_of(head)
             self.sock.close()
-            raise PermissionError(status) if status in (401, 403, 404) else ConnectionError(f"HTTP {status}")
+            # Only the relay's own JSON answer means the address is really refused. A 401/403/404 from anything
+            # else on the way (a Wi-Fi sign-in page, a firewall, a moment of trouble at Cloudflare) is just
+            # network trouble: keep the address and try again.
+            if (status, error) in ((401, "unauthorized"), (404, "unknown address")):
+                raise AddressRefused(error)
+            raise ConnectionError(f"HTTP {status}")
         accept = next((l.split(":", 1)[1].strip() for l in head.split("\r\n") if l.lower().startswith("sec-websocket-accept:")), "")
         if accept != base64.b64encode(hashlib.sha1((key + self.GUID).encode()).digest()).decode():
             self.sock.close()
             raise ConnectionError("bad WebSocket handshake")
+
+    def _error_of(self, head: str) -> str:
+        """The "error" of a short JSON answer that came instead of the WebSocket, or ""."""
+        try:
+            fields = {l.split(":", 1)[0].strip().lower(): l.split(":", 1)[1].strip()
+                      for l in head.split("\r\n")[1:] if ":" in l}
+            if "json" not in fields.get("content-type", ""):
+                return ""
+            n = int(fields.get("content-length", "0"))
+            if not 0 < n <= 4096:
+                return ""
+            self.sock.settimeout(5)
+            error = json.loads(self._read(n)).get("error")
+            return error if isinstance(error, str) else ""
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _read_until(self, marker: bytes, limit: int) -> bytes:
         while marker not in self.buf:
@@ -289,11 +318,16 @@ def _ws_url(state: dict) -> str:
 # ---------------------------------------------------------------- the background connection
 
 class RelayClient:
-    """Keeps one WebSocket open to the relay and answers each request on its own thread."""
+    """Keeps one WebSocket open to the relay and answers each request on its own thread.
+
+    The address never changes by itself: whatever goes wrong (no network, the computer slept, the relay had a bad
+    moment, another copy of Anki held the address for a while), this keeps the same address and keeps trying until
+    it's back. Only "Get a new address" in the window makes a new one."""
 
     connect = WebSocket   # replaceable in tests
 
     def __init__(self, http: Any = None) -> None:
+        self.http = http
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
         self.ws: Any = None
@@ -302,10 +336,12 @@ class RelayClient:
         self.connected_at: float | None = None   # when the current connection came up (epoch seconds)
 
     def start(self) -> None:
-        if self.thread and self.thread.is_alive():
+        if self.thread and self.thread.is_alive() and not self.stop_event.is_set():
             return
-        self.stop_event.clear()
-        self.thread = threading.Thread(target=self._run, name="aiconnector-relay", daemon=True)
+        # A thread that was just told to stop may still be finishing (it notices within seconds). Start a fresh one
+        # with its own stop signal instead of returning early, or turning it off and on again would leave it off.
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._run, args=(self.stop_event,), name="aiconnector-relay", daemon=True)
         self.thread.start()
 
     def stop(self) -> None:
@@ -315,52 +351,84 @@ class RelayClient:
             ws.close()
         self._set("off")
 
-    def _set(self, status: str, error: str = "") -> None:
+    def _set(self, status: str, error: str = "", stop: threading.Event | None = None) -> None:
+        if stop is not None and stop is not self.stop_event:
+            return                   # an old thread that was stopped: it no longer speaks for the connection
         if status != "online":
             self.connected_at = None
         if (status, error) != (self.status, self.error):
             self.status, self.error = status, error
             _changed()
 
-    def _run(self) -> None:
+    def _someone_else_online(self, state: dict) -> bool:
+        """Is another copy of Anki answering on this address right now? (The relay says "offline" if not.)"""
+        if self.http is None:
+            return False
+        try:
+            r = self.http.post(f"{state['base']}/mcp", json={}, timeout=20)
+        except Exception:  # noqa: BLE001 - can't tell; connecting will show whether the network works
+            return False
+        return r.status_code != 503
+
+    def _run(self, stop: threading.Event) -> None:
         delay = 1
-        self._set("connecting")
-        while not self.stop_event.is_set():
+        self._set("connecting", stop=stop)
+        while not stop.is_set():
             state = load_state()
             if not state.get("base"):
-                self._set("error", "No address yet.")
+                self._set("error", "No address yet.", stop)
                 return
+            ws, paused = None, None
             try:
-                self.ws = self.connect(_ws_url(state), {"Authorization": f"Bearer {state['secret']}",
-                                                        "User-Agent": "AIConnector-Anki"})
+                ws = self.connect(_ws_url(state), {"Authorization": f"Bearer {state['secret']}",
+                                                   "User-Agent": "AIConnector-Anki"})
+                if stop.is_set():
+                    break
+                self.ws = ws
                 self.connected_at = time.time()
-                self._set("online")
+                self._set("online", stop=stop)
                 delay = 1
-                self._serve(state, self.ws)
-            except PermissionError:
-                self._set("error", "The relay no longer knows this address. Get a new address.")
-                return
+                self._serve(state, ws, stop)
+            except AddressRefused:
+                # The relay itself says it doesn't know this address. Keep it anyway and check now and then: if the
+                # relay was only confused it comes back by itself, and ChatGPT/Claude never need a new address.
+                self._set("error", "The relay no longer knows this address. Retrying every few minutes; if it keeps "
+                          "happening, click Get a new address.", stop)
+                paused = "refused"
             except Closed as e:
-                if "replaced" in str(e):   # another Anki connected with this address; don't fight over it
-                    self._set("error", "Another copy of Anki is using this address, so this one stopped.")
-                    return
-                if self.stop_event.is_set():
+                if stop.is_set():
                     break
-                self._set("connecting", "Lost the connection to the relay; reconnecting.")
+                if "replaced" in str(e):
+                    # Another copy of Anki connected with this address. Don't fight over it, but take it back once
+                    # that copy is closed, so the address keeps working on whichever computer has Anki open.
+                    self._set("error", "Another copy of Anki is using this address, so this one is paused. It takes "
+                              "over by itself once the other copy closes.", stop)
+                    paused = "replaced"
+                else:
+                    self._set("connecting", "Lost the connection to the relay; reconnecting.", stop)
             except Exception as e:  # noqa: BLE001 - network trouble: wait and retry
-                if self.stop_event.is_set():
+                if stop.is_set():
                     break
-                self._set("connecting", f"Can't reach the relay ({type(e).__name__}); retrying.")
+                self._set("connecting", f"Can't reach the relay ({type(e).__name__}); retrying.", stop)
             finally:
-                ws, self.ws = self.ws, None
+                if self.ws is ws:
+                    self.ws = None
                 if ws is not None:
                     ws.close()
-            self.stop_event.wait(delay)
-            delay = min(delay * 2, RETRY_MAX)
+            if paused == "refused":
+                stop.wait(RETRY_SLOW)
+                delay = 1
+            elif paused == "replaced":
+                while not stop.wait(RETRY_SLOW) and self._someone_else_online(state):
+                    pass
+                delay = 1
+            else:
+                stop.wait(delay)
+                delay = min(delay * 2, RETRY_MAX)
 
-    def _serve(self, state: dict, ws: Any) -> None:
+    def _serve(self, state: dict, ws: Any, stop: threading.Event) -> None:
         last_ping, waiting_since, last_turn = time.time(), None, time.time()
-        while not self.stop_event.is_set():
+        while not stop.is_set():
             now = time.time()
             # This loop comes round at least every 5 s. A much longer pause means the computer was asleep: the
             # connection is almost certainly dead even though nothing said so, and the relay is holding requests
@@ -573,7 +641,10 @@ def _token(headers: dict, body: bytes) -> tuple[int, dict, bytes]:
                     or old["client_id"] not in state.get("clients", {}) \
                     or (form.get("client_id") and form["client_id"] != old["client_id"]):
                 return _json({"error": "invalid_grant"}, 400)
-            state["tokens"].pop(_hash(form["refresh_token"]))   # refresh tokens are single use
+            # A used refresh token stops working soon, not at once: if the connection broke while its answer was
+            # on the way, ChatGPT/Claude still hold only the old one and try it again. Ending it at once would make
+            # them sign in again from scratch every time that happens.
+            old["expires"] = min(old["expires"], _now() + REFRESH_GRACE)
             out = _issue(state, old["client_id"])
         else:
             return _json({"error": "unsupported_grant_type"}, 400)

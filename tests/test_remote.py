@@ -205,7 +205,12 @@ try:
                                              headers={"Authorization": "Bearer made-up"}).status_code == 401)
     r2 = tok({"grant_type": "refresh_token", "refresh_token": refresh, "client_id": cid})
     check("refresh gives new tokens", r2.status_code == 200 and r2.json()["access_token"] != access)
-    check("a refresh token works only once", tok({"grant_type": "refresh_token", "refresh_token": refresh}).status_code == 400)
+    check("a used refresh token still works for a moment (its answer may have been lost when the connection broke)",
+          tok({"grant_type": "refresh_token", "refresh_token": refresh}).status_code == 200)
+    real_now = remote._now
+    remote._now = lambda: real_now() + remote.REFRESH_GRACE + 5
+    check("but not after that", tok({"grant_type": "refresh_token", "refresh_token": refresh}).status_code == 400)
+    remote._now = real_now
     access2 = r2.json()["access_token"]
 
     print("== removing an app")
@@ -310,16 +315,26 @@ try:
           client.ws is not before and client.status == "online")
     check("and calls work right away", http.post(addr, json={"jsonrpc": "2.0", "id": 15, "method": "tools/list"},
                                                  headers=H2).status_code == 200)
+    remote.RETRY_SLOW = 1                       # a paused Anki checks every second in this test (normally every few minutes)
     second = remote.RelayClient(http); second.start()
     for _ in range(100):
         time.sleep(0.1)
         if client.status == "error" and second.status == "online":
             break
-    check("a second Anki on the same address takes over; the first stops instead of fighting",
+    check("a second Anki on the same address takes over; the first pauses instead of fighting",
           client.status == "error" and "Another copy of Anki" in client.error and second.status == "online")
     check("and requests reach the new one", http.post(addr, json={"jsonrpc": "2.0", "id": 12, "method": "tools/list"},
                                                       headers=H2).status_code == 200)
-    client = second
+    time.sleep(2.5)
+    check("while the second one is open, the first stays paused", client.status == "error" and second.status == "online")
+    second.stop()
+    for _ in range(100):
+        time.sleep(0.1)
+        if client.status == "online":
+            break
+    remote.RETRY_SLOW = 300
+    check("once the second one closes, the first takes the same address back by itself", client.status == "online"
+          and http.post(addr, json={"jsonrpc": "2.0", "id": 16, "method": "tools/list"}, headers=H2).status_code == 200)
 
     print("== Connection Status, for real")
     diag = load("diagnostics")

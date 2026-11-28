@@ -273,6 +273,11 @@ def show_connect_window() -> None:
     copy.setAutoDefault(False)
     row.addWidget(copy)
     on_layout.addLayout(row)
+    keeps = QLabel("This address stays the same, even after restarts or a lost connection: add it once, and Anki "
+                   "reconnects by itself.")
+    keeps.setWordWrap(True)
+    keeps.setStyleSheet("color: gray")
+    on_layout.addWidget(keeps)
     steps = []                           # one label per app, added straight to the window so each wraps properly
     for text in ("<b>For Claude:</b> Settings &gt; Connectors &gt; Add custom connector. Name it Anki, paste your "
                  "address, click Add.",
