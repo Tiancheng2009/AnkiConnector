@@ -538,6 +538,10 @@ check("download at the size limit accepted", lambda: sm("http://public.example/x
 big = os.path.join(os.path.dirname(tmp), os.path.basename(tmp) + "_big.png"); open(big, "wb").write(b"x" * 11)
 check("oversized local file refused", lambda: call("store_media", {"filename": "b.png", "path": big}), "larger than")
 tools.MAX_MEDIA_BYTES, socket.getaddrinfo, requests.get = real_max, real_gai, real_get
+for bad in ("", "/", "*"):  # Anki cleans these to nothing and then fails to write the media folder itself
+    check(f"store_media name {bad!r} refused plainly", lambda: call("store_media", {"filename": bad, "data_base64": "eA=="}), "not a usable file name")
+for bad in ("", ".", "..", "a/"):  # these all point at the media folder itself
+    check(f"get_media name {bad!r} is 'No media file'", lambda: call("get_media", {"filename": bad}), "No media file")
 call("delete_media", {"filenames": ["up.png"]})
 check("delete_media removes the file from media", lambda: ("up.png" not in os.listdir(mdir)) or 1/0)
 check("list_media pattern", lambda: all(f.endswith(".png") for f in call("list_media", {"pattern": "*.PNG"})["files"]) or 1/0)

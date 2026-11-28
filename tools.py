@@ -1681,7 +1681,12 @@ def store_media(col, a):
         data = _download(a["url"])
     else:
         raise ToolError("Pass data_base64, path or url.")
-    return {"filename": col.media.write_data(a["filename"], data), "bytes": len(data)}
+    try:
+        stored = col.media.write_data(a["filename"], data)
+    except anki.errors.BackendIOError:
+        # Anki cleans the name ("", "/", "*" become nothing) and then tries to write to the media folder itself.
+        raise ToolError(f"{a['filename']!r} is not a usable file name. Give a name with at least one letter or digit.")
+    return {"filename": stored, "bytes": len(data)}
 
 
 @tool("get_media", "Read a media file. Images are returned as images; other files as base64.",
@@ -1689,7 +1694,7 @@ def store_media(col, a):
 def get_media(col, a):
     # Anki stores media names in NFC (store_media turns a decomposed "é" into one character), so look them up that way.
     path = os.path.join(col.media.dir(), os.path.basename(unicodedata.normalize("NFC", a["filename"])))
-    if not os.path.exists(path):
+    if not os.path.isfile(path):  # "", "." and "a/" end up at the folder itself
         raise ToolError(f"No media file {a['filename']}")
     with open(path, "rb") as f:
         data = base64.b64encode(f.read()).decode()
