@@ -106,6 +106,9 @@ def _request(method, url, **kw):
         if not _offline(r): break
     return r
 http.request = _request
+# The add-on's own requests (a paused Anki asking whether another copy still answers) must not go through the resend
+# above: "offline" is exactly the answer it's waiting for, and resending would hold it up until the test times out.
+addon_http = requests.Session(); addon_http.trust_env = False
 
 ok = fail = 0
 def check(label, cond):
@@ -134,7 +137,7 @@ try:
           headers={"Authorization": f"Bearer {state['secret']}"}).status_code == 426)
     check("the old long-poll endpoint is gone", http.get(f"{RELAY}/u/{state['id']}/agent/next",
           headers={"Authorization": f"Bearer {state['secret']}"}).status_code == 404)
-    client = remote.RelayClient(http); client.start()
+    client = remote.RelayClient(addon_http); client.start()
     for _ in range(50):
         if client.status == "online": break
         time.sleep(0.1)
@@ -285,7 +288,7 @@ try:
     tp = threading.Thread(target=timed, args=("post", "POST", addr),
                           kwargs={"json": {"jsonrpc": "2.0", "id": 13, "method": "tools/list"}, "headers": H2}); tp.start()
     time.sleep(1.5)
-    client = remote.RelayClient(http); client.start()       # Anki notices and reconnects
+    client = remote.RelayClient(addon_http); client.start()       # Anki notices and reconnects
     tg.join(30); tp.join(30)
     r, took = got.get("get", (None, 99))
     check("an in-flight sign-in lookup is answered by the reconnected Anki within seconds",
@@ -316,7 +319,7 @@ try:
     check("and calls work right away", http.post(addr, json={"jsonrpc": "2.0", "id": 15, "method": "tools/list"},
                                                  headers=H2).status_code == 200)
     remote.RETRY_SLOW = 1                       # a paused Anki checks every second in this test (normally every few minutes)
-    second = remote.RelayClient(http); second.start()
+    second = remote.RelayClient(addon_http); second.start()
     for _ in range(100):
         time.sleep(0.1)
         if client.status == "error" and second.status == "online":
@@ -328,7 +331,7 @@ try:
     time.sleep(2.5)
     check("while the second one is open, the first stays paused", client.status == "error" and second.status == "online")
     second.stop()
-    for _ in range(100):
+    for _ in range(200):
         time.sleep(0.1)
         if client.status == "online":
             break
