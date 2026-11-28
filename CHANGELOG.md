@@ -2,6 +2,19 @@
 
 Each version's section becomes the "What's new" part of its GitHub release.
 
+## Unreleased
+
+- **Your ChatGPT/Claude address stays the same.** Add it once: when the connection breaks (no internet, the
+  computer slept, a Wi-Fi sign-in page or firewall got in the way, the relay had a bad moment), Anki keeps the
+  same address and reconnects by itself. It no longer stops and asks you to **Get a new address**; only clicking
+  that button makes a new one.
+- If another copy of Anki uses the same address, this one now pauses and takes the address back by itself once the
+  other copy closes, instead of stopping for good.
+- ChatGPT and Claude no longer have to sign in again when the connection broke just as they were renewing their
+  sign-in.
+- Turning remote access off and on again quickly (or getting a new address) no longer leaves it stuck on
+  "Starting...".
+
 ## 0.2.4
 
 - **Find matching AnKing cards finds the right cards with far less pruning.** Each match now has a **match chance**
