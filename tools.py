@@ -1815,6 +1815,9 @@ def grammar_fix_words(col, a):
     allowed = set(col.find_notes(TOMORROW))
     applied, refused, notes = [], [], {}
     for fix in a["fixes"]:
+        if not isinstance(fix, dict):   # one malformed entry must not crash the batch with a raw AttributeError
+            refused.append({"fix": str(fix)[:80], "reason": "each fix must be an object {note_id, field, word, replacement}"})
+            continue
         nid, field = fix.get("note_id"), fix.get("field")
         with contextlib.suppress(TypeError, ValueError):
             nid = int(nid)  # ids can arrive as strings, as every other tool accepts
@@ -1826,10 +1829,10 @@ def grammar_fix_words(col, a):
         def no(reason: str) -> None:
             refused.append({**item, "reason": reason})
 
-        if nid not in allowed:
+        if not isinstance(nid, int) or nid not in allowed:   # a list or dict id is just "not found", not a TypeError
             no("note has no card due tomorrow"); continue
         note = notes.get(nid) or col.get_note(nid)
-        if field not in note:
+        if not isinstance(field, str) or field not in note:
             no("no such field"); continue
         if not WORD.fullmatch(word) or not WORD.fullmatch(new):
             no("word and replacement must each be a single word (letters only)"); continue
