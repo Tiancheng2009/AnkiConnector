@@ -116,6 +116,9 @@ jobs:
                 out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" -H "content-type: application/json" \
                   -d '{"rerank": "medcpt", "queries": ["Acyclovir is first phosphorylated by viral thymidine kinase"], "candidates": ["Ganciclovir causes neutropenia", "Acyclovir is converted to acyclovir monophosphate by thymidine kinase in virus-infected cells"], "shortlist": [[0, 1]]}' "$url/match")
                 echo "$out" | python3 -c "import json,sys; r=dict(json.load(sys.stdin)['results'][0]); print('rerank', r); assert r[1] > r[0] + 3"
+                # Docling (POST /parse, "Filter AnKing subdeck by lectures") must be in the image.
+                curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" "$url/health" | grep -q '"parser": true' \
+                  || { echo "::error::The service can't read PDFs (no Docling); check the image build."; exit 1; }
                 exit 0
               fi
               echo "match refused or failed; the old instance may still be running; waiting"
