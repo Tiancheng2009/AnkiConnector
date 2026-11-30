@@ -28,7 +28,10 @@ into a new subdeck of the AnKing deck with the same name as your deck: matches f
 "AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in a subdeck under it
 (for example moved there for another of your decks that overlaps) stays where it is.
 A card with several AnKing matches gets one table row per match (its text only on the first row, the rest blank
-and shaded), so every row stands for exactly one AnKing note. Every result row whose match has cards that can move gets a "Move to subdeck" checkbox. A match still in the master
+and shaded), so every row stands for exactly one AnKing note. An AnKing note that matches 2 or more of your notes
+shows on a row under each; its Move to subdeck box is one tick shown on every row, and it gets an empty "Lock" box:
+ticking Lock ticks the move box and keeps it ticked on every row, so it isn't unticked by mistake while it matters
+for another of your notes. Every result row whose match has cards that can move gets a "Move to subdeck" checkbox. A match still in the master
 deck starts ticked (it moves, as it always did; untick it to keep it out). A match already in another subdeck starts
 ticked for SapBERT matches with a match chance of SUBDECK_CUTOFF or more, unticked below that and for offline matches. Ticking or
 unticking only selects the match: nothing moves until "Move to subdeck" is clicked, which then moves the ticked matches
@@ -444,6 +447,7 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
 
 COLUMNS = ["Your card", "Best AnKing match", "Score", "Concept match", "System"]
 MOVE_COLUMN = "Move to subdeck"   # extra column: a checkbox on every row whose match has cards that can move
+LOCK_COLUMN = "Lock"              # extra column: an empty checkbox on the rows of an AnKing note shared by 2+ of yours
 COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
     "Your card": "One of your notes. A blank cell is another AnKing match for the note above.",
     "Best AnKing match": "The AnKing note that seems to test the same fact.",
@@ -453,7 +457,17 @@ COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
     "System": "The AnKing body system of the match.",
     MOVE_COLUMN: "Ticked: Move to subdeck moves this AnKing note into your deck's subdeck. "
                  "Unticked: it stays where it is.",
+    LOCK_COLUMN: "Only for an AnKing note that matches 2 or more of your notes. Ticked: its Move to subdeck box is "
+                 "ticked and stays ticked on every row, so it can't be unticked by mistake. Untick Lock to change it.",
 }
+LOCK_TIP = "This AnKing note matches {n} of your notes. Tick to keep its Move to subdeck box ticked on every row."
+LOCKED_MOVE_TIP = "Locked: this AnKing note matches {n} of your notes. Untick Lock to untick it."
+
+
+def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
+    """The AnKing notes matched by 2 or more of your notes: {AnKing note id: how many of your notes it matches}."""
+    count: collections.Counter = collections.Counter(n for picks in per_card for n in set(picks))
+    return {n: k for n, k in count.items() if k >= 2}
 SAME_CARD_TIP = "Another AnKing match for the note above."
 CUTOFFS_OFFLINE_NOTE = "These cut-offs apply to online matching only; offline matches use their own checks."
 
@@ -1154,9 +1168,9 @@ def show_window() -> None:
     headline.setWordWrap(True)
     headline.setStyleSheet("font-weight: bold")
     results_layout.addWidget(headline)
-    table = QTableWidget(0, len(COLUMNS) + 1)
-    table.setHorizontalHeaderLabels(COLUMNS + [MOVE_COLUMN])
-    for i, name in enumerate(COLUMNS + [MOVE_COLUMN]):
+    table = QTableWidget(0, len(COLUMNS) + 2)
+    table.setHorizontalHeaderLabels(COLUMNS + [MOVE_COLUMN, LOCK_COLUMN])
+    for i, name in enumerate(COLUMNS + [MOVE_COLUMN, LOCK_COLUMN]):
         table.horizontalHeaderItem(i).setToolTip(COLUMN_TIPS[name])
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setWordWrap(True)
@@ -1167,6 +1181,7 @@ def show_window() -> None:
     header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
     layout.addWidget(results_panel, 1)
 
@@ -1260,14 +1275,27 @@ def show_window() -> None:
                         item.setToolTip(SAME_CARD_TIP)
                 table.setItem(r, c, item)
             box = QTableWidgetItem("")
+            lock = QTableWidgetItem("")
             entries = state["row_moves"][r] if r < len(state["row_moves"]) else []
+            note = state["row_notes"][r] if r < len(state["row_notes"]) else None
+            shared = state.get("shared", {}).get(note, 0) if entries else 0
+            locked = shared and note in state.get("locked", set())
             if entries:                              # every match with cards that can move gets a checkbox
                 box.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-                on = r < len(state["row_ticked"]) and state["row_ticked"][r]
+                on = locked or (r < len(state["row_ticked"]) and state["row_ticked"][r])
                 box.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+                if locked:
+                    box.setToolTip(LOCKED_MOVE_TIP.format(n=shared))
             else:
                 box.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            if shared:                               # an AnKing note shared by 2+ of your notes: an empty Lock box
+                lock.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                lock.setCheckState(Qt.CheckState.Checked if locked else Qt.CheckState.Unchecked)
+                lock.setToolTip(LOCK_TIP.format(n=shared))
+            else:
+                lock.setFlags(Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS), box)
+            table.setItem(r, len(COLUMNS) + 1, lock)
         # Row numbers count your notes, not matches: a note's extra matches get no number of their own.
         labels, n = [], 0
         for r, row in enumerate(rows):
@@ -1356,6 +1384,7 @@ def show_window() -> None:
                                for i, picks in enumerate(selection["per_card"]) if i < len(nids)}
         state["row_moves"] = row_moves
         state["row_ticked"] = row_ticked
+        state["shared"] = shared_notes(selection["per_card"])
         state["row_notes"] = row_notes
         fill_table(rows)
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
@@ -1413,6 +1442,7 @@ def show_window() -> None:
         table.setRowCount(0)
         state["deck"] = deck
         state["shown"] = None
+        state["locked"] = set()                 # new matches: nothing locked yet
         state["nids"], state["mine_picks"] = [], {}
         move.show()
         move.setEnabled(False)
@@ -1489,15 +1519,48 @@ def show_window() -> None:
 
         threading.Thread(target=work, name="aiconnector-anking", daemon=True).start()
 
+    def lock_row(item: Any) -> None:
+        """Ticking Lock ticks the AnKing note's Move to subdeck box and keeps it ticked, on every row of that note;
+        unticking Lock frees it again (it stays ticked until you untick it)."""
+        r = item.row()
+        note = state["row_notes"][r] if r < len(state["row_notes"]) else None
+        if note is None or not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            return
+        on = item.checkState() == Qt.CheckState.Checked
+        locked = state.setdefault("locked", set())
+        (locked.add if on else locked.discard)(note)
+        n = state.get("shared", {}).get(note, 0)
+        table.blockSignals(True)
+        for other, other_note in enumerate(state["row_notes"]):
+            if other_note != note:
+                continue
+            lock = table.item(other, len(COLUMNS) + 1)
+            if lock is not None and lock.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                lock.setCheckState(item.checkState())
+            box = table.item(other, len(COLUMNS))
+            if box is not None and box.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                if on:
+                    box.setCheckState(Qt.CheckState.Checked)
+                box.setToolTip(LOCKED_MOVE_TIP.format(n=n) if on else "")
+        table.blockSignals(False)
+        update_headline()
+
     def move_row(item: Any) -> None:
         """Ticking a row's box only selects it (nothing moves until Move to subdeck is clicked); keep the box of the
-        same AnKing note on its other rows in step."""
+        same AnKing note on its other rows in step. A locked note's box can't be unticked."""
         r = item.row()
+        if item.column() == len(COLUMNS) + 1 and not state["running"]:
+            return lock_row(item)
         if item.column() != len(COLUMNS) or state["running"] or r >= len(state["row_moves"]):
             return
         if not state["row_moves"][r] or not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
             return
         note = state["row_notes"][r] if r < len(state["row_notes"]) else None
+        if note in state.get("locked", set()) and item.checkState() != Qt.CheckState.Checked:
+            table.blockSignals(True)
+            item.setCheckState(Qt.CheckState.Checked)   # locked: stays ticked until Lock is unticked
+            table.blockSignals(False)
+            return
         table.blockSignals(True)
         for other, other_note in enumerate(state["row_notes"]):
             box = table.item(other, len(COLUMNS))
