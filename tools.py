@@ -1526,7 +1526,14 @@ def note_type_fields(col, a):
     for n in a.get("add") or []:
         mm.add_field(m, mm.new_field(free(n)))
     for n, idx in (a.get("reposition") or {}).items():
-        f, idx = field(n), int(idx)
+        f = field(n)
+        # int() would read 0.9 as 0 and True as 1, moving the field somewhere it wasn't asked to go, silently.
+        if isinstance(idx, float) and idx.is_integer():
+            idx = int(idx)
+        elif isinstance(idx, str) and idx.strip().isascii() and idx.strip().isdigit():
+            idx = int(idx)
+        if isinstance(idx, bool) or not isinstance(idx, int):
+            raise ToolError(f"reposition: {n} needs a whole-number position (got {idx!r}). Nothing was changed.")
         # Python's list.insert would read -1 as "before the last field" and 9 as "at the end", silently.
         if not 0 <= idx < len(m["flds"]):
             raise ToolError(f"reposition: {n} can go to 0-{len(m['flds']) - 1} (got {idx}). Nothing was changed.")
