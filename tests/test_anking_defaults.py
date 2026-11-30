@@ -143,6 +143,12 @@ check("both cutoffs are reported for the headline", kept["min_score"] == 0.15 an
       and af.deck_note(0.15, 0.50) == "Match chance 0.15+ (0.50+ if already in another subdeck).")
 check("the headline says when matches weren't checked with MedCPT, and why",
       af.deck_note(0.15, 0.50, "the service can't yet").endswith("Not checked with MedCPT: the service can't yet."))
+tag_kept = af.apply_cutoffs({"results": [{"matches": [{"note_id": 1, "score": 0.6, "system": "S", "found_by": "tags"},
+                                                      {"note_id": 2, "score": 0.10, "system": "S", "found_by": "tags"}]}]},
+                            set(), 0.15, 0.50)
+check("the headline counts the kept matches only the AnKing tag search found (at the window's cutoff)",
+      af.tag_found_count(tag_kept) == 1 and "1 found through AnKing tags." in af.deck_note(0.15, 0.50, "", 1)
+      and "AnKing tags" not in af.deck_note(0.15, 0.50))
 check("the results themselves are kept whole (the cutoffs can change without asking SapBERT again)",
       len(kept["results"][0]["matches"]) == 2 and kept["results"] is found["results"])
 looser = af.apply_cutoffs(found, in_sub, 0.05, 0.40)

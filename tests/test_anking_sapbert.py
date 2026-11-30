@@ -7,6 +7,7 @@ collection, against a SapBERT service on this computer that holds an AnKing inde
 - Two cutoffs, in the folded-away Advanced section: matches are kept from a match chance of 0.15; matches already in
   another subdeck are shown too, and start ticked to move from 0.50. Changing them updates the results without asking SapBERT again, and each
   window opening starts at the defaults again.
+- The tag search: an AnKing note the service's index doesn't hold is still found under its matches' AnKing tag.
 - Service down: says so and matches offline instead.
 - No sapbert_url: offline as before.
 - The collection isn't changed by finding matches.
@@ -302,6 +303,29 @@ check("the headline says matches weren't checked with MedCPT", "Not checked with
 check("... and the matches still come (from SapBERT alone)", af.plain(anking_text[lithium_true]) in seen["texts"])
 old_srv.shutdown(); old_srv.server_close()
 config["sapbert_url"] = URL
+
+print("== tag search: an AnKing note the whole-AnKing search can't find, found under its matches' AnKing tag")
+# The digoxin card's two matches share a tag; a third note under it isn't in the service's index (as if the service
+# held another AnKing version), so only the tag search can find it.
+DIG_TAG = "#AK_Step1_v12::Topic::Subtopic"
+for nid in (digoxin_true, digoxin_also):
+    n = col.get_note(nid); n.tags = [DIG_TAG]; col.update_note(n)
+missed = col.new_note(cloze)
+missed["Text"] = "{{c1::Digoxin}} inhibits the Na+/K+ ATPase in cardiac myocytes, increasing intracellular calcium"
+missed.tags = [DIG_TAG]
+col.add_note(missed, ak)
+def with_tags(p, seen):
+    find(p)
+    seen["headline"] = p["headline"]()
+    t = p["table"]
+    seen["texts"] = [t.item(r, 1).text() for r in range(t.rowCount())]
+seen = open_window(with_tags)
+check("the tagged note is shown as a match for the digoxin card", af.plain(missed["Text"]) in seen["texts"])
+check("the headline says how many matches only the tag search found", "found through AnKing tags." in seen["headline"])
+col.remove_notes([missed.id])
+for nid in (digoxin_true, digoxin_also):
+    n = col.get_note(nid); n.tags = []; col.update_note(n)
+before = snapshot()
 
 print("== service down: offline, and says why")
 srv.shutdown(); srv.server_close()

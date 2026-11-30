@@ -352,6 +352,74 @@ check("rerank batches stay small enough for one vCPU", sc.RERANK_QUERIES * sc.RE
       and len(sc.rerank_requests(["x"] * (sc.RERANK_QUERIES + 1), [{"matches": [m_(11, 0.9)]}] * (sc.RERANK_QUERIES + 1),
                                  {11: "t"})) == 2)
 
+print("== add-on: tag search (AnKing notes the whole-AnKing search missed)")
+# A made-up AnKing: 400 notes, every one under the deck root, 40 per branch AKROOT::Bk, 10 per leaf AKROOT::Bk::Lj. Each note
+# has its own rare word wN and shares common words. Nothing here depends on what AnKing calls its tags.
+AKROOT = "#AK_Step1_v12"
+syn_text = {n: f"common words here w{n} branch{n // 40}" for n in range(400)}
+syn_tags = {n: [f"{AKROOT}::B{n // 40}::L{n // 10}"] for n in range(400)}
+check("a tag and every tag above it are groups", sc.tag_paths("A::B::C") == ["A", "A::B", "A::B::C"])
+groups = sc._note_groups(syn_tags, {})
+check("a tag on (nearly) every note is too broad to say anything", AKROOT not in groups or len(groups[AKROOT]) <= sc.TAG_GROUP_MAX)
+# The deck's cards: their search hits all sit in branch B3 (notes 120-159), except card 4, whose search found nothing.
+deck_cards = [f"card about w{n}" for n in (121, 131, 141, 151)] + ["card about w125 and w399"]
+first = [{"matches": [{"note_id": n, "score": 0.8}, {"note_id": n + 1, "score": 0.7}]} for n in (121, 131, 141, 151)]
+first.append({"matches": []})
+deck_g, card_g = sc.relevant_groups(first, groups, 400)
+check("the deck's tags: the branch its matches share (not a leaf only one card hit, not the root)",
+      f"{AKROOT}::B3" in deck_g and f"{AKROOT}::B3::L12" not in deck_g and AKROOT not in deck_g)
+check("a card's own tags: the leaf its best hits share", f"{AKROOT}::B3::L12" in card_g[0])
+cands = sc.tag_candidates(deck_cards, first, syn_tags, syn_text)
+check("a card the search found nothing for gets the note under the deck's tags that shares its rare word",
+      cands[4][:1] == [125])
+check("... but not a note sharing a rare word outside the deck's tags", 399 not in cands[4])
+check("notes a card already has aren't searched again", not {121, 122} & set(cands[0]))
+check("common words (on more than TAG_WORD_SHARE of AnKing) pull nothing in",
+      sc.tag_candidates(["common words here"], [{"matches": []}] + first[:4], syn_tags, syn_text)[0] == [])
+sys_only = sc.tag_candidates(deck_cards, first, {}, syn_text, {n: f"S{n // 100}" for n in range(400)})
+check("without tags, the deck's AnKing systems are used the same way", 125 in sys_only[4] and 399 not in sys_only[4])
+many_text = {n: f"common words here w{n} branch{n // 40}" for n in range(160)}
+many_tags = {n: [f"{AKROOT}::B{n // 40}::L{n // 10}"] for n in range(160)}
+check("tag candidates are capped per card", len(sc.tag_candidates(
+      [" ".join(f"w{n}" for n in range(120, 160))], [{"matches": []}] + first[:4], many_tags, many_text)[0])
+      == sc.TAG_CANDIDATES)
+# Through the service: the index there holds none of the notes (another AnKing version), so only the tag search finds any.
+syn_index = app.AnkingIndex(np.array([9999]), fake_embed(["unrelated text"]).astype(np.float16), "other version")
+sent_t = []
+def syn_service(b):
+    sent_t.append(b)
+    if b.get("search"):  # the deck's first hits, as the search would give them on the user's own deck
+        return {"results": [[[n, 0.8], [n + 1, 0.7]] for n in (121, 131, 141, 151)][:len(b["queries"])]
+                + [[] for _ in b["queries"][4:]]}
+    return app.match(json.loads(sc.wire(b)), fake_embed, syn_index, fake_cross)
+prog = []
+tag_run = sc.run(deck_cards, syn_text, syn_service, lambda: 1 / 0, progress=lambda d, t: prog.append((d, t)),
+                 anking_tags=syn_tags)
+ms4 = {m["note_id"]: m for m in tag_run["results"][4]["matches"]}
+check("tag-found notes are scored by SapBERT, read by the cross-encoder and get a match chance",
+      125 in ms4 and ms4[125]["found_by"] == "tags" and "medcpt" in ms4[125] and 0 <= ms4[125]["score"] <= 1)
+tb = [b for b in sent_t if not b.get("search") and not b.get("rerank")]
+check("tag requests carry only cards with candidates and only those notes' text, no bookkeeping",
+      tb and all(set(b["candidates"]) <= set(syn_text.values()) for b in tb)
+      and not any(k.startswith("_") for b in tb for k in json.loads(sc.wire(b))))
+check("progress counts the tag requests too", prog[-1][0] == prog[-1][1] == 1 + len(tb) + 1)
+check("without AnKing tags, nothing extra is asked", (sent_t.clear(), sc.run(deck_cards, syn_text, syn_service,
+      lambda: 1 / 0))[1]["tag_found"] == 0 and not [b for b in sent_t if not b.get("search") and not b.get("rerank")])
+low_tag = [{"matches": [{"note_id": n, "score": 0.9 - n * 0.01} for n in range(12)]}]
+merged = sc.apply_tags(low_tag, [{"_cards": [0], "_ids": [77, 78, 79, 80]}],
+                       [{"results": [[[0, 0.2], [1, 0.3], [2, 0.1], [3, 0.05]]]}])[0]["matches"]
+check("the best TAG_SLOTS tag-found notes are moved into the cross-encoder's top RERANK_DEPTH even when SapBERT ranks "
+      "them low", {m["note_id"] for m in merged[:sc.RERANK_DEPTH]} >= {77, 78, 79}
+      and merged[sc.RERANK_DEPTH:][0]["note_id"] != 80 and len(merged) == 16)
+def tag_fails(b):
+    if not b.get("search") and not b.get("rerank"):
+        raise sc.SapbertError("Couldn't reach the SapBERT service (timed out).")
+    return syn_service(b)
+kept = sc.run(deck_cards, syn_text, tag_fails, lambda: 1 / 0, anking_tags=syn_tags)
+check("a failed tag search keeps the search results and says why",
+      "timed out" in kept["tag_note"] and all(not m.get("found_by") for r in kept["results"] for m in r["matches"])
+      and any(r["matches"] for r in kept["results"]))
+
 print("== release")
 import re as _re
 _files = _re.search(r"ADDON_FILES = \[(.*?)\]", open(os.path.join(ROOT, "scripts", "package.py")).read(), _re.S).group(1)
