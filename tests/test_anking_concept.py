@@ -94,7 +94,8 @@ check("a candidate with no text to compare is kept, after the scored ones", sel[
 check("at most TOP_K per card", all(len(p) <= af.TOP_K for p in sel["per_card"]))
 check("a card whose candidates all test something else ends up unmatched, and says why",
       sel["unmatched"] == [1, 2] and refined["concept_unmatched"] == [1] and refined["concept_dropped"] == 2)
-check("the fitting systems are recounted from what's kept", dict(refined["best_systems"]) in ({"Cardio": 1}, {"Renal": 1}))
+check("the fitting systems are recounted from what's kept, each AnKing note once",
+      dict(refined["best_systems"]) == {"Cardio": 1, "Renal": 2})
 check("scores are kept per pair", refined["concept_scores"][(0, 12)]["score"] > 0.9 and refined["concept_scores"][(0, 14)] is None)
 fallback = af.refine_by_concept(found, texts, lookup, None)
 check("without the model files: the index order is kept, nothing dropped",
