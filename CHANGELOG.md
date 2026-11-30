@@ -4,6 +4,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **The AI sidebar is now AGPL-3.0** (the rest stays MIT), to match Anki Terminator, which it's based on. Added
+  `LICENSE-AGPL`, licence headers on the sidebar's files, and a two-licence section in the README.
+
 - **Find matching AnKing cards is leaner.** The "Also match a second deck" option and the **Show in Browser** /
   **Copy results** buttons are gone, and so is the **Systems** hint list (SapBERT compares each card with all
   of AnKing, so the hints could only hide matches). The window's text is much shorter.

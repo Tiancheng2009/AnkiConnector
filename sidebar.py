@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """The AI sidebar: ChatGPT, Claude or Gemini in a panel beside the reviewer, opened by an "Explain" button in
 the review screen's bottom bar (next to Edit). The button opens the panel, puts the front of the current card (text
 and images) into the chat and sends it. No API key: the user signs in to the chat site inside the panel once, and

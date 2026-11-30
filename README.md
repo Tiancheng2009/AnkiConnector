@@ -373,5 +373,12 @@ Shige for the original; if you want the full-featured sidebar, use
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The AI sidebar draws on Anki Terminator, which its author has said is AGPL-licensed;
-see [Credits](#credits).
+Two licences, by file:
+
+- **The AI sidebar is AGPL-3.0** ([LICENSE-AGPL](LICENSE-AGPL)), because it is based on
+  [Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-), which is AGPL-licensed. That covers `sidebar.py`,
+  `sidebar_sites.py`, `sidebar_sites.json`, `sidebar_paste.js`, the sidebar's tests and its site-check scripts.
+- **Everything else is MIT** ([LICENSE](LICENSE)).
+
+The add-on is shipped as one package, so as distributed it's AGPL-governed: anyone who gets it can have the source (it's
+all in this repository), and the MIT files stay usable on their own under MIT. See [Credits](#credits).
