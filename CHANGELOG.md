@@ -4,6 +4,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+## 0.3.0
+
 - **The AI sidebar is now AGPL-3.0** (the rest stays MIT), to match Anki Terminator, which it's based on. Added
   `LICENSE-AGPL`, licence headers on the sidebar's files, and a two-licence section in the README.
 
