@@ -258,6 +258,14 @@ def in_subdeck(p, seen):
     others = [t.item(r, len(af.COLUMNS)) for r in range(t.rowCount()) if r != row and t.item(r, 1).text() in in_deck]
     seen["others_box"] = bool(others) and all(b.flags() & Qt.ItemFlag.ItemIsUserCheckable
                                               and b.checkState() == Qt.CheckState.Checked for b in others)
+    # The counts at the top follow the boxes: untick the lithium match, then tick it again.
+    import re as _re
+    counts = lambda: tuple(map(int, _re.search(r"(\d+)/(\d+) notes matched (\d+) AnKing", p["headline"]()).groups()))
+    seen["counts_ticked"] = counts()
+    box.setCheckState(Qt.CheckState.Unchecked); app.processEvents()
+    seen["counts_unticked"] = counts()
+    box.setCheckState(Qt.CheckState.Checked); app.processEvents()
+    seen["counts_reticked"] = counts()
     seen["ticked_moved"], seen["master_moved"] = moved_now()
     # Untick a master-deck match: its cards stay out of the move.
     other_rows = [r for r in range(t.rowCount()) if r != row and t.item(r, len(af.COLUMNS)).flags() & Qt.ItemFlag.ItemIsUserCheckable]
@@ -273,6 +281,10 @@ def in_subdeck(p, seen):
     p["buttons"]["Move to subdeck"].click(); app.processEvents()
     seen["after_retick"] = {c for cs in plans_seen[-1]["move"].values() for c in cs} if plans_seen else None
 seen = open_window(in_subdeck)
+check("unticking a match's box updates the counts at the top at once (one AnKing note and its only card of yours fewer)",
+      seen["counts_unticked"][0] == seen["counts_ticked"][0] - 1 and seen["counts_unticked"][2] == seen["counts_ticked"][2] - 1
+      and seen["counts_unticked"][1] == seen["counts_ticked"][1])
+check("... and ticking it again puts them back", seen["counts_reticked"] == seen["counts_ticked"])
 check("reopening the window starts at the default cutoffs again", seen["reopened"] == (0.15, 0.50))
 check("below the subdeck cutoff, a match already in another subdeck is still shown, with its box unticked",
       af.plain(anking_text[lithium_true]) in seen["strict"] and seen["strict_box"])

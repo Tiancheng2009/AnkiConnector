@@ -407,6 +407,20 @@ def deck_note(new_cutoff: float, subdeck_cutoff: float, rerank_note: str = "", t
     return text + (f" Not checked with MedCPT: {rerank_note}." if rerank_note else "")
 
 
+def ticked_selection(found: dict, unticked: set[int]) -> dict:
+    """found with the matches whose "Move to subdeck" box is unticked left out of its selection, so the headline counts
+    what Move to subdeck would act on: a card of yours counts as matched only while one of its matches is still ticked
+    (or has no box: nothing of it to move). "best_systems" is recounted the same way."""
+    if not unticked:
+        return found
+    old = found["selection"]
+    per = [[n for n in picks if n not in unticked] for picks in old["per_card"]]
+    scores = {n: v for n, v in old.get("scores", {}).items() if n not in unticked}
+    selection = {**old, "per_card": per, "unmatched": [i for i, picks in enumerate(per) if not picks],
+                 "note_ids": [n for n in old["note_ids"] if n not in unticked], "scores": scores}
+    return {**found, "selection": selection, "best_systems": best_systems(found["results"], selection)}
+
+
 def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
                  n_dropped: int = 0) -> str:
     """The headline above the results table. n_dropped = pairs the concept check removed."""
@@ -1333,8 +1347,6 @@ def show_window() -> None:
         state["row_ticked"] = row_ticked
         state["row_notes"] = row_notes
         fill_table(rows)
-        text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
-                            len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
         # The two cut-offs (Advanced) only steer online matching: offline, grey them out and say so, rather than show a
         # 0.70 cut-off next to kept matches scoring 0.37.
@@ -1343,6 +1355,30 @@ def show_window() -> None:
         sub_cutoff.setEnabled(state["cutoffs_apply"] and not state["running"])
         cutoffs_note.setVisible(not state["cutoffs_apply"])
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
+        state["shown"] = (texts, found, lookup)
+        update_headline()
+        move.setEnabled(bool(state["present"]) or bool(texts))
+
+    def unticked_notes() -> set[int]:
+        """The AnKing notes whose "Move to subdeck" box is unticked (on any of their rows)."""
+        out = set()
+        for r, note in enumerate(state["row_notes"]):
+            box = table.item(r, len(COLUMNS))
+            if note is not None and box is not None and box.flags() & Qt.ItemFlag.ItemIsUserCheckable \
+                    and box.checkState() == Qt.CheckState.Unchecked:
+                out.add(note)
+        return out
+
+    def update_headline() -> None:
+        """The headline for the results shown, counting only the matches still ticked to move (or with no box)."""
+        if not state.get("shown"):
+            return
+        texts, found, lookup = state["shown"]
+        found = ticked_selection(found, unticked_notes())
+        selection = found["selection"]
+        present = [n for n in selection["note_ids"] if n in lookup]
+        text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
+                            len(selection["note_ids"]), len(present), found.get("concept_dropped", 0))
         if found.get("engine") == "sapbert":
             text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"], found.get("rerank_note", ""),
                                             tag_found_count(found))
@@ -1356,7 +1392,6 @@ def show_window() -> None:
         elif texts:
             text += "\nMove to subdeck unsuspends your unmatched cards."
         headline.setText(text)
-        move.setEnabled(bool(state["present"]) or bool(texts))
 
     def run() -> None:
         if state["running"] or mw.col is None:
@@ -1366,6 +1401,7 @@ def show_window() -> None:
         texts, answers = _note_parts(mw.col, nids)
         table.setRowCount(0)
         state["deck"] = deck
+        state["shown"] = None
         state["nids"], state["mine_picks"] = [], {}
         move.show()
         move.setEnabled(False)
@@ -1458,6 +1494,7 @@ def show_window() -> None:
                     and box.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                 box.setCheckState(item.checkState())
         table.blockSignals(False)
+        update_headline()   # the counts at the top follow the ticks
 
     def checked_entries(state_wanted: Any = Qt.CheckState.Checked) -> list[dict]:
         """The per-row move entries whose box is ticked (or unticked, when asked), one per AnKing note, no repeats."""
@@ -1492,6 +1529,7 @@ def show_window() -> None:
             return
         moved = move_and_remember(mw.col, plan)
         _refresh_anki(mw)
+        state["shown"] = None   # keep saying what was moved, even if a box is ticked afterwards
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
 

@@ -149,6 +149,14 @@ tag_kept = af.apply_cutoffs({"results": [{"matches": [{"note_id": 1, "score": 0.
 check("the headline counts the kept matches only the AnKing tag search found (at the window's cutoff)",
       af.tag_found_count(tag_kept) == 1 and "1 found through AnKing tags." in af.deck_note(0.15, 0.50, "", 1)
       and "AnKing tags" not in af.deck_note(0.15, 0.50))
+two = {"results": [{"matches": [{"note_id": 1, "score": 0.6, "system": "A"}, {"note_id": 2, "score": 0.5, "system": "B"}]},
+                   {"matches": [{"note_id": 2, "score": 0.5, "system": "B"}]}],
+       "selection": {"per_card": [[1, 2], [2]], "unmatched": [], "note_ids": [1, 2], "scores": {1: 0.6, 2: 0.5}}}
+t1 = af.ticked_selection(two, {2})
+check("an unticked match leaves the headline's counts: its AnKing note, and a card of yours left with no ticked match",
+      t1["selection"]["note_ids"] == [1] and t1["selection"]["unmatched"] == [1] and t1["selection"]["per_card"] == [[1], []]
+      and t1["best_systems"] == [("A", 1)])
+check("nothing unticked: the counts are the matches shown", af.ticked_selection(two, set()) is two)
 check("the results themselves are kept whole (the cutoffs can change without asking SapBERT again)",
       len(kept["results"][0]["matches"]) == 2 and kept["results"] is found["results"])
 looser = af.apply_cutoffs(found, in_sub, 0.05, 0.40)
