@@ -4,6 +4,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **The install instructions come as a PDF.** Each release now includes **AI-Assistant-Connector-instructions.pdf**,
+  the same steps as the release page (install, connect Claude or ChatGPT, is it safe) in a file you can print or keep.
+
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.
 
