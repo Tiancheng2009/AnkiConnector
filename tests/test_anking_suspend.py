@@ -64,8 +64,10 @@ check("cards of yours with no matching AnKing card are unsuspended (only those s
 check("cards outside the picked deck are left out", split_out not in plan["suspend"]
       and not set(cids(elsewhere)) & set(plan["suspend"] + plan["unsuspend"]))
 check("planning changes nothing", queues() == start)
-check("a note that isn't one of the matched cards' notes is ignored",
-      af.plan_suspend(col, ["Pharm"], [], hits) == {"suspend": [], "unsuspend": []})
+check("a card in the picked deck whose note wasn't matched at all is still unsuspended (the deck is reset first)",
+      af.plan_suspend(col, ["Pharm"], [], set()) == {"suspend": [], "unsuspend": sorted(cids(matched_susp) + cids(unmatched_susp))})
+check("... and one only counts as matched if it was part of the match",
+      af.plan_suspend(col, ["Pharm"], [], hits)["suspend"] == [])
 
 print("== the confirmation and the result")
 full = af.plan_move(col, "Pharm", ["AnKing Step Deck"], [ank.id]); full.update(plan)
