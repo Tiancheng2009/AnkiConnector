@@ -117,6 +117,10 @@ check("AIConnector has its own menu, between Tools and Help", [a.text() for a in
 visible = lambda: [a.text() for a in menu.actions() if a.isVisible() and not a.isSeparator()]
 check("before turning on, Connection Status is already in the menu (so it can be found), with the AnKing items",
       visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards...", "Revert last AnKing subdeck move...", "Filter AnKing subdeck by lectures..."])
+_acts = [a for a in menu.actions() if a.isVisible()]
+_i = next(i for i, a in enumerate(_acts) if a.text() == "Filter AnKing subdeck by lectures...")
+check("Filter AnKing subdeck by lectures is its own group in the menu, after a separator",
+      _acts[_i - 1].isSeparator() and _acts[_i - 2].text() == "Revert last AnKing subdeck move...")
 check("the AI sidebar isn't in the AIConnector menu (it's under Tools, like AnkiTerminator)",
       not any("sidebar" in a.text().lower() for a in menu.actions()))
 check("the menu doesn't end with a separator", not menu.actions()[-1].isSeparator())

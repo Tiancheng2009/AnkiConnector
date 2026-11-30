@@ -689,6 +689,7 @@ def add_menu() -> QMenu:
     revert_action.triggered.connect(_revert_anking_move)
     menu.addAction(revert_action)
     menu.aboutToShow.connect(lambda: _update_revert_action(revert_action))
+    menu.addSeparator()   # its own feature: kept apart from Find matching AnKing cards and its Revert
     scope_action = QAction(SCOPE_TITLE, menu)
     scope_action.setToolTip("Find the cards in an AnKing subdeck that go beyond your lecture PDFs, or that the PDFs "
                             "label as not assessed")
