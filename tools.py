@@ -599,7 +599,7 @@ def _field_text(name: str, value: Any) -> str:
     """Anki wants text in a field: numbers are written out, anything else is refused clearly (not as a TypeError)."""
     if isinstance(value, str):
         return value
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):   # true would be written as "True"
         return str(value)
     raise ToolError(f"Field '{name}' must be text (got {type(value).__name__}).")
 

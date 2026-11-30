@@ -458,6 +458,9 @@ check("add_notes writes a number as text", lambda: col.get_note(call("add_notes"
 check("add_notes refuses a list field clearly", lambda: call("add_notes", {"notes": [{"fields": {"Front": "lst", "Back": ["a"]}}]})["results"][0]["error"].startswith("Field 'Back' must be text") or 1/0)
 check("update_notes writes a number as text", lambda: (call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": 7.5}}]}), col.get_note(e2.id)["Back"] == "7.5")[1] or 1/0)
 check("update_notes refuses None clearly", lambda: call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": None}}]}), "must be text")
+check("add_notes refuses true as a field, not the text 'True'", lambda: call("add_notes", {"notes": [{"fields": {"Front": "boolfield", "Back": True}}]})["results"][0]["error"].startswith("Field 'Back' must be text") or 1/0)
+check("update_notes refuses false as a field, not the text 'False'", lambda: call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": False}}]}), "must be text")
+check("... and the field still holds what it had", lambda: col.get_note(e2.id)["Back"] == "7.5" or 1/0)
 
 print("== tags")
 call("rename_tag", {"old": "edge", "new": "edgy"})
