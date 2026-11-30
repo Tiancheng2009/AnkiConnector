@@ -16,5 +16,19 @@
     "sidebar_stay_signed_in": true,
     "sidebar_projects": {},
     "sapbert_url": "relay",
-    "sapbert_key": ""
+    "sapbert_key": "",
+    "head_gestures": false,
+    "head_gestures_question": {
+        "up": "show_answer",
+        "down": "show_answer",
+        "left": "show_answer",
+        "right": "show_answer"
+    },
+    "head_gestures_answer": {
+        "up": "hard",
+        "down": "good",
+        "left": "again",
+        "right": "easy"
+    },
+    "head_gestures_sensitivity": "regular"
 }

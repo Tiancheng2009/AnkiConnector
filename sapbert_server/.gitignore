@@ -2,3 +2,4 @@ model/
 index/*.npz
 node_modules/
 package-lock.json
+medcpt/

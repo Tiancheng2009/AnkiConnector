@@ -5,13 +5,15 @@
 - AI sidebar: an "Explain" button in the reviewer opens ChatGPT, Claude or Gemini beside the card and asks
   about it. Like AnkiTerminator, it's in Tools > 🤖 AI sidebar and an "AI" link in the top toolbar, not in the
   AIConnector menu. See sidebar.py.
+- Head gestures (off by default; AIConnector > Head gestures): nod or turn your head in front of the camera to
+  press the reviewer's buttons. Head tracking is MediaPipe, downloaded on first use. See head_gestures.py.
 - Claude desktop app: the anki-plus.mcpb extension runs bridge.ps1 / bridge.sh, which talk to the local server
   on 127.0.0.1 with the token in user_files/token.txt. No internet involved.
 """
 
 from aqt import gui_hooks, mw
 
-from . import appnap, server, setup, sidebar
+from . import appnap, head_gestures, server, setup, sidebar
 
 
 def _on_config_changed(config: dict) -> None:
@@ -29,6 +31,10 @@ def _on_config_changed(config: dict) -> None:
         sidebar.apply_config()
     except Exception as e:  # noqa: BLE001
         print(f"AI Assistant Connector: could not update the AI sidebar: {e}")
+    try:
+        head_gestures.apply_config()
+    except Exception as e:  # noqa: BLE001
+        print(f"AI Assistant Connector: could not update head gestures: {e}")
 
 
 def _apply_power_saving(config: dict) -> None:
@@ -43,6 +49,10 @@ def _start() -> None:
     server.start(config)
     setup.init()
     sidebar.init()
+    try:
+        head_gestures.init(mw.form.menuAIConnector)
+    except Exception as e:  # noqa: BLE001 - never let this break Anki startup
+        print(f"AI Assistant Connector: could not set up head gestures: {e}")
     _apply_power_saving(config)
     mw.addonManager.setConfigUpdatedAction(__name__, _on_config_changed)
 

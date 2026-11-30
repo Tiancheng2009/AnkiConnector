@@ -20,6 +20,26 @@ from a copy of a collection; `merge_sql_pages.py` merges pages read through the 
 not in git. **For a new AnKing version, ask Claude to "update the AnKing index"** (or `/update-anking-index`): the
 steps are in `.claude/skills/update-anking-index/SKILL.md`.
 
+**Reranker (MedCPT cross-encoder):** the image also holds NCBI's MedCPT cross-encoder (int8 ONNX, ~110 MB, exported
+by `export_onnx.py --medcpt`). After the search, the add-on sends each card with the AnKing text of its top 10 matches
+(from the user's own AnKing deck; still nothing is stored) as `{"rerank": "medcpt", ...}`, and the service scores
+each pair by reading both cards together. The add-on turns SapBERT's and MedCPT's scores into a match chance
+(`sapbert_client.match_chance`); see `sapbert_client.py` for the evidence. A service without the reranker answers 409
+and the add-on uses a SapBERT-only match chance. Speed: ~55 pairs/s per vCPU, so ~0.2 s per card on `standard-2`
+(a 100-card session deck: ~20 s; a 2,400-card deck: several minutes; `standard-3` halves that).
+
+**PDF reader (Docling, POST /parse):** for **Filter AnKing subdeck by lectures** (`anking_scope.py`) the add-on sends
+each lecture PDF (raw bytes, up to 40 MB) and `docling_parse.py` reads it with Docling: DocLayNet layout model and
+TableFormer, text from PDFium, no OCR. The answer is the document's items in reading order (title, section header
+with level, text, list item, table as Markdown, a picture's text, page header/footer), which the add-on chunks and
+checks. The image installs CPU-only PyTorch and downloads the layout and TableFormer models at build time (~670 MB;
+the container has no internet), so the image is about 1.5 GB bigger than before. Docling is loaded on the first
+PDF (a few seconds, ~2 GB of memory more); matching doesn't wait for it. Without Docling installed, /parse answers 409.
+The relay passes PDFs on at `/u/<id>/agent/sapbert/parse` and counts each as 5 requests toward the daily limit.
+
+The add-on's scope check also uses the existing `/match` endpoints: SapBERT ranks a BM25 shortlist of PDF passages
+per card, and MedCPT (`rerank`) reads each card with its top 10 passages.
+
 Not part of the add-on: `build.py` / `scripts/package.py` only pack top-level files and `anking_bundle/`.
 
 ## Test it locally (no Cloudflare)
@@ -40,7 +60,8 @@ Measured on three real decks (6,818 cards; 4 CPUs, 3 GB): starts in ~1.5 s, ~650
 whole-AnKing mode 20-26 s, shortlist mode 112-146 s. Strong matches (>= 0.80): 692 / 498 / 341 whole-AnKing vs
 571 / 411 / 254 with the shortlist. Building the index: 2.6 min once.
 
-Scores: `MIN_SCORE = 0.60` in `sapbert_client.py` is a provisional cutoff, to tune on real decks.
+Scores: matches are kept by match chance (`MIN_SCORE = 0.15` in `sapbert_client.py`), fitted on 368 hand-judged
+cards from IIH Exam 2 and SFoM Exams 1-2 (`scripts/fit_match_chance.py`).
 
 ## How it's wired
 

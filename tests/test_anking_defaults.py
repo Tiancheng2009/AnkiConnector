@@ -1,5 +1,5 @@
-"""Find matching AnKing cards, default mode: the two cutoffs (matches kept from 0.70; matches already in another
-AnKing subdeck shown too, and ticked to move from 0.90) and the AIConnector menu item, which is only in the menu while
+"""Find matching AnKing cards, default mode: the two cutoffs on the match chance (matches kept from 0.15; matches
+already in another AnKing subdeck shown too, and ticked to move from 0.50) and the AIConnector menu item, which is only in the menu while
 the computer can reach SapBERT in the cloud. Real collection, Anki's Qt with no screen; no real network.
 Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
 import os
@@ -110,8 +110,8 @@ check("relay mode without a relay address: not set up", setup._sapbert_address()
 
 print("== two cutoffs")
 af = sys.modules.get("claude_anki_mcp.anking_finder") or load("anking_finder")
-check("defaults: keep matches from 0.70, tick ones already in a subdeck from 0.90",
-      (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.70, 0.90))
+check("defaults: keep matches from a match chance of 0.15, tick ones already in a subdeck from 0.50",
+      (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.15, 0.50))
 col = Collection(os.path.join(tempfile.mkdtemp(), "c.anki2"))
 cloze = col.models.by_name("Cloze")
 top = col.decks.id("AnKing Step Deck")
@@ -127,31 +127,47 @@ check("this deck's own subdeck, the master deck, and a note split between them c
       not {master, own_sub, split} & in_sub)
 check("no AnKing deck: nothing in a subdeck", af.notes_in_other_subdecks(col, "Pharm", [], [other_sub]) == set())
 
-found = {"engine": "sapbert", "results": [
-    {"matches": [{"note_id": other_sub, "score": 0.85, "system": "Cardio"},    # best first, as SapBERT sends them
-                 {"note_id": master, "score": 0.75, "system": "Cardio"}]},
-    {"matches": [{"note_id": other_sub, "score": 0.93, "system": "Cardio"},
-                 {"note_id": master, "score": 0.65, "system": "Cardio"}]},
-    {"matches": [{"note_id": master, "score": 0.60, "system": "Renal"}]}]}
+found = {"engine": "sapbert", "results": [   # "score" = match chance, best first, as sapbert_client sends them
+    {"matches": [{"note_id": other_sub, "score": 0.45, "system": "Cardio"},
+                 {"note_id": master, "score": 0.30, "system": "Cardio"}]},
+    {"matches": [{"note_id": other_sub, "score": 0.80, "system": "Cardio"},
+                 {"note_id": master, "score": 0.10, "system": "Cardio"}]},
+    {"matches": [{"note_id": master, "score": 0.05, "system": "Renal"}]}]}
 kept = af.apply_cutoffs(found, in_sub, af.NEW_CUTOFF, af.SUBDECK_CUTOFF)
 per = kept["selection"]["per_card"]
-check("matches at 0.70 and up are kept, including one already in a subdeck below 0.90 (nothing is hidden for that)",
+check("matches at 0.15 and up are kept, including one already in a subdeck below 0.50 (nothing is hidden for that)",
       per[0] == [other_sub, master])
-check("a match at 0.65 isn't kept, new or not", per[1] == [other_sub])
+check("a match at 0.10 isn't kept, new or not", per[1] == [other_sub])
 check("a card with nothing above its cutoff is unmatched", per[2] == [] and kept["selection"]["unmatched"] == [2])
-check("both cutoffs are reported for the headline", kept["min_score"] == 0.70 and kept["subdeck_min_score"] == 0.90
-      and af.deck_note(0.70, 0.90) == "Scores 0.70+ (0.90+ if already in another subdeck).")
+check("both cutoffs are reported for the headline", kept["min_score"] == 0.15 and kept["subdeck_min_score"] == 0.50
+      and af.deck_note(0.15, 0.50) == "Match chance 0.15+ (0.50+ if already in another subdeck).")
+check("the headline says when matches weren't checked with MedCPT, and why",
+      af.deck_note(0.15, 0.50, "the service can't yet").endswith("Not checked with MedCPT: the service can't yet."))
+tag_kept = af.apply_cutoffs({"results": [{"matches": [{"note_id": 1, "score": 0.6, "system": "S", "found_by": "tags"},
+                                                      {"note_id": 2, "score": 0.10, "system": "S", "found_by": "tags"}]}]},
+                            set(), 0.15, 0.50)
+check("the headline counts the kept matches only the AnKing tag search found (at the window's cutoff)",
+      af.tag_found_count(tag_kept) == 1 and "1 found through AnKing tags." in af.deck_note(0.15, 0.50, "", 1)
+      and "AnKing tags" not in af.deck_note(0.15, 0.50))
+two = {"results": [{"matches": [{"note_id": 1, "score": 0.6, "system": "A"}, {"note_id": 2, "score": 0.5, "system": "B"}]},
+                   {"matches": [{"note_id": 2, "score": 0.5, "system": "B"}]}],
+       "selection": {"per_card": [[1, 2], [2]], "unmatched": [], "note_ids": [1, 2], "scores": {1: 0.6, 2: 0.5}}}
+t1 = af.ticked_selection(two, {2})
+check("an unticked match leaves the headline's counts: its AnKing note, and a card of yours left with no ticked match",
+      t1["selection"]["note_ids"] == [1] and t1["selection"]["unmatched"] == [1] and t1["selection"]["per_card"] == [[1], []]
+      and t1["best_systems"] == [("A", 1)])
+check("nothing unticked: the counts are the matches shown", af.ticked_selection(two, set()) is two)
 check("the results themselves are kept whole (the cutoffs can change without asking SapBERT again)",
       len(kept["results"][0]["matches"]) == 2 and kept["results"] is found["results"])
-looser = af.apply_cutoffs(found, in_sub, 0.60, 0.80)
+looser = af.apply_cutoffs(found, in_sub, 0.05, 0.40)
 check("a lower cutoff (Advanced) keeps more", looser["selection"]["per_card"] == [[other_sub, master], [other_sub, master], [master]])
-low_tick = af.apply_cutoffs(found, in_sub, 0.95, 0.80)
+low_tick = af.apply_cutoffs(found, in_sub, 0.95, 0.40)
 check("a subdeck cutoff below the main one still shows every match that would be ticked",
       low_tick["selection"]["per_card"] == [[other_sub], [other_sub], []])
 check("the subdeck cutoff only changes ticks, never what new matches are kept",
-      af.apply_cutoffs(found, in_sub, 0.70, 0.99)["selection"]["per_card"] == per)
+      af.apply_cutoffs(found, in_sub, 0.15, 0.99)["selection"]["per_card"] == per)
 check("SapBERT matches already in a subdeck start ticked at or above the subdeck cutoff",
-      af.ticked_by_default(kept, 0.93) and not af.ticked_by_default(kept, 0.85))
+      af.ticked_by_default(kept, 0.80) and not af.ticked_by_default(kept, 0.45))
 check("offline matches start unticked (their scores aren't SapBERT's)",
       not af.ticked_by_default({"engine": "offline"}, 0.99) and not af.ticked_by_default({}, 0.99))
 col.close()

@@ -9,6 +9,63 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **The AI sidebar is now AGPL-3.0** (the rest stays MIT), to match Anki Terminator, which it's based on. Added
   `LICENSE-AGPL`, licence headers on the sidebar's files, and a two-licence section in the README.
 
+- **Credits:** the AI sidebar is based on [Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-) by Shige
+  (shigeyukey). Added a Credits section to the README and a note in `sidebar.py`.
+
+- **New: AIConnector > Filter AnKing subdeck by lectures...** Pick an AnKing subdeck and add your lecture PDFs: it
+  finds the cards that test material beyond the PDFs, and the ones whose material the PDFs label as not assessed
+  ("not tested", "FYI", ...), and can suspend or tag them (one Edit > Undo step). The PDFs are read by Docling on the
+  add-on's service, which keeps nothing; each card is checked against the PDFs' passages with SapBERT and MedCPT and
+  must find its answer in them.
+
+## 0.2.5
+
+- **Your ChatGPT/Claude address stays the same.** Add it once: when the connection breaks (no internet, the
+  computer slept, a Wi-Fi sign-in page or firewall got in the way, the relay had a bad moment), Anki keeps the
+  same address and reconnects by itself. It no longer stops and asks you to **Get a new address**; only clicking
+  that button makes a new one.
+- If another copy of Anki uses the same address, this one now pauses and takes the address back by itself once the
+  other copy closes, instead of stopping for good.
+- ChatGPT and Claude no longer have to sign in again when the connection broke just as they were renewing their
+  sign-in.
+- Turning remote access off and on again quickly (or getting a new address) no longer leaves it stuck on
+  "Starting...".
+
+## 0.2.4
+
+- **Find matching AnKing cards finds the right cards with far less pruning.** Each match now has a **match chance**
+  (0 to 1: how likely the AnKing card tests the same fact as yours) instead of SapBERT's closeness score. The matching
+  service's new second reader (MedCPT, trained on PubMed searches) reads your card and each of its top AnKing matches
+  together, and each match is judged against your card's other matches and your deck's other cards. On hand-checked
+  IIH Exam 2 decks it showed about half as many matches as the old 0.70 cutoff, a third as many wrong ones, and found
+  a right match for more cards. There is no "top 3" limit: every match above the cutoff is kept. Defaults: keep from
+  0.15, tick matches already in another subdeck from 0.50 (both still in **Advanced**).
+
+## 0.2.3
+
+- **New: Head gestures (AIConnector > Head gestures).** Review by nodding or turning your head in front of your
+  computer's camera, on Windows, macOS and Linux. By default any gesture shows the answer, then turn left = Again,
+  nod up = Hard, nod down = Good, turn right = Easy. All of it is yours to change in **Head gesture settings...**:
+  any gesture, on the question or the answer, can do any reviewer action (rate, undo, flag, mark, bury, suspend,
+  replay audio, edit...) or press any keyboard shortcut, and how big a movement counts is **Less sensitive**,
+  **Regular** or **More sensitive**. A small camera window shows while you review; the camera is off otherwise.
+  Head tracking is Google's MediaPipe, which comes with the add-on (it's about 7 MB bigger) and runs on your
+  computer, offline: no picture leaves it. On a Mac, start Anki from Terminal to use it (the add-on shows how).
+
+- **Find matching AnKing cards: the "Move to subdeck" checkbox is now on every matched AnKing card**, not only those
+  already in a subdeck. A match still in the master deck starts ticked (it moves, as before); untick it to keep it out
+  of the move. Matches already in another subdeck keep their score-based default. Nothing moves until you click
+  **Move to subdeck**.
+
+## 0.2.2
+
+- **The install steps now come with pictures.** The Install steps in the README and on each release page are written
+  for beginners: one action per step, with a screenshot of what to click (the add-on's own windows in real Anki, and
+  drawn "click path" cards for Claude, ChatGPT and the release page). The Claude desktop extension's README has the
+  same plain step-by-step words. The add-on itself is unchanged from 0.2.1.
+
+## 0.2.1
+
 - **Find matching AnKing cards is leaner.** The "Also match a second deck" option and the **Show in Browser** /
   **Copy results** buttons are gone, and so is the **Systems** hint list (SapBERT compares each card with all
   of AnKing, so the hints could only hide matches). The window's text is much shorter.
@@ -18,9 +75,6 @@ Each version's section becomes the "What's new" part of its GitHub release.
   It asks first, it's the same Edit > Undo step as the move, and **Revert last AnKing subdeck move** puts it back too.
   Cards outside the picked deck are never touched, and a buried card stays buried. With no matches at all, the button
   still shows, to unsuspend your unmatched cards.
-
-- **Credits:** the AI sidebar is based on [Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-) by Shige
-  (shigeyukey). Added a Credits section to the README and a note in `sidebar.py`.
 
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.

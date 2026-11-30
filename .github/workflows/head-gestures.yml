@@ -1,0 +1,37 @@
+# Head gestures on every desktop Anki runs on: tests/test_head_gestures.py on Windows, macOS and Linux.
+#
+# Runs Anki's real Qt WebEngine with Chromium's fake camera (a face photo), MediaPipe from head_gestures_bundle/
+# (offline: the test blocks the internet), and the camera window, settings and reviewer buttons. Runs when head
+# gestures change, on any branch that has them; the daily run (daily-tests.yml) runs it on Linux too.
+name: Head gestures (Windows, macOS, Linux)
+
+on:
+  push:
+    paths: ["head_gestures*", "head_gestures_bundle/**", "tests/test_head_gestures.py", "tests/head_gestures_face.jpg",
+            "scripts/package.py", ".github/workflows/head-gestures.yml"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Linux libraries for Qt
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
+
+      - name: Install Anki's GUI
+        run: pip install anki==26.9.3 aqt==26.9.3
+
+      - name: Run tests/test_head_gestures.py
+        run: python tests/test_head_gestures.py

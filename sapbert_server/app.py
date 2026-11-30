@@ -12,10 +12,21 @@ It keeps nothing: no card text or result is stored or logged.
                    AnKing vectors built once by build_index.py (no AnKing text is kept, only note ids and vectors)
                -> {"model": str, "index": str, "results": [[[AnKing note id, score], ...best first] per query]}
                    409 if this server has no AnKing index (the add-on then sends a shortlist instead)
-    GET  /health  -> {"ok": true, "model": str, "anking_notes": int (0 = no index)}
+    POST /match   {"rerank": "medcpt", "queries": [str], "candidates": [str], "shortlist": [[candidate index, ...]]}:
+                   score each (query, shortlisted candidate) pair with the MedCPT cross-encoder, which reads both texts
+                   together (SapBERT compares two separately made vectors). The add-on sends the AnKing text of each
+                   card's top SapBERT matches from the user's own AnKing deck, so the service still keeps no AnKing text.
+               -> {"model": str, "results": [[[candidate index, score], ...in shortlist order] per query]}
+                   409 if this server has no reranker (the add-on then ranks with SapBERT alone)
+    POST /parse   (body: a PDF, Content-Type: application/pdf): read it with Docling for "Filter AnKing subdeck by
+                   lectures" (docling_parse.py) -> {"model", "pages", "items": [{"page", "label", "level", "text"}]}
+                   409 if this server has no Docling
+    GET  /health  -> {"ok": true, "model": str, "anking_notes": int (0 = no index), "reranker": str ("" = none),
+                      "parser": bool (Docling installed)}
 
 Auth: if SAPBERT_KEY is set, requests need "Authorization: Bearer <SAPBERT_KEY>" (the relay adds it); unset = open,
-for local testing only. Runs with: python app.py (PORT, default 8080; MODEL_DIR, default ./model).
+for local testing only. Runs with: python app.py (PORT, default 8080; MODEL_DIR, default ./model; MEDCPT_DIR, default
+./medcpt: the reranker, left out when that folder has no model).
 """
 
 from __future__ import annotations
@@ -38,11 +49,23 @@ MAX_TEXT_CHARS = 1000
 MAX_TOKENS = 128          # cards are sentences, not just entity names (SapBERT itself was trained at 25)
 BATCH = 32
 MAX_TOP_K = 50
+RERANK_MODEL = "MedCPT-Cross-Encoder (int8 ONNX)"
+MAX_PAIR_TOKENS = 256     # card + AnKing card together
+MAX_PDF_BYTES = 40 * 1024 * 1024   # /parse (docling_parse.py)
+MAX_PAIRS = 4000          # (query, candidate) pairs per rerank request: ~70 s on one vCPU
 INDEX_FILE = os.environ.get("ANKING_INDEX", os.path.join(os.path.dirname(os.path.abspath(__file__)), "index",
                                                          "anking_index.npz"))
 
 
 class NoIndex(Exception):
+    pass
+
+
+class NoParser(Exception):
+    pass
+
+
+class NoReranker(Exception):
     pass
 
 
@@ -123,8 +146,31 @@ def rank(qv: np.ndarray, cv: np.ndarray, shortlist: list[list[int]], top_k: int,
     return out
 
 
-def match(body: Any, embed: Callable[[list[str]], np.ndarray], index: "AnkingIndex | None" = None) -> dict:
+def rerank(body: Any, cross: Callable[[list[tuple[str, str]]], np.ndarray] | None) -> dict:
+    """/match with "rerank": a cross-encoder score for every shortlisted (query, candidate) pair, in shortlist order.
+    Pairs where either text is empty after cleaning (image-only cards) get no score."""
+    if cross is None:
+        raise NoReranker()
+    if body.get("shortlist") is None:
+        raise BadRequest("rerank needs a shortlist")
+    queries, candidates, shortlist, _ = parse({**body, "top_k": 1})
+    pairs = [(i, j) for i, row in enumerate(shortlist) for j in row if queries[i] and candidates[j]]
+    if len(pairs) > MAX_PAIRS:
+        raise BadRequest(f"at most {MAX_PAIRS} pairs per rerank request")
+    scores = cross([(queries[i], candidates[j]) for i, j in pairs]) if pairs else np.zeros(0, dtype=np.float32)
+    out: list[list[list]] = [[] for _ in queries]
+    for (i, j), v in zip(pairs, scores):
+        out[i].append([int(j), round(float(v), 3)])
+    return {"model": RERANK_MODEL, "results": out}
+
+
+def match(body: Any, embed: Callable[[list[str]], np.ndarray], index: "AnkingIndex | None" = None,
+          cross: Callable[[list[tuple[str, str]]], np.ndarray] | None = None) -> dict:
     """The whole /match: only the candidates some query needs are embedded (or none, with the stored AnKing index)."""
+    if isinstance(body, dict) and body.get("rerank") is not None:
+        if body.get("rerank") != "medcpt":
+            raise BadRequest('rerank must be "medcpt"')
+        return rerank(body, cross)
     if isinstance(body, dict) and body.get("search") == "anking":
         if index is None:
             raise NoIndex()
@@ -183,7 +229,48 @@ class Embedder:
         return result.astype(np.float32)
 
 
-def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "AnkingIndex | None" = None) -> type:
+class CrossEncoder:
+    """MedCPT cross-encoder on onnxruntime: one relevance score (a logit, roughly -10 to 15) per (card, AnKing card)
+    pair. Trained by NCBI on 18M PubMed search pairs; reads both texts at once, so it notices when two cards share a
+    topic but test different facts."""
+
+    def __init__(self, model_dir: str) -> None:
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        self.tok = Tokenizer.from_file(os.path.join(model_dir, "tokenizer.json"))
+        self.tok.enable_truncation(MAX_PAIR_TOKENS)
+        self.tok.enable_padding(pad_id=0, pad_token="[PAD]")
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = int(os.environ.get("THREADS", "0"))
+        self.sess = ort.InferenceSession(os.path.join(model_dir, "medcpt.onnx"), opts,
+                                         providers=["CPUExecutionProvider"])
+        self.inputs = {i.name for i in self.sess.get_inputs()}
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def available(model_dir: str) -> bool:
+        return all(os.path.exists(os.path.join(model_dir, f)) for f in ("medcpt.onnx", "tokenizer.json"))
+
+    def __call__(self, pairs: list[tuple[str, str]]) -> np.ndarray:
+        out = np.zeros(len(pairs), dtype=np.float32)
+        order = sorted(range(len(pairs)), key=lambda i: len(pairs[i][0]) + len(pairs[i][1]))  # little padding
+        for start in range(0, len(order), BATCH):
+            idx = order[start:start + BATCH]
+            enc = self.tok.encode_batch([pairs[i] for i in idx])
+            feed = {"input_ids": np.array([e.ids for e in enc], dtype=np.int64),
+                    "attention_mask": np.array([e.attention_mask for e in enc], dtype=np.int64)}
+            if "token_type_ids" in self.inputs:
+                feed["token_type_ids"] = np.array([e.type_ids for e in enc], dtype=np.int64)
+            with self.lock:
+                logits = self.sess.run(None, feed)[0]
+            out[idx] = logits[:, 0]
+        return out
+
+
+def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "AnkingIndex | None" = None,
+                 cross: Callable[[list[tuple[str, str]]], np.ndarray] | None = None,
+                 parse_pdf: Callable[[bytes, str], dict] | None = None) -> type:
     class Handler(BaseHTTPRequestHandler):
         server_version = "SapBERTMatch"
 
@@ -207,10 +294,36 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
         def do_GET(self) -> None:
             if self.path.rstrip("/") in ("", "/health"):
                 return self._reply(200, {"ok": True, "model": MODEL_NAME,
-                                         "anking_notes": 0 if index is None else len(index.ids)})
+                                         "anking_notes": 0 if index is None else len(index.ids),
+                                         "reranker": RERANK_MODEL if cross is not None else "",
+                                         "parser": parse_pdf is not None})
             self._reply(404, {"error": "not found"})
 
+        def _parse(self) -> None:
+            if parse_pdf is None:
+                return self._reply(409, {"error": "this server can't read PDFs"})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if not 0 < length <= MAX_PDF_BYTES:
+                return self._reply(413, {"error": f"the PDF must be 1..{MAX_PDF_BYTES} bytes"})
+            data = self.rfile.read(length)
+            name = re.sub(r"[^\w .()-]", "_", self.headers.get("X-Filename") or "lecture.pdf")[:120]
+            try:
+                self._reply(200, parse_pdf(data, name))
+            except NoParser:
+                self._reply(409, {"error": "this server can't read PDFs"})
+            except ValueError as e:
+                self._reply(400, {"error": str(e)[:200]})
+            except Exception:  # noqa: BLE001 - never echo internals (or PDF text) back
+                self._reply(422, {"error": "Docling couldn't read this PDF"})
+
         def do_POST(self) -> None:
+            if self.path.rstrip("/") == "/parse":
+                if not self._authorized():
+                    return self._reply(401, {"error": "unauthorized"})
+                return self._parse()
             if self.path.rstrip("/") != "/match":
                 return self._reply(404, {"error": "not found"})
             if not self._authorized():
@@ -223,9 +336,11 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
                 return self._reply(413, {"error": f"body must be 1..{MAX_BODY} bytes"})
             try:
                 body = json.loads(self.rfile.read(length))
-                self._reply(200, match(body, embed, index))
+                self._reply(200, match(body, embed, index, cross))
             except NoIndex:
                 self._reply(409, {"error": "this server has no AnKing index; send a shortlist"})
+            except NoReranker:
+                self._reply(409, {"error": "this server has no reranker; rank with SapBERT alone"})
             except (BadRequest, ValueError) as e:
                 self._reply(400, {"error": str(e)})
             except Exception:  # noqa: BLE001 - never echo internals (or card text) back
@@ -238,9 +353,30 @@ def main() -> None:
     embed = Embedder(os.environ.get("MODEL_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "model")))
     port = int(os.environ.get("PORT", "8080"))
     index = AnkingIndex.load(INDEX_FILE)
-    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(embed, os.environ.get("SAPBERT_KEY", ""), index))
+    medcpt_dir = os.environ.get("MEDCPT_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "medcpt"))
+    cross = CrossEncoder(medcpt_dir) if CrossEncoder.available(medcpt_dir) else None
+    parse_pdf = None
+    try:
+        import importlib.util
+
+        if importlib.util.find_spec("docling") is not None:
+            import sys
+
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import docling_parse
+
+            def parse_pdf(data: bytes, name: str) -> dict:
+                try:
+                    return docling_parse.parse(data, name)
+                except docling_parse.NoDocling:
+                    raise NoParser() from None
+    except Exception:  # noqa: BLE001 - matching works without it
+        parse_pdf = None
+    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(embed, os.environ.get("SAPBERT_KEY", ""), index,
+                                                                 cross, parse_pdf))
     print(f"SapBERT matcher listening on :{port}; AnKing index: "
-          f"{'none' if index is None else f'{len(index.ids)} notes ({index.name})'}", flush=True)
+          f"{'none' if index is None else f'{len(index.ids)} notes ({index.name})'}; "
+          f"reranker: {RERANK_MODEL if cross else 'none'}; PDF reader: {'Docling' if parse_pdf else 'none'}", flush=True)
     server.serve_forever()
 
 

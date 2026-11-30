@@ -74,6 +74,9 @@ check("perDay as text refused (Anki would store 0)", lambda: call("update_deck_o
 check("learning steps as text refused (Anki would store none)", lambda: call("update_deck_options", {"deck": "Default", "changes": {"new": {"delays": "1 10"}}}), "can't store new.delays")
 check("negative or zero learning steps refused (Anki's dialog refuses them)", lambda: call("update_deck_options", {"deck": "Default", "changes": {"new": {"delays": [-1, 0]}}}), "greater than 0")
 check("zero relearning step refused", lambda: call("update_deck_options", {"deck": "Default", "changes": {"lapse": {"delays": [0]}}}), "greater than 0")
+check("option key in the wrong case refused (Anki would keep 'perday' as an unused key, perDay unchanged)", lambda: call("update_deck_options", {"deck": "Default", "changes": {"new": {"perday": 30}}}), "did you mean new.perDay")
+check("section name in the wrong case refused too", lambda: call("update_deck_options", {"deck": "Default", "changes": {"New": {"perDay": 30}}}), "did you mean new")
+check("... and no look-alike key was stored", lambda: not {"New"} & set(col.decks.config_dict_for_deck_id(1)) and "perday" not in col.decks.config_dict_for_deck_id(1)["new"] or 1/0)
 check("refused option change left the preset alone", lambda: (col.decks.config_dict_for_deck_id(1)["new"]["perDay"], col.decks.config_dict_for_deck_id(1)["new"]["delays"]) == (33, [1.0, 10.0]) or 1/0)
 other = col.decks.id("Other")
 c = col.decks.config_dict_for_deck_id(1); c2 = dict(c); c2["desiredRetention"] = 0.75

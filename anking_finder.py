@@ -2,11 +2,17 @@
 (always the one downloaded as "AnKing Step Deck", "AnKingMed" or "AnKing") that best fit each of your cards, and which AnKing systems fit the deck as a whole.
 
 Default: Find matches sends the deck's card text to SapBERT in the cloud (sapbert_client.py, through the relay), which
-compares each card with ALL of AnKing and returns the best AnKing notes with a SapBERT score. There is no switch for it:
+compares each card with ALL of AnKing; the MedCPT cross-encoder there then reads each card together with its top
+AnKing matches, and every match gets a match chance (0-1: the chance the AnKing card tests the same fact; see
+sapbert_client.py for how it was chosen). Before the cross-encoder, a tag search adds AnKing notes the whole-AnKing search
+missed: it works out which AnKing tags and systems your deck's matches sit under (from your own AnKing deck's tags),
+and checks every AnKing note under them against each card for shared rare words such as a drug name; the headline says
+how many kept matches only the tag search found. There is no switch for it:
 SapBERT is always used when sapbert_url is set (the default), and the AIConnector menu item is only clickable while
-the computer can reach the service (setup.py); offline it isn't in the menu at all. Matches are kept from NEW_CUTOFF (0.70); matches already in
-another AnKing subdeck are shown too and start ticked in the "Move to subdeck" column from SUBDECK_CUTOFF (0.90). The folded-away Advanced section changes both cutoffs (for that window only; the
-results update at once, without asking SapBERT again).
+the computer can reach the service (setup.py); offline it isn't in the menu at all. Matches are kept from a match chance
+of NEW_CUTOFF (0.15), as many per card as reach it (no top-3 limit); matches already in another AnKing subdeck are shown
+too and start ticked in the "Move to subdeck" column from SUBDECK_CUTOFF (0.50). The folded-away Advanced section
+changes both cutoffs (for that window only; the results update at once, without asking SapBERT again).
 If SapBERT can't be reached, Find matches says so and matches offline instead:
 
 Works fully offline: Find matches runs in two passes on the bundled data (no network) and never changes the
@@ -22,14 +28,19 @@ into a new subdeck of the AnKing deck with the same name as your deck: matches f
 "AnKing Step Deck::Pharm". Only cards sitting directly in the AnKing deck move; a card already in a subdeck under it
 (for example moved there for another of your decks that overlaps) stays where it is.
 A card with several AnKing matches gets one table row per match (its text only on the first row, the rest blank
-and shaded), so every row stands for exactly one AnKing note. Each result row whose match is already in a subdeck also gets a "Move to subdeck" checkbox (ticked by default for
-SapBERT matches scoring SUBDECK_CUTOFF or more; unticked below that and for offline matches; rows whose match is not in
-a subdeck have none). Ticking it only selects the match: nothing moves until "Move to subdeck" is clicked,
-which then moves the ticked matches out of their subdeck into the target subdeck together with the cards still in the master deck.
-The same click also tidies your own deck (the one you picked): a card of yours that has a matching AnKing card (a
-row whose match is in your AnKing deck) is suspended, since AnKing covers it, and a card with no matching AnKing card
-is unsuspended, so you study it yourself. Only cards in the picked deck change; already-suspended / unsuspended
-cards are left as they are, and unsuspending never releases a buried card.
+and shaded), so every row stands for exactly one AnKing note. An AnKing note that matches 2 or more of your notes
+shows on a row under each; its Move to subdeck box is one tick shown on every row, and it gets an empty "Lock" box:
+ticking Lock ticks the move box and keeps it ticked on every row, so it isn't unticked by mistake while it matters
+for another of your notes. Every result row whose match has cards that can move gets a "Move to subdeck" checkbox. A match still in the master
+deck starts ticked (it moves, as it always did; untick it to keep it out). A match already in another subdeck starts
+ticked for SapBERT matches with a match chance of SUBDECK_CUTOFF or more, unticked below that and for offline matches. Ticking or
+unticking only selects the match: nothing moves until "Move to subdeck" is clicked, which then moves the ticked matches
+(out of their subdeck too) into the target subdeck.
+The same click also resets the suspensions in your own deck (the one you picked) from the match: first every card in
+it is unsuspended, then a card of yours with a matching AnKing card that ends up in the target subdeck (moved there by
+this click, after your ticks, or already there) is suspended, since AnKing covers it. Every other card (no match, all
+its matches unticked or unable to move, or not part of the match at all) ends up unsuspended, so you study it yourself. Only cards in the picked deck change, only cards whose state differs are
+touched, and unsuspending never releases a buried card.
 Before moving it saves which deck each of those cards is in, and which of your cards it suspends or unsuspends (ids only, one small file in user_files that the next move
 replaces), so AIConnector > Revert last AnKing subdeck move can put the most recent move back even after other edits.
 
@@ -170,13 +181,15 @@ def find_matches(texts: list[str], progress: Callable[[int, int], None] | None =
 
 
 def best_systems(results: list[dict], selection: dict) -> list[tuple[str, int]]:
-    """Which AnKing systems fit the deck best: the system of each matched card's best kept AnKing note, counted."""
-    count: collections.Counter = collections.Counter()
+    """Which AnKing systems fit the deck best: the system of every kept AnKing note, counted once each, so an AnKing
+    note matched by several of your cards isn't counted twice (the counts add up to the AnKing notes found)."""
+    system_of: dict[int, str] = {}
     for i, picks in enumerate(selection["per_card"]):
-        if picks:
-            info = {m["note_id"]: m for m in results[i]["matches"]}
-            count[info.get(picks[0], results[i]["matches"][0])["system"]] += 1
-    return count.most_common()
+        info = {m["note_id"]: m for m in results[i]["matches"]}
+        for n in picks:
+            if n not in system_of and n in info:
+                system_of[n] = info[n].get("system") or ""
+    return collections.Counter(s for s in system_of.values() if s).most_common()
 
 
 def concept_matcher() -> Any:
@@ -226,11 +239,14 @@ def refine_by_concept(found: dict, texts: list[str], lookup: dict[int, str], mat
 
 def sapbert_matches(texts: list[str], lookup: dict[int, str],
                     service: Callable[[], tuple[str, str]],
-                    progress: Callable[[int, int], None] | None = None, min_score: float | None = None) -> dict:
+                    progress: Callable[[int, int], None] | None = None, min_score: float | None = None,
+                    tags: dict[int, list[str]] | None = None) -> dict:
     """Find matches with SapBERT in the cloud (sapbert_client): every card compared with all of AnKing. lookup =
     {AnKing note id: Text field} of EVERY note in the user's AnKing deck (only those can be matched). service()
     gives (url, key) and may contact the relay, so call this off the main thread. Raises sapbert_client.SapbertError when the service can't help; the window then
-    matches offline. Returns the same shape as refine_by_concept, plus "engine": "sapbert" and "seconds"."""
+    matches offline. tags = {AnKing note id: its tags} (_anking_tags): the tag search then also finds the AnKing notes
+    under the tags and systems the deck's matches share (sapbert_client.tag_candidates). Returns the same shape as
+    refine_by_concept, plus "engine": "sapbert", "seconds" and "tag_found" (matches the tag search added)."""
     from . import sapbert_client as sc
 
     url, key = service()
@@ -240,9 +256,11 @@ def sapbert_matches(texts: list[str], lookup: dict[int, str],
     n = len(texts)
     out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
                  lambda: idx.match_cards(texts, top_k=sc.SHORTLIST), systems_of,
-                 progress=(lambda i, total: progress(min(i * sc.MAX_QUERIES, n), n)) if progress else None)
+                 progress=(lambda i, total: progress(n * i // max(1, total), n)) if progress else None,
+                 anking_tags=tags)
     found = {"results": out["results"], "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [],
-             "engine": "sapbert", "seconds": out["seconds"]}
+             "engine": "sapbert", "seconds": out["seconds"], "reranked": out.get("reranked", False),
+             "rerank_note": out.get("rerank_note", ""), "tag_found": out.get("tag_found", 0)}
     return reselect(found, min_score)
 
 
@@ -256,13 +274,15 @@ def reselect(found: dict, min_score: float | None) -> dict:
             "min_score": cutoff}
 
 
-CUTOFF_RANGE = (0.50, 0.99)   # what the Advanced cutoff boxes allow
+CUTOFF_RANGE = (0.01, 0.99)   # what the Advanced cutoff boxes allow (match chance)
 
 
-# Two cutoffs, each window opening starting at these defaults; the Advanced section changes them for that window only.
-NEW_CUTOFF = 0.70       # a match is kept (shown, and moved if it's in the AnKing master deck) from this score up
-SUBDECK_CUTOFF = 0.90   # a match already in another AnKing subdeck starts ticked to move from this score up; below
-                        # it, it is still shown, unticked (nothing is hidden for being in a subdeck)
+# Two cutoffs on the match chance, each window opening starting at these defaults; the Advanced section changes them
+# for that window only. On hand-judged IIH decks, 0.15 kept as many true matches as the old SapBERT cutoff of 0.70 with
+# a third of the wrong ones; at 0.50, 8 in 10 matches were right.
+NEW_CUTOFF = 0.15       # a match is kept (shown, and moved if it's in the AnKing master deck) from this match chance up
+SUBDECK_CUTOFF = 0.50   # a match already in another AnKing subdeck starts ticked to move from this match chance up;
+                        # below it, it is still shown, unticked (nothing is hidden for being in a subdeck)
 
 
 def notes_in_other_subdecks(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> set[int]:
@@ -350,6 +370,23 @@ def _anking_all(col: Any, deck_ids: list[int]) -> dict[int, str]:
     return {int(nid): flds.split("\x1f", 1)[0] for nid, flds in rows}
 
 
+def _anking_tags(col: Any, deck_ids: list[int]) -> dict[int, list[str]]:
+    """{note id: its tags} of every note with a card in the AnKing deck (read only), for the tag search."""
+    if not deck_ids:
+        return {}
+    dids = ",".join(str(int(d)) for d in deck_ids)
+    rows = col.db.all(f"select id, tags from notes where id in (select nid from cards where did in ({dids}) "
+                      f"or odid in ({dids}))")
+    return {int(nid): tags.split() for nid, tags in rows if tags and tags.strip()}
+
+
+def tag_found_count(found: dict) -> int:
+    """Kept matches (at the window's cutoffs) that only the tag search found."""
+    per = found.get("selection", {}).get("per_card", [])
+    return sum(1 for r, picks in zip(found.get("results", []), per) for m in r["matches"]
+               if m.get("found_by") == "tags" and m["note_id"] in set(picks))
+
+
 BANNERS = {   # mode -> (text, background, text colour); explicit colours so it reads in light and night mode
     "online": ("<b>Online.</b> Card text is sent to the matching service (not stored).", "#e3f4e6", "#1b5e20"),
     "offline": ("<b>Offline.</b> On this computer; nothing is sent.", "#eceff1", "#37474f"),
@@ -365,9 +402,28 @@ def banner(mode: str, why: str = "") -> tuple[str, str]:
             f"background: {bg}; color: {fg}; border-radius: 4px; padding: 6px 8px;")
 
 
-def deck_note(new_cutoff: float, subdeck_cutoff: float) -> str:
-    """The line above the results with the cutoffs in use (this window)."""
-    return f"Scores {new_cutoff:.2f}+ ({subdeck_cutoff:.2f}+ if already in another subdeck)."
+def deck_note(new_cutoff: float, subdeck_cutoff: float, rerank_note: str = "", tag_found: int = 0) -> str:
+    """The line above the results with the cutoffs in use (this window), how many matches only the AnKing tag search
+    found, and why matches weren't checked with MedCPT when they weren't (the match chance then comes from SapBERT
+    alone)."""
+    text = f"Match chance {new_cutoff:.2f}+ ({subdeck_cutoff:.2f}+ if already in another subdeck)."
+    if tag_found:
+        text += f" {tag_found} found through AnKing tags."
+    return text + (f" Not checked with MedCPT: {rerank_note}." if rerank_note else "")
+
+
+def ticked_selection(found: dict, unticked: set[int]) -> dict:
+    """found with the matches whose "Move to subdeck" box is unticked left out of its selection, so the headline counts
+    what Move to subdeck would act on: a card of yours counts as matched only while one of its matches is still ticked
+    (or has no box: nothing of it to move). "best_systems" is recounted the same way."""
+    if not unticked:
+        return found
+    old = found["selection"]
+    per = [[n for n in picks if n not in unticked] for picks in old["per_card"]]
+    scores = {n: v for n, v in old.get("scores", {}).items() if n not in unticked}
+    selection = {**old, "per_card": per, "unmatched": [i for i, picks in enumerate(per) if not picks],
+                 "note_ids": [n for n in old["note_ids"] if n not in unticked], "scores": scores}
+    return {**found, "selection": selection, "best_systems": best_systems(found["results"], selection)}
 
 
 def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
@@ -390,16 +446,28 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
 
 
 COLUMNS = ["Your card", "Best AnKing match", "Score", "Concept match", "System"]
-MOVE_COLUMN = "Move to subdeck"   # extra column: a checkbox only on rows whose match is in a subdeck
+MOVE_COLUMN = "Move to subdeck"   # extra column: a checkbox on every row whose match has cards that can move
+LOCK_COLUMN = "Lock"              # extra column: an empty checkbox on the rows of an AnKing note shared by 2+ of yours
 COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
     "Your card": "One of your notes. A blank cell is another AnKing match for the note above.",
     "Best AnKing match": "The AnKing note that seems to test the same fact.",
-    "Score": "How close the two cards are, from 0 to 1. Closer to 1 = closer match.",
+    "Score": "Online: the match chance, how likely the AnKing card tests the same fact as yours. Offline: how close "
+             "the two cards are. From 0 to 1. Closer to 1 = surer match.",
     "Concept match": "How likely the two cards test the same idea, from 0 to 1 (offline matching only).",
     "System": "The AnKing body system of the match.",
-    MOVE_COLUMN: "Only for AnKing notes already in another AnKing subdeck. Ticked: Move to subdeck moves it too. "
+    MOVE_COLUMN: "Ticked: Move to subdeck moves this AnKing note into your deck's subdeck. "
                  "Unticked: it stays where it is.",
+    LOCK_COLUMN: "Only for an AnKing note that matches 2 or more of your notes. Ticked: its Move to subdeck box is "
+                 "ticked and stays ticked on every row, so it can't be unticked by mistake. Untick Lock to change it.",
 }
+LOCK_TIP = "This AnKing note matches {n} of your notes. Tick to keep its Move to subdeck box ticked on every row."
+LOCKED_MOVE_TIP = "Locked: this AnKing note matches {n} of your notes. Untick Lock to untick it."
+
+
+def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
+    """The AnKing notes matched by 2 or more of your notes: {AnKing note id: how many of your notes it matches}."""
+    count: collections.Counter = collections.Counter(n for picks in per_card for n in set(picks))
+    return {n: k for n, k in count.items() if k >= 2}
 SAME_CARD_TIP = "Another AnKing match for the note above."
 CUTOFFS_OFFLINE_NOTE = "These cut-offs apply to online matching only; offline matches use their own checks."
 
@@ -491,8 +559,9 @@ def plan_move(col: Any, source_deck: str, anking: list[str], note_ids: list[int]
 
 def plan_subdeck_moves(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> dict[int, dict]:
     """For the per-row "Move" checkbox: {note id: {"target": "<AnKing deck>::<source deck>", "cards": {card id: the
-    subdeck it is in now}}} for matched AnKing notes whose cards sit in a subdeck under the AnKing deck (and not in the
-    target already, nor in a filtered deck). Notes with nothing like that are left out, so they get no checkbox."""
+    subdeck it is in now}, "master": [card ids sitting directly in the AnKing deck]}} for every matched AnKing note
+    with a card that can move: one in a subdeck under the AnKing deck (not the target already), or one directly in the
+    AnKing deck. Cards in a filtered deck never move. Notes with nothing movable are left out: they get no checkbox."""
     out: dict[int, dict] = {}
     tops = {int(did): name for name in anking if (did := col.decks.id_for_name(name))}
     if not tops or not note_ids:
@@ -505,12 +574,18 @@ def plan_subdeck_moves(col: Any, source_deck: str, anking: list[str], note_ids: 
         chunk = ",".join(str(int(n)) for n in note_ids[start:start + 500])
         for nid, cid, did, odid in col.db.all(f"select nid, id, did, odid from cards where nid in ({chunk}) order by id"):
             home = int(odid or did)
-            if odid or home not in subdecks:
+            if odid:
+                continue                             # in a filtered deck right now: leave it
+            if home in tops:                         # directly in the AnKing deck: moves by default
+                entry = out.setdefault(int(nid), {"target": f"{tops[home]}::{source_deck}", "cards": {}, "master": []})
+                entry["master"].append(int(cid))
+                continue
+            if home not in subdecks:
                 continue
             target = f"{tops[subdecks[home]]}::{source_deck}"
             if col.decks.name(home).lower() == target.lower():
                 continue                             # already where the checkbox would put it
-            entry = out.setdefault(int(nid), {"target": target, "cards": {}})
+            entry = out.setdefault(int(nid), {"target": target, "cards": {}, "master": []})
             entry["cards"][int(cid)] = home
     return out
 
@@ -527,11 +602,54 @@ def add_ticked(col: Any, plan: dict, entries: list[dict]) -> None:
     plan["existing"] = [t for t in plan["move"] if col.decks.id_for_name(t)]
 
 
+def drop_unticked(plan: dict, entries: list[dict]) -> None:
+    """Take the cards of the unticked per-row boxes out of a plan_move plan: a match still in the master deck moves
+    only while its box is ticked."""
+    for entry in entries:
+        drop = set(entry.get("master", []))
+        if not drop:
+            continue
+        for target in list(plan["move"]):
+            plan["move"][target] = [c for c in plan["move"][target] if c not in drop]
+            if not plan["move"][target]:
+                del plan["move"][target]
+    plan["existing"] = [t for t in plan.get("existing", []) if t in plan["move"]]
+
+
+def landing_notes(col: Any, plan: dict, anking: list[str], source_deck: str, note_ids: list[int]) -> set[int]:
+    """The AnKing notes (of note_ids) that have a card in the target subdeck "<AnKing deck>::<source deck>" once the
+    plan runs: a card the plan moves there, or one sitting there already. A match whose cards all stay put (its box
+    unticked, still in another subdeck, or in a filtered deck right now) is not among them."""
+    moving = {int(c) for cids in plan.get("move", {}).values() for c in cids}
+    targets = {f"{a}::{source_deck}".lower() for a in anking if a}
+    out: set[int] = set()
+    ids = [int(n) for n in note_ids]
+    for start in range(0, len(ids), 500):
+        chunk = ",".join(map(str, ids[start:start + 500]))
+        for nid, cid, did, odid in col.db.all(f"select nid, id, did, odid from cards where nid in ({chunk})"):
+            if int(nid) in out:
+                continue
+            if int(cid) in moving or (not odid and (col.decks.name(int(did)) or "").lower() in targets):
+                out.add(int(nid))
+    return out
+
+
+def matched_after_move(col: Any, plan: dict, anking: list[str], source_deck: str,
+                       picks: dict[int, list[int]]) -> set[int]:
+    """Your notes that still have a matching AnKing card after the match and your edits (ticks): those with a picked
+    AnKing note that lands in the target subdeck (landing_notes). picks = {your note id: [its AnKing note ids]}.
+    Only these get suspended; a note of yours whose matches all stay out of the subdeck stays unsuspended."""
+    every = sorted({int(n) for ns in picks.values() for n in ns})
+    landed = landing_notes(col, plan, anking, source_deck, every) if every else set()
+    return {int(mine) for mine, ns in picks.items() if any(int(n) in landed for n in ns)}
+
+
 def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[int] | list[int]) -> dict:
     """For your own deck(s): which cards Move to subdeck suspends and which it unsuspends, without changing anything.
-    A card of a note with a matching AnKing card (note id in matched) is suspended; a card of a note without one is
-    unsuspended. Only cards in the given decks (and their subdecks) count, and only cards whose state would change:
-    {"suspend": [card ids not suspended yet], "unsuspend": [card ids suspended now]}"""
+    It resets the deck from the match: first every card in the given decks (and their subdecks) is unsuspended, then
+    the cards of your matched notes (in note_ids and in matched) are suspended. Only the net change is listed:
+    {"suspend": [matched card ids not suspended yet], "unsuspend": [every other card id suspended now]}. A card of a
+    note that wasn't matched at all (say, added after Find matches) is unsuspended too."""
     from anki.collection import SearchNode
 
     out: dict[str, list[int]] = {"suspend": [], "unsuspend": []}
@@ -544,9 +662,7 @@ def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[i
     for start in range(0, len(ordered), 500):
         chunk = ",".join(map(str, ordered[start:start + 500]))
         for cid, nid, queue in col.db.all(f"select id, nid, queue from cards where id in ({chunk}) order by id"):
-            if int(nid) not in wanted:
-                continue
-            if int(nid) in matched:
+            if int(nid) in wanted and int(nid) in matched:
                 if queue != -1:
                     out["suspend"].append(int(cid))
             elif queue == -1:
@@ -1052,9 +1168,9 @@ def show_window() -> None:
     headline.setWordWrap(True)
     headline.setStyleSheet("font-weight: bold")
     results_layout.addWidget(headline)
-    table = QTableWidget(0, len(COLUMNS) + 1)
-    table.setHorizontalHeaderLabels(COLUMNS + [MOVE_COLUMN])
-    for i, name in enumerate(COLUMNS + [MOVE_COLUMN]):
+    table = QTableWidget(0, len(COLUMNS) + 2)
+    table.setHorizontalHeaderLabels(COLUMNS + [MOVE_COLUMN, LOCK_COLUMN])
+    for i, name in enumerate(COLUMNS + [MOVE_COLUMN, LOCK_COLUMN]):
         table.horizontalHeaderItem(i).setToolTip(COLUMN_TIPS[name])
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setWordWrap(True)
@@ -1065,6 +1181,7 @@ def show_window() -> None:
     header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
     layout.addWidget(results_panel, 1)
 
@@ -1114,8 +1231,10 @@ def show_window() -> None:
         box.setToolTip(tip)
         box.setMaximumWidth(90)
         return box
-    new_cutoff = cutoff_box("new_cutoff", NEW_CUTOFF, "Lowest score kept. Higher = fewer, surer matches.")
-    sub_cutoff = cutoff_box("subdeck_cutoff", SUBDECK_CUTOFF, "Matches in another subdeck start ticked from this score.")
+    new_cutoff = cutoff_box("new_cutoff", NEW_CUTOFF, "Lowest match chance kept. Higher = fewer, surer matches; "
+                            "lower = more matches to check.")
+    sub_cutoff = cutoff_box("subdeck_cutoff", SUBDECK_CUTOFF,
+                            "Matches in another subdeck start ticked from this match chance.")
     form.addRow("Cutoff for new matches:", new_cutoff)
     form.addRow("Tick matches already in a subdeck from:", sub_cutoff)
     cutoffs_note = QLabel(CUTOFFS_OFFLINE_NOTE)
@@ -1156,14 +1275,27 @@ def show_window() -> None:
                         item.setToolTip(SAME_CARD_TIP)
                 table.setItem(r, c, item)
             box = QTableWidgetItem("")
+            lock = QTableWidgetItem("")
             entries = state["row_moves"][r] if r < len(state["row_moves"]) else []
-            if entries:                              # only matches already sitting in a subdeck get a checkbox
+            note = state["row_notes"][r] if r < len(state["row_notes"]) else None
+            shared = state.get("shared", {}).get(note, 0) if entries else 0
+            locked = shared and note in state.get("locked", set())
+            if entries:                              # every match with cards that can move gets a checkbox
                 box.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-                on = r < len(state["row_ticked"]) and state["row_ticked"][r]
+                on = locked or (r < len(state["row_ticked"]) and state["row_ticked"][r])
                 box.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+                if locked:
+                    box.setToolTip(LOCKED_MOVE_TIP.format(n=shared))
             else:
                 box.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            if shared:                               # an AnKing note shared by 2+ of your notes: an empty Lock box
+                lock.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                lock.setCheckState(Qt.CheckState.Checked if locked else Qt.CheckState.Unchecked)
+                lock.setToolTip(LOCK_TIP.format(n=shared))
+            else:
+                lock.setFlags(Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS), box)
+            table.setItem(r, len(COLUMNS) + 1, lock)
         # Row numbers count your notes, not matches: a note's extra matches get no number of their own.
         labels, n = [], 0
         for r, row in enumerate(rows):
@@ -1216,6 +1348,14 @@ def show_window() -> None:
             by_note = {}
         row_moves: list[list[dict]] = []
         row_ticked: list[bool] = []
+        # An AnKing note matched by several of your cards shows on several rows: they share one tick, set from its
+        # best score (one box ticked = all of them ticked), so its rows never start out of step.
+        best_score: dict[int, float] = {}
+        for i, picks in enumerate(selection["per_card"]):
+            info = {m["note_id"]: m for m in results[i]["matches"]}
+            for n in picks:
+                sc_n = float((info.get(n) or {}).get("score") or 0)
+                best_score[n] = max(best_score.get(n, sc_n), sc_n)
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
             if picks:
@@ -1229,24 +1369,24 @@ def show_window() -> None:
                                  m.get("system") or ""))
                     row_notes.append(n)
                     row_moves.append([by_note[n]] if n in by_note else [])
-                    row_ticked.append(n in by_note and ticked_by_default(found, score))
+                    row_ticked.append(n in by_note and (not by_note[n]["cards"]
+                                                        or ticked_by_default(found, best_score.get(n, score))))
             else:
                 rows.append((mine, "No AnKing match for the same concept" if i in concept_unmatched
                              else "No close match", "", "", ""))
                 row_notes.append(None)
                 row_moves.append([])
                 row_ticked.append(False)
-        # Your notes with a matching AnKing card (one in your AnKing deck): their cards get suspended by Move to
-        # subdeck; the rest get unsuspended.
+        # Your notes and their AnKing matches (ones in your AnKing deck). Move to subdeck suspends the cards of a note
+        # only if one of its matches ends up in the target subdeck (after your ticks); the rest get unsuspended.
         state["nids"] = list(nids)
-        state["matched_mine"] = {nids[i] for i, picks in enumerate(selection["per_card"])
-                                 if i < len(nids) and any(n in lookup for n in picks)}
+        state["mine_picks"] = {nids[i]: [n for n in picks if n in lookup]
+                               for i, picks in enumerate(selection["per_card"]) if i < len(nids)}
         state["row_moves"] = row_moves
         state["row_ticked"] = row_ticked
+        state["shared"] = shared_notes(selection["per_card"])
         state["row_notes"] = row_notes
         fill_table(rows)
-        text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
-                            len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
         # The two cut-offs (Advanced) only steer online matching: offline, grey them out and say so, rather than show a
         # 0.70 cut-off next to kept matches scoring 0.37.
@@ -1255,8 +1395,33 @@ def show_window() -> None:
         sub_cutoff.setEnabled(state["cutoffs_apply"] and not state["running"])
         cutoffs_note.setVisible(not state["cutoffs_apply"])
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
+        state["shown"] = (texts, found, lookup)
+        update_headline()
+        move.setEnabled(bool(state["present"]) or bool(texts))
+
+    def unticked_notes() -> set[int]:
+        """The AnKing notes whose "Move to subdeck" box is unticked (on any of their rows)."""
+        out = set()
+        for r, note in enumerate(state["row_notes"]):
+            box = table.item(r, len(COLUMNS))
+            if note is not None and box is not None and box.flags() & Qt.ItemFlag.ItemIsUserCheckable \
+                    and box.checkState() == Qt.CheckState.Unchecked:
+                out.add(note)
+        return out
+
+    def update_headline() -> None:
+        """The headline for the results shown, counting only the matches still ticked to move (or with no box)."""
+        if not state.get("shown"):
+            return
+        texts, found, lookup = state["shown"]
+        found = ticked_selection(found, unticked_notes())
+        selection = found["selection"]
+        present = [n for n in selection["note_ids"] if n in lookup]
+        text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
+                            len(selection["note_ids"]), len(present), found.get("concept_dropped", 0))
         if found.get("engine") == "sapbert":
-            text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"])
+            text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"], found.get("rerank_note", ""),
+                                            tag_found_count(found))
         elif state.get("offline_note"):
             text = state["offline_note"] + "\n" + text
         if state["present"]:
@@ -1267,7 +1432,6 @@ def show_window() -> None:
         elif texts:
             text += "\nMove to subdeck unsuspends your unmatched cards."
         headline.setText(text)
-        move.setEnabled(bool(state["present"]) or bool(texts))
 
     def run() -> None:
         if state["running"] or mw.col is None:
@@ -1277,7 +1441,9 @@ def show_window() -> None:
         texts, answers = _note_parts(mw.col, nids)
         table.setRowCount(0)
         state["deck"] = deck
-        state["nids"], state["matched_mine"] = [], set()
+        state["shown"] = None
+        state["locked"] = set()                 # new matches: nothing locked yet
+        state["nids"], state["mine_picks"] = [], {}
         move.show()
         move.setEnabled(False)
         if not texts:
@@ -1285,12 +1451,19 @@ def show_window() -> None:
             return
         service = cloud_service
         everything = None
+        tags = None
         state["offline_note"] = ""
         if service is not None:
             try:
-                everything = _anking_all(mw.col, _anking_deck_ids(mw.col, anking))
+                ak_ids = _anking_deck_ids(mw.col, anking)
+                everything = _anking_all(mw.col, ak_ids)
             except Exception:  # noqa: BLE001 - match offline instead
                 service = None
+        if service is not None:
+            try:
+                tags = _anking_tags(mw.col, ak_ids)
+            except Exception:  # noqa: BLE001 - match without the tag search rather than offline
+                tags = None
         show_mode("online" if service else "offline")
         headline.setText(f"Matching {len(texts):,} cards from {deck}...")
         progress_bar.setRange(0, len(texts))
@@ -1311,7 +1484,7 @@ def show_window() -> None:
             # (answers) in the background again.
             if service is not None:
                 try:
-                    found = sapbert_matches(texts, everything, service, progress)
+                    found = sapbert_matches(texts, everything, service, progress, tags=tags)
                     return mw.taskman.run_on_main(
                         lambda: (set_busy(False), show_results(nids, texts, answers, found, everything)))
                 except Exception as e:  # noqa: BLE001 - match offline instead, and say why
@@ -1346,15 +1519,48 @@ def show_window() -> None:
 
         threading.Thread(target=work, name="aiconnector-anking", daemon=True).start()
 
+    def lock_row(item: Any) -> None:
+        """Ticking Lock ticks the AnKing note's Move to subdeck box and keeps it ticked, on every row of that note;
+        unticking Lock frees it again (it stays ticked until you untick it)."""
+        r = item.row()
+        note = state["row_notes"][r] if r < len(state["row_notes"]) else None
+        if note is None or not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            return
+        on = item.checkState() == Qt.CheckState.Checked
+        locked = state.setdefault("locked", set())
+        (locked.add if on else locked.discard)(note)
+        n = state.get("shared", {}).get(note, 0)
+        table.blockSignals(True)
+        for other, other_note in enumerate(state["row_notes"]):
+            if other_note != note:
+                continue
+            lock = table.item(other, len(COLUMNS) + 1)
+            if lock is not None and lock.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                lock.setCheckState(item.checkState())
+            box = table.item(other, len(COLUMNS))
+            if box is not None and box.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                if on:
+                    box.setCheckState(Qt.CheckState.Checked)
+                box.setToolTip(LOCKED_MOVE_TIP.format(n=n) if on else "")
+        table.blockSignals(False)
+        update_headline()
+
     def move_row(item: Any) -> None:
         """Ticking a row's box only selects it (nothing moves until Move to subdeck is clicked); keep the box of the
-        same AnKing note on its other rows in step."""
+        same AnKing note on its other rows in step. A locked note's box can't be unticked."""
         r = item.row()
+        if item.column() == len(COLUMNS) + 1 and not state["running"]:
+            return lock_row(item)
         if item.column() != len(COLUMNS) or state["running"] or r >= len(state["row_moves"]):
             return
         if not state["row_moves"][r] or not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
             return
         note = state["row_notes"][r] if r < len(state["row_notes"]) else None
+        if note in state.get("locked", set()) and item.checkState() != Qt.CheckState.Checked:
+            table.blockSignals(True)
+            item.setCheckState(Qt.CheckState.Checked)   # locked: stays ticked until Lock is unticked
+            table.blockSignals(False)
+            return
         table.blockSignals(True)
         for other, other_note in enumerate(state["row_notes"]):
             box = table.item(other, len(COLUMNS))
@@ -1362,13 +1568,14 @@ def show_window() -> None:
                     and box.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                 box.setCheckState(item.checkState())
         table.blockSignals(False)
+        update_headline()   # the counts at the top follow the ticks
 
-    def checked_entries() -> list[dict]:
-        """The per-row move entries of the ticked boxes (one per AnKing note, no repeats)."""
+    def checked_entries(state_wanted: Any = Qt.CheckState.Checked) -> list[dict]:
+        """The per-row move entries whose box is ticked (or unticked, when asked), one per AnKing note, no repeats."""
         out, seen = [], set()
         for r, entries in enumerate(state["row_moves"]):
             box = table.item(r, len(COLUMNS))
-            if entries and box is not None and box.checkState() == Qt.CheckState.Checked:
+            if entries and box is not None and box.checkState() == state_wanted:
                 for e in entries:
                     if id(e) not in seen:
                         seen.add(id(e))
@@ -1380,9 +1587,10 @@ def show_window() -> None:
             return
         plan = plan_move(mw.col, state["deck"], anking, state["present"])
         add_ticked(mw.col, plan, checked_entries())
+        drop_unticked(plan, checked_entries(Qt.CheckState.Unchecked))
         try:
-            plan.update(plan_suspend(mw.col, [state["deck"]], state.get("nids", []),
-                                     state.get("matched_mine", set())))
+            matched_mine = matched_after_move(mw.col, plan, anking, state["deck"], state.get("mine_picks", {}))
+            plan.update(plan_suspend(mw.col, [state["deck"]], state.get("nids", []), matched_mine))
         except Exception:  # noqa: BLE001 - still move the AnKing cards
             plan.update({"suspend": [], "unsuspend": []})
         if not has_changes(plan):
@@ -1395,6 +1603,7 @@ def show_window() -> None:
             return
         moved = move_and_remember(mw.col, plan)
         _refresh_anki(mw)
+        state["shown"] = None   # keep saying what was moved, even if a box is ticked afterwards
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
 
