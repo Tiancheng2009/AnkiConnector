@@ -37,6 +37,7 @@ PONG_WAIT = 10                    # seconds to wait for "pong" (Cloudflare answe
 WAKE_GAP = 40                     # a pause this long in the loop below means the computer slept: reconnect at once
 RETRY_MAX = 15                    # longest wait between reconnect attempts, so Anki is back soon after the network is
 RETRY_SLOW = 300                  # when the relay refused this address or another Anki holds it: check again this often
+TAKEOVER_GRACE = 20               # a paused Anki that finds the address offline asks again this much later before taking it
 REFRESH_GRACE = 300               # seconds a used refresh token still works, in case its answer was lost on the way
 KNOWN_APPS = {"chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "openai.com": "ChatGPT",
               "claude.ai": "Claude", "claude.com": "Claude"}
@@ -419,7 +420,11 @@ class RelayClient:
                 stop.wait(RETRY_SLOW)
                 delay = 1
             elif paused == "replaced":
-                while not stop.wait(RETRY_SLOW) and self._someone_else_online(state):
+                # "Offline" can be only a moment: a relay restart (Cloudflare does one on every deploy) drops the other
+                # copy too, and it is back within seconds. Take the address only if it is still offline a bit later,
+                # or this copy would pause the one the person is using.
+                while not stop.wait(RETRY_SLOW) and (self._someone_else_online(state) or (
+                        not stop.wait(TAKEOVER_GRACE) and self._someone_else_online(state))):
                     pass
                 delay = 1
             else:

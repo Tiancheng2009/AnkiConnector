@@ -319,6 +319,7 @@ try:
     check("and calls work right away", http.post(addr, json={"jsonrpc": "2.0", "id": 15, "method": "tools/list"},
                                                  headers=H2).status_code == 200)
     remote.RETRY_SLOW = 1                       # a paused Anki checks every second in this test (normally every few minutes)
+    remote.TAKEOVER_GRACE = 6                   # and asks again 6 s after finding the address offline (normally 20 s)
     second = remote.RelayClient(addon_http); second.start()
     for _ in range(100):
         time.sleep(0.1)
@@ -330,12 +331,25 @@ try:
                                                       headers=H2).status_code == 200)
     time.sleep(2.5)
     check("while the second one is open, the first stays paused", client.status == "error" and second.status == "online")
+    # A relay restart (Cloudflare does one after every deploy) drops the copy in use; it is back a few seconds later.
+    # The paused copy mustn't take the address in that gap. (This is what failed the Deploy relay run of 2026-11-30.)
+    reconnect, dropped = second.connect, second.ws
+    second.connect = lambda *a, **k: (time.sleep(2), reconnect(*a, **k))[1]
+    dropped.sock.close()
+    for _ in range(100):
+        time.sleep(0.1)
+        if second.status == "online" and second.ws not in (None, dropped):
+            break
+    second.connect = reconnect
+    time.sleep(6)
+    check("a relay restart that drops the copy in use doesn't hand the address to the paused one",
+          client.status == "error" and second.status == "online")
     second.stop()
     for _ in range(200):
         time.sleep(0.1)
         if client.status == "online":
             break
-    remote.RETRY_SLOW = 300
+    remote.RETRY_SLOW, remote.TAKEOVER_GRACE = 300, 20
     check("once the second one closes, the first takes the same address back by itself", client.status == "online"
           and http.post(addr, json={"jsonrpc": "2.0", "id": 16, "method": "tools/list"}, headers=H2).status_code == 200)
 
