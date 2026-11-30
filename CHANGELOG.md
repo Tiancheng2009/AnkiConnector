@@ -4,6 +4,14 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+## 0.3.0
+
+- **The AI sidebar is now AGPL-3.0** (the rest stays MIT), to match Anki Terminator, which it's based on. Added
+  `LICENSE-AGPL`, licence headers on the sidebar's files, and a two-licence section in the README.
+
+- **Credits:** the AI sidebar is based on [Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-) by Shige
+  (shigeyukey). Added a Credits section to the README and a note in `sidebar.py`.
+
 - **New: AIConnector > Filter AnKing subdeck by lectures...** Pick an AnKing subdeck and add your lecture PDFs: it
   finds the cards that test material beyond the PDFs, and the ones whose material the PDFs label as not assessed
   ("not tested", "FYI", ...), and can suspend or tag them (one Edit > Undo step). The PDFs are read by Docling on the

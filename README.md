@@ -596,6 +596,24 @@ merges it into `main`, but only if every test suite still passes after the merge
 alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
 request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary).
 
+## Credits
+
+The AI sidebar is based on ideas and code from **[Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-)**
+by [Shige (shigeyukey)](https://github.com/shigeyukey), which puts ChatGPT and other chat sites in a panel beside the
+reviewer with no API key. Its layout (a **Tools** submenu and an **AI** link in the top toolbar) and its approach of
+embedding the chat sites themselves, signing in inside the panel, are borrowed from it. This version is adapted for
+my own study needs (Explain button, card pasted in automatically, lecture PDFs, per-site selectors). Thank you to
+Shige for the original; if you want the full-featured sidebar, use
+[Anki Terminator](https://ankiweb.net/shared/info/1428126516).
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Two licences, by file:
+
+- **The AI sidebar is AGPL-3.0** ([LICENSE-AGPL](LICENSE-AGPL)), because it is based on
+  [Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-), which is AGPL-licensed. That covers `sidebar.py`,
+  `sidebar_sites.py`, `sidebar_sites.json`, `sidebar_paste.js`, the sidebar's tests and its site-check scripts.
+- **Everything else is MIT** ([LICENSE](LICENSE)).
+
+The add-on is shipped as one package, so as distributed it's AGPL-governed: anyone who gets it can have the source (it's
+all in this repository), and the MIT files stay usable on their own under MIT. See [Credits](#credits).

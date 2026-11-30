@@ -101,10 +101,16 @@ try:
                   "content-type": "application/pdf", "x-filename": "Renal 4.pdf"})
     check("a PDF passes through to Docling with its name, and the items come back",
           r.status_code == 200 and r.json()["items"][0]["text"] == "Lithium" and parsed[-1] == (len(pdf), "Renal 4.pdf"))
-    check("no secret: a PDF is refused too", http.post(mine + "/parse", data=pdf).status_code == 401)
-    big = http.post(mine + "/parse", data=b"%PDF" + b"x" * (40 * 1024 * 1024),
-                    headers={"Authorization": f"Bearer {me['secret']}", "content-type": "application/pdf"})
-    check("a PDF over 40 MB is refused at the relay", big.status_code == 413 and len(parsed) == 1)
+    check("no secret: a PDF is refused too", http.post(mine + "/parse", data=b"%PDF-1.4 x").status_code == 401)  # small: the refusal doesn't depend on size, and a big body races the relay closing the connection
+    # The relay answers 413 and closes without reading the 40 MB body, so the client sometimes sees the 413 and
+    # sometimes the connection cut mid-upload (a race, not a bug): either way the PDF was refused.
+    try:
+        refused = http.post(mine + "/parse", data=b"%PDF" + b"x" * (40 * 1024 * 1024),
+                            headers={"Authorization": f"Bearer {me['secret']}",
+                                     "content-type": "application/pdf"}).status_code == 413
+    except (requests.exceptions.ChunkedEncodingError, requests.exceptions.ConnectionError):
+        refused = True
+    check("a PDF over 40 MB is refused at the relay", refused and len(parsed) == 1)
 
     print("== limits")
     codes = [http.post(mine + "/match", json=body, headers={"Authorization": f"Bearer {me['secret']}"}).status_code
