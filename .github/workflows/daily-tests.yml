@@ -101,10 +101,10 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the Anki library and Anki's GUI (for the dialog and AnKing finder tests)
+      - name: Install the Anki library and Anki's GUI (for the dialog, AnKing finder and install-screenshot tests)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
-          pip install anki==26.9.3 aqt==26.9.3 requests numpy reportlab playwright==1.64.0
+          pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow reportlab playwright==1.64.0
           # Only test_site_check.py needs it; if it can't install, that suite falls back to the runner's Google Chrome
           # and the other suites still run.
           python -m playwright install --with-deps chromium || echo "::warning::Playwright's Chromium didn't install."
@@ -126,7 +126,8 @@ jobs:
           # suite:module, or suite:module:symbol when the suite tests one feature inside the module (demanded only
           # where the module has that symbol).
           for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept \
-                      test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF; do
+                      test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
+                      test_anking_suspend:anking_finder:plan_suspend; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue
             [ -z "$symbol" ] || grep -qw -- "$symbol" "$module.py" || continue

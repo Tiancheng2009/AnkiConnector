@@ -38,7 +38,7 @@ If it fails, open the red step:
 ## Step 3. Switch it on in the add-on
 
 **Try it yourself first (no release needed):**
-1. In Anki: **Tools** > **Add-ons** > select **AI Assistant Connector** > **Config**.
+1. In Anki: **Tools** > **Add-ons** > select **AIConnector** > **Config**.
 2. Change `"sapbert_url": ""` to `"sapbert_url": "relay"` and click **OK**. `relay_url` must still be your relay's
    address (it already is).
 3. Open **AIConnector > Find matching AnKing cards...**, pick a deck and click **Find matches**. The banner says
@@ -63,4 +63,14 @@ matching with nothing to set up.
 - Stop all container cost: Cloudflare > Workers & Pages > `aiconnector-sapbert` > Settings > **Delete**.
 - The container sleeps after 10 idle minutes (`worker/index.js`, `sleepAfter`). The size is `standard-2`
   (`wrangler.toml`, `instance_type`): `standard-3` is about twice as fast and costs more.
-- Each install can make 400 requests a day (about 40,000 cards): `SAPBERT_PER_DAY` in `relay/src/index.js`.
+- Each install can make 400 requests a day (about 20,000 cards: each 100 cards take one search and one rerank
+  request): `SAPBERT_PER_DAY` in `relay/src/index.js`.
+
+## Switching on the reranker (match chance with MedCPT)
+
+The add-on's match chance is best with the service's MedCPT reranker (see `README.md`). A service deployed before it
+answers rerank requests with 409; the add-on then uses a SapBERT-only match chance and the results line says "Not
+checked with MedCPT". To switch it on, run **Actions** > **Deploy SapBERT** > **Run workflow** again, from the branch
+that has the reranker (`main` once it's merged). The image build exports MedCPT too (a few minutes longer), and the
+check step now also confirms the reranker answers. Nothing changes in the add-on or the relay. Matching takes longer
+with it (~0.2 s per card on `standard-2`; `standard-3` halves that).

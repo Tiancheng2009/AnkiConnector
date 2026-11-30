@@ -16,7 +16,7 @@ from aqt import mw
 from . import tools
 
 SERVER_NAME = "anki-plus"
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.2.5"
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 MAIN_THREAD_TIMEOUT = 300
 MAX_TEXT = 800_000

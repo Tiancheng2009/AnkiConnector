@@ -99,8 +99,8 @@ def serve(key):
 
 seen_agents = []
 _orig_handler = app.make_handler
-def _watching_handler(embed, key, index=None):
-    H = _orig_handler(embed, key, index)
+def _watching_handler(embed, key, index=None, cross=None):
+    H = _orig_handler(embed, key, index, cross)
     class W(H):
         def do_POST(self):
             seen_agents.append(self.headers.get("User-Agent")); super().do_POST()
@@ -149,8 +149,8 @@ check("one request; each AnKing note sent once; notes missing from the AnKing de
 check("the bookkeeping isn't sent", set(json.loads(sc.wire(bodies[0]))) == {"queries", "candidates", "shortlist",
                                                                               "top_k"})
 sent = []
-def no_index_service(b):  # a service without an AnKing index: 409 for whole-AnKing search, like the real one
-    if b.get("search") == "anking":
+def no_index_service(b):  # a service without an AnKing index (or reranker): 409, like the real one
+    if b.get("search") == "anking" or b.get("rerank"):
         raise sc.SapbertError("no index", 409)
     sent.append(b)
     return app.match(json.loads(sc.wire(b)), fake_embed)
@@ -165,7 +165,8 @@ check("selection uses SapBERT scores", out["selection"]["per_card"][0][:1] == [1
       and set(out["selection"]["note_ids"]) <= {11, 12})
 many = [{"matches": [{"note_id": n, "score": sc_} for n, sc_ in [(1, 0.95), (2, 0.86), (3, 0.81), (4, 0.79)]]}]
 check("every match at or above the cutoff is kept (not just the best, no 'close to the best' limit)",
-      sc.select(many)["per_card"] == [[1, 2, 3]] and sc.select(many, 0.85)["per_card"] == [[1, 2]]
+      sc.select(many, 0.80)["per_card"] == [[1, 2, 3]] and sc.select(many, 0.85)["per_card"] == [[1, 2]]
+      and sc.select(many)["per_card"] == [[1, 2, 3, 4]]
       and sc.select(many, 0.96)["unmatched"] == [0])
 check("whole-AnKing search asks for enough matches per card to keep many", sc.SEARCH_K >= sc.KEEP and sc.TOP_K >= sc.KEEP)
 check("no request at all when no card has a shortlist",
@@ -234,6 +235,122 @@ check("big decks go in batches under the service's limits",
 s = sc.summary(your, r, out["selection"], anking_text, lambda t, n: t[:n], limit=2)
 check("summary: per-card best notes, paged", len(s["items"]) == 2 and s["next_offset"] == 2
       and s["items"][0]["best_anking"][0]["note_id"] == 11)
+
+print("== reranker (MedCPT cross-encoder) on the service")
+def fake_cross(pairs):
+    """Stand-in cross-encoder: shared words, scaled like MedCPT's logits."""
+    return np.array([len(set(a.lower().split()) & set(b.lower().split())) * 3.0 - 4 for a, b in pairs],
+                    dtype=np.float32)
+rr_body = {"rerank": "medcpt", "queries": ["lithium nephrogenic diabetes insipidus", "<img src=x.png>"],
+           "candidates": ["krebs cycle", "lithium causes nephrogenic diabetes insipidus"], "shortlist": [[0, 1], [1]]}
+got = app.match(rr_body, fake_embed, None, fake_cross)
+check("rerank: one score per shortlisted pair, in shortlist order",
+      [j for j, _ in got["results"][0]] == [0, 1] and got["results"][0][1][1] > got["results"][0][0][1])
+check("rerank: an image-only card gets no scores", got["results"][1] == [])
+for bad in ({**rr_body, "shortlist": None}, {**rr_body, "rerank": "other"}, {**rr_body, "shortlist": [[5], []]}):
+    try:
+        app.match({k: v for k, v in bad.items() if v is not None}, fake_embed, None, fake_cross)
+        check(f"rerank: refuses {sorted(bad)}", False)
+    except app.BadRequest:
+        check("rerank: refuses a request without a shortlist, another model, or a bad index", True)
+old_max = app.MAX_PAIRS
+app.MAX_PAIRS = 1
+try:
+    app.match(rr_body, fake_embed, None, fake_cross)
+    check("rerank: too many pairs in one request is refused", False)
+except app.BadRequest:
+    check("rerank: too many pairs in one request is refused", True)
+app.MAX_PAIRS = old_max
+try:
+    app.match(rr_body, fake_embed, None, None)
+    check("a server without the reranker says so", False)
+except app.NoReranker:
+    check("a server without the reranker says so", True)
+srv4 = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(fake_embed, "", None, fake_cross))
+threading.Thread(target=srv4.serve_forever, daemon=True).start()
+url4 = f"http://127.0.0.1:{srv4.server_address[1]}"
+with urllib.request.urlopen(url4 + "/health") as r:
+    check("health names the reranker", json.loads(r.read())["reranker"] == app.RERANK_MODEL)
+check("rerank over HTTP", sc.post(url4, "", rr_body)["results"] == got["results"])
+srv4.shutdown()
+srv5 = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(fake_embed, "", None))
+threading.Thread(target=srv5.serve_forever, daemon=True).start()
+url5 = f"http://127.0.0.1:{srv5.server_address[1]}"
+with urllib.request.urlopen(url5 + "/health") as r:
+    check("health: no reranker = empty name", json.loads(r.read())["reranker"] == "")
+try:
+    sc.post(url5, "", rr_body)
+    check("no reranker: HTTP 409, which the add-on recognises", False)
+except sc.SapbertError as e:
+    check("no reranker: HTTP 409, which the add-on recognises", e.status == 409)
+srv5.shutdown()
+check("the reranker model is built into the service image",
+      "--medcpt" in open(os.path.join(ROOT, "sapbert_server", "Dockerfile")).read())
+
+print("== add-on: match chance")
+def m_(nid, cos, med=None):
+    d = {"note_id": nid, "score": cos, "lexical": None, "system": "S", "tagged": False}
+    if med is not None:
+        d["medcpt"] = med
+    return d
+mc = sc.match_chance([{"matches": [m_(1, 0.80, 12.0), m_(2, 0.80, -6.0), m_(3, 0.79, 11.0)]}], True)[0]["matches"]
+chance = {m["note_id"]: m["score"] for m in mc}
+check("the cross-encoder separates two AnKing cards SapBERT scores the same (one kept, one not)",
+      mc[0]["note_id"] == 1 and chance[2] < sc.MIN_SCORE < chance[1])
+check("the SapBERT cosine and MedCPT score stay on each match", mc[0]["sapbert"] == 0.80 and mc[0]["medcpt"] == 12.0)
+check("matches come back best match chance first", [m["score"] for m in mc] == sorted([m["score"] for m in mc], reverse=True))
+five = [{"matches": [m_(n, 0.86 - n * 0.005, 12.0 - n * 0.2) for n in range(1, 6)]}]
+check("no 'top 3' limit: a card with five strong matches keeps all five",
+      sc.select(sc.match_chance(five, True))["per_card"] == [[1, 2, 3, 4, 5]])
+low = [{"matches": [m_(1, 0.66, 13.0), m_(2, 0.64, -6.0)]}]
+check("a reworded true match below SapBERT 0.70 is kept when the cross-encoder agrees",
+      sc.select(sc.match_chance(low, True))["per_card"] == [[1]])
+hub = [{"matches": [m_(7, 0.80, 8.0)]}, {"matches": [m_(7, 0.80, 2.0)]}]
+h = sc.match_chance(hub, True)
+check("an AnKing note fitting two cards scores higher with the card it is closest to (mutual best match)",
+      h[0]["matches"][0]["score"] > h[1]["matches"][0]["score"])
+deep = [{"matches": [m_(n, 0.9 - n * 0.001) for n in range(30)]}]
+check("only each card's top RERANK_DEPTH matches get a match chance", len(sc.match_chance(deep, False)[0]["matches"]) == sc.RERANK_DEPTH)
+check("without the reranker, a SapBERT-only match chance (0-1) is used",
+      0 < sc.match_chance([{"matches": [m_(1, 0.85)]}], False)[0]["matches"][0]["score"] < 1)
+check("a pair the cross-encoder couldn't read counts as not the same fact",
+      sc.match_chance([{"matches": [m_(1, 0.85, 12.0), m_(2, 0.85)]}], True)[0]["matches"][1]["score"] < 0.1)
+
+print("== add-on: search -> rerank -> match chance")
+your2 = ["lithium causes nephrogenic diabetes insipidus", "digoxin inhibits the na k atpase"]
+index2 = app.AnkingIndex(np.array(ak_ids), fake_embed(ak_texts).astype(np.float16), "test index")
+ak_text2 = dict(zip(ak_ids, ak_texts))
+sent2 = []
+def full_service(b):
+    sent2.append(b)
+    return app.match(json.loads(sc.wire(b)), fake_embed, index2, fake_cross)
+seen_progress = []
+out2 = sc.run(your2, ak_text2, full_service, lambda: 1 / 0, progress=lambda d, t: seen_progress.append((d, t)))
+rr = [b for b in sent2 if b.get("rerank")]
+check("one search request, then one rerank request with the AnKing text of each card's top matches",
+      len(sent2) == 2 and len(rr) == 1 and set(rr[0]["candidates"]) <= set(ak_texts) and rr[0]["top_k"] == sc.RERANK_DEPTH)
+check("the bookkeeping isn't sent with rerank requests either", not any(k.startswith("_") for k in json.loads(sc.wire(rr[0]))))
+check("reranked results carry the MedCPT score and a match chance", out2["reranked"] and out2["rerank_note"] == ""
+      and all("medcpt" in m and 0 <= m["score"] <= 1 for x in out2["results"] for m in x["matches"]))
+check("the best match chance for the lithium card is a lithium note", out2["results"][0]["matches"][0]["note_id"] in (12, 99))
+check("progress counts every request and ends at the total", seen_progress[-1][0] == seen_progress[-1][1] == 2)
+def old_service(b):  # deployed before the reranker: 409 for rerank
+    if b.get("rerank"):
+        raise sc.SapbertError("no reranker", 409)
+    return app.match(json.loads(sc.wire(b)), fake_embed, index2)
+out3 = sc.run(your2, ak_text2, old_service, lambda: 1 / 0)
+check("a service without the reranker: SapBERT-only match chance, and the window is told why",
+      not out3["reranked"] and "MedCPT" in out3["rerank_note"] and out3["results"][0]["matches"]
+      and all("medcpt" not in m for x in out3["results"] for m in x["matches"]))
+def flaky_rerank(b):
+    if b.get("rerank"):
+        raise sc.SapbertError("Couldn't reach the SapBERT service (timed out).")
+    return app.match(json.loads(sc.wire(b)), fake_embed, index2)
+out4 = sc.run(your2, ak_text2, flaky_rerank, lambda: 1 / 0)
+check("a failed rerank doesn't lose the search: SapBERT-only match chance", not out4["reranked"] and "timed out" in out4["rerank_note"])
+check("rerank batches stay small enough for one vCPU", sc.RERANK_QUERIES * sc.RERANK_DEPTH <= app.MAX_PAIRS
+      and len(sc.rerank_requests(["x"] * (sc.RERANK_QUERIES + 1), [{"matches": [m_(11, 0.9)]}] * (sc.RERANK_QUERIES + 1),
+                                 {11: "t"})) == 2)
 
 print("== release")
 import re as _re

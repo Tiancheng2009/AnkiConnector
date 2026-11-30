@@ -26,7 +26,10 @@ DIST = os.path.join(ROOT, "dist")
 ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
                "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_concept.py", "anking_embed.py",
                "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
-               "sapbert_client.py",
+               "sapbert_client.py", "head_gestures.py", "head_gestures.html",
+               "head_gestures_bundle/vision_bundle.mjs", "head_gestures_bundle/vision_wasm_internal.js",
+               "head_gestures_bundle/vision_wasm_internal.wasm", "head_gestures_bundle/face_landmarker.task",
+               "head_gestures_bundle/NOTICE.txt",
                "anking_bundle/__init__.py", "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py",
                "anking_bundle/anking_index.bin.gz",
                "anking_bundle/embed_pubmedbert.bin.gz", "anking_bundle/embed_sapbert.bin.gz", "anking_bundle/EMBEDDINGS_NOTICE.txt"]
@@ -46,8 +49,31 @@ Lets Claude read and change your Anki collection: notes, cards, decks, note type
 statistics and Anki's own windows. FSRS settings and memory states are read-only. Raw Python / SQL writes are off
 unless you enable them in the add-on's config.
 
-This extension is only the Claude desktop app side. It needs the **AI Assistant Connector** Anki add-on
+This extension is only the Claude desktop app side. It needs the **AIConnector** Anki add-on
 (ai_assistant_connector.ankiaddon). Anki must be open on this computer while you use it; nothing works without it.
+
+## Install, step by step
+
+You need Anki and the Claude desktop app on the same computer. This way works without the internet.
+
+1. From the release page, download both files: **ai_assistant_connector.ankiaddon** and **anki-plus.mcpb**.
+   Your browser saves them, usually in your Downloads folder.
+2. Open Anki.
+3. At the top of the Anki window (on a Mac, at the top of the screen), click **Tools**.
+4. Click **Add-ons**. A window called Add-ons opens.
+5. Click **Install from file...**.
+6. In your Downloads folder, double-click **ai_assistant_connector.ankiaddon**. AIConnector now shows in the list.
+7. Close Anki completely (on a Mac, press Cmd+Q), then open it again.
+8. Double-click **anki-plus.mcpb** in your Downloads folder. The Claude desktop app opens and offers to install
+   the extension.
+9. Click **Install** in Claude.
+10. Keep Anki open, and ask Claude something like "Quiz me on 5 cards from my Biology deck".
+
+You don't need **AIConnector > Connect to AI...** for this extension; that is only for Claude on the web or phone,
+and for ChatGPT.
+
+Stuck? In Anki, click **AIConnector** at the top, then **Connection Status**. It checks everything by itself and
+tells you what to do.
 
 If Anki is installed somewhere unusual, set the environment variable ANKI_MCP_ADDON_DIR to the add-on folder.
 """
@@ -116,7 +142,7 @@ def manifest(version: str) -> dict:
     return {
         "manifest_version": "0.3",
         "name": "anki-plus",
-        "display_name": "Anki (anki-plus)",
+        "display_name": "Anki (AIConnector)",
         "version": version,
         "description": "Read/write control of your open Anki collection from Claude (FSRS read-only).",
         "long_description": (
@@ -125,7 +151,7 @@ def manifest(version: str) -> dict:
             "media; and study statistics. FSRS settings and memory states are read-only, and raw Python / SQL "
             "writes are off unless enabled in the add-on config. Every change is one Anki undo step, and risky "
             "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires "
-            "the 'AI Assistant Connector' Anki add-on (ai_assistant_connector.ankiaddon). Keep Anki open while using it."),
+            "the 'AIConnector' Anki add-on (ai_assistant_connector.ankiaddon). Keep Anki open while using it."),
         "author": {"name": "Tiancheng Zheng"},
         "license": "MIT",
         "icon": "icon.png",
@@ -153,63 +179,220 @@ RELEASE_NOTES = """\
 
 Lets **ChatGPT** and **Claude** chats use your Anki cards.
 
-### First, in Anki
+It takes about 5 minutes. You need Anki on a computer (Windows, Mac or Linux) and a Claude or ChatGPT account.
 
-1. **Install:** **Tools > Add-ons > Install from file...**, pick **ai_assistant_connector.ankiaddon**, then restart
-   Anki.
-2. **Turn on:** **AIConnector > Connect to AI...**, tick the switch, and click **Copy** to copy your
-   address.
+### Part 1: Download the add-on
 
-### Then, for Claude
+An add-on is a small extra program for Anki. This one comes as a single file.
 
-1. In Claude, open **Settings > Connectors** and click **Add custom connector**.
-2. Name it `Anki`, paste your address, and click **Add**.
-3. When Anki asks, click **Allow**.
+1. On the release page, scroll down to **Assets**. If you don't see any file names under it, click **Assets** to
+   open the list.
+2. Click **ai_assistant_connector.ankiaddon**. Your browser saves the file, usually in your **Downloads** folder.
+
+![On the release page, under Assets, click ai_assistant_connector.ankiaddon](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/0-download.png)
+
+### Part 2: Add it to Anki
+
+Open Anki. Then:
+
+1. At the top of the Anki window, click **Tools**. (On a Mac, the menus are at the very top of the screen.) A menu
+   opens.
+2. Click **Add-ons**. A window called **Add-ons** opens.
+
+![In Anki, click Tools, then click Add-ons](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/1-tools-addons.png)
+
+3. On the right, click **Install from file...**.
+
+![In the Add-ons window, click Install from file...](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/2-install-from-file.png)
+
+4. A window for choosing a file opens. Go to your **Downloads** folder and double-click
+   **ai_assistant_connector.ankiaddon**. **AIConnector** now shows in the list.
+5. Close Anki completely (on a Mac, press **⌘Q**), then open it again. A new menu called **AIConnector** is now at
+   the top.
+
+### Part 3: Turn it on and copy your address
+
+1. At the top of the Anki window, click **AIConnector**.
+2. Click **Connect to AI...**. A window called **AIConnector: Connect to AI** opens.
+
+![Click AIConnector, then click Connect to AI...](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/3-aiconnector-menu.png)
+
+3. Tick the box **Let my ChatGPT and Claude chats use Anki**. After a few seconds, **Your address** appears: a long
+   web link that belongs to you alone. It is how your chats find your Anki.
+
+![In the Connect to AI window, tick the box Let my ChatGPT and Claude chats use Anki](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/4-turn-on.png)
+
+4. Click **Copy**, next to your address. Your address is now copied, ready to paste. Leave Anki open.
+
+![Click Copy, next to your address (the address itself is hidden in this picture)](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/5-copy-address.png)
+
+Now follow the part for the chat you use: **Claude** or **ChatGPT**. You don't need both.
+
+### Part 4 for Claude: add Anki to Claude
+
+Open Claude: the website (claude.ai), the desktop app or the phone app. Then:
+
+1. Click your name, in the bottom left corner.
+2. Click **Settings**.
+3. Click **Connectors**.
+4. Click **Add custom connector**. A small form with two boxes opens.
+
+![In Claude, click your name, then Settings, then Connectors, then Add custom connector](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/claude-1-settings.png)
+
+Fill in the form:
+
+1. In the first box (**Name**), type `Anki`.
+2. Click the second box (the **URL**, which means web address). Paste your address: press **Ctrl+V** on Windows, or
+   **⌘V** on a Mac.
+3. Click **Add**.
+
+![Type Anki as the name, paste your address as the URL, then click Add](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/claude-2-add.png)
+
+Let Claude in:
+
+1. Claude opens a new page and waits. If no page opens, click **Connect** next to **Anki** in **Settings >
+   Connectors**.
+2. Go back to Anki. A box asks if Claude may use your Anki. Click **Allow**. (No answer within 2 minutes counts as
+   **Deny**. Then just click **Connect** in Claude again.)
+
+![In Anki, the box says Claude is asking to use your Anki; click Allow](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/6-allow-claude.png)
+
+Done! In a Claude chat, try "Quiz me on 5 cards from my Biology deck". If Claude doesn't use Anki in a chat, click
+**+** in that chat and turn on **Anki**.
 
 <details>
 <summary>More about Claude</summary>
 
-- Works on the Claude website, desktop app and phone app.
-- If Claude doesn't open a sign-in page by itself, click **Connect** next to Anki in **Settings > Connectors**.
-- If Claude doesn't use Anki in a chat, turn it on from the **+** menu in that chat.
-- Using the Claude desktop app and want it to work without the internet? Skip "Turn on" and the steps above:
-  download **anki-plus.mcpb** and double-click it.
+- Using the Claude desktop app and want it to work without the internet? Skip Part 3 and Part 4: download
+  **anki-plus.mcpb** from the same release page and double-click it.
+- Work or school account? Your admin may have to allow custom connectors first.
 </details>
 
-### Or, for ChatGPT
+### Part 4 for ChatGPT: add Anki to ChatGPT
 
-1. In ChatGPT, open **Settings > Apps** and click **Create**.
-2. Name it `Anki`, paste your address, choose **OAuth**, and click **Create**.
-3. When Anki asks, click **Allow**.
-4. In your chat, click **+** and turn on **Anki**.
+This needs a paid ChatGPT plan. Open ChatGPT. Then:
+
+1. Click your name, in the bottom left corner.
+2. Click **Settings**.
+3. Click **Apps**. (In some versions it's called **Connectors**.)
+4. Click **Create**. No **Create** button? In **Settings > Apps**, open **Advanced settings**, turn on
+   **Developer mode**, and look again.
+
+![In ChatGPT, click your name, then Settings, then Apps, then Create](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/chatgpt-1-settings.png)
+
+Fill in the form:
+
+1. In **Name**, type `Anki`.
+2. Click the **URL** box (URL means web address). Paste your address: press **Ctrl+V** on Windows, or **⌘V** on a
+   Mac.
+3. Next to **Authentication**, choose **OAuth**.
+4. Click **Create**. If ChatGPT warns you about custom apps, accept the warning to go on.
+
+![Type Anki as the name, paste your address as the URL, choose OAuth, then click Create](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/chatgpt-2-create.png)
+
+Let ChatGPT in:
+
+1. ChatGPT opens a new page and waits.
+2. Go back to Anki. A box asks if ChatGPT may use your Anki. Click **Allow**. (No answer within 2 minutes counts as
+   **Deny**. Then go back to ChatGPT and try again.)
+
+![In Anki, the box says ChatGPT is asking to use your Anki; click Allow](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/7-allow-chatgpt.png)
+
+Turn Anki on in your chat (do this in each new chat where you want Anki):
+
+1. Click **+**, next to where you type.
+2. Turn on **Anki**.
+
+![In a ChatGPT chat, click +, then turn on Anki](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/chatgpt-3-chat.png)
+
+Done! Try "Quiz me on 5 cards from my Biology deck".
 
 <details>
 <summary>More about ChatGPT</summary>
 
-- Needs a paid ChatGPT plan.
-- Don't see **Create**? Open **Settings > Apps > Advanced settings** and turn on **Developer mode**, then try again.
-  In some versions **Apps** is called **Connectors**.
-- ChatGPT shows a warning about custom connectors; accept it to continue.
-- Turn Anki on from the **+** menu in each new chat where you want it.
+- Work or school account? Your admin may have to allow custom apps first.
 </details>
+
+### Stuck?
+
+Anki can check the connection for you:
+
+1. At the top of the Anki window, click **AIConnector**.
+2. Click **Connection Status**. It checks everything by itself and tells you what to do.
+
+![Click AIConnector, then click Connection Status](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/8-connection-status.png)
+
+To ask someone for help, click **Copy report** in that window and send them what it copies. It has no passwords
+in it.
 
 ### Good to know
 
-Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection Status**.
-
-<details>
-<summary>More details</summary>
-
-- **Menus look different?** ChatGPT and Claude rename their menus from time to time. Look for "connector" or
-  "custom MCP server".
-- **Work or school account?** An admin may have to allow custom connectors.
-- **Connection Status** checks everything by itself and says what to do. **Copy report** gives a summary to send
-  for help (no passwords included).
+- **Keep Anki open while you chat.** Your chats can only reach Anki while it's open.
+- **Menus look different?** Claude and ChatGPT rename their menus from time to time. Look for the words
+  "connector", "app" or "custom MCP server" (all mean the same thing here).
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
-</details>
 
 You can ignore the "Source code" downloads; GitHub adds them to every release.
-{pdf_line}
+
+## Match your deck with AnKing (optional)
+
+This is for medical students who use the **AnKing Step 1** deck. If you have a deck of your own (for example cards
+from a lecture), this finds the AnKing cards that cover the same facts. It takes about 2 minutes. You need the AnKing
+deck in Anki already, and an internet connection.
+
+The pictures use made-up sample cards. Yours will show your own.
+
+1. At the top of the Anki window, click **AIConnector**.
+2. Click **Find matching AnKing cards...**. A window opens. (Is it grey, and does it say **needs internet**? Connect
+   to the internet, then open the menu again.)
+
+![In Anki, click AIConnector, then click Find matching AnKing cards...](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-1-menu.png)
+
+3. Next to **Your deck**, click the long box and choose **your own** deck, not an AnKing one. Next to it you see how
+   many notes it has.
+4. Click **Find matches**. A big deck can take about a minute.
+
+![Click the box next to Your deck and choose your deck, then click Find matches](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-2-window.png)
+
+5. The results appear. Each row has one of your cards and, next to it, the AnKing card that tests the same fact.
+   (A card can have more than one match: the extra ones are on the rows below it.) **Score** is the match chance:
+   how likely it is that the AnKing card tests the same fact as yours, from 0 to 1. The closer to 1, the surer the
+   match. **No close match** means AnKing has nothing for that card.
+
+![The results: your card, the AnKing card that matches it, and its match chance](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-3-results.png)
+
+Nothing has changed yet: finding matches only looks at your cards. If you like the results:
+
+6. Each matched AnKing card has a tick box in the **Move to subdeck** column. Untick any card you want to leave
+   where it is. Then click **Move to subdeck** at the bottom.
+
+![Click Move to subdeck](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-4-move.png)
+
+7. Anki asks what it is about to do, in plain words. It moves the matching AnKing cards into a new **subdeck** (a
+   deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards that AnKing
+   already covers, so they stop coming up when you study. And it un-pauses your cards that AnKing doesn't cover, so
+   you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
+   accident.)
+
+![Anki asks what it will do; click Yes](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-5-confirm.png)
+
+Done! Open the AnKing deck: your new subdeck is inside it.
+
+Changed your mind?
+
+- Right away: click **Edit**, then **Undo**.
+- Later (even after other changes): click **AIConnector**, then **Revert last AnKing subdeck move...**. It puts
+  everything back.
+
+![After a move, AIConnector > Revert last AnKing subdeck move... puts everything back](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-6-revert.png)
+
+Good to know:
+
+- To find matches, the text of the cards in the deck you pick is sent over the internet to a matching service, which
+  doesn't keep it.
+- Only the cards in the deck you pick (paused or un-paused) and the matching AnKing cards (moved) change. If you had
+  paused some of your own cards on purpose and AnKing has no match for them, they are un-paused.
+
 ## Is it safe?
 
 - **Off until you turn it on,** and it only works while Anki is open.
@@ -231,17 +414,26 @@ You can ignore the "Source code" downloads; GitHub adds them to every release.
 
 
 PDF_NAME = "AI-Assistant-Connector-instructions.pdf"
-PDF_LINE = f"\nPrefer paper or a second screen? Download **{PDF_NAME}**: these same instructions as a PDF.\n"
+PDF_LINE = f"Prefer paper or a second screen? Download **{PDF_NAME}**: these same instructions as a PDF.\n"
+SOURCE_LINE = 'You can ignore the "Source code" downloads; GitHub adds them to every release.\n'
+PICTURE = re.compile(r"!\[([^\]]*)\]\(https://github\.com/[^/]+/[^/]+/raw/v[^/]+/(docs/install/[^)]+)\)")
+
+
+def release_notes(version: str, pdf: bool = False) -> str:
+    """The GitHub release text; with pdf=True it also points to the instructions PDF."""
+    text = RELEASE_NOTES.format(version=version, changes=changelog_section(version))
+    return text.replace(SOURCE_LINE, SOURCE_LINE + "\n" + PDF_LINE, 1) if pdf else text
 
 
 def instructions_markdown(version: str) -> str:
     """The install / connect / safety part of the release notes (everything before "What's new"), as Markdown."""
-    text = RELEASE_NOTES.split("## What's new")[0].format(version=version, changes="", pdf_line="")
+    text = RELEASE_NOTES.split("## What's new")[0].format(version=version, changes="")
     return text.replace("## Download", f"## AI Assistant Connector {version}: instructions", 1).strip() + "\n"
 
 
 def _inline(text: str) -> str:
     """Markdown bold / code to ReportLab's mini-HTML (everything else is escaped)."""
+    text = text.replace("\u2318", "Cmd+")  # the PDF's built-in font has no Command-key symbol
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     text = re.sub(r"`([^`]+)`", r'<font face="Courier">\1</font>', text)
     return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
@@ -256,7 +448,8 @@ def render_pdf(markdown: str, path: str) -> None:
     from reportlab.lib.pagesizes import letter
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import inch
-    from reportlab.platypus import ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer
+    from reportlab.lib.utils import ImageReader
+    from reportlab.platypus import Image, KeepTogether, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer
 
     base = getSampleStyleSheet()["BodyText"]
     body = ParagraphStyle("body", parent=base, fontSize=10.5, leading=15, alignment=TA_LEFT)
@@ -267,12 +460,13 @@ def render_pdf(markdown: str, path: str) -> None:
     story: list = []
     items: list[str] = []
     ordered = False
+    first = 1
 
     def flush() -> None:
         nonlocal items
         if items:
             story.append(ListFlowable([ListItem(Paragraph(_inline(t), body), leftIndent=18) for t in items],
-                                      bulletType="1" if ordered else "bullet", bulletFormat="%s." if ordered else None, start=1 if ordered else "•",
+                                      bulletType="1" if ordered else "bullet", bulletFormat="%s." if ordered else None, start=first if ordered else "•",
                                       leftIndent=18, bulletFontSize=10.5))
             story.append(Spacer(1, 4))
         items = []
@@ -282,6 +476,13 @@ def render_pdf(markdown: str, path: str) -> None:
         stripped = line.strip()
         if re.fullmatch(r"</?details>", stripped):
             flush()
+        elif picture := PICTURE.fullmatch(stripped):
+            flush()
+            local = os.path.join(ROOT, picture.group(2))  # the release text links the tag's copy; use the same file from here
+            if os.path.exists(local):
+                width, height = ImageReader(local).getSize()
+                scale = min(6.5 * inch / width, 3.6 * inch / height)
+                story.append(KeepTogether([Image(local, width * scale, height * scale), Spacer(1, 8)]))
         elif summary := re.fullmatch(r"<summary>(.*)</summary>", stripped):
             flush()
             story.append(Paragraph(_inline(summary.group(1)), h3))
@@ -291,7 +492,9 @@ def render_pdf(markdown: str, path: str) -> None:
         elif item := re.match(r"(\d+\.|-) (.*)", line):
             if items and ordered != item.group(1).endswith("."):
                 flush()
-            ordered = item.group(1).endswith(".")
+            if not items:
+                ordered = item.group(1).endswith(".")
+                first = int(item.group(1)[:-1]) if ordered else 1  # a list resumes at its own number after a picture
             items.append(item.group(2))
         elif stripped and items and raw.startswith(" "):
             items[-1] += " " + stripped  # a wrapped list line
@@ -344,8 +547,7 @@ def main() -> None:
     version = check_version(args.expect.lstrip("v") if args.expect else None)
     if args.release_notes:
         with open(args.release_notes, "w", encoding="utf-8") as f:
-            f.write(RELEASE_NOTES.format(version=version, changes=changelog_section(version),
-                                         pdf_line=PDF_LINE if args.pdf else ""))
+            f.write(release_notes(version, args.pdf))
     paths = build(version)
     if args.pdf:
         pdf = os.path.join(DIST, PDF_NAME)

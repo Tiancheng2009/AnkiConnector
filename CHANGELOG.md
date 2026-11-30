@@ -2,7 +2,63 @@
 
 Each version's section becomes the "What's new" part of its GitHub release.
 
-## Unreleased
+## 0.2.5
+
+- **Your ChatGPT/Claude address stays the same.** Add it once: when the connection breaks (no internet, the
+  computer slept, a Wi-Fi sign-in page or firewall got in the way, the relay had a bad moment), Anki keeps the
+  same address and reconnects by itself. It no longer stops and asks you to **Get a new address**; only clicking
+  that button makes a new one.
+- If another copy of Anki uses the same address, this one now pauses and takes the address back by itself once the
+  other copy closes, instead of stopping for good.
+- ChatGPT and Claude no longer have to sign in again when the connection broke just as they were renewing their
+  sign-in.
+- Turning remote access off and on again quickly (or getting a new address) no longer leaves it stuck on
+  "Starting...".
+
+## 0.2.4
+
+- **Find matching AnKing cards finds the right cards with far less pruning.** Each match now has a **match chance**
+  (0 to 1: how likely the AnKing card tests the same fact as yours) instead of SapBERT's closeness score. The matching
+  service's new second reader (MedCPT, trained on PubMed searches) reads your card and each of its top AnKing matches
+  together, and each match is judged against your card's other matches and your deck's other cards. On hand-checked
+  IIH Exam 2 decks it showed about half as many matches as the old 0.70 cutoff, a third as many wrong ones, and found
+  a right match for more cards. There is no "top 3" limit: every match above the cutoff is kept. Defaults: keep from
+  0.15, tick matches already in another subdeck from 0.50 (both still in **Advanced**).
+
+## 0.2.3
+
+- **New: Head gestures (AIConnector > Head gestures).** Review by nodding or turning your head in front of your
+  computer's camera, on Windows, macOS and Linux. By default any gesture shows the answer, then turn left = Again,
+  nod up = Hard, nod down = Good, turn right = Easy. All of it is yours to change in **Head gesture settings...**:
+  any gesture, on the question or the answer, can do any reviewer action (rate, undo, flag, mark, bury, suspend,
+  replay audio, edit...) or press any keyboard shortcut, and how big a movement counts is **Less sensitive**,
+  **Regular** or **More sensitive**. A small camera window shows while you review; the camera is off otherwise.
+  Head tracking is Google's MediaPipe, which comes with the add-on (it's about 7 MB bigger) and runs on your
+  computer, offline: no picture leaves it. On a Mac, start Anki from Terminal to use it (the add-on shows how).
+
+- **Find matching AnKing cards: the "Move to subdeck" checkbox is now on every matched AnKing card**, not only those
+  already in a subdeck. A match still in the master deck starts ticked (it moves, as before); untick it to keep it out
+  of the move. Matches already in another subdeck keep their score-based default. Nothing moves until you click
+  **Move to subdeck**.
+
+## 0.2.2
+
+- **The install steps now come with pictures.** The Install steps in the README and on each release page are written
+  for beginners: one action per step, with a screenshot of what to click (the add-on's own windows in real Anki, and
+  drawn "click path" cards for Claude, ChatGPT and the release page). The Claude desktop extension's README has the
+  same plain step-by-step words. The add-on itself is unchanged from 0.2.1.
+
+## 0.2.1
+
+- **Find matching AnKing cards is leaner.** The "Also match a second deck" option and the **Show in Browser** /
+  **Copy results** buttons are gone, and so is the **Systems** hint list (SapBERT compares each card with all
+  of AnKing, so the hints could only hide matches). The window's text is much shorter.
+
+- **Find matching AnKing cards: Move to subdeck now also suspends / unsuspends your own cards.** In the deck you
+  picked, a card that has a matching AnKing card is suspended, and a card with no matching AnKing card is unsuspended.
+  It asks first, it's the same Edit > Undo step as the move, and **Revert last AnKing subdeck move** puts it back too.
+  Cards outside the picked deck are never touched, and a buried card stays buried. With no matches at all, the button
+  still shows, to unsuspend your unmatched cards.
 
 - **The install instructions come as a PDF.** Each release now includes **AI-Assistant-Connector-instructions.pdf**,
   the same steps as the release page (install, connect Claude or ChatGPT, is it safe) in a file you can print or keep.
@@ -10,11 +66,21 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.
 
+- **AI sidebar: Explain no longer says "click once on the card" right after a page reloads.** A page that had just
+  loaded could leave the sidebar without keyboard focus, so Explain refused to send; it now takes the focus itself.
 - **The AI sidebar moved out of the AIConnector menu.** Like AnkiTerminator, it now has its own submenu,
   **Tools > 🤖 AI sidebar** (open it, Explain, settings, sign out), and an **AI** link in Anki's top toolbar opens it.
+- **AI sidebar: pick the AI straight from the menu.** **Tools > 🤖 AI sidebar** now ends with **Use Claude**,
+  **Use Gemini** and **Use ChatGPT**; the ticked one is the AI in use, and choosing another switches the sidebar at once.
 - **AI sidebar: signing in works like a normal browser.** The sign-in window (Google, Apple) opens at once and
   stays open until the page closes it; the browser no longer pretends to be plain Chrome, which broke Google sign-in.
   A page that isn't on the sidebar's list is blocked and named, so it can be added.
+- **AI sidebar: the Explain button lines up with Edit.** It used to sit lower than the other bottom-bar buttons, cut
+  off at the bottom, and too far right; it's now placed level with Edit, just to its right, and stays there when
+  the window is resized.
+- **AI sidebar: easier to find and clearer to use.** The AIConnector menu has a shortcut, **🤖 AI sidebar settings...**;
+  the on/off item in **Tools > 🤖 AI sidebar** is now called **Show AI sidebar**; and when the card can't be sent
+  because something else had the focus, the panel says what to do: click once on the card, then press Explain again.
 
 - **Find matching AnKing cards is simpler.** It always uses SapBERT in the cloud (the "Use SapBERT in the cloud"
   box is gone), so the menu item only shows while Anki can reach the matching service. Matches are kept from a
@@ -22,6 +88,12 @@ Each version's section becomes the "What's new" part of its GitHub release.
   column from **0.90** (so one click moves them) and unticked below. Shorter, plain-language wording throughout.
 - **Advanced** (folded away at the bottom of the window): change both numbers for that window, and show the
   **Show in Browser** and **Copy results** buttons, which are now hidden by default.
+- **Find matching AnKing cards is clearer.** Offline, the menu item stays in the menu, greyed out and saying
+  **(needs internet)**, instead of disappearing; **Revert last AnKing subdeck move** says "(nothing to revert yet)"
+  while it's greyed out. **Move to subdeck** and **Revert** now default to **No**, so Enter never moves cards by
+  accident. Counts say notes throughout ("8 notes (9 cards)", "7/8 notes matched 16 AnKing notes"), every column
+  header explains itself on hover, row numbers count your notes (a note's extra matches get no number), and offline
+  the Advanced cut-offs are greyed out with a note, since they only apply to online matching.
 
 - **Revert last AnKing subdeck move** (AIConnector menu): before each **Move to subdeck**, the add-on remembers which deck each of those cards was in. The new menu item
   puts them back and removes the subdeck the move created if it's left empty, as one Edit > Undo step. Only the most
@@ -35,6 +107,16 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **Per-row "Move to subdeck" checkbox** in Find matching AnKing cards: a match that already sits in an AnKing subdeck
   gets an unchecked checkbox; ticking it only selects the card, and **Move to subdeck** then moves it into the subdeck named like your deck together with the cards still in the master deck (ticking moves nothing by itself). A card with several AnKing matches now shows each match on its own row (its text on the
   first row only, the rest blank), so every row, and every checkbox, is for exactly one AnKing note.
+- **Connect to AI is easier to start with.** While it's off, the window says what ticking the box does. Once you
+  have an address, Enter copies it and the Copy button has the focus, so a stray key can no longer start
+  **Get a new address**.
+- **Connection Status is always in the AIConnector menu**, so it can be found before access is switched on (it then
+  says access is off and how to switch it on).
+- **Allow/Deny prompts count down.** The boxes asking you to approve an app or a deletion now show how long until
+  they answer Deny by themselves.
+- **One name: AIConnector.** The add-on is listed as **AIConnector** in Tools > Add-ons (matching its menu), and the
+  Claude desktop extension shows as **Anki (AIConnector)**. The download files keep their names.
+- **README: the install step links straight to the latest release.**
 
 ## 0.2.0
 

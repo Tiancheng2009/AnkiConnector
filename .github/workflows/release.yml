@@ -9,6 +9,11 @@
 # yourself works too (it must match the files). Nothing is published if a test fails. Editing CHANGELOG.md
 # refreshes the notes of the current version's release.
 #
+# A new version is only published once its downloadable instructions were updated for it: the
+# release-instructions-updater agent writes the version to .claude/release-instructions-version, and
+# scripts/check_release_instructions.py stops the release until that file matches manifest.json. Merging the agent's
+# update into main then publishes it (that file is one of the paths below).
+#
 # A published version is never replaced by a push. To rebuild it from the current main (tests, files, notes and
 # tag), run this workflow by hand with "replace" ticked (Actions > Release > Run workflow).
 name: Release
@@ -16,7 +21,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ["manifest.json", "CHANGELOG.md", ".github/workflows/release.yml"]
+    paths: ["manifest.json", "CHANGELOG.md", ".claude/release-instructions-version", ".github/workflows/release.yml"]
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
@@ -59,6 +64,10 @@ jobs:
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check the downloadable instructions were updated for this version
+        if: steps.version.outputs.new == 'true'
+        run: python3 scripts/check_release_instructions.py
+
       - name: Refresh the notes of the existing release
         if: steps.version.outputs.new == 'false'
         run: |
@@ -92,6 +101,7 @@ jobs:
           python tests/test_anking_defaults.py
           python tests/test_diagnostics.py
           python tests/test_confirm.py
+          python tests/test_stable_address.py
           python tests/test_remote.py
           python tests/test_release_pdf.py
 
