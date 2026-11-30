@@ -28,6 +28,18 @@ each pair by reading both cards together. The add-on turns SapBERT's and MedCPT'
 and the add-on uses a SapBERT-only match chance. Speed: ~55 pairs/s per vCPU, so ~0.2 s per card on `standard-2`
 (a 100-card session deck: ~20 s; a 2,400-card deck: several minutes; `standard-3` halves that).
 
+**PDF reader (Docling, POST /parse):** for **Filter AnKing subdeck by lectures** (`anking_scope.py`) the add-on sends
+each lecture PDF (raw bytes, up to 40 MB) and `docling_parse.py` reads it with Docling: DocLayNet layout model and
+TableFormer, text from PDFium, no OCR. The answer is the document's items in reading order (title, section header
+with level, text, list item, table as Markdown, a picture's text, page header/footer), which the add-on chunks and
+checks. The image installs CPU-only PyTorch and downloads the layout and TableFormer models at build time (~670 MB;
+the container has no internet), so the image is about 1.5 GB bigger than before. Docling is loaded on the first
+PDF (a few seconds, ~2 GB of memory more); matching doesn't wait for it. Without Docling installed, /parse answers 409.
+The relay passes PDFs on at `/u/<id>/agent/sapbert/parse` and counts each as 5 requests toward the daily limit.
+
+The add-on's scope check also uses the existing `/match` endpoints: SapBERT ranks a BM25 shortlist of PDF passages
+per card, and MedCPT (`rerank`) reads each card with its top 10 passages.
+
 Not part of the add-on: `build.py` / `scripts/package.py` only pack top-level files and `anking_bundle/`.
 
 ## Test it locally (no Cloudflare)

@@ -2,6 +2,14 @@
 
 Each version's section becomes the "What's new" part of its GitHub release.
 
+## Unreleased
+
+- **New: AIConnector > Filter AnKing subdeck by lectures...** Pick an AnKing subdeck and add your lecture PDFs: it
+  finds the cards that test material beyond the PDFs, and the ones whose material the PDFs label as not assessed
+  ("not tested", "FYI", ...), and can suspend or tag them (one Edit > Undo step). The PDFs are read by Docling on the
+  add-on's service, which keeps nothing; each card is checked against the PDFs' passages with SapBERT and MedCPT and
+  must find its answer in them.
+
 ## 0.2.5
 
 - **Your ChatGPT/Claude address stays the same.** Add it once: when the connection breaks (no internet, the
