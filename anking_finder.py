@@ -315,6 +315,12 @@ def apply_cutoffs(found: dict, in_subdeck: set[int], new_cutoff: float, subdeck_
             "min_score": new_cutoff, "subdeck_min_score": subdeck_cutoff}
 
 
+def notes_in_target(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> set[int]:
+    """The AnKing notes that already have a card in the target subdeck ("<AnKing deck>::<source deck>"): moving them
+    would change nothing, so their rows are hidden (or greyed out and disabled, by the Advanced option)."""
+    return landing_notes(col, {"move": {}}, anking, source_deck, note_ids) if note_ids else set()
+
+
 def ticked_by_default(found: dict, score: float) -> bool:
     """Does a match already in another subdeck start ticked in the Move to subdeck column? With SapBERT, when it scores
     at or above the subdeck cutoff; offline scores aren't on SapBERT's scale, so offline matches start unticked."""
@@ -469,6 +475,7 @@ def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
     count: collections.Counter = collections.Counter(n for picks in per_card for n in set(picks))
     return {n: k for n, k in count.items() if k >= 2}
 SAME_CARD_TIP = "Another AnKing match for the note above."
+IN_TARGET_TIP = "Already in the subdeck it would move to: nothing to do."
 CUTOFFS_OFFLINE_NOTE = "These cut-offs apply to online matching only; offline matches use their own checks."
 
 
@@ -1114,7 +1121,7 @@ def _deck_picker(names: list[str]):
 
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QColor, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
+    from aqt.qt import (QAbstractItemView, QCheckBox, QColor, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
                         QFormLayout, QLabel, QProgressBar, QPushButton, Qt,
                         QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning
@@ -1243,6 +1250,10 @@ def show_window() -> None:
     cutoffs_note.setStyleSheet("color: gray")
     cutoffs_note.hide()
     form.addRow(cutoffs_note)
+    show_done = QCheckBox("Show matches already in the target subdeck (greyed out, disabled)")
+    show_done.setObjectName("show_in_target")
+    show_done.setToolTip("Off: an AnKing note that is already in the subdeck it would move to gets no row at all.")
+    form.addRow(show_done)
     advanced_panel.hide()
     layout.addWidget(advanced_panel)
 
@@ -1260,6 +1271,8 @@ def show_window() -> None:
             show_results(*last)
     new_cutoff.valueChanged.connect(cutoff_changed)
     sub_cutoff.valueChanged.connect(cutoff_changed)
+    show_done.toggled.connect(lambda _on: state.get("last_args") and not state["running"]
+                              and show_results(*state["last_args"]))
 
     def fill_table(rows: list[tuple[str, ...]]) -> None:
         table.blockSignals(True)
@@ -1269,6 +1282,11 @@ def show_window() -> None:
                 item = QTableWidgetItem(value)
                 if c < 2:
                     item.setToolTip(value)
+                done = state["row_notes"][r] in state.get("in_target", set())
+                if done:                              # already in the target subdeck: greyed out, disabled
+                    item.setFlags(Qt.ItemFlag.NoItemFlags)
+                    item.setForeground(QColor(150, 150, 150))
+                    item.setToolTip(IN_TARGET_TIP)
                 if r > 0 and not row[0] and state["row_notes"][r] is not None:   # another match of the card above
                     item.setBackground(QColor(128, 128, 128, 40))
                     if c == 0:
@@ -1287,13 +1305,13 @@ def show_window() -> None:
                 if locked:
                     box.setToolTip(LOCKED_MOVE_TIP.format(n=shared))
             else:
-                box.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                box.setFlags(Qt.ItemFlag.NoItemFlags if done else Qt.ItemFlag.ItemIsEnabled)
             if shared:                               # an AnKing note shared by 2+ of your notes: an empty Lock box
                 lock.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
                 lock.setCheckState(Qt.CheckState.Checked if locked else Qt.CheckState.Unchecked)
                 lock.setToolTip(LOCK_TIP.format(n=shared))
             else:
-                lock.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                lock.setFlags(Qt.ItemFlag.NoItemFlags if done else Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS), box)
             table.setItem(r, len(COLUMNS) + 1, lock)
         # Row numbers count your notes, not matches: a note's extra matches get no number of their own.
@@ -1356,8 +1374,17 @@ def show_window() -> None:
             for n in picks:
                 sc_n = float((info.get(n) or {}).get("score") or 0)
                 best_score[n] = max(best_score.get(n, sc_n), sc_n)
+        try:
+            in_target = notes_in_target(mw.col, state["deck"], anking, state["present"])
+        except Exception:  # noqa: BLE001 - hide nothing rather than crash
+            in_target = set()
+        state["in_target"] = in_target if show_done.isChecked() else set()
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
+            if picks and not show_done.isChecked():   # notes already in the target subdeck get no row
+                picks = [n for n in picks if n not in in_target]
+                if not picks:
+                    continue
             if picks:
                 info = {m["note_id"]: m for m in results[i]["matches"]}
                 for k, n in enumerate(picks):
@@ -1394,6 +1421,7 @@ def show_window() -> None:
         new_cutoff.setEnabled(state["cutoffs_apply"] and not state["running"])
         sub_cutoff.setEnabled(state["cutoffs_apply"] and not state["running"])
         cutoffs_note.setVisible(not state["cutoffs_apply"])
+        state["last_args"] = (nids, texts, answers, raw, lookup)
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
         state["shown"] = (texts, found, lookup)
         update_headline()
