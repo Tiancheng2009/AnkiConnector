@@ -7,6 +7,7 @@ collection, against a SapBERT service on this computer that holds an AnKing inde
 - Two cutoffs, in the folded-away Advanced section: matches are kept from a match chance of 0.15; matches already in
   another subdeck are shown too, and start ticked to move from 0.50. Changing them updates the results without asking SapBERT again, and each
   window opening starts at the defaults again.
+- The tag search: an AnKing note the service's index doesn't hold is still found under its matches' AnKing tag.
 - Service down: says so and matches offline instead.
 - No sapbert_url: offline as before.
 - The collection isn't changed by finding matches.
@@ -257,6 +258,14 @@ def in_subdeck(p, seen):
     others = [t.item(r, len(af.COLUMNS)) for r in range(t.rowCount()) if r != row and t.item(r, 1).text() in in_deck]
     seen["others_box"] = bool(others) and all(b.flags() & Qt.ItemFlag.ItemIsUserCheckable
                                               and b.checkState() == Qt.CheckState.Checked for b in others)
+    # The counts at the top follow the boxes: untick the lithium match, then tick it again.
+    import re as _re
+    counts = lambda: tuple(map(int, _re.search(r"(\d+)/(\d+) notes matched (\d+) AnKing", p["headline"]()).groups()))
+    seen["counts_ticked"] = counts()
+    box.setCheckState(Qt.CheckState.Unchecked); app.processEvents()
+    seen["counts_unticked"] = counts()
+    box.setCheckState(Qt.CheckState.Checked); app.processEvents()
+    seen["counts_reticked"] = counts()
     seen["ticked_moved"], seen["master_moved"] = moved_now()
     # Untick a master-deck match: its cards stay out of the move.
     other_rows = [r for r in range(t.rowCount()) if r != row and t.item(r, len(af.COLUMNS)).flags() & Qt.ItemFlag.ItemIsUserCheckable]
@@ -272,6 +281,10 @@ def in_subdeck(p, seen):
     p["buttons"]["Move to subdeck"].click(); app.processEvents()
     seen["after_retick"] = {c for cs in plans_seen[-1]["move"].values() for c in cs} if plans_seen else None
 seen = open_window(in_subdeck)
+check("unticking a match's box updates the counts at the top at once (one AnKing note and its only card of yours fewer)",
+      seen["counts_unticked"][0] == seen["counts_ticked"][0] - 1 and seen["counts_unticked"][2] == seen["counts_ticked"][2] - 1
+      and seen["counts_unticked"][1] == seen["counts_ticked"][1])
+check("... and ticking it again puts them back", seen["counts_reticked"] == seen["counts_ticked"])
 check("reopening the window starts at the default cutoffs again", seen["reopened"] == (0.15, 0.50))
 check("below the subdeck cutoff, a match already in another subdeck is still shown, with its box unticked",
       af.plain(anking_text[lithium_true]) in seen["strict"] and seen["strict_box"])
@@ -302,6 +315,29 @@ check("the headline says matches weren't checked with MedCPT", "Not checked with
 check("... and the matches still come (from SapBERT alone)", af.plain(anking_text[lithium_true]) in seen["texts"])
 old_srv.shutdown(); old_srv.server_close()
 config["sapbert_url"] = URL
+
+print("== tag search: an AnKing note the whole-AnKing search can't find, found under its matches' AnKing tag")
+# The digoxin card's two matches share a tag; a third note under it isn't in the service's index (as if the service
+# held another AnKing version), so only the tag search can find it.
+DIG_TAG = "#AK_Step1_v12::Topic::Subtopic"
+for nid in (digoxin_true, digoxin_also):
+    n = col.get_note(nid); n.tags = [DIG_TAG]; col.update_note(n)
+missed = col.new_note(cloze)
+missed["Text"] = "{{c1::Digoxin}} inhibits the Na+/K+ ATPase in cardiac myocytes, increasing intracellular calcium"
+missed.tags = [DIG_TAG]
+col.add_note(missed, ak)
+def with_tags(p, seen):
+    find(p)
+    seen["headline"] = p["headline"]()
+    t = p["table"]
+    seen["texts"] = [t.item(r, 1).text() for r in range(t.rowCount())]
+seen = open_window(with_tags)
+check("the tagged note is shown as a match for the digoxin card", af.plain(missed["Text"]) in seen["texts"])
+check("the headline says how many matches only the tag search found", "found through AnKing tags." in seen["headline"])
+col.remove_notes([missed.id])
+for nid in (digoxin_true, digoxin_also):
+    n = col.get_note(nid); n.tags = []; col.update_note(n)
+before = snapshot()
 
 print("== service down: offline, and says why")
 srv.shutdown(); srv.server_close()

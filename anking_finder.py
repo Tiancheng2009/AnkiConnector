@@ -4,7 +4,10 @@
 Default: Find matches sends the deck's card text to SapBERT in the cloud (sapbert_client.py, through the relay), which
 compares each card with ALL of AnKing; the MedCPT cross-encoder there then reads each card together with its top
 AnKing matches, and every match gets a match chance (0-1: the chance the AnKing card tests the same fact; see
-sapbert_client.py for how it was chosen). There is no switch for it:
+sapbert_client.py for how it was chosen). Before the cross-encoder, a tag search adds AnKing notes the whole-AnKing search
+missed: it works out which AnKing tags and systems your deck's matches sit under (from your own AnKing deck's tags),
+and checks every AnKing note under them against each card for shared rare words such as a drug name; the headline says
+how many kept matches only the tag search found. There is no switch for it:
 SapBERT is always used when sapbert_url is set (the default), and the AIConnector menu item is only clickable while
 the computer can reach the service (setup.py); offline it isn't in the menu at all. Matches are kept from a match chance
 of NEW_CUTOFF (0.15), as many per card as reach it (no top-3 limit); matches already in another AnKing subdeck are shown
@@ -233,11 +236,14 @@ def refine_by_concept(found: dict, texts: list[str], lookup: dict[int, str], mat
 
 def sapbert_matches(texts: list[str], lookup: dict[int, str],
                     service: Callable[[], tuple[str, str]],
-                    progress: Callable[[int, int], None] | None = None, min_score: float | None = None) -> dict:
+                    progress: Callable[[int, int], None] | None = None, min_score: float | None = None,
+                    tags: dict[int, list[str]] | None = None) -> dict:
     """Find matches with SapBERT in the cloud (sapbert_client): every card compared with all of AnKing. lookup =
     {AnKing note id: Text field} of EVERY note in the user's AnKing deck (only those can be matched). service()
     gives (url, key) and may contact the relay, so call this off the main thread. Raises sapbert_client.SapbertError when the service can't help; the window then
-    matches offline. Returns the same shape as refine_by_concept, plus "engine": "sapbert" and "seconds"."""
+    matches offline. tags = {AnKing note id: its tags} (_anking_tags): the tag search then also finds the AnKing notes
+    under the tags and systems the deck's matches share (sapbert_client.tag_candidates). Returns the same shape as
+    refine_by_concept, plus "engine": "sapbert", "seconds" and "tag_found" (matches the tag search added)."""
     from . import sapbert_client as sc
 
     url, key = service()
@@ -247,10 +253,11 @@ def sapbert_matches(texts: list[str], lookup: dict[int, str],
     n = len(texts)
     out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
                  lambda: idx.match_cards(texts, top_k=sc.SHORTLIST), systems_of,
-                 progress=(lambda i, total: progress(n * i // max(1, total), n)) if progress else None)
+                 progress=(lambda i, total: progress(n * i // max(1, total), n)) if progress else None,
+                 anking_tags=tags)
     found = {"results": out["results"], "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [],
              "engine": "sapbert", "seconds": out["seconds"], "reranked": out.get("reranked", False),
-             "rerank_note": out.get("rerank_note", "")}
+             "rerank_note": out.get("rerank_note", ""), "tag_found": out.get("tag_found", 0)}
     return reselect(found, min_score)
 
 
@@ -360,6 +367,23 @@ def _anking_all(col: Any, deck_ids: list[int]) -> dict[int, str]:
     return {int(nid): flds.split("\x1f", 1)[0] for nid, flds in rows}
 
 
+def _anking_tags(col: Any, deck_ids: list[int]) -> dict[int, list[str]]:
+    """{note id: its tags} of every note with a card in the AnKing deck (read only), for the tag search."""
+    if not deck_ids:
+        return {}
+    dids = ",".join(str(int(d)) for d in deck_ids)
+    rows = col.db.all(f"select id, tags from notes where id in (select nid from cards where did in ({dids}) "
+                      f"or odid in ({dids}))")
+    return {int(nid): tags.split() for nid, tags in rows if tags and tags.strip()}
+
+
+def tag_found_count(found: dict) -> int:
+    """Kept matches (at the window's cutoffs) that only the tag search found."""
+    per = found.get("selection", {}).get("per_card", [])
+    return sum(1 for r, picks in zip(found.get("results", []), per) for m in r["matches"]
+               if m.get("found_by") == "tags" and m["note_id"] in set(picks))
+
+
 BANNERS = {   # mode -> (text, background, text colour); explicit colours so it reads in light and night mode
     "online": ("<b>Online.</b> Card text is sent to the matching service (not stored).", "#e3f4e6", "#1b5e20"),
     "offline": ("<b>Offline.</b> On this computer; nothing is sent.", "#eceff1", "#37474f"),
@@ -375,11 +399,28 @@ def banner(mode: str, why: str = "") -> tuple[str, str]:
             f"background: {bg}; color: {fg}; border-radius: 4px; padding: 6px 8px;")
 
 
-def deck_note(new_cutoff: float, subdeck_cutoff: float, rerank_note: str = "") -> str:
-    """The line above the results with the cutoffs in use (this window), and why matches weren't checked with MedCPT
-    when they weren't (the match chance then comes from SapBERT alone)."""
+def deck_note(new_cutoff: float, subdeck_cutoff: float, rerank_note: str = "", tag_found: int = 0) -> str:
+    """The line above the results with the cutoffs in use (this window), how many matches only the AnKing tag search
+    found, and why matches weren't checked with MedCPT when they weren't (the match chance then comes from SapBERT
+    alone)."""
     text = f"Match chance {new_cutoff:.2f}+ ({subdeck_cutoff:.2f}+ if already in another subdeck)."
+    if tag_found:
+        text += f" {tag_found} found through AnKing tags."
     return text + (f" Not checked with MedCPT: {rerank_note}." if rerank_note else "")
+
+
+def ticked_selection(found: dict, unticked: set[int]) -> dict:
+    """found with the matches whose "Move to subdeck" box is unticked left out of its selection, so the headline counts
+    what Move to subdeck would act on: a card of yours counts as matched only while one of its matches is still ticked
+    (or has no box: nothing of it to move). "best_systems" is recounted the same way."""
+    if not unticked:
+        return found
+    old = found["selection"]
+    per = [[n for n in picks if n not in unticked] for picks in old["per_card"]]
+    scores = {n: v for n, v in old.get("scores", {}).items() if n not in unticked}
+    selection = {**old, "per_card": per, "unmatched": [i for i, picks in enumerate(per) if not picks],
+                 "note_ids": [n for n in old["note_ids"] if n not in unticked], "scores": scores}
+    return {**found, "selection": selection, "best_systems": best_systems(found["results"], selection)}
 
 
 def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_notes: int, n_present: int,
@@ -1317,8 +1358,6 @@ def show_window() -> None:
         state["row_ticked"] = row_ticked
         state["row_notes"] = row_notes
         fill_table(rows)
-        text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
-                            len(selection["note_ids"]), len(state["present"]), found.get("concept_dropped", 0))
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
         # The two cut-offs (Advanced) only steer online matching: offline, grey them out and say so, rather than show a
         # 0.70 cut-off next to kept matches scoring 0.37.
@@ -1327,8 +1366,33 @@ def show_window() -> None:
         sub_cutoff.setEnabled(state["cutoffs_apply"] and not state["running"])
         cutoffs_note.setVisible(not state["cutoffs_apply"])
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
+        state["shown"] = (texts, found, lookup)
+        update_headline()
+        move.setEnabled(bool(state["present"]) or bool(texts))
+
+    def unticked_notes() -> set[int]:
+        """The AnKing notes whose "Move to subdeck" box is unticked (on any of their rows)."""
+        out = set()
+        for r, note in enumerate(state["row_notes"]):
+            box = table.item(r, len(COLUMNS))
+            if note is not None and box is not None and box.flags() & Qt.ItemFlag.ItemIsUserCheckable \
+                    and box.checkState() == Qt.CheckState.Unchecked:
+                out.add(note)
+        return out
+
+    def update_headline() -> None:
+        """The headline for the results shown, counting only the matches still ticked to move (or with no box)."""
+        if not state.get("shown"):
+            return
+        texts, found, lookup = state["shown"]
+        found = ticked_selection(found, unticked_notes())
+        selection = found["selection"]
+        present = [n for n in selection["note_ids"] if n in lookup]
+        text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
+                            len(selection["note_ids"]), len(present), found.get("concept_dropped", 0))
         if found.get("engine") == "sapbert":
-            text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"], found.get("rerank_note", ""))
+            text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"], found.get("rerank_note", ""),
+                                            tag_found_count(found))
         elif state.get("offline_note"):
             text = state["offline_note"] + "\n" + text
         if state["present"]:
@@ -1339,7 +1403,6 @@ def show_window() -> None:
         elif texts:
             text += "\nMove to subdeck unsuspends your unmatched cards."
         headline.setText(text)
-        move.setEnabled(bool(state["present"]) or bool(texts))
 
     def run() -> None:
         if state["running"] or mw.col is None:
@@ -1349,6 +1412,7 @@ def show_window() -> None:
         texts, answers = _note_parts(mw.col, nids)
         table.setRowCount(0)
         state["deck"] = deck
+        state["shown"] = None
         state["nids"], state["mine_picks"] = [], {}
         move.show()
         move.setEnabled(False)
@@ -1357,12 +1421,19 @@ def show_window() -> None:
             return
         service = cloud_service
         everything = None
+        tags = None
         state["offline_note"] = ""
         if service is not None:
             try:
-                everything = _anking_all(mw.col, _anking_deck_ids(mw.col, anking))
+                ak_ids = _anking_deck_ids(mw.col, anking)
+                everything = _anking_all(mw.col, ak_ids)
             except Exception:  # noqa: BLE001 - match offline instead
                 service = None
+        if service is not None:
+            try:
+                tags = _anking_tags(mw.col, ak_ids)
+            except Exception:  # noqa: BLE001 - match without the tag search rather than offline
+                tags = None
         show_mode("online" if service else "offline")
         headline.setText(f"Matching {len(texts):,} cards from {deck}...")
         progress_bar.setRange(0, len(texts))
@@ -1383,7 +1454,7 @@ def show_window() -> None:
             # (answers) in the background again.
             if service is not None:
                 try:
-                    found = sapbert_matches(texts, everything, service, progress)
+                    found = sapbert_matches(texts, everything, service, progress, tags=tags)
                     return mw.taskman.run_on_main(
                         lambda: (set_busy(False), show_results(nids, texts, answers, found, everything)))
                 except Exception as e:  # noqa: BLE001 - match offline instead, and say why
@@ -1434,6 +1505,7 @@ def show_window() -> None:
                     and box.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                 box.setCheckState(item.checkState())
         table.blockSignals(False)
+        update_headline()   # the counts at the top follow the ticks
 
     def checked_entries(state_wanted: Any = Qt.CheckState.Checked) -> list[dict]:
         """The per-row move entries whose box is ticked (or unticked, when asked), one per AnKing note, no repeats."""
@@ -1468,6 +1540,7 @@ def show_window() -> None:
             return
         moved = move_and_remember(mw.col, plan)
         _refresh_anki(mw)
+        state["shown"] = None   # keep saying what was moved, even if a box is ticked afterwards
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
 
