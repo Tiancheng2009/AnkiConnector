@@ -5,7 +5,7 @@
 # Docling (docling_parse.py, POST /parse) reads lecture PDFs for "Filter AnKing subdeck by lectures": CPU-only PyTorch
 # plus its layout and TableFormer models (~670 MB), downloaded here because the container has no internet.
 FROM python:3.12-slim AS export
-RUN pip install --no-cache-dir torch==2.15.0 \
+RUN pip install --no-cache-dir torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu \
  && pip install --no-cache-dir transformers==5.23.0 onnx==1.23.2 onnxruntime==1.32.0
 COPY export_onnx.py /build/
 RUN python /build/export_onnx.py /model && python /build/export_onnx.py --medcpt /medcpt
