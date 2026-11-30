@@ -30,9 +30,10 @@ deck starts ticked (it moves, as it always did; untick it to keep it out). A mat
 ticked for SapBERT matches with a match chance of SUBDECK_CUTOFF or more, unticked below that and for offline matches. Ticking or
 unticking only selects the match: nothing moves until "Move to subdeck" is clicked, which then moves the ticked matches
 (out of their subdeck too) into the target subdeck.
-The same click also tidies your own deck (the one you picked): a card of yours that has a matching AnKing card (a
-row whose match is in your AnKing deck) is suspended, since AnKing covers it, and a card with no matching AnKing card
-is unsuspended, so you study it yourself. Only cards in the picked deck change; already-suspended / unsuspended
+The same click also tidies your own deck (the one you picked): a card of yours with a matching AnKing card that ends
+up in the target subdeck (moved there by this click, after your ticks, or already there) is suspended, since AnKing
+covers it; a card with no such match (no match at all, or all its matches unticked or unable to move) is unsuspended
+or stays unsuspended, so you study it yourself. Only cards in the picked deck change; already-suspended / unsuspended
 cards are left as they are, and unsuspending never releases a buried card.
 Before moving it saves which deck each of those cards is in, and which of your cards it suspends or unsuspends (ids only, one small file in user_files that the next move
 replaces), so AIConnector > Revert last AnKing subdeck move can put the most recent move back even after other edits.
@@ -556,6 +557,34 @@ def drop_unticked(plan: dict, entries: list[dict]) -> None:
             if not plan["move"][target]:
                 del plan["move"][target]
     plan["existing"] = [t for t in plan.get("existing", []) if t in plan["move"]]
+
+
+def landing_notes(col: Any, plan: dict, anking: list[str], source_deck: str, note_ids: list[int]) -> set[int]:
+    """The AnKing notes (of note_ids) that have a card in the target subdeck "<AnKing deck>::<source deck>" once the
+    plan runs: a card the plan moves there, or one sitting there already. A match whose cards all stay put (its box
+    unticked, still in another subdeck, or in a filtered deck right now) is not among them."""
+    moving = {int(c) for cids in plan.get("move", {}).values() for c in cids}
+    targets = {f"{a}::{source_deck}".lower() for a in anking if a}
+    out: set[int] = set()
+    ids = [int(n) for n in note_ids]
+    for start in range(0, len(ids), 500):
+        chunk = ",".join(map(str, ids[start:start + 500]))
+        for nid, cid, did, odid in col.db.all(f"select nid, id, did, odid from cards where nid in ({chunk})"):
+            if int(nid) in out:
+                continue
+            if int(cid) in moving or (not odid and (col.decks.name(int(did)) or "").lower() in targets):
+                out.add(int(nid))
+    return out
+
+
+def matched_after_move(col: Any, plan: dict, anking: list[str], source_deck: str,
+                       picks: dict[int, list[int]]) -> set[int]:
+    """Your notes that still have a matching AnKing card after the match and your edits (ticks): those with a picked
+    AnKing note that lands in the target subdeck (landing_notes). picks = {your note id: [its AnKing note ids]}.
+    Only these get suspended; a note of yours whose matches all stay out of the subdeck stays unsuspended."""
+    every = sorted({int(n) for ns in picks.values() for n in ns})
+    landed = landing_notes(col, plan, anking, source_deck, every) if every else set()
+    return {int(mine) for mine, ns in picks.items() if any(int(n) in landed for n in ns)}
 
 
 def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[int] | list[int]) -> dict:
@@ -1269,11 +1298,11 @@ def show_window() -> None:
                 row_notes.append(None)
                 row_moves.append([])
                 row_ticked.append(False)
-        # Your notes with a matching AnKing card (one in your AnKing deck): their cards get suspended by Move to
-        # subdeck; the rest get unsuspended.
+        # Your notes and their AnKing matches (ones in your AnKing deck). Move to subdeck suspends the cards of a note
+        # only if one of its matches ends up in the target subdeck (after your ticks); the rest get unsuspended.
         state["nids"] = list(nids)
-        state["matched_mine"] = {nids[i] for i, picks in enumerate(selection["per_card"])
-                                 if i < len(nids) and any(n in lookup for n in picks)}
+        state["mine_picks"] = {nids[i]: [n for n in picks if n in lookup]
+                               for i, picks in enumerate(selection["per_card"]) if i < len(nids)}
         state["row_moves"] = row_moves
         state["row_ticked"] = row_ticked
         state["row_notes"] = row_notes
@@ -1310,7 +1339,7 @@ def show_window() -> None:
         texts, answers = _note_parts(mw.col, nids)
         table.setRowCount(0)
         state["deck"] = deck
-        state["nids"], state["matched_mine"] = [], set()
+        state["nids"], state["mine_picks"] = [], {}
         move.show()
         move.setEnabled(False)
         if not texts:
@@ -1415,8 +1444,8 @@ def show_window() -> None:
         add_ticked(mw.col, plan, checked_entries())
         drop_unticked(plan, checked_entries(Qt.CheckState.Unchecked))
         try:
-            plan.update(plan_suspend(mw.col, [state["deck"]], state.get("nids", []),
-                                     state.get("matched_mine", set())))
+            matched_mine = matched_after_move(mw.col, plan, anking, state["deck"], state.get("mine_picks", {}))
+            plan.update(plan_suspend(mw.col, [state["deck"]], state.get("nids", []), matched_mine))
         except Exception:  # noqa: BLE001 - still move the AnKing cards
             plan.update({"suspend": [], "unsuspend": []})
         if not has_changes(plan):

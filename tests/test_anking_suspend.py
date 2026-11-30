@@ -121,6 +121,38 @@ check("its question starts with the suspensions", asked and asked[0].startswith(
 check("and reverting restores them", queues() == start)
 af.ask_move = None
 
+print("== only matches that end up in the AnKing subdeck (after your ticks) suspend your card")
+neuro, side = col.decks.id("Neuro"), col.decks.id("AnKing Step Deck::Other topic")
+target = col.decks.id("AnKing Step Deck::Neuro")
+a_move = add(basic, top, "AnKing, ticked, moves")
+a_untick = add(basic, top, "AnKing, unticked by you")
+a_side = add(basic, side, "AnKing, stays in another subdeck")
+a_there = add(basic, target, "AnKing, already in the target subdeck")
+m_move, m_untick, m_side, m_there, m_none = (add(basic, neuro, t) for t in
+                                             ("mine: ticked match", "mine: unticked match", "mine: match can't move",
+                                              "mine: match already there", "mine: no match"))
+mine_n = [n.id for n in (m_move, m_untick, m_side, m_there, m_none)]
+col.sched.suspend_cards(cids(m_untick) + cids(m_side) + cids(m_none))
+picks = {m_move.id: [a_move.id], m_untick.id: [a_untick.id], m_side.id: [a_side.id], m_there.id: [a_there.id],
+         m_none.id: []}
+anking = ["AnKing Step Deck"]
+plan_n = af.plan_move(col, "Neuro", anking, [a_move.id, a_untick.id, a_side.id, a_there.id])
+boxes = af.plan_subdeck_moves(col, "Neuro", anking, [a_move.id, a_untick.id, a_side.id, a_there.id])
+af.drop_unticked(plan_n, [boxes[a_untick.id], boxes[a_side.id]])   # you untick these two
+check("landing_notes: the ticked match and the one already in the subdeck land there",
+      af.landing_notes(col, plan_n, anking, "Neuro", [a_move.id, a_untick.id, a_side.id, a_there.id])
+      == {a_move.id, a_there.id})
+hit = af.matched_after_move(col, plan_n, anking, "Neuro", picks)
+check("matched_after_move: unticked / unmovable / no match don't count", hit == {m_move.id, m_there.id})
+sus = af.plan_suspend(col, ["Neuro"], mine_n, hit)
+check("your cards whose match lands in the subdeck are suspended",
+      sorted(sus["suspend"]) == sorted(cids(m_move) + cids(m_there)))
+check("your cards with nothing moving to the subdeck are unsuspended (stay unsuspended)",
+      sorted(sus["unsuspend"]) == sorted(cids(m_untick) + cids(m_side) + cids(m_none)))
+af.add_ticked(col, plan_n, [boxes[a_side.id]])                     # ticking the side match moves it after all
+check("ticking a match in another subdeck makes it count",
+      af.matched_after_move(col, plan_n, anking, "Neuro", picks) == {m_move.id, m_there.id, m_side.id})
+
 col.close()
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)
