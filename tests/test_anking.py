@@ -62,8 +62,13 @@ check(f"index loads quickly ({load_s:.2f}s) and lists the 14 systems", len(syste
 found = af.find_matches(cards)
 sel = found["selection"]
 check("auto mode: the nonsense card has no match, the others do", sel["unmatched"] == [3] and all(sel["per_card"][:3]))
-check("auto mode: fitting systems are counted per matched card",
-      dict(found["best_systems"]) == {"Cardio": 1, "Renal": 1, "Endocrine": 1})
+_sys = {}
+for _i, _p in enumerate(sel["per_card"]):
+    for _n in _p:
+        _sys.setdefault(_n, next(m["system"] for m in found["results"][_i]["matches"] if m["note_id"] == _n))
+check("auto mode: fitting systems count each kept AnKing note once (adding up to the notes found)",
+      dict(found["best_systems"]) == dict(__import__("collections").Counter(_sys.values()))
+      and sum(n for _, n in found["best_systems"]) == len(set(sum(sel["per_card"], []))))
 
 print("== the window")
 tmp = tempfile.mkdtemp()
@@ -210,8 +215,11 @@ check("the matched AnKing note's text is shown when it's in the AnKing deck",
       any(r[1].startswith("Minimal change disease is the top cause") for r in seen["rows"]))
 check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing note {digoxin_best} (not in your AnKing deck)"
       for r in seen["rows"]) and not any(r[1].startswith("Digoxin copy") for r in seen["rows"]))
-check("headline names the best fitting systems", "top: Cardio (1), Renal (1)" in seen["headline"]
-      and "3/4 notes matched" in seen["headline"])
+import re as _re
+_m = _re.search(r"matched (\d+) AnKing notes? · top: ([^\n]*)", seen["headline"])
+check("headline names the best fitting systems, each AnKing note counted once",
+      "3/4 notes matched" in seen["headline"] and _m and "Cardio (" in _m.group(2) and "Renal (" in _m.group(2)
+      and sum(int(x) for x in _re.findall(r"\((\d+)\)", _m.group(2))) <= int(_m.group(1)))
 check("no Show in Browser, Copy results or second-deck checkbox", seen["no_extras"])
 check("Advanced is folded by default and unfolds", seen["advanced_folded"] and seen["advanced_open"])
 check("the collection was not changed by matching", col.note_count() == 8)

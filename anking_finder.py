@@ -175,13 +175,15 @@ def find_matches(texts: list[str], progress: Callable[[int, int], None] | None =
 
 
 def best_systems(results: list[dict], selection: dict) -> list[tuple[str, int]]:
-    """Which AnKing systems fit the deck best: the system of each matched card's best kept AnKing note, counted."""
-    count: collections.Counter = collections.Counter()
+    """Which AnKing systems fit the deck best: the system of every kept AnKing note, counted once each, so an AnKing
+    note matched by several of your cards isn't counted twice (the counts add up to the AnKing notes found)."""
+    system_of: dict[int, str] = {}
     for i, picks in enumerate(selection["per_card"]):
-        if picks:
-            info = {m["note_id"]: m for m in results[i]["matches"]}
-            count[info.get(picks[0], results[i]["matches"][0])["system"]] += 1
-    return count.most_common()
+        info = {m["note_id"]: m for m in results[i]["matches"]}
+        for n in picks:
+            if n not in system_of and n in info:
+                system_of[n] = info[n].get("system") or ""
+    return collections.Counter(s for s in system_of.values() if s).most_common()
 
 
 def concept_matcher() -> Any:
@@ -1277,6 +1279,14 @@ def show_window() -> None:
             by_note = {}
         row_moves: list[list[dict]] = []
         row_ticked: list[bool] = []
+        # An AnKing note matched by several of your cards shows on several rows: they share one tick, set from its
+        # best score (one box ticked = all of them ticked), so its rows never start out of step.
+        best_score: dict[int, float] = {}
+        for i, picks in enumerate(selection["per_card"]):
+            info = {m["note_id"]: m for m in results[i]["matches"]}
+            for n in picks:
+                sc_n = float((info.get(n) or {}).get("score") or 0)
+                best_score[n] = max(best_score.get(n, sc_n), sc_n)
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
             if picks:
@@ -1290,7 +1300,8 @@ def show_window() -> None:
                                  m.get("system") or ""))
                     row_notes.append(n)
                     row_moves.append([by_note[n]] if n in by_note else [])
-                    row_ticked.append(n in by_note and (not by_note[n]["cards"] or ticked_by_default(found, score)))
+                    row_ticked.append(n in by_note and (not by_note[n]["cards"]
+                                                        or ticked_by_default(found, best_score.get(n, score))))
             else:
                 rows.append((mine, "No AnKing match for the same concept" if i in concept_unmatched
                              else "No close match", "", "", ""))

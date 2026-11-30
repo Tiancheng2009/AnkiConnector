@@ -127,7 +127,7 @@ jobs:
           # where the module has that symbol).
           for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept \
                       test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
-                      test_anking_suspend:anking_finder:plan_suspend; do
+                      test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:best_score; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue
             [ -z "$symbol" ] || grep -qw -- "$symbol" "$module.py" || continue
