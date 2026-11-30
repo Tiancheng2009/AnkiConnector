@@ -47,7 +47,7 @@ res = [{"matches": [{"note_id": n, "score": s, "system": "Cardio" if n == A else
 sel = {"note_ids": [A, B], "scores": {A: .9, B: .7}, "per_card": [[n for n, _ in row] for row in SCORES], "unmatched": []}
 check("best_systems counts each AnKing note once", dict(af.best_systems(res, sel)) == {"Cardio": 1, "Renal": 1})
 
-def fake_sapbert(texts, lookup, service, progress=None, min_score=None):
+def fake_sapbert(texts, lookup, service, progress=None, min_score=None, **kw):
     return af.reselect({"results": res, "concept_scores": {}, "concept_dropped": 0, "concept_unmatched": [],
                         "engine": "sapbert", "seconds": 1}, min_score)
 af.sapbert_matches = fake_sapbert
