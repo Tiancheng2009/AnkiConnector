@@ -4,6 +4,7 @@
 import { Container, getContainer } from "@cloudflare/containers";
 
 const MAX_BODY = 8 * 1024 * 1024;
+const MAX_PDF = 40 * 1024 * 1024;   // POST /parse: one lecture PDF for Docling (docling_parse.py)
 
 export class SapbertContainer extends Container {
   defaultPort = 8080;
@@ -33,10 +34,12 @@ export default {
     if (!timingSafeEqual(request.headers.get("authorization") || "", `Bearer ${env.SAPBERT_KEY}`)) {
       return json({ error: "unauthorized" }, 401);     // checked here so strangers never wake the container
     }
-    if (!(path === "/match" && request.method === "POST") && !(path === "/health" && request.method === "GET")) {
+    const post = request.method === "POST" && (path === "/match" || path === "/parse");
+    if (!post && !(path === "/health" && request.method === "GET")) {
       return json({ error: "not found" }, 404);
     }
-    if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return json({ error: "request too large" }, 413);
+    const limit = path === "/parse" ? MAX_PDF : MAX_BODY;
+    if (Number(request.headers.get("content-length") || 0) > limit) return json({ error: "request too large" }, 413);
     // One instance by name keeps the model warm for everyone; max_instances leaves room for a rollout.
     return getContainer(env.SAPBERT, "main").fetch(request);
   },

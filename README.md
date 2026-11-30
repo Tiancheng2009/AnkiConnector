@@ -293,6 +293,34 @@ topic score on real cards. Embeddings rate related but different findings (hyper
 so some related matches get through. Refit with `scripts/fit_concept_match.py`; the model files are made
 by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
 
+## Filter an AnKing subdeck by your lectures
+
+**AIConnector > Filter AnKing subdeck by lectures...** finds the cards in an AnKing subdeck that go beyond what your
+lectures teach: cards testing material that isn't in your lecture PDFs, and cards whose material is in a PDF but
+labelled as not assessed ("not tested", "not examinable", "FYI", "for your interest only", "beyond the scope"...).
+It needs an internet connection.
+
+1. Pick the **AnKing subdeck** (any deck under your AnKing deck).
+2. Click **Add PDFs...** and choose your lecture PDFs (slides or notes, up to 40 MB each). Each PDF is read once by
+   Docling, a document reader from IBM, on the add-on's own service, which keeps nothing; the result stays on your
+   computer, so the same PDF isn't sent again. The list shows each PDF's pages and the not-assessed labels found:
+   a label in a heading covers that section, a label standing alone on a slide covers the slide, a label inside a
+   sentence covers that sentence. If a PDF marks material another way (a red box, a strikethrough), type those pages
+   in the **Also not assessed** column (for example `3, 7-9`).
+3. Click **Check scope**. Every card is compared with every passage of the PDFs: the words they share (BM25) and
+   SapBERT find each card's closest passages, MedCPT (a medical model) reads the card together with each one, and
+   the card's answer (its cloze) has to be in the passage too: a passage on the same topic that leaves out the
+   tested fact doesn't count. The verdict is **In scope**, **Beyond the PDFs** or **Not assessed**, with the
+   **Coverage** (how likely the best passage supports the card, 0 to 1) and that passage, with its PDF and page.
+   **Show** picks which cards are listed (out-of-scope ones by default, least covered first).
+4. Out-of-scope cards start ticked; change the ticks as you like. **Suspend ticked** suspends their cards; **Tag
+   ticked** tags the notes `OutOfScope::beyond_lectures` or `OutOfScope::not_assessed`. Both ask first and are one
+   **Edit > Undo** step.
+
+The cutoff for In scope (0.50) is under **Advanced**. It's a starting point: look over the cards near it and move it
+if the split looks wrong (higher puts more cards out of scope). The subdeck's card text (Text field) and the PDFs go
+to the service; nothing is stored there, and ChatGPT and Claude can't use this window.
+
 ## AI sidebar: Explain
 
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.

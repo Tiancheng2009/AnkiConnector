@@ -8,6 +8,8 @@ anki-plus.mcpb extension instead, which works without the internet.
 
 "Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
 (anking_finder.py).
+"Filter AnKing subdeck by lectures...": pick an AnKing subdeck and your lecture PDFs and find its out-of-scope cards
+(anking_scope.py).
 
 The AI sidebar (sidebar.py) is not in this menu: like AnkiTerminator, it has its own submenu under Tools
 (Tools > 🤖 AI sidebar) and an "AI" link in Anki's top toolbar.
@@ -627,6 +629,15 @@ def check_online() -> None:
     _online_check.start()
 
 
+def _show_scope_window() -> None:
+    from . import anking_scope
+
+    anking_scope.show_window()
+
+
+SCOPE_TITLE = "Filter AnKing subdeck by lectures..."
+
+
 def _revert_anking_move() -> None:
     from . import anking_finder
 
@@ -678,6 +689,11 @@ def add_menu() -> QMenu:
     revert_action.triggered.connect(_revert_anking_move)
     menu.addAction(revert_action)
     menu.aboutToShow.connect(lambda: _update_revert_action(revert_action))
+    scope_action = QAction(SCOPE_TITLE, menu)
+    scope_action.setToolTip("Find the cards in an AnKing subdeck that go beyond your lecture PDFs, or that the PDFs "
+                            "label as not assessed")
+    scope_action.triggered.connect(_show_scope_window)
+    menu.addAction(scope_action)
     update_menu()
     check_online()
     help_menu = getattr(mw.form, "menuHelp", None)

@@ -7,7 +7,7 @@ compatibility_date = "2026-10-01"
 [[containers]]
 class_name = "SapbertContainer"
 image = "./Dockerfile"
-# standard-2: 1 vCPU, 6 GiB (the service uses ~650 MB). ~40 cards/s; a 2,400-card deck in about a minute.
+# standard-2: 1 vCPU, 6 GiB (the service uses ~650 MB; ~2 GB more once Docling has read a PDF). ~40 cards/s; a 2,400-card deck in about a minute.
 # standard-3 (2 vCPU) halves that at a higher price. basic (1 GiB) is too tight.
 instance_type = "standard-2"
 max_instances = 2
