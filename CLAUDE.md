@@ -5,6 +5,9 @@
 These rules replace the default per-session `claude/...` branch.
 
 - **Never push to `main`.** Not directly, and not as a "fast-forward" — no exceptions unless the user says so in that session.
+- "Main should have these updates" (or similar) is **not** permission to push to `main`. It means: push the work to
+  its feature branch and get it ready for the user to pull into `main` themselves (offer a PR from that branch).
+  Only an explicit "push to main" counts.
 - Work on the AnKing deck matching (the "Find matching AnKing cards" finder, `anking_finder.py`, AnKing tests): push to **`matchAnKingDeck`**.
 - Work on the AI sidebar (`sidebar*`, sidebar tests): push to **`AISideBar`**.
 - Anything else, when the user doesn't name a branch: push to **`beta-dev`**.
@@ -21,3 +24,15 @@ Development happens off `main`, but a feature's tests move with it:
 - When the feature is merged into `main`, its tests and scheduled tests arrive with it, not before and not after.
 - Scheduled runs that check `main` must only run the tests that are on `main`, so they never test a feature `main`
   doesn't have yet.
+
+## Version changes update the downloadable instructions
+
+Whenever the version changes (`python scripts/package.py --set-version X.Y.Z`, or any edit to `human_version` in
+`manifest.json`), run the `release-instructions-updater` agent before committing or pushing the bump. It brings the
+release's Download text (`RELEASE_NOTES` in `scripts/package.py`), the README's Install section, the `.mcpb` README
+and the CHANGELOG section in line with the new version, then records the version in
+`.claude/release-instructions-version`. This runs by itself: a Stop hook (`.claude/settings.json`) has Claude run the
+agent before a session ends whenever `manifest.json`'s version and that file disagree, and a daily scheduled Claude
+session does the same for bumps made outside Claude. The Release workflow enforces it too: it won't publish a new
+version until that file matches `manifest.json` (`scripts/check_release_instructions.py`). Don't edit that file by
+hand.

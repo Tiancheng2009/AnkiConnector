@@ -1,4 +1,4 @@
-# AI Assistant Connector (Anki add-on)
+# AIConnector (Anki add-on)
 
 Lets **ChatGPT** and **Claude** chats read and change your Anki cards, safely. Ask things like "quiz me on today's
 cards" or "fix the typos in tomorrow's cards". Works on Windows, macOS and Linux, with the chats on your computer,
@@ -9,7 +9,7 @@ in the browser, or on your phone, as long as Anki is open.
 #### First, in Anki
 
 1. **Install:** **Tools > Add-ons > Install from file...**, pick **ai_assistant_connector.ankiaddon** (from the
-   latest release), then restart Anki.
+   [latest release](https://github.com/Tiancheng2009/AnkiConnector/releases/latest)), then restart Anki.
 2. **Turn on:** **AIConnector > Connect to AI...**, tick the switch, and click **Copy** to copy your
    address.
 
@@ -64,13 +64,12 @@ Keep Anki open while you chat. Stuck? In Anki, click **AIConnector > Connection 
 ## Find matching AnKing cards
 
 **AIConnector > Find matching AnKing cards...** compares one of your own decks with **AnKing Step 1 v12**. It
-needs an internet connection: while Anki can't reach the matching service the menu item isn't shown.
+needs an internet connection: while Anki can't reach the matching service the menu item is greyed out and says
+**(needs internet)**.
 
 1. Pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
-2. Optionally tick the systems it covers (Cardio, Renal, ...) in the **Systems** list. Leave them all unticked and
-   each card is routed to its likely systems by itself.
-3. Click **Find matches**. A banner at the top of the window always says which way it matches:
+2. Click **Find matches**. A banner at the top of the window always says which way it matches:
    - **Online (green):** each of your cards is compared with *all* of AnKing by SapBERT, a biomedical meaning
      model, on the add-on's own service (always used; there's no switch). The Score column is SapBERT's (about a
      minute for a 2,400-card deck). Your deck's card text is sent to that service, which keeps nothing.
@@ -82,8 +81,8 @@ needs an internet connection: while Anki can't reach the matching service the me
    - **Offline (grey):** only when SapBERT isn't set up (`sapbert_url` empty); nothing leaves your computer.
 
    **Advanced** (bottom right, folded away) lets you change both numbers for this window (the results update at
-   once; the next window starts at 0.70 / 0.90 again) and has a box that shows the **Show in Browser** and
-   **Copy results** buttons.
+   once; the next window starts at 0.70 / 0.90 again). They only steer online matching, so offline they're greyed
+   out with a note saying so.
 
    Offline, matching runs in two passes:
    - **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords
@@ -96,15 +95,21 @@ needs an internet connection: while Anki can't reach the matching service the me
      offline, in about a second for a deck of 1,500 notes.
 
    You get the AnKing systems that fit the deck best and, for each of your cards, the closest AnKing card with
-   its topic **Score** and **Concept match** (0-1, the chance they test the same concept). **Show in Browser** (Advanced) opens the matched AnKing cards; **Copy
-   results** (Advanced) copies the table.
-4. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
+   its topic **Score** and **Concept match** (0-1, the chance they test the same concept). Hover over a column
+   header for what it means. Counts are of notes ("8 notes (9 cards)" next to the deck); row numbers count your
+   notes, and a row with a blank card cell is another match for the note above.
+3. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
    new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
-   `AnKing Step Deck::Pharm`. It asks first, and it's one **Edit > Undo** step. It moves the matches sitting directly
+   `AnKing Step Deck::Pharm`. It asks first (the question defaults to **No**), and it's one **Edit > Undo** step. It moves the matches sitting directly
    in the AnKing deck plus the ticked ones from other subdecks; an unticked card already in a subdeck stays there.
    Cards in a filtered deck at the time are left alone.
-   If something went wrong, **AIConnector > Revert last AnKing subdeck move...** puts the cards from the most recent
-   Move to subdeck back where they were and removes the subdeck it created (if it's empty), even after other edits.
+   The same click tidies **your** deck: your cards that have a matching AnKing card are **suspended** (AnKing covers
+   them), and your cards with no matching AnKing card are **unsuspended** (you study those yourself). Only cards in
+   the deck you picked change, and a buried card stays buried.
+   If something went wrong, **AIConnector > Revert last AnKing subdeck move...** (greyed out, "nothing to revert
+   yet", until there's a move) puts the cards from the most recent
+   Move to subdeck back where they were, undoes its suspending/unsuspending, and removes the subdeck it created (if
+   it's empty), even after other edits.
    Only that one move is remembered (a few KB in the add-on's `user_files`); each new move replaces it.
 
 If the connection drops partway, matching falls back to the offline passes on bundled data, and moving always happens in Anki.
@@ -130,18 +135,18 @@ by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_
 
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
 
-It isn't in the AIConnector menu. Like the AnkiTerminator add-on, it has its own submenu, **Tools > 🤖 AI sidebar**,
-and an **AI** link in Anki's top toolbar (after Sync) that opens the sidebar.
+Like the AnkiTerminator add-on, it has its own submenu, **Tools > 🤖 AI sidebar**, and an **AI** link in Anki's top
+toolbar (after Sync) that opens the sidebar. The AIConnector menu has one shortcut to it, **🤖 AI sidebar settings...**.
 
-1. **Pick your AI:** **Tools > 🤖 AI sidebar > AI sidebar settings...** (ChatGPT, Claude or Gemini). This is also where you
-   add your lecture PDFs and change what Explain asks (see below).
+1. **Pick your AI:** tick **Use Claude**, **Use Gemini** or **Use ChatGPT** in **Tools > 🤖 AI sidebar** (it switches
+   at once), or choose it in **AI sidebar settings...**. Settings is also where you add your lecture PDFs and change what Explain asks (see below).
 2. **While reviewing, click Explain** at the bottom of the screen, next to **Edit** (or press
    **Ctrl+Shift+K**, which Anki doesn't use). The AI opens in a panel beside the card, the front of the card (text
    and images) is pasted into the chat, and it's sent.
 3. The first time, sign in to the AI inside the panel. It remembers you after that.
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
-press Explain. Close it with its **×** or untick **Tools > 🤖 AI sidebar > AI sidebar**. To have it open every time you
+press Explain. Close it with its **×** or untick **Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you
 start reviewing, tick that box in the settings.
 
 **What Explain asks for** (you can change it in the settings):
@@ -214,13 +219,13 @@ In short: you approve every app in Anki, you can undo its changes, and it's off 
   open.
 - **You approve every app.** Your address alone isn't enough: each app has to be approved in Anki by you, at your
   computer. Anki shows the app's real web address, warns you if it isn't ChatGPT or Claude, and assumes "Deny" if
-  you don't answer. You can remove an app at any time; it loses access immediately.
+  you don't answer within 2 minutes (the prompt shows a countdown). You can remove an app at any time; it loses access immediately.
 - **Your address is private.** It's long and random. If you think someone else has it, click **Get a new address**;
   the old one stops working.
 - **Deleting cards and changing note types need your OK.** Before ChatGPT or Claude deletes notes, decks or card
   types, or changes a note type, Anki shows exactly what would happen (for example "Claude wants to delete 12 notes
   from Biology::Cells", with examples) and waits for you to click **Allow**. **Deny** is the default, and no answer
-  within 2 minutes counts as Deny. This happens whatever the chat app's own settings are.
+  within 2 minutes counts as Deny (the prompt counts down). This happens whatever the chat app's own settings are.
 - **You can undo its changes.** Each change the assistant makes is a single step in **Edit > Undo**, and Anki
   backs up your collection before big changes such as deleting. The exceptions are syncing with AnkiWeb and the
   raw database tool (which is off unless you turn it on).
@@ -280,7 +285,7 @@ When remote access is on, the add-on keeps one WebSocket open to the **AIConnect
 
 To save battery, macOS puts apps you aren't looking at to sleep ("App Nap"). While Anki is in the background,
 the assistant's Anki actions can then be slow. The `macos_power_saving` setting
-(Tools > Add-ons > AI Assistant Connector > Config) controls this:
+(Tools > Add-ons > AIConnector > Config) controls this:
 
 - `true` (default) – normal macOS behaviour; Anki may nap in the background.
 - `false` – Anki stays responsive in the background. Uses a little more battery; the Mac can still sleep.
@@ -331,6 +336,10 @@ When a new version lands on `main`, GitHub Actions runs the tests, builds `ai_as
 `anki-plus.mcpb`, and publishes them as the `vX.Y.Z` release (`.github/workflows/release.yml`). Nothing is
 published if a test fails, and a version that already has a release is skipped. The release text comes from that
 version's section in `CHANGELOG.md`, so add one before bumping the version (editing it later updates the text).
+A new version is also held back until its downloadable instructions were updated for it: the
+`release-instructions-updater` agent records the version in `.claude/release-instructions-version`, and
+`scripts/check_release_instructions.py` stops the release while that file and `manifest.json` disagree. Merging the
+agent's update into `main` then publishes it.
 
 ```
 python scripts/package.py --set-version 0.2.0

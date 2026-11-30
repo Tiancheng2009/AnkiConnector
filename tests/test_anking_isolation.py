@@ -7,7 +7,9 @@ feature end to end, and checks that nothing else moved:
 - startup: nothing is imported or loaded until the menu item is used
 - collection access only on the main thread; no network; no files written; no threads left running
 - the add-on's MCP tools: same list and same answers before and after
-- Move to subdeck works offline right after Find matches (no network) and changes only the moved cards' deck
+- Move to subdeck works offline right after Find matches (no network) and changes only the moved cards' deck, and
+  suspends the picked deck's cards that have a matching AnKing card (nothing else in your deck changes: the unmatched
+  ones aren't suspended, so there is nothing to unsuspend)
 - the release .ankiaddon: still has every earlier file, and the feature works from the installed copy
 
 Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
@@ -193,16 +195,12 @@ seen = {}
 def drive():
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     try:
-        box, hints, table = d.findChild(QComboBox), d.findChild(QListWidget), d.findChild(QTableWidget)
+        box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
         buttons = {b.text(): b for b in d.findChildren(QPushButton)}
         seen["decks"] = [box.itemText(i) for i in range(box.count())]
         pump(lambda: buttons["Find matches"].isEnabled())
-        for deck, tick in (("Pharm", []), ("Pharm::Cardio", ["Cardio", "Renal"]), ("Default", [])):
+        for deck in ("Pharm", "Pharm::Cardio", "Default"):
             box.setCurrentText(deck)
-            for i in range(hints.count()):
-                item = hints.item(i)
-                want = item.data(Qt.ItemDataRole.UserRole) in tick
-                item.setCheckState(Qt.CheckState.Checked if want else Qt.CheckState.Unchecked)
             buttons["Find matches"].click()
             seen[deck] = pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
         box.setCurrentText("Pharm")
@@ -243,12 +241,13 @@ print("== Move to subdeck changes only the moved cards")
 af = sys.modules["claude_anki_mcp.anking_finder"]
 af.SNAPSHOT_FILE = os.path.join(tempfile.mkdtemp(), "anking_last_move.json")  # not into the repo
 # An AnKing note (two cards) directly in the AnKing deck that matches "Pharm::Cardio"'s lithium card.
-lith = af.find_matches([af.note_text(list(mine[1].items()))], None)["results"][0]["matches"][0]["note_id"]
+lith = af.find_matches([af.note_text(list(mine[1].items()))])["results"][0]["matches"][0]["note_id"]
 n = col.new_note(cloze); n["Text"] = "{{c1::Lithium}} causes {{c2::nephrogenic diabetes insipidus}}"
 col.add_note(n, col.decks.id("AnKing Step Deck"))
 col.db.execute("update notes set id=? where id=?", lith, n.id)
 col.db.execute("update cards set nid=? where nid=?", lith, n.id)
 moved_ids = set(col.db.list("select id from cards where nid=?", lith))
+suspended_ids = set(mine[1].card_ids())   # your lithium card: it has a matching AnKing card now
 
 # Column names are read once, before moving: Anki treats a non-SELECT statement (even a pragma) as a possible
 # write and clears the undo history, which would hide the move's undo step.
@@ -296,8 +295,15 @@ allowed = {cols.index(c) for c in ("did", "mod", "usn")}
 check("moved cards: only their deck changed (scheduling, history, flags untouched)", all(
       [v for i, v in enumerate(after_cards[c]) if i not in allowed] == [v for i, v in enumerate(before_cards[c]) if i not in allowed]
       for c in moved_ids))
-check("every other card is exactly as before", {k: v for k, v in after_cards.items() if k not in moved_ids}
-      == {k: v for k, v in before_cards.items() if k not in moved_ids})
+check("asked about suspending your matched card too", "suspend 1 matched card of yours" in asked[0])
+check("your card with a matching AnKing card is suspended", all(col.get_card(c).queue == -1 for c in suspended_ids))
+allowed_s = {cols.index(c) for c in ("queue", "mod", "usn")}
+check("suspended cards: only their queue changed", all(
+      [v for i, v in enumerate(after_cards[c]) if i not in allowed_s] == [v for i, v in enumerate(before_cards[c]) if i not in allowed_s]
+      for c in suspended_ids))
+changed = moved_ids | suspended_ids
+check("every other card is exactly as before (your unmatched cards stay unsuspended; other decks untouched)",
+      {k: v for k, v in after_cards.items() if k not in changed} == {k: v for k, v in before_cards.items() if k not in changed})
 _, before_decks = before_tables["decks"]
 _, after_decks = rows("decks")
 new_decks = [after_decks[k] for k in set(after_decks) - set(before_decks)]
@@ -346,7 +352,7 @@ installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))
 code = ("import sys, types, importlib; pkg = types.ModuleType('addon_1234'); pkg.__path__ = [sys.argv[1]]; "
         "sys.modules['addon_1234'] = pkg; af = importlib.import_module('addon_1234.anking_finder'); "
-        "r = af.find_matches(['{{c1::Lithium}} can cause nephrogenic diabetes insipidus'], None); "
+        "r = af.find_matches(['{{c1::Lithium}} can cause nephrogenic diabetes insipidus']); "
         "a = af.concept_matcher().score('{{c1::Lithium}} causes nephrogenic DI', 'Lithium causes nephrogenic DI', 0.5); "
         "print(len(r['selection']['note_ids']) > 0 and a['score'] > 0.9, 'cardbreakdown' in sys.modules)")
 out = subprocess.run([sys.executable, "-c", code, os.path.join(installed, "addon_1234")], capture_output=True, text=True)
