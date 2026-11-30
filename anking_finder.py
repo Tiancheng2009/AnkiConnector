@@ -30,11 +30,11 @@ deck starts ticked (it moves, as it always did; untick it to keep it out). A mat
 ticked for SapBERT matches with a match chance of SUBDECK_CUTOFF or more, unticked below that and for offline matches. Ticking or
 unticking only selects the match: nothing moves until "Move to subdeck" is clicked, which then moves the ticked matches
 (out of their subdeck too) into the target subdeck.
-The same click also tidies your own deck (the one you picked): a card of yours with a matching AnKing card that ends
-up in the target subdeck (moved there by this click, after your ticks, or already there) is suspended, since AnKing
-covers it; a card with no such match (no match at all, or all its matches unticked or unable to move) is unsuspended
-or stays unsuspended, so you study it yourself. Only cards in the picked deck change; already-suspended / unsuspended
-cards are left as they are, and unsuspending never releases a buried card.
+The same click also resets the suspensions in your own deck (the one you picked) from the match: first every card in
+it is unsuspended, then a card of yours with a matching AnKing card that ends up in the target subdeck (moved there by
+this click, after your ticks, or already there) is suspended, since AnKing covers it. Every other card (no match, all
+its matches unticked or unable to move, or not part of the match at all) ends up unsuspended, so you study it yourself. Only cards in the picked deck change, only cards whose state differs are
+touched, and unsuspending never releases a buried card.
 Before moving it saves which deck each of those cards is in, and which of your cards it suspends or unsuspends (ids only, one small file in user_files that the next move
 replaces), so AIConnector > Revert last AnKing subdeck move can put the most recent move back even after other edits.
 
@@ -589,9 +589,10 @@ def matched_after_move(col: Any, plan: dict, anking: list[str], source_deck: str
 
 def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[int] | list[int]) -> dict:
     """For your own deck(s): which cards Move to subdeck suspends and which it unsuspends, without changing anything.
-    A card of a note with a matching AnKing card (note id in matched) is suspended; a card of a note without one is
-    unsuspended. Only cards in the given decks (and their subdecks) count, and only cards whose state would change:
-    {"suspend": [card ids not suspended yet], "unsuspend": [card ids suspended now]}"""
+    It resets the deck from the match: first every card in the given decks (and their subdecks) is unsuspended, then
+    the cards of your matched notes (in note_ids and in matched) are suspended. Only the net change is listed:
+    {"suspend": [matched card ids not suspended yet], "unsuspend": [every other card id suspended now]}. A card of a
+    note that wasn't matched at all (say, added after Find matches) is unsuspended too."""
     from anki.collection import SearchNode
 
     out: dict[str, list[int]] = {"suspend": [], "unsuspend": []}
@@ -604,9 +605,7 @@ def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[i
     for start in range(0, len(ordered), 500):
         chunk = ",".join(map(str, ordered[start:start + 500]))
         for cid, nid, queue in col.db.all(f"select id, nid, queue from cards where id in ({chunk}) order by id"):
-            if int(nid) not in wanted:
-                continue
-            if int(nid) in matched:
+            if int(nid) in wanted and int(nid) in matched:
                 if queue != -1:
                     out["suspend"].append(int(cid))
             elif queue == -1:
