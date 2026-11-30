@@ -202,7 +202,7 @@ def make_sample_decks() -> None:
             sample_matches[mine_text] = (match.id, score, system)
 
 
-def fake_matching(texts, lookup, service=None, progress=None, min_score=None):
+def fake_matching(texts, lookup, service=None, progress=None, min_score=None, tags=None):
     """Stands in for the matching service (anking_finder.sapbert_matches): the same answer shape, with the sample
     scores. Everything after it (the table, the cutoffs, the Move to subdeck question) is the add-on's own code."""
     results = []
