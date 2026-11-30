@@ -14,6 +14,10 @@ stays signed in.
   stop matching, the most likely text box on the page is used meanwhile.
 
 Nothing here loads Qt WebEngine until the panel is first opened.
+
+Credit: this sidebar is based on Anki Terminator by Shige (shigeyukey),
+https://github.com/shigeyukey/Anki-Terminator- (AnkiWeb 1428126516). The idea, the Tools submenu and toolbar link, and
+the way the chat sites are embedded and signed in to come from it; this version is adapted for different needs.
 """
 
 from __future__ import annotations

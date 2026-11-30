@@ -4,6 +4,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Credits:** the AI sidebar is based on [Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-) by Shige
+  (shigeyukey). Added a Credits section to the README and a note in `sidebar.py`.
+
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.
 

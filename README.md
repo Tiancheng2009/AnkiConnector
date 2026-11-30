@@ -352,6 +352,17 @@ merges it into `main`, but only if every test suite still passes after the merge
 alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
 request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary).
 
+## Credits
+
+The AI sidebar is based on ideas and code from **[Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-)**
+by [Shige (shigeyukey)](https://github.com/shigeyukey), which puts ChatGPT and other chat sites in a panel beside the
+reviewer with no API key. Its layout (a **Tools** submenu and an **AI** link in the top toolbar) and its approach of
+embedding the chat sites themselves, signing in inside the panel, are borrowed from it. This version is adapted for
+my own study needs (Explain button, card pasted in automatically, lecture PDFs, per-site selectors). Thank you to
+Shige for the original; if you want the full-featured sidebar, use
+[Anki Terminator](https://ankiweb.net/shared/info/1428126516).
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The AI sidebar draws on Anki Terminator, which its author has said is AGPL-licensed;
+see [Credits](#credits).
