@@ -84,10 +84,25 @@ bottom of the review screen that asks the AI about the front of the card you're 
   **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).
 
-**sapbert_url** – where **Find matching AnKing cards** runs SapBERT (only that window uses it;
-ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
+**sapbert_url** – where **Find matching AnKing cards** runs SapBERT, and where **Filter AnKing subdeck by lectures**
+reads PDFs and checks cards (only those windows use it; ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
 as remote access (needs internet; your card text goes to the service, which keeps nothing). Empty = SapBERT matching
 off. While it's set, **Find matching AnKing cards** is left out of the AIConnector menu whenever the
 service can't be reached; empty, it matches offline and is always in the menu. For testing a service of your own, its address, for example `http://localhost:8080`.
 
 **sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.
+
+**head_gestures** – `false` (default). `true` opens a small camera window while you review, and nodding or turning
+your head presses a reviewer button (**AIConnector > Head gestures** sets it). Works offline: head tracking
+(MediaPipe) comes with the add-on. Closing the camera window sets this back to `false`.
+
+**head_gestures_question** / **head_gestures_answer** – what each gesture (`up`, `down`, `left`, `right`; left and
+right are your own) does on the question and on the answer. Any of: `none`, `show_answer`, `again`, `hard`, `good`,
+`easy` (on the question: show the answer, then rate), `undo`, `replay_audio`, `pause_audio`, `mark_note`,
+`flag_1` … `flag_7` (red, orange, green, blue, pink, turquoise, purple), `bury_card`, `bury_note`, `suspend_card`,
+`suspend_note`, `edit_note`, `card_info`, or `key:<shortcut>` to press a keyboard shortcut (for example
+`key:Ctrl+Shift+H`). Defaults: question, all `show_answer`; answer, up `hard`, down `good`, left `again`, right
+`easy`. Anything else falls back to the default. **AIConnector > Head gesture settings...** sets these.
+
+**head_gestures_sensitivity** – how big a head movement counts: `"less"` (only clear nods and turns),
+`"regular"` (default) or `"more"` (small movements count too).

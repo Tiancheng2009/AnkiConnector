@@ -12,6 +12,8 @@
 //                                    anking_feedback.py. This is the one thing the relay stores besides addresses.)
 //                               POST /u/<id>/agent/sapbert/match  (SapBERT matching: passed to the SapBERT service
 //                                    with the relay's own SAPBERT_KEY, which the add-on never sees; see sapbert_server/)
+//                               POST /u/<id>/agent/sapbert/parse  (a lecture PDF for Docling on the same service, for
+//                                    "Filter AnKing subdeck by lectures"; passed on, never stored)
 //
 // Cost: the add-on's connection uses Durable Object WebSocket hibernation, so an idle connection isn't billed for
 // waiting. The add-on's once-a-minute "ping" is answered by Cloudflare itself (auto-response) without waking the
@@ -32,6 +34,8 @@ const FEEDBACK_PER_DAY = 40;          // uploads per install per day
 const FEEDBACK_MAX_BATCHES = 5_000;   // stored at once, across installs; further uploads are refused until collected
 const SAPBERT_MAX_BODY = 2_000_000;   // bytes; a whole-AnKing request of 100 cards is ~30 KB
 const SAPBERT_TIMEOUT_MS = 300_000;   // a sleeping container has to start first
+const PARSE_MAX_BODY = 40 * 1024 * 1024;   // bytes; one lecture PDF (sapbert_server/docling_parse.py's limit)
+const PARSE_COST = 5;                 // a PDF counts as this many SapBERT requests toward the daily limit
 const FORWARD_REQUEST_HEADERS = ["content-type", "accept", "authorization", "mcp-protocol-version",
   "mcp-session-id", "last-event-id", "user-agent"];
 const FORWARD_RESPONSE_HEADERS = ["content-type", "www-authenticate", "location", "mcp-session-id",
@@ -172,6 +176,7 @@ export class Mailbox {
       if (!timingSafeEqual(given, secretHash)) return json({ error: "unauthorized" }, 401);
       if (inner === "/agent/sapbert/match") return this.sapbert(request);
       if (inner === "/agent/anking-feedback") return this.feedback(request);
+      if (inner === "/agent/sapbert/parse") return this.sapbert(request, "/parse");
       if (inner !== "/agent/connect") return json({ error: "not found" }, 404);
       if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
         return json({ error: "expected a WebSocket" }, 426);
@@ -205,26 +210,40 @@ export class Mailbox {
 
   // SapBERT matching for this install's add-on: a daily limit, then on to the SapBERT service with the relay's key.
   // The relay keeps nothing: no card text or result is stored or logged.
-  async sapbert(request) {
+  async sapbert(request, path = "/match") {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    const parse = path === "/parse";
+    const declared = Number(request.headers.get("content-length") || 0);
+    if (parse && !(declared > 0 && declared <= PARSE_MAX_BODY)) {
+      return json({ error: "request too large", message: "That PDF is over 40 MB." }, 413);
+    }
     const target = (this.env.SAPBERT_URL || "").replace(/\/+$/, "");
     if (!target || !this.env.SAPBERT_KEY) {
       return json({ error: "sapbert_off", message: "SapBERT matching isn't switched on for this relay yet." }, 503);
     }
     const now = Date.now();
     const hits = ((await this.state.storage.get("sapbertHits")) || []).filter((t) => now - t < 86_400_000);
-    if (hits.length >= SAPBERT_PER_DAY) {
+    if (hits.length + (parse ? PARSE_COST - 1 : 0) >= SAPBERT_PER_DAY) {
       return json({ error: "sapbert_limit", message: "Daily SapBERT limit reached for this Anki; try again tomorrow." },
         429, { "retry-after": "3600" });
     }
-    hits.push(now);
+    for (let i = 0; i < (parse ? PARSE_COST : 1); i++) hits.push(now);
     await this.state.storage.put("sapbertHits", hits);
-    const body = await request.arrayBuffer();
-    if (body.byteLength > SAPBERT_MAX_BODY) return json({ error: "request too large" }, 413);
+    let body, headers;
+    if (parse) {        // held only while it's passed on (the service needs its length); never stored
+      body = await request.arrayBuffer();
+      if (body.byteLength > PARSE_MAX_BODY) return json({ error: "request too large" }, 413);
+      headers = { "content-type": "application/pdf",
+        "x-filename": (request.headers.get("x-filename") || "lecture.pdf").slice(0, 120) };
+    } else {
+      body = await request.arrayBuffer();
+      if (body.byteLength > SAPBERT_MAX_BODY) return json({ error: "request too large" }, 413);
+      headers = { "content-type": "application/json" };
+    }
     try {
-      const r = await fetch(target + "/match", {
+      const r = await fetch(target + path, {
         method: "POST", body,
-        headers: { "content-type": "application/json", authorization: `Bearer ${this.env.SAPBERT_KEY}` },
+        headers: { ...headers, authorization: `Bearer ${this.env.SAPBERT_KEY}` },
         signal: AbortSignal.timeout(SAPBERT_TIMEOUT_MS),
       });
       // The service's own key problems are the operator's, not the add-on's: don't pass a 401 on as if it were.

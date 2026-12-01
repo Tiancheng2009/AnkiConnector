@@ -159,6 +159,67 @@ in it.
   "connector", "app" or "custom MCP server" (all mean the same thing here).
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
 
+## Match your deck with AnKing (optional)
+
+This is for medical students who use the **AnKing Step 1** deck. If you have a deck of your own (for example cards
+from a lecture), this finds the AnKing cards that cover the same facts. It takes about 2 minutes. You need the AnKing
+deck in Anki already, and an internet connection.
+
+The pictures use made-up sample cards. Yours will show your own.
+
+1. At the top of the Anki window, click **AIConnector**.
+2. Click **Find matching AnKing cards...**. A window opens. (Is it grey, and does it say **needs internet**? Connect
+   to the internet, then open the menu again.)
+
+![In Anki, click AIConnector, then click Find matching AnKing cards...](docs/install/anking-1-menu.png)
+
+3. Next to **Your deck**, click the long box and choose **your own** deck, not an AnKing one. Next to it you see how
+   many notes it has.
+4. Click **Find matches**. A big deck can take about a minute.
+
+![Click the box next to Your deck and choose your deck, then click Find matches](docs/install/anking-2-window.png)
+
+5. The results appear. Each row has one of your cards and, next to it, the AnKing card that tests the same fact.
+   (A card can have more than one match: the extra ones are on the rows below it.) **Score** is the match chance:
+   how likely it is that the AnKing card tests the same fact as yours, from 0 to 1. The closer to 1, the surer the
+   match. **No close match** means AnKing has nothing for that card.
+
+![The results: your card, the AnKing card that matches it, and its match chance](docs/install/anking-3-results.png)
+
+Nothing has changed yet: finding matches only looks at your cards. If you like the results:
+
+6. Each matched AnKing card has a tick box in the **Move to subdeck** column. Untick any card you want to leave
+   where it is. Then click **Move to subdeck** at the bottom.
+
+![Click Move to subdeck](docs/install/anking-4-move.png)
+
+7. Anki asks what it is about to do, in plain words. It moves the matching AnKing cards into a new **subdeck** (a
+   deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards that AnKing
+   already covers, so they stop coming up when you study. And it un-pauses your cards that AnKing doesn't cover, so
+   you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
+   accident.)
+
+![Anki asks what it will do; click Yes](docs/install/anking-5-confirm.png)
+
+Done! Open the AnKing deck: your new subdeck is inside it.
+
+Changed your mind?
+
+- Right away: click **Edit**, then **Undo**.
+- Later (even after other changes): click **AIConnector**, then **Revert last AnKing subdeck move...**. It puts
+  everything back.
+
+![After a move, AIConnector > Revert last AnKing subdeck move... puts everything back](docs/install/anking-6-revert.png)
+
+Good to know:
+
+- To find matches, the text of the cards in the deck you pick is sent over the internet to a matching service, which
+  doesn't keep it.
+- Only the cards in the deck you pick (paused or un-paused) and the matching AnKing cards (moved) change. If you had
+  paused some of your own cards on purpose and AnKing has no match for them, they are un-paused.
+
+More about it, for the curious: [Find matching AnKing cards](#find-matching-anking-cards) below.
+
 ## Find matching AnKing cards
 
 **AIConnector > Find matching AnKing cards...** compares one of your own decks with **AnKing Step 1 v12**. It
@@ -169,20 +230,23 @@ needs an internet connection: while Anki can't reach the matching service the me
    (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
 2. Click **Find matches**. A banner at the top of the window always says which way it matches:
    - **Online (green):** each of your cards is compared with *all* of AnKing by SapBERT, a biomedical meaning
-     model, on the add-on's own service (always used; there's no switch). The Score column is SapBERT's (about a
-     minute for a 2,400-card deck). Your deck's card text is sent to that service, which keeps nothing.
+     model, on the add-on's own service (always used; there's no switch). There MedCPT, a second medical model,
+     then reads each card together with its top AnKing matches, and the Score column is the **match chance**: how
+     likely (0 to 1) the AnKing card tests the same fact as yours (about a minute for a 2,400-card deck). If the
+     service can't run MedCPT, the match chance comes from SapBERT alone and the window says so. Your deck's card
+     text is sent to that service, which keeps nothing.
      To tune the match chance, each try is also logged on your computer (the matches' scores, the card and AnKing
      text, and which matches you left ticked when you clicked Move to subdeck). On Sundays the log is sent to your
      relay, which holds it only until the weekly tuning job collects and deletes it.
-     Matches scoring **0.70** and up are kept. AnKing cards already in another AnKing subdeck are shown too, with a
-     box in the **Move to subdeck** column: ticked from **0.90**, unticked below. Move to subdeck moves the ticked
-     ones too; change the ticks as you like.
+     Every match with a match chance of **0.15** and up is kept (no limit per card). AnKing cards already in another AnKing subdeck are shown too, with a box in the **Move to
+     subdeck** column: ticked from **0.50**, unticked below. Move to subdeck moves the ticked ones too; change the
+     ticks as you like.
    - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so these
      results come from the offline matcher. Click Find matches again once you're back online.
    - **Offline (grey):** only when SapBERT isn't set up (`sapbert_url` empty); nothing leaves your computer.
 
    **Advanced** (bottom right, folded away) lets you change both numbers for this window (the results update at
-   once; the next window starts at 0.70 / 0.90 again). They only steer online matching, so offline they're greyed
+   once; the next window starts at 0.15 / 0.50 again). They only steer online matching, so offline they're greyed
    out with a note saying so.
 
    Offline, matching runs in two passes:
@@ -231,6 +295,34 @@ Comparing whole cards beat comparing answers alone, and beat word and synonym ta
 topic score on real cards. Embeddings rate related but different findings (hyperkalemia vs hypokalemia) as close,
 so some related matches get through. Refit with `scripts/fit_concept_match.py`; the model files are made
 by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
+
+## Filter an AnKing subdeck by your lectures
+
+**AIConnector > Filter AnKing subdeck by lectures...** finds the cards in an AnKing subdeck that go beyond what your
+lectures teach: cards testing material that isn't in your lecture PDFs, and cards whose material is in a PDF but
+labelled as not assessed ("not tested", "not examinable", "FYI", "for your interest only", "beyond the scope"...).
+It needs an internet connection.
+
+1. Pick the **AnKing subdeck** (any deck under your AnKing deck).
+2. Click **Add PDFs...** and choose your lecture PDFs (slides or notes, up to 40 MB each). Each PDF is read once by
+   Docling, a document reader from IBM, on the add-on's own service, which keeps nothing; the result stays on your
+   computer, so the same PDF isn't sent again. The list shows each PDF's pages and the not-assessed labels found:
+   a label in a heading covers that section, a label standing alone on a slide covers the slide, a label inside a
+   sentence covers that sentence. If a PDF marks material another way (a red box, a strikethrough), type those pages
+   in the **Also not assessed** column (for example `3, 7-9`).
+3. Click **Check scope**. Every card is compared with every passage of the PDFs: the words they share (BM25) and
+   SapBERT find each card's closest passages, MedCPT (a medical model) reads the card together with each one, and
+   the card's answer (its cloze) has to be in the passage too: a passage on the same topic that leaves out the
+   tested fact doesn't count. The verdict is **In scope**, **Beyond the PDFs** or **Not assessed**, with the
+   **Coverage** (how likely the best passage supports the card, 0 to 1) and that passage, with its PDF and page.
+   **Show** picks which cards are listed (out-of-scope ones by default, least covered first).
+4. Out-of-scope cards start ticked; change the ticks as you like. **Suspend ticked** suspends their cards; **Tag
+   ticked** tags the notes `OutOfScope::beyond_lectures` or `OutOfScope::not_assessed`. Both ask first and are one
+   **Edit > Undo** step.
+
+The cutoff for In scope (0.50) is under **Advanced**. It's a starting point: look over the cards near it and move it
+if the split looks wrong (higher puts more cards out of scope). The subdeck's card text (Text field) and the PDFs go
+to the service; nothing is stored there, and ChatGPT and Claude can't use this window.
 
 ## AI sidebar: Explain
 
@@ -312,6 +404,46 @@ only if they fail.
 As with any app, other add-ons you install and anything else running as you on your computer can read your files,
 including that folder. Only install add-ons you trust.
 
+## Head gestures
+
+Review without touching the keyboard: nod or turn your head in front of your computer's camera. Works on Windows,
+macOS and Linux.
+
+1. **AIConnector > Head gestures** turns it on. Head tracking (Google's MediaPipe) comes with the add-on and runs
+   on your computer, so it works offline; no picture leaves it.
+2. Start reviewing. A small camera window opens in the corner; look straight at the screen for a moment until it
+   says **Ready**. A dot shows where your head points; past the dashed circle is a gesture.
+3. What each gesture does is up to you, in **AIConnector > Head gesture settings...**. The defaults (left and
+   right are *your* left and right):
+
+   | | Nod up | Nod down | Turn left | Turn right |
+   |---|---|---|---|---|
+   | **Question** | Show answer | Show answer | Show answer | Show answer |
+   | **Answer** | Hard | Good | Again | Easy |
+
+   Any gesture, on the question or the answer, can instead do any of: Show answer, Again, Hard, Good, Easy (on the
+   question these show the answer and rate), Undo, Replay or Pause audio, Mark note, a flag, Bury or Suspend the card
+   or note, Edit note, Card info, Nothing, or **Keyboard shortcut...**: press any shortcut, so anything that has one
+   (in Anki or another add-on) can go on a gesture. **Restore defaults** puts the table above back.
+
+   **How big a movement counts:** **Less sensitive** (only clear nods and turns), **Regular** (default) or
+   **More sensitive** (small movements count too).
+
+- The camera is only on while that window is open, which is only while you review. Closing it turns head gestures
+  off; leaving the reviewer just closes it.
+- Each gesture counts once: come back to looking straight ahead before the next one. If you sit differently, hold
+  still for a few seconds (or click **Recenter**) and that becomes straight ahead.
+- Nothing is pressed while a dialog is open or another app is in front.
+- **Mac:** Anki's Mac app doesn't tell macOS why it would use the camera, so macOS won't let it when Anki is
+  started from the Dock or Finder. Start Anki from Terminal instead: **Head gestures** shows the command (with a
+  **Copy** button), and macOS then asks to let Terminal use the camera. If you've already said no, allow Terminal
+  in **System Settings > Privacy & Security > Camera**.
+- **Windows:** if the camera doesn't start, turn on **Camera access** and **Let desktop apps access your camera** in
+  **Settings > Privacy & security > Camera**, and close other apps using the camera (Windows lets only one at a
+  time).
+- Head tracking needs graphics acceleration; if the window says so, try another **Video driver** in
+  **Tools > Preferences**.
+
 ## Is it safe?
 
 In short: you approve every app in Anki, you can undo its changes, and it's off until you turn it on.
@@ -371,7 +503,8 @@ When remote access is on, the add-on keeps one WebSocket open to the **AIConnect
 - The connection costs almost nothing while idle: the relay uses Cloudflare's WebSocket hibernation (no charge
   for waiting), and the add-on's once-a-minute "ping" is answered by Cloudflare without waking the relay. Each
   request from ChatGPT or Claude costs about one relay request. The add-on reconnects by itself after network
-  drops; if a second copy of Anki connects with the same address, the first one stops instead of fighting.
+  drops; if a second copy of Anki connects with the same address, the first one pauses instead of fighting
+  and takes the address back once the other copy closes.
 - The relay only passes messages along; it keeps no content, and it answers "Anki isn't open" when the add-on
   isn't connected. Limits: 120 requests a minute per address, 1 MB per message, 10 new addresses an hour per
   network.
@@ -417,6 +550,10 @@ The setting is ignored on Windows and Linux.
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
   button and attachments are; `sidebar_sites.py` loads it and fetches newer copies from this repository's `main`.
+- `head_gestures.py` – AIConnector > Head gestures: the camera window and turning head movements into reviewer
+  buttons. `head_gestures.html` is the window's page, served by Anki's own web server; MediaPipe's Face Landmarker
+  tracks the head there. `head_gestures_bundle/` holds MediaPipe itself (Apache 2.0, unchanged; pinned SHA-256s in
+  `head_gestures.py`), refreshed by `scripts/update_head_gestures_bundle.py`.
 
 ## Changing it
 
@@ -462,6 +599,24 @@ merges it into `main`, but only if every test suite still passes after the merge
 alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
 request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary).
 
+## Credits
+
+The AI sidebar is based on ideas and code from **[Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-)**
+by [Shige (shigeyukey)](https://github.com/shigeyukey), which puts ChatGPT and other chat sites in a panel beside the
+reviewer with no API key. Its layout (a **Tools** submenu and an **AI** link in the top toolbar) and its approach of
+embedding the chat sites themselves, signing in inside the panel, are borrowed from it. This version is adapted for
+my own study needs (Explain button, card pasted in automatically, lecture PDFs, per-site selectors). Thank you to
+Shige for the original; if you want the full-featured sidebar, use
+[Anki Terminator](https://ankiweb.net/shared/info/1428126516).
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Two licences, by file:
+
+- **The AI sidebar is AGPL-3.0** ([LICENSE-AGPL](LICENSE-AGPL)), because it is based on
+  [Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-), which is AGPL-licensed. That covers `sidebar.py`,
+  `sidebar_sites.py`, `sidebar_sites.json`, `sidebar_paste.js`, the sidebar's tests and its site-check scripts.
+- **Everything else is MIT** ([LICENSE](LICENSE)).
+
+The add-on is shipped as one package, so as distributed it's AGPL-governed: anyone who gets it can have the source (it's
+all in this repository), and the MIT files stay usable on their own under MIT. See [Credits](#credits).

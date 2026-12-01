@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """Build the AI sidebar practice deck (try-it/AI sidebar - try it.apkg): five cards for trying Explain by hand.
 
 - a plain question, a card with a picture (a simple diagram drawn here), a cloze card;
