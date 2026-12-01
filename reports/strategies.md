@@ -492,6 +492,16 @@ inner value has the wrong type (a list as `field`, `note_id` or `name`). The bat
 
 ### C28. Blip the connection (new 2026-11-30) -> moved to Proven as S25 on its first try.
 
+### C29. Grep the error text (new 2026-12-01, found on its first try)
+Throw every integer knob (`start`, `step`, `limit`, `offset`, ...) a negative value and 2**32 and read the message that comes back: a refusal that
+says only "Value out of range", "has no attribute", "KeyError" or "not subscriptable" is a missing plain check.
+- How to apply: loop over knob x [-1, 2**31, 2**32] x tool; flag any error text that doesn't name the argument.
+- Tried: 2026-12-01: Negative Position Parade -> found `cards_reposition` (start/step) and `get_due_cards` (limit) giving a bare "Value out of range" (fix in this run's commit).
+
+### 2026-12-01 log of the other picks
+- S21 Twin Swap Meet: nothing (Anki's own "+" suffix, see false alarms). C2 Haunted Card Séance and Cram the Leech: nothing (answering a suspended/buried card revives it: Anki's own). C5+S9 Cloze Siblings' Quarrel: nothing.
+- S1 Write-Then-Peek Origami: nothing. S3 Manual Reader's Dare: nothing. S12 One Deck, Three Spellings: nothing. S15+S1 Note Type Wrong-Footed and S10+C26 Rotten Batch: nothing new (raw TypeError/KeyError for a malformed `templates`/`updates` entry, nothing changed; left, as on 2026-11-29).
+
 ## Ruling out false alarms (check before calling anything a bug)
 
 - Call `anki.lang.set_lang("en")` in the harness: real Anki always sets a language (`find_duplicates` "crashed" without it).
@@ -536,6 +546,8 @@ inner value has the wrong type (a list as `field`, `note_id` or `name`). The bat
 - A filtered deck named "Cram :: Sub" makes a normal parent "Cram"; `cards_move` into `Cram::::Sub` then creates `Cram::blank::Sub` under it: legal, the parent isn't filtered. An `add_tags` that changes nothing leaves an empty undo step (Anki's own).
 - 2026-11-30: `find_duplicates` field "" fails with Anki's SearchError about a colon (misleading, nothing changed; "  " or an unknown field returns []: left). `cards_set_due` "-1" is Anki's InvalidInput. A field given as NaN is stored as "nan" (not valid JSON, so no real client sends it).
 - 2026-11-30: A Deploy relay failure right after "NOTE relay restarted ... (3 of 3 allowed)" lines is not only the environment: reproduce it locally by dropping the add-on's connection with a slow reconnect (S25) before blaming Cloudflare.
+
+- 2026-12-01: `filtered_deck_action` takes `deck`, not `name`; `get_cards` returns a plain list; `update_note_type` `templates: [{"name": 5}]` asks for the full-sync confirmation before checking the name (left). Daily tests "failed" because GitHub refused to start the job (billing), not code.
 
 ## How to update this file (each daily run)
 
