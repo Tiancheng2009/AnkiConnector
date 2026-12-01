@@ -7,7 +7,7 @@ const MAX_BODY = 8 * 1024 * 1024;
 
 export class SapbertContainer extends Container {
   defaultPort = 8080;
-  sleepAfter = "2m";
+  sleepAfter = "10m";
   enableInternet = false;   // the service needs no internet: model and AnKing index are in the image
 
   constructor(ctx, env) {
