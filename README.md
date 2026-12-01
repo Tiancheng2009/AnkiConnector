@@ -293,6 +293,34 @@ topic score on real cards. Embeddings rate related but different findings (hyper
 so some related matches get through. Refit with `scripts/fit_concept_match.py`; the model files are made
 by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
 
+## Filter an AnKing subdeck by your lectures
+
+**AIConnector > Filter AnKing subdeck by lectures...** finds the cards in an AnKing subdeck that go beyond what your
+lectures teach: cards testing material that isn't in your lecture PDFs, and cards whose material is in a PDF but
+labelled as not assessed ("not tested", "not examinable", "FYI", "for your interest only", "beyond the scope"...).
+It needs an internet connection.
+
+1. Pick the **AnKing subdeck** (any deck under your AnKing deck).
+2. Click **Add PDFs...** and choose your lecture PDFs (slides or notes, up to 40 MB each). Each PDF is read once by
+   Docling, a document reader from IBM, on the add-on's own service, which keeps nothing; the result stays on your
+   computer, so the same PDF isn't sent again. The list shows each PDF's pages and the not-assessed labels found:
+   a label in a heading covers that section, a label standing alone on a slide covers the slide, a label inside a
+   sentence covers that sentence. If a PDF marks material another way (a red box, a strikethrough), type those pages
+   in the **Also not assessed** column (for example `3, 7-9`).
+3. Click **Check scope**. Every card is compared with every passage of the PDFs: the words they share (BM25) and
+   SapBERT find each card's closest passages, MedCPT (a medical model) reads the card together with each one, and
+   the card's answer (its cloze) has to be in the passage too: a passage on the same topic that leaves out the
+   tested fact doesn't count. The verdict is **In scope**, **Beyond the PDFs** or **Not assessed**, with the
+   **Coverage** (how likely the best passage supports the card, 0 to 1) and that passage, with its PDF and page.
+   **Show** picks which cards are listed (out-of-scope ones by default, least covered first).
+4. Out-of-scope cards start ticked; change the ticks as you like. **Suspend ticked** suspends their cards; **Tag
+   ticked** tags the notes `OutOfScope::beyond_lectures` or `OutOfScope::not_assessed`. Both ask first and are one
+   **Edit > Undo** step.
+
+The cutoff for In scope (0.50) is under **Advanced**. It's a starting point: look over the cards near it and move it
+if the split looks wrong (higher puts more cards out of scope). The subdeck's card text (Text field) and the PDFs go
+to the service; nothing is stored there, and ChatGPT and Claude can't use this window.
+
 ## AI sidebar: Explain
 
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
@@ -568,6 +596,24 @@ merges it into `main`, but only if every test suite still passes after the merge
 alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
 request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary).
 
+## Credits
+
+The AI sidebar is based on ideas and code from **[Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-)**
+by [Shige (shigeyukey)](https://github.com/shigeyukey), which puts ChatGPT and other chat sites in a panel beside the
+reviewer with no API key. Its layout (a **Tools** submenu and an **AI** link in the top toolbar) and its approach of
+embedding the chat sites themselves, signing in inside the panel, are borrowed from it. This version is adapted for
+my own study needs (Explain button, card pasted in automatically, lecture PDFs, per-site selectors). Thank you to
+Shige for the original; if you want the full-featured sidebar, use
+[Anki Terminator](https://ankiweb.net/shared/info/1428126516).
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Two licences, by file:
+
+- **The AI sidebar is AGPL-3.0** ([LICENSE-AGPL](LICENSE-AGPL)), because it is based on
+  [Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-), which is AGPL-licensed. That covers `sidebar.py`,
+  `sidebar_sites.py`, `sidebar_sites.json`, `sidebar_paste.js`, the sidebar's tests and its site-check scripts.
+- **Everything else is MIT** ([LICENSE](LICENSE)).
+
+The add-on is shipped as one package, so as distributed it's AGPL-governed: anyone who gets it can have the source (it's
+all in this repository), and the MIT files stay usable on their own under MIT. See [Credits](#credits).

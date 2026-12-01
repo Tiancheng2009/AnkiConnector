@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """The AI sidebar, end to end with Anki's real Qt WebEngine (no screen): the "Explain" button in the reviewer's
 bottom bar, reading the front of the card, pasting text and images into a chat box, sending it, and putting the
 user's clipboard back. The chat sites are stand-in pages that behave like ChatGPT/Claude/Gemini (a box that handles

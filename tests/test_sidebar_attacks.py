@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """Attacks on the AI sidebar, end to end with Anki's real Qt WebEngine (no screen): a hostile shared deck, a hostile
 or flaky chat page, content embedded in the chat page, and a poisoned selector update. Each check passes only if the
 attack fails. (The daily site check's own attacks are in tests/test_site_check.py.)

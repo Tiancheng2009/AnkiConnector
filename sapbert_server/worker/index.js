@@ -4,6 +4,7 @@
 import { Container, getContainer } from "@cloudflare/containers";
 
 const MAX_BODY = 8 * 1024 * 1024;
+const MAX_PDF = 40 * 1024 * 1024;   // POST /parse: one lecture PDF for Docling (docling_parse.py)
 
 export class SapbertContainer extends Container {
   defaultPort = 8080;
@@ -23,6 +24,11 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
+async function instanceName(key) {   // a hash, so the key itself never becomes an instance name
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return "main-" + [...new Uint8Array(digest)].slice(0, 6).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
 
@@ -33,11 +39,16 @@ export default {
     if (!timingSafeEqual(request.headers.get("authorization") || "", `Bearer ${env.SAPBERT_KEY}`)) {
       return json({ error: "unauthorized" }, 401);     // checked here so strangers never wake the container
     }
-    if (!(path === "/match" && request.method === "POST") && !(path === "/health" && request.method === "GET")) {
+    const post = request.method === "POST" && (path === "/match" || path === "/parse");
+    if (!post && !(path === "/health" && request.method === "GET")) {
       return json({ error: "not found" }, 404);
     }
-    if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return json({ error: "request too large" }, 413);
-    // One instance by name keeps the model warm for everyone; max_instances leaves room for a rollout.
-    return getContainer(env.SAPBERT, "main").fetch(request);
+    const limit = path === "/parse" ? MAX_PDF : MAX_BODY;
+    if (Number(request.headers.get("content-length") || 0) > limit) return json({ error: "request too large" }, 413);
+    // One instance per key keeps the model warm for everyone. The name comes from the key because a container keeps the
+    // key it started with: each deploy makes a new key, so the first request after it starts a fresh container on the
+    // new image at once, and the old one (old key) sleeps after sleepAfter. With one fixed name, the deploy check's own
+    // requests kept the old container awake and refusing the new key.
+    return getContainer(env.SAPBERT, await instanceName(env.SAPBERT_KEY)).fetch(request);
   },
 };

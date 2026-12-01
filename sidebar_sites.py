@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """Where the AI sidebar finds the message box on each chat site (no Qt, so tests and the site check can use it).
 
 The selectors live in sidebar_sites.json, shipped inside the add-on: the add-on never downloads them. When ChatGPT,

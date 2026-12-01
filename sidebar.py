@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """The AI sidebar: ChatGPT, Claude or Gemini in a panel beside the reviewer, opened by an "Explain" button in
 the review screen's bottom bar (next to Edit). The button opens the panel, puts the front of the current card (text
 and images) into the chat and sends it. No API key: the user signs in to the chat site inside the panel once, and
@@ -14,6 +17,10 @@ stays signed in.
   stop matching, the most likely text box on the page is used meanwhile.
 
 Nothing here loads Qt WebEngine until the panel is first opened.
+
+Credit: this sidebar is based on Anki Terminator by Shige (shigeyukey),
+https://github.com/shigeyukey/Anki-Terminator- (AnkiWeb 1428126516). The idea, the Tools submenu and toolbar link, and
+the way the chat sites are embedded and signed in to come from it; this version is adapted for different needs.
 """
 
 from __future__ import annotations

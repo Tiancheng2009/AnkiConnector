@@ -12,7 +12,7 @@ import zipfile
 from aqt import mw
 from aqt.qt import QColor, QFont, QImage, QPainter, QRectF, Qt
 
-VERSION = "0.2.5"
+VERSION = "0.3.0"
 ADDON = os.path.join(mw.addonManager.addonsFolder(), "claude_anki_mcp")
 OUT = os.path.dirname(os.path.abspath(BUILD_SCRIPT))  # noqa: F821 - set by the caller
 SKIP = {"meta.json", "user_files", "__pycache__", "build.py", ".gitignore", "CHANGELOG.md"}
