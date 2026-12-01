@@ -57,6 +57,13 @@ _ac = col.new_note(col.models.by_name("Basic")); _ac["Front"] = "secs"; col.add_
 check("answer_card negative seconds refused clearly", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": -1}), "seconds must be")
 check("answer_card huge seconds refused clearly", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 10**9}), "seconds must be")
 check("answer_card with sane seconds still works", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 30}))
+_rc = [c.id for c in _ac.cards()]
+check("cards_reposition negative start refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "start": -5}), "start must be")
+check("cards_reposition negative step refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "step": -1}), "step must be")
+check("cards_reposition huge start refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "start": 2**32}), "start must be")
+check("cards_reposition sane numbers still work", lambda: call("cards_reposition", {"card_ids": _rc, "start": 5, "step": 2}))
+check("get_due_cards negative limit refused clearly", lambda: call("get_due_cards", {"limit": -1}), "limit must be")
+check("get_due_cards huge limit refused clearly", lambda: call("get_due_cards", {"limit": 2**32}), "limit must be")
 
 print("== raw access config is strict")
 for val in (1, "true", None, [True], {"on": True}):

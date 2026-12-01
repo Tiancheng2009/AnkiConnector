@@ -996,8 +996,12 @@ def cards_forget(col, a):
       writes=True)
 def cards_reposition(col, a):
     cids = _card_ids(col, a)
-    out = col.sched.reposition_new_cards(card_ids=cids, starting_from=int(a.get("start") or 0),
-                                         step_size=int(a.get("step") or 1), randomize=bool(a.get("randomize")),
+    start, step = int(a.get("start") or 0), int(a.get("step") or 1)
+    for what, v in (("start", start), ("step", step)):   # Anki stores 32-bit unsigned numbers: else a bare "out of range"
+        if not 0 <= v < 2**32:
+            raise ToolError(f"{what} must be between 0 and {2**32 - 1} (got {v}). Nothing was changed.")
+    out = col.sched.reposition_new_cards(card_ids=cids, starting_from=start,
+                                         step_size=step, randomize=bool(a.get("randomize")),
                                          shift_existing=bool(a.get("shift_existing")))
     return {"repositioned": getattr(out, "count", len(cids))}   # Anki only moves new cards; count those
 
@@ -1031,13 +1035,16 @@ RATING = {1: "AGAIN", 2: "HARD", 3: "GOOD", 4: "EASY"}
       {"deck": S("Deck name or id (default: current deck)."), "limit": I("Max cards (default 10)."),
        "render": B("Include rendered question/answer.")})
 def get_due_cards(col, a):
+    limit = int(a.get("limit") or 10)
+    if not 0 < limit < 2**32:   # Anki would fail with a bare "Value out of range: -1"
+        raise ToolError(f"limit must be between 1 and {2**32 - 1} (got {limit}).")
     prev = col.decks.get_current_id()
     did = _deck_id(col, a["deck"]) if a.get("deck") else prev
     status = col.undo_status()
     if did != prev:
         col.decks.select(did)
     try:
-        q = col.sched.get_queued_cards(fetch_limit=int(a.get("limit") or 10))
+        q = col.sched.get_queued_cards(fetch_limit=limit)
     finally:
         if did != prev:
             col.decks.select(prev)
