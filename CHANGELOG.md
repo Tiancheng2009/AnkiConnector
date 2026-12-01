@@ -4,6 +4,10 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
+  text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job
+  collects it, reports how many shown matches were wrong and what cutoff would fix it, refits the match chance, and
+  deletes the batches.
 - **Find matching AnKing cards finds the right cards with far less pruning.** Each match now has a **match chance**
   (0 to 1: how likely the AnKing card tests the same fact as yours) instead of SapBERT's closeness score. The matching
   service's new second reader (MedCPT, trained on PubMed searches) reads your card and each of its top AnKing matches

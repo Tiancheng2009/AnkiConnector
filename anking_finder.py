@@ -55,7 +55,7 @@ import re
 import threading
 from typing import Any, Callable
 
-from . import anking_concept, anking_embed
+from . import anking_concept, anking_embed, anking_feedback
 
 BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anking_bundle")
 INDEX_FILE = os.path.join(BUNDLE_DIR, "anking_index.bin.gz")
@@ -364,6 +364,31 @@ def _sapbert_service() -> Callable[[], tuple[str, str]] | None:
         return f"{relay}/u/{state['id']}/agent/sapbert", state["secret"]
 
     return through_relay
+
+
+def _feedback_poster() -> Callable[[str], None] | None:
+    """How to send the weekly feedback batch (anking_feedback.py) to this install's relay, or None when sapbert_url
+    isn't "relay". Call the result off the main thread; it raises when the relay refuses."""
+    service = _sapbert_service()
+    try:
+        from aqt import mw
+
+        config = mw.addonManager.getConfig(__name__.split(".")[0]) or {}
+    except Exception:  # noqa: BLE001
+        return None
+    if service is None or str(config.get("sapbert_url") or "").strip().lower() != "relay":
+        return None
+
+    def post(body: str) -> None:
+        import requests  # bundled with Anki
+
+        url, secret = service()
+        r = requests.post(url.removesuffix("/sapbert") + "/anking-feedback", data=body.encode("utf-8"),
+                          headers={"authorization": f"Bearer {secret}", "content-type": "application/x-ndjson"},
+                          timeout=60)
+        r.raise_for_status()
+
+    return post
 
 
 def _anking_all(col: Any, deck_ids: list[int]) -> dict[int, str]:
@@ -1424,8 +1449,22 @@ def show_window() -> None:
         state["last_args"] = (nids, texts, answers, raw, lookup)
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
         state["shown"] = (texts, found, lookup)
+        state["unrecorded"] = (texts, found, lookup) if found.get("engine") == "sapbert" else None
         update_headline()
         move.setEnabled(bool(state["present"]) or bool(texts))
+
+    def record_try(judged: bool) -> None:
+        """Log this try for the weekly feedback batch (anking_feedback.py): once, with the boxes as they are now when
+        the user moved (judged), or with no judgement when they re-ran Find or closed the window. Never raises."""
+        pending, state["unrecorded"] = state.get("unrecorded"), None
+        if not pending:
+            return
+        try:
+            texts_, found_, lookup_ = pending
+            kept = ({n for n in state["present"]} - unticked_notes()) if judged else None
+            anking_feedback.append(anking_feedback.build_record(found_, texts_, lookup_, kept))
+        except Exception:  # noqa: BLE001 - feedback must never get in the way
+            pass
 
     def unticked_notes() -> set[int]:
         """The AnKing notes whose "Move to subdeck" box is unticked (on any of their rows)."""
@@ -1464,6 +1503,7 @@ def show_window() -> None:
     def run() -> None:
         if state["running"] or mw.col is None:
             return
+        record_try(False)
         deck = deck_box.currentText()          # also names the subdeck
         nids = _deck_note_ids(mw.col, deck)
         texts, answers = _note_parts(mw.col, nids)
@@ -1629,6 +1669,7 @@ def show_window() -> None:
                                                     defaultno=True))   # Enter never moves cards by accident
         if not confirm(move_text(plan)):
             return
+        record_try(True)
         moved = move_and_remember(mw.col, plan)
         _refresh_anki(mw)
         state["shown"] = None   # keep saying what was moved, even if a box is ticked afterwards
@@ -1654,6 +1695,14 @@ def show_window() -> None:
         mw.taskman.run_on_main(lambda: find.setEnabled(bool(anking) and not state["running"]))
 
     threading.Thread(target=load, name="aiconnector-anking-load", daemon=True).start()
+
+    def send_feedback() -> None:   # the weekly batch (Sundays); off the main thread, silent
+        post = _feedback_poster()
+        if post is not None:
+            anking_feedback.maybe_upload(post)
+
+    threading.Thread(target=send_feedback, name="aiconnector-anking-feedback", daemon=True).start()
     deck_changed()
     dialog.resize(940, 620)
     dialog.exec()
+    record_try(False)

@@ -171,6 +171,9 @@ needs an internet connection: while Anki can't reach the matching service the me
    - **Online (green):** each of your cards is compared with *all* of AnKing by SapBERT, a biomedical meaning
      model, on the add-on's own service (always used; there's no switch). The Score column is SapBERT's (about a
      minute for a 2,400-card deck). Your deck's card text is sent to that service, which keeps nothing.
+     To tune the match chance, each try is also logged on your computer (the matches' scores, the card and AnKing
+     text, and which matches you left ticked when you clicked Move to subdeck). On Sundays the log is sent to your
+     relay, which holds it only until the weekly tuning job collects and deletes it.
      Matches scoring **0.70** and up are kept. AnKing cards already in another AnKing subdeck are shown too, with a
      box in the **Move to subdeck** column: ticked from **0.90**, unticked below. Move to subdeck moves the ticked
      ones too; change the ticks as you like.
