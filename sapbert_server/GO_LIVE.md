@@ -30,7 +30,7 @@ If it fails, open the red step:
   Containers. In Cloudflare: profile icon > **My Profile** > **API Tokens** > that token > **Edit** > add the
   **Containers** permission (Edit) for your account > **Continue to summary** > **Update token**. Then re-run.
 - An error about the plan or Containers not being enabled: the account isn't on Workers Paid yet.
-- "The service didn't come up within 10 minutes" or "The relay didn't pass SapBERT requests through": a first
+- "The service didn't come up within a few minutes" or "The relay didn't pass SapBERT requests through": a first
   rollout can be slow. Click **Re-run jobs**.
 - "Get the AnKing index" fails: the `sapbert-index` branch or its file is missing. Ask Claude to "update the
   AnKing index".
@@ -61,7 +61,7 @@ matching with nothing to set up.
   > delete `SAPBERT_URL`. The add-on then says it isn't switched on; nothing else changes. Run Deploy SapBERT to
   switch it back on.
 - Stop all container cost: Cloudflare > Workers & Pages > `aiconnector-sapbert` > Settings > **Delete**.
-- The container sleeps after 10 idle minutes (`worker/index.js`, `sleepAfter`). The size is `standard-2`
+- The container sleeps after 2 idle minutes (`worker/index.js`, `sleepAfter`). The size is `standard-2`
   (`wrangler.toml`, `instance_type`): `standard-3` is about twice as fast and costs more.
 - Each install can make 400 requests a day (about 20,000 cards: each 100 cards take one search and one rerank
   request): `SAPBERT_PER_DAY` in `relay/src/index.js`.
