@@ -104,7 +104,7 @@ jobs:
       - name: Install the Anki library and Anki's GUI (for the dialog, AnKing finder and install-screenshot tests)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
-          pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow playwright==1.64.0
+          pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow reportlab playwright==1.64.0
           # Only test_site_check.py needs it; if it can't install, that suite falls back to the runner's Google Chrome
           # and the other suites still run.
           python -m playwright install --with-deps chromium || echo "::warning::Playwright's Chromium didn't install."
