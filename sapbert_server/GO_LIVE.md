@@ -30,7 +30,7 @@ If it fails, open the red step:
   Containers. In Cloudflare: profile icon > **My Profile** > **API Tokens** > that token > **Edit** > add the
   **Containers** permission (Edit) for your account > **Continue to summary** > **Update token**. Then re-run.
 - An error about the plan or Containers not being enabled: the account isn't on Workers Paid yet.
-- "The service didn't come up within 10 minutes" or "The relay didn't pass SapBERT requests through": a first
+- "The service didn't come up within a few minutes" or "The relay didn't pass SapBERT requests through": a first
   rollout can be slow. Click **Re-run jobs**.
 - "Get the AnKing index" fails: the `sapbert-index` branch or its file is missing. Ask Claude to "update the
   AnKing index".
