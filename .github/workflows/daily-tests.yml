@@ -1,4 +1,4 @@
-# Runs every test suite in tests/ (safety, grammar, restrict, edge cases, connection, dialog, AI sidebar, AnKing finder + its
+# Runs every test suite in tests/ on the daily and on-demand runs (safety, grammar, restrict, edge cases, connection, dialog, AI sidebar, AnKing finder + its
 # isolation checks, diagnostics, confirm, remote access + relay) every day at 04:00 US Central time
 # (America/Chicago), and on demand from the Actions tab.
 #
@@ -14,9 +14,11 @@
 # upstream releases; scripts/preflight.py). If the environment looks broken it waits, re-checking, up to 20 minutes
 # before the tests start. When tests fail, its findings are repeated next to the failure.
 #
-# It also runs on every push to beta-dev, AISideBar, matchAnKingDeck or a claude/... branch, testing just that
-# branch, so a fix Claude pushes is tested on GitHub's own runner without anyone having to start a run. A newer push
-# to the same branch cancels the older run.
+# It also runs on every push to any branch except main, testing just that branch, so a fix Claude pushes is tested on
+# GitHub's own runner without anyone having to start a run. A push runs only the suites that exercise what the branch
+# changed compared with main (scripts/select_tests.py); anything it can't place, or a change to this workflow, runs
+# everything. Scheduled and manual runs, which check main and beta-dev, always run everything. A newer push to the same
+# branch cancels the older run.
 name: Daily tests
 
 on:
@@ -25,7 +27,7 @@ on:
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
   push:
-    branches: ["beta-dev", "AISideBar", "matchAnKingDeck", "claude/**"]
+    branches-ignore: ["main"]
 
 permissions:
   contents: read
@@ -96,6 +98,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ matrix.ref }}
+          fetch-depth: 0   # the push's changes are worked out against main (scripts/select_tests.py)
 
       - uses: actions/setup-python@v6
         with:
@@ -112,15 +115,26 @@ jobs:
       - name: Run tests
         run: |
           status=0
-          # Every suite in tests/, so a new test file is part of the daily run without editing this list.
+          # A scheduled or manual run runs every suite in tests/, so a new test file is part of it without editing a
+          # list. A push runs only the suites for what the branch changed (scripts/select_tests.py prints ALL when it
+          # can't tell, which runs everything).
+          want=ALL
+          if [ "${{ github.event_name }}" = push ]; then want=$(python scripts/select_tests.py --base origin/main) || want=ALL; fi
+          echo "Suites for this run: $want"
           ran=""
           for f in tests/test_*.py; do
+            name=$(basename "$f" .py)
+            case "$want" in ALL) ;; *" $name "*|"$name "*|*" $name"|"$name") ;; *) skipped="$skipped $name"; continue ;; esac
             echo "::group::$f"
             python "$f" || { status=1; echo "::error file=$f::$f failed"; }
             echo "::endgroup::"
-            ran="$ran $(basename "$f" .py)"
+            ran="$ran $name"
           done
           echo "Ran:$ran"
+          [ -z "$skipped" ] || echo "Not needed for this push:$skipped"
+          # A suite this push didn't need counts as accounted for below: the loop only catches a suite that was
+          # supposed to run and silently didn't.
+          ran="$ran $skipped"
           # The AnKing finder suites must run whenever the branch has the code they test. A branch that doesn't have the
           # feature yet (beta-dev can be behind main) isn't failed for lacking its tests: tests travel with the feature.
           # suite:module, or suite:module:symbol when the suite tests one feature inside the module (demanded only
