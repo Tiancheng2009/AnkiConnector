@@ -37,3 +37,10 @@ agent before a session ends whenever `manifest.json`'s version and that file dis
 session does the same for bumps made outside Claude. The Release workflow enforces it too: it won't publish a new
 version until that file matches `manifest.json` (`scripts/check_release_instructions.py`). Don't edit that file by
 hand.
+
+## Features need tests in the daily run
+
+Whenever a feature is added or modified, run the `feature-test-writer` agent (`.claude/agents/feature-test-writer.md`)
+before committing or pushing. It writes or updates `tests/test_*.py` for the change, runs them, and makes sure the Daily
+tests workflow runs (and, where needed, demands) them. This agent lives on every feature branch that is not `main` and
+not named `claude/...`; it must not be added to `main`.

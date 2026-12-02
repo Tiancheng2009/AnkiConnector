@@ -103,6 +103,20 @@ setup._can_reach = lambda address: (dialed.append(address), False)[1]
 menu.aboutToShow.emit()
 app.processEvents()
 check("always in the menu and clickable, and nothing is dialed", action.isVisible() and action.isEnabled() and dialed == [])
+# A check started while SapBERT was set up (and offline) can finish after it's switched off: its stale "offline"
+# must not grey the item out again (the Daily tests once failed on exactly this race).
+config["sapbert_url"] = "relay"
+release = threading.Event()
+setup._online_check = None
+setup._can_reach = lambda address: (release.wait(5), False)[1]
+menu.aboutToShow.emit()
+in_flight = setup._online_check
+config["sapbert_url"] = ""
+menu.aboutToShow.emit()
+release.set(); in_flight.join(5)
+pump(lambda: False, seconds=0.3)
+check("a check still running when SapBERT is switched off doesn't grey it out afterwards",
+      action.isEnabled() and action.text() == setup.ANKING_TITLE)
 config.update(sapbert_url="http://localhost:8080")
 check("a SapBERT service of your own: its host is checked", setup._sapbert_address() == ("localhost", 8080))
 config.update(sapbert_url="relay", relay_url="")
