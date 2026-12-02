@@ -1132,11 +1132,20 @@ BUTTON_JS = """
     wrap.style.position = "static";
     b.style.position = "absolute";
     b.style.margin = "0";        // Edit's offsets already include its margin; ours would shift the button again
+    // Other add-ons (AnkiHub's "View on AnkiHub") add their own buttons after Edit, so go after the last
+    // button in the cell, not just after Edit, or ours would sit on top of theirs. Placed again when one arrives.
     var place = function () {
-      b.style.left = (edit.offsetLeft + edit.offsetWidth + 4) + "px";
-      b.style.top = edit.offsetTop + "px";
+      var last = edit, kids = cell.children;
+      for (var i = 0; i < kids.length; i++) {
+        var k = kids[i];
+        if (k === wrap || k.id === "aic-search-card") continue;
+        if (k.offsetWidth > 0 && k.offsetLeft >= last.offsetLeft) last = k;
+      }
+      b.style.left = (last.offsetLeft + last.offsetWidth + 4) + "px";
+      b.style.top = last.offsetTop + "px";
     };
     place();
+    if (window.MutationObserver) new MutationObserver(place).observe(cell, {childList: true});
     window.addEventListener("resize", place);
     window.addEventListener("load", place);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(place);
