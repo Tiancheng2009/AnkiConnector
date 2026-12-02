@@ -11,12 +11,24 @@ class_name = "Mailbox"
 name = "LIMITS"
 class_name = "Limits"
 
+[[durable_objects.bindings]]
+name = "FEEDBACK"
+class_name = "Feedback"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Mailbox", "Limits"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Feedback"]
 
 # SapBERT matching (optional): the secrets SAPBERT_URL and SAPBERT_KEY, set by .github/workflows/deploy-sapbert.yml
 # (deploys keep secrets). Without them the relay tells the add-on SapBERT isn't switched on.
 
 [observability]
 enabled = false   # don't keep request logs
+
+# AnKing finder feedback (optional): the secret FEEDBACK_ADMIN_KEY lets the Sunday job (anking-weekly-fit.yml) collect and
+# delete the weekly batches. Without it nobody can read them (the routes answer 404). Set it with:
+#   npx wrangler@4 secret put FEEDBACK_ADMIN_KEY      (and the same value as the GitHub secret FEEDBACK_ADMIN_KEY)

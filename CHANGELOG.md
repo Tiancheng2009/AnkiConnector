@@ -4,6 +4,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
+  text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job
+  collects it, reports how many shown matches were wrong and what cutoff would fix it, refits the match chance, and
+  deletes the batches.
+
 ## 0.3.0
 
 - **The AI sidebar is now AGPL-3.0** (the rest stays MIT), to match Anki Terminator, which it's based on. Added
@@ -75,6 +80,9 @@ Each version's section becomes the "What's new" part of its GitHub release.
   It asks first, it's the same Edit > Undo step as the move, and **Revert last AnKing subdeck move** puts it back too.
   Cards outside the picked deck are never touched, and a buried card stays buried. With no matches at all, the button
   still shows, to unsuspend your unmatched cards.
+
+- **The install instructions come as a PDF.** Each release now includes **AI-Assistant-Connector-instructions.pdf**,
+  the same steps as the release page (install, connect Claude or ChatGPT, is it safe) in a file you can print or keep.
 
 - **Removed: Find AnKing cards for a PDF.** The menu item, `pdf_finder.py` and the bundled pypdf are gone.
   **Find matching AnKing cards** (your own decks) is unchanged.

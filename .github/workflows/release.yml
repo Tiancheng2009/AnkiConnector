@@ -1,11 +1,11 @@
-# Publishes a GitHub Release with the .ankiaddon and .mcpb whenever a new version lands on main.
+# Publishes a GitHub Release with the .ankiaddon, .mcpb and an instructions PDF whenever a new version lands on main.
 #
 #   python scripts/package.py --set-version 0.2.0
 #   git commit -am "Version 0.2.0"
 #   git push origin main
 #
 # The workflow reads the version from the files, and if there is no release for it yet, runs the tests, builds
-# both files and creates the vX.Y.Z tag and release, with notes from CHANGELOG.md. Pushing a vX.Y.Z tag
+# the files (add-on, extension, instructions PDF) and creates the vX.Y.Z tag and release, with notes from CHANGELOG.md. Pushing a vX.Y.Z tag
 # yourself works too (it must match the files). Nothing is published if a test fails. Editing CHANGELOG.md
 # refreshes the notes of the current version's release.
 #
@@ -83,7 +83,7 @@ jobs:
         if: steps.version.outputs.new == 'true'
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
-          pip install anki==26.9.3 aqt==26.9.3 requests numpy
+          pip install anki==26.9.3 aqt==26.9.3 requests numpy reportlab
 
       - name: Run tests
         if: steps.version.outputs.new == 'true'
@@ -104,10 +104,13 @@ jobs:
           python tests/test_confirm.py
           python tests/test_stable_address.py
           python tests/test_remote.py
+          python tests/test_release_pdf.py
 
-      - name: Build .ankiaddon and .mcpb
+      - name: Build .ankiaddon, .mcpb and the instructions PDF
         if: steps.version.outputs.new == 'true'
-        run: python scripts/package.py --expect "${{ steps.version.outputs.tag }}" --release-notes notes.md
+        run: |
+          pip install reportlab
+          python scripts/package.py --expect "${{ steps.version.outputs.tag }}" --release-notes notes.md --pdf
 
       - name: Publish the release
         if: steps.version.outputs.new == 'true'
@@ -118,5 +121,5 @@ jobs:
           fi
           prerelease=""
           case "$tag" in v0.*) prerelease="--prerelease" ;; esac
-          gh release create "$tag" dist/ai_assistant_connector.ankiaddon dist/anki-plus.mcpb \
+          gh release create "$tag" dist/ai_assistant_connector.ankiaddon dist/anki-plus.mcpb dist/AI-Assistant-Connector-instructions.pdf \
             --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md $prerelease
