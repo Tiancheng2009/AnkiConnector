@@ -277,6 +277,7 @@ def narrow_check():
 
 
 def decks_scenario():
+    from aqt.theme import Theme, theme_manager
     """The deck list's hover buttons in real Anki: real deck browser page, real hover, real clicks, real collection."""
     col = mw.col
     basic = col.models.by_name("Basic")
@@ -287,6 +288,10 @@ def decks_scenario():
         add(d, t)
     did = lambda name: col.decks.id_for_name(name)
     queues = lambda name: sorted(col.get_card(c).queue for c in col.find_cards(f'"deck:{name}"'))
+    if os.environ.get("DRIVER_THEME") == "dark":
+        mw.pm.set_theme(Theme.DARK)
+        theme_manager.apply_style()
+        yield ("sleep", 1)
     for name in ("Med", "Med::Pharm", "Med::Pharm::Cardio"):
         d = col.decks.get(did(name)); d["collapsed"] = False; col.decks.save(d)
     mw.moveToState("deckBrowser")
@@ -308,7 +313,25 @@ def decks_scenario():
     results.append({"step": "before hover", "probe": (yield ("js", web, PROBE % pharm))})
     yield ("js", web, HOVER % pharm); yield ("sleep", 0.3)
     results.append({"step": "hover", "probe": (yield ("js", web, PROBE % pharm))})
-    shot("decks-hover")
+    shot("decks-hover-" + ("dark" if theme_manager.night_mode else "light"))
+    results.append({"step": "theme", **(yield ("js", web, "(() => { const c = getComputedStyle(document.body).backgroundColor.match(/\\d+/g).map(Number);"
+        " const b = document.querySelector('#aic-deck-tools button'); const was = getComputedStyle(b).backgroundColor;"
+        " return {bg: c, bg_luma: 0.299*c[0] + 0.587*c[1] + 0.114*c[2], btn_font_px: parseFloat(getComputedStyle(b).fontSize),"
+        " bar: (() => { const r = document.getElementById('aic-deck-tools').getBoundingClientRect();"
+        " return [r.left, r.top, r.width, r.height]; })()}; })()")), "night": bool(theme_manager.night_mode)})
+    yield ("sleep", 0.3)
+    t = results[-1]
+    from aqt.qt import QPoint
+    off = web.mapTo(mw, QPoint(0, 0))
+    img = mw.grab().toImage(); x, y, w, h = [int(v) for v in t["bar"]]; x += off.x(); y += off.y()
+    bgc = img.pixelColor(x + w + 20, y + h // 2)
+    ink = 0
+    for yy in range(y, y + h):
+        for xx in range(x, x + w):
+            c = img.pixelColor(xx, yy)
+            if abs(c.red() - bgc.red()) + abs(c.green() - bgc.green()) + abs(c.blue() - bgc.blue()) > 60:
+                ink += 1
+    t["ink_pixels"] = ink
     # real mouse: move the pointer over the row, then over the bar's copy button, and click it with Qt events
     yield ("js", web, CLICK % "copy"); yield ("sleep", 0.5)
     from aqt.qt import QApplication
