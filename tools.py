@@ -1446,7 +1446,8 @@ def create_note_type(col, a):
 
 
 @tool("update_note_type", "Change a note type: rename it, set CSS, edit/add/rename/remove card templates, set the "
-      "sort field. Editing names, CSS and template HTML syncs normally; ADDING or REMOVING templates " + FULL_SYNC,
+      "sort field. Editing names, CSS and template HTML syncs normally; ADDING or REMOVING templates or changing "
+      "the sort field " + FULL_SYNC,
       {"name": S("Note type name or id."), "new_name": S("Rename to."), "css": S("Replace styling CSS."),
        "templates": {"type": "array", "items": {"type": "object"},
                      "description": "[{name, front?, back?, new_name?}] - updates a template by name or adds it."},
@@ -1500,6 +1501,8 @@ def update_note_type(col, a):
             sort_field = names[sort_field]
         if sort_field not in names:
             raise ToolError(f"No field named {sort_field} (has {', '.join(names)}). Nothing was changed.")
+        if names.index(sort_field) != m["sortf"]:   # Anki marks a new sort field as a schema change
+            _require_full_sync_ok(a, "changing the sort field")
         mm.set_sort_index(m, names.index(sort_field))
     _check_notetype(m, mm.get(m["id"]))
     mm.update_dict(m)
