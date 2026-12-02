@@ -14,6 +14,9 @@
 # upstream releases; scripts/preflight.py). If the environment looks broken it waits, re-checking, up to 20 minutes
 # before the tests start. When tests fail, its findings are repeated next to the failure.
 #
+# A "desktop" job runs the real-Anki deck suites on macOS and Windows too (the rest runs on Linux); a push runs
+# only the ones its changes need, like the Linux job.
+#
 # It also runs on every push to any branch except main, testing just that branch, so a fix Claude pushes is tested on
 # GitHub's own runner without anyone having to start a run. A push runs only the suites that exercise what the branch
 # changed compared with main (scripts/select_tests.py); anything it can't place, or a change to this workflow, runs
@@ -160,3 +163,66 @@ jobs:
           # Next to the failure, so a broken environment (network, GitHub, a slow runner or browser, a fresh release)
           # is the first thing to rule out.
           echo "::error title=Tests failed. Pre-flight saw::$NOTES"
+
+  # The desktop apps people really use. The `test` job above runs everything on Linux; Anki's window, web view and fonts
+  # differ on macOS and Windows, so the suites that drive real Qt / Anki run there too (deck list buttons, with the
+  # packaged add-on in real Anki). Named "desktop (...)" on purpose: the scripts that judge a ref by its "test (...)" job
+  # (scripts/daily_tests_status.py) are unchanged by it; a red run here is read in the Actions tab.
+  desktop:
+    needs: [when]
+    if: ${{ !cancelled() && needs.when.outputs.run == 'true' }}
+    name: desktop (${{ matrix.os }}, ${{ matrix.ref }})
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        ref: ${{ fromJSON(github.event_name == 'push' && format('["{0}"]', github.ref_name) || '["main", "beta-dev"]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0   # the push's changes are worked out against main (scripts/select_tests.py)
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install Anki's library and GUI
+        run: pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow
+
+      - name: Run the desktop suites
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+          SHOTS_DIR: shots
+        run: |
+          status=0
+          # A push runs only the deck suites its changes need (scripts/select_tests.py; ALL when it can't tell);
+          # scheduled and manual runs run both.
+          want=ALL
+          if [ "${{ github.event_name }}" = push ]; then want=$(python scripts/select_tests.py --base origin/main) || want=ALL; fi
+          echo "Suites for this run: $want"
+          # Only suites this branch has (tests travel with their feature, so main/beta-dev aren't failed for lacking one).
+          for f in tests/test_deck_actions.py tests/test_real_anki_decks.py; do
+            [ -f "$f" ] || continue
+            name=$(basename "$f" .py)
+            case "$want" in ALL) ;; *" $name "*|"$name "*|*" $name"|"$name") ;; *) echo "Not needed for this push: $name"; continue ;; esac
+            echo "::group::$f"
+            python "$f" || { status=1; echo "::error file=$f::$f failed on ${{ matrix.os }}"; }
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck-shots-${{ matrix.os }}-${{ matrix.ref }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
