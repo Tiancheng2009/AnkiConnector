@@ -164,6 +164,90 @@ def select(results: list[dict], min_score: float | None = None) -> dict:
             "per_card": per, "unmatched": unmatched}
 
 
+# ---------------------------------------------------------------- the daily notes limit (through the relay)
+# SapBERT is a shared, paid service: the relay lets each AnkiWeb account match 400 different notes a day (UTC; the
+# number is set on the relay, relay/src/index.js). The add-on's requests go to <api>/a/<account hash>/match|parse, and
+# a note counts once a day however often it's sent. note_hash is how the relay recognises a note: the same hash of the
+# card text it sends, so quota() can say up front how many of a deck's notes would be new today.
+
+def account_id(username: str) -> str:
+    """What the relay is told about the AnkiWeb account: a hash of its name (never the name itself), or "" when Anki
+    isn't signed in to AnkiWeb."""
+    import hashlib
+
+    name = (username or "").strip().lower()
+    return hashlib.sha256(("aiconnector-anki-account:" + name).encode()).hexdigest() if name else ""
+
+
+def note_hash(text: str) -> str:
+    """The relay's name for a card text: the first 16 hex characters of its SHA-256 (relay/src/index.js)."""
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def no_account_error() -> SapbertError:
+    return SapbertError("Sign in to AnkiWeb in Anki (Tools > Preferences > Syncing) to use cloud matching: "
+                        "notes are counted per AnkiWeb account.", 400)
+
+
+def quota(base: str, secret: str, texts: list[str] | None = None, timeout: float = 30) -> dict:
+    """Today's notes for the account in base (<api>/a/<account>): {"used", "limit", "left", "resets", "new" (how many
+    of texts it hasn't matched today), "pool"?: {"used", "limit", "left"}}."""
+    hashes = sorted({note_hash(t) for t in texts or [] if t})
+    req = urllib.request.Request(base.rstrip("/") + "/quota", data=json.dumps({"notes": hashes}).encode(),
+                                 method="POST", headers={"Content-Type": "application/json", "User-Agent": USER_AGENT,
+                                                         "Authorization": f"Bearer {secret}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - https URL from the add-on config
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        try:
+            said = json.loads(e.read() or b"{}").get("message") or ""
+        except (ValueError, AttributeError, OSError):
+            said = ""
+        raise SapbertError(said or f"The relay answered with an error ({e.code}).", e.code) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise SapbertError(f"Couldn't reach the relay ({getattr(e, 'reason', e)}).") from None
+    except ValueError:
+        raise SapbertError("The relay sent back something that isn't JSON.") from None
+
+
+def local_time(iso: str) -> str:
+    """"2026-12-03T00:00:00.000Z" -> "6:00 PM" in this computer's time zone ("" if it can't be read)."""
+    from datetime import datetime
+
+    try:
+        t = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone()
+    except (ValueError, AttributeError):
+        return ""
+    return t.strftime("%I:%M %p").lstrip("0")
+
+
+def quota_text(info: dict | None) -> str:
+    """One line for the window: "Cloud matching: 320 of 400 notes left today for your AnkiWeb account (...)." """
+    if not info or "limit" not in info:
+        return ""
+    when = local_time(str(info.get("resets") or ""))
+    text = (f"Cloud matching: {info.get('left', 0):,} of {info['limit']:,} notes left today for your AnkiWeb account"
+            f"{f' (back at {when})' if when else ''}. A note counts once a day, however often you match it.")
+    pool = info.get("pool")
+    if isinstance(pool, dict) and pool.get("limit"):
+        text += f" Shared by everyone today: {pool.get('left', 0):,} of {pool['limit']:,} left."
+    return text
+
+
+def too_many(info: dict, n_cards: int) -> str:
+    """Why a deck can't be matched in the cloud today, or "" when it can: its notes new today are more than are left."""
+    new, left = int(info.get("new") or 0), int(info.get("left") or 0)
+    if new <= left:
+        return ""
+    when = local_time(str(info.get("resets") or ""))
+    return (f"This deck has {new:,} notes not matched today, and your AnkiWeb account has {left:,} of its "
+            f"{info.get('limit', 0):,} left for today{f' (back at {when})' if when else ''}. "
+            "Pick a smaller deck, or match it then.") if n_cards else ""
+
+
 def post(url: str, key: str, body: dict, timeout: float = TIMEOUT) -> dict:
     """POST one request to <url>/match. Raises SapbertError with a message a person can act on."""
     # Cloudflare (in front of the relay) refuses urllib's default "Python-urllib/x" agent (error 1010), so say who we

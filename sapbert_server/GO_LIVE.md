@@ -63,8 +63,12 @@ matching with nothing to set up.
 - Stop all container cost: Cloudflare > Workers & Pages > `aiconnector-sapbert` > Settings > **Delete**.
 - The container sleeps after 10 idle minutes (`worker/index.js`, `sleepAfter`). The size is `standard-2`
   (`wrangler.toml`, `instance_type`): `standard-3` is about twice as fast and costs more.
-- Each install can make 400 requests a day (about 20,000 cards: each 100 cards take one search and one rerank
-  request): `SAPBERT_PER_DAY` in `relay/src/index.js`.
+- **Sharing it with classmates:** each AnkiWeb account can match **400 different notes a day** (UTC), and each install
+  the same, so made-up accounts don't get around it. A note counts once a day however often it's matched. Change it
+  with `SAPBERT_NOTES_PER_DAY` in `relay/wrangler.toml`; `SAPBERT_DAILY_POOL` (default `"0"`, off) caps the notes of
+  everyone together per day, which bounds the cost. Then redeploy the relay. The Find window shows what's left. A
+  backstop of 400 requests per install per day (`SAPBERT_PER_DAY` in `relay/src/index.js`) still applies (a PDF
+  counts as 5).
 
 ## Switching on the reranker (match chance with MedCPT)
 

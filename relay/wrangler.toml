@@ -19,12 +19,24 @@ class_name = "Feedback"
 tag = "v1"
 new_sqlite_classes = ["Mailbox", "Limits"]
 
+[[durable_objects.bindings]]
+name = "QUOTA"
+class_name = "Quota"
+
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Feedback"]
 
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Quota"]
+
 # SapBERT matching (optional): the secrets SAPBERT_URL and SAPBERT_KEY, set by .github/workflows/deploy-sapbert.yml
 # (deploys keep secrets). Without them the relay tells the add-on SapBERT isn't switched on.
+# It is rationed by notes per AnkiWeb account per day (see src/index.js). Change the numbers here, then redeploy:
+[vars]
+SAPBERT_NOTES_PER_DAY = "400"   # different notes each AnkiWeb account (and each install) may match per UTC day
+SAPBERT_DAILY_POOL = "0"        # notes for everyone together per day; "0" = no shared cap
 
 [observability]
 enabled = false   # don't keep request logs

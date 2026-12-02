@@ -4,6 +4,12 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Cloud matching is shared fairly: 400 notes a day per AnkiWeb account.** The matching service costs money and is
+  shared with classmates, so each AnkiWeb account can match 400 different notes a day in the cloud (matching the same
+  deck again that day is free). The Find matching AnKing cards window shows how many are left and when they come back,
+  says up front if a deck is too big for today, and matches it offline instead. Cloud matching now needs Anki to be
+  signed in to AnkiWeb (Tools > Preferences > Syncing). Older versions of the add-on are asked to update.
+
 - **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
   text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job
   collects it, reports how many shown matches were wrong and what cutoff would fix it, refits the match chance, and
