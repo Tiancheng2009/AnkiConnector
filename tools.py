@@ -1010,6 +1010,8 @@ def cards_reposition(col, a):
       "odid, odue, flags, custom_data, ...). FSRS memory state is read-only. Use with care; values are written as given.",
       {**CARDS, "set": O("{attribute: value}, e.g. {\"factor\": 2500, \"ivl\": 30}.")}, required=("set",), writes=True)
 def cards_edit(col, a):
+    if not a["set"]:   # {} would rewrite every card (each then syncs) and report them "edited", changing nothing
+        raise ToolError("Pass at least one attribute in set. Nothing was changed.")
     cards = [col.get_card(c) for c in _card_ids(col, a)]
     for card in cards:
         for k, v in a["set"].items():
@@ -1217,6 +1219,8 @@ def update_deck_options(col, a):
     if str(changes.pop("id", conf["id"])) != str(conf["id"]):
         raise ToolError(f"changes can't set the preset id (this deck's preset is {conf['id']}). Use set_deck_preset "
                         "to switch presets. Nothing was changed.")
+    if not changes:   # {} (or only id/mod/usn) would save the preset anyway: it syncs, and leaves an empty undo step
+        raise ToolError("changes has no option to change. Nothing was changed.")
     # Anki stores steps of 0 or less as given; its own options dialog refuses them ("steps must be numbers").
     bad = [f"{s}.delays" for s in ("new", "lapse") if isinstance(changes.get(s), dict)
            and isinstance(changes[s].get("delays"), list)

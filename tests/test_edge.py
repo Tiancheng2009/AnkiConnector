@@ -561,6 +561,14 @@ for tname, targs, msg in (("update_notes", {"updates": []}, "at least one update
                           ("delete_media", {"filenames": []}, "at least one file name")):
     check(f"{tname} with an empty list is refused", lambda: call(tname, targs), msg)
     check(f"{tname} refusal leaves the earlier write undoable", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+col.db.execute("update cards set mod = 1 where id = ?", e1c); _e1c_mod = col.db.first("select mod, usn from cards where id=?", e1c)
+call("add_tags", {"note_ids": [nid0], "tags": ["emptyobject"]})   # a raw SQL write clears undo: a fresh probe write
+for tname, targs, msg in (("cards_edit", {"card_ids": [e1c], "set": {}}, "at least one attribute"),
+                          ("update_deck_options", {"deck": "Default", "changes": {}}, "no option to change"),
+                          ("update_deck_options", {"deck": "Default", "changes": {"id": 1, "mod": 5}}, "no option to change")):
+    check(f"{tname} with nothing to change is refused", lambda: call(tname, targs), msg)
+    check(f"{tname} refusal leaves the earlier write undoable", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("cards_edit with nothing to set leaves the card unmodified (no sync)", lambda: col.db.first("select mod, usn from cards where id=?", e1c) == _e1c_mod or 1/0)
 call("delete_media", {"filenames": ["up.png"]})
 check("delete_media removes the file from media", lambda: ("up.png" not in os.listdir(mdir)) or 1/0)
 check("list_media pattern", lambda: all(f.endswith(".png") for f in call("list_media", {"pattern": "*.PNG"})["files"]) or 1/0)
