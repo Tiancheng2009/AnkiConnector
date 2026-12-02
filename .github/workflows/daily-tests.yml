@@ -14,6 +14,8 @@
 # upstream releases; scripts/preflight.py). If the environment looks broken it waits, re-checking, up to 20 minutes
 # before the tests start. When tests fail, its findings are repeated next to the failure.
 #
+# A "desktop" job runs the real-Anki deck suites on macOS and Windows too (the rest runs on Linux).
+#
 # It also runs on every push to beta-dev, AISideBar, matchAnKingDeck or a claude/... branch, testing just that
 # branch, so a fix Claude pushes is tested on GitHub's own runner without anyone having to start a run. A newer push
 # to the same branch cancels the older run.
@@ -25,7 +27,7 @@ on:
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
   push:
-    branches: ["beta-dev", "AISideBar", "matchAnKingDeck", "claude/**"]
+    branches: ["beta-dev", "AISideBar", "matchAnKingDeck", "DeckFeatures", "claude/**"]
 
 permissions:
   contents: read
@@ -146,3 +148,58 @@ jobs:
           # Next to the failure, so a broken environment (network, GitHub, a slow runner or browser, a fresh release)
           # is the first thing to rule out.
           echo "::error title=Tests failed. Pre-flight saw::$NOTES"
+
+  # The desktop apps people really use. The `test` job above runs everything on Linux; Anki's window, web view and fonts
+  # differ on macOS and Windows, so the suites that drive real Qt / Anki run there too (deck list buttons, with the
+  # packaged add-on in real Anki). Named "desktop (...)" on purpose: the scripts that judge a ref by its "test (...)" job
+  # (scripts/daily_tests_status.py) are unchanged by it; a red run here is read in the Actions tab.
+  desktop:
+    needs: [when]
+    if: ${{ !cancelled() && needs.when.outputs.run == 'true' }}
+    name: desktop (${{ matrix.os }}, ${{ matrix.ref }})
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        ref: ${{ fromJSON(github.event_name == 'push' && format('["{0}"]', github.ref_name) || '["main", "beta-dev"]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install Anki's library and GUI
+        run: pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow
+
+      - name: Run the desktop suites
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+          SHOTS_DIR: shots
+        run: |
+          status=0
+          # Only suites this branch has (tests travel with their feature, so main/beta-dev aren't failed for lacking one).
+          for f in tests/test_deck_actions.py tests/test_real_anki_decks.py; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            python "$f" || { status=1; echo "::error file=$f::$f failed on ${{ matrix.os }}"; }
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck-shots-${{ matrix.os }}-${{ matrix.ref }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
