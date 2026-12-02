@@ -1,6 +1,6 @@
 {
-    "version": 2,
-    "updated": "2026-11-12",
+    "version": 3,
+    "updated": "2026-12-02",
     "sites": {
         "chatgpt": {
             "name": "ChatGPT",
@@ -17,6 +17,7 @@
                 "form img[alt*=\"Uploaded\" i]"
             ],
             "submit": [
+                "button[aria-label=\"Send message\"]",
                 "[data-testid=\"send-button\"]",
                 "#composer-submit-button",
                 "button[aria-label*=\"Send\" i]"
