@@ -10,20 +10,10 @@
 //                               POST /u/<id>/agent/anking-feedback  (the weekly batch of how the AnKing finder did, with the
 //                                    cards' text, kept privately until the Sunday job collects and deletes it; see
 //                                    anking_feedback.py. This is the one thing the relay stores besides addresses.)
-//                               POST /u/<id>/agent/sapbert/a/<account>/match  (SapBERT matching: passed to the SapBERT
-//                                    service with the relay's own SAPBERT_KEY, which the add-on never sees; see sapbert_server/)
-//                               POST /u/<id>/agent/sapbert/a/<account>/parse  (a lecture PDF for Docling on the same
-//                                    service, for "Filter AnKing subdeck by lectures"; passed on, never stored)
-//                               POST /u/<id>/agent/sapbert/a/<account>/quota  (today's notes left; with {"notes": [note
-//                                    hashes]} also how many of those notes would be new today)
-//
-// SapBERT is a shared, paid service, so it is rationed by notes: each AnkiWeb account may match SAPBERT_NOTES_PER_DAY
-// different notes (default 400) per day (UTC), and each install the same, so making up account names doesn't help
-// without also making new installs. <account> is the add-on's hash of the AnkiWeb account name (never the name). A
-// note is counted once a day however often it is sent (the search, the tag search and the cross-encoder all send the
-// same cards, and matching a deck again the same day is free): the relay keeps, for today only, the first 16 hex
-// characters of the SHA-256 of each card's text, never the text. SAPBERT_DAILY_POOL (optional) caps the notes of
-// everyone together per day.
+//                               POST /u/<id>/agent/sapbert/match  (SapBERT matching: passed to the SapBERT service
+//                                    with the relay's own SAPBERT_KEY, which the add-on never sees; see sapbert_server/)
+//                               POST /u/<id>/agent/sapbert/parse  (a lecture PDF for Docling on the same service, for
+//                                    "Filter AnKing subdeck by lectures"; passed on, never stored)
 //
 // Cost: the add-on's connection uses Durable Object WebSocket hibernation, so an idle connection isn't billed for
 // waiting. The add-on's once-a-minute "ping" is answered by Cloudflare itself (auto-response) without waking the
@@ -38,10 +28,7 @@ const CHECK_EVERY_MS = 5_000;         // while waiting, how often to check Anki'
 const MAX_BODY = 1_000_000;           // bytes, each way
 const PUBLIC_PER_MINUTE = 120;        // requests per install per minute from the internet
 const REGISTRATIONS_PER_HOUR = 10;    // new addresses per IP per hour
-const SAPBERT_PER_DAY = 400;          // SapBERT requests per install per day: a backstop (mostly for PDFs) behind the notes limit
-const SAPBERT_NOTES_PER_DAY = 400;    // different notes per AnkiWeb account (and per install) per UTC day; the
-                                      // SAPBERT_NOTES_PER_DAY variable overrides it
-const ACCOUNT_RE = "[0-9a-f]{64}";    // the add-on's hash of the AnkiWeb account name
+const SAPBERT_PER_DAY = 400;          // SapBERT requests per install per day (100 cards each: ~40,000 cards)
 const FEEDBACK_MAX_BODY = 100_000;    // bytes per upload (a Durable Object value holds up to 128 KiB)
 const FEEDBACK_PER_DAY = 40;          // uploads per install per day
 const FEEDBACK_MAX_BATCHES = 5_000;   // stored at once, across installs; further uploads are refused until collected
@@ -187,14 +174,9 @@ export class Mailbox {
       const auth = request.headers.get("authorization") || "";
       const given = auth.startsWith("Bearer ") ? await sha256(auth.slice(7)) : "";
       if (!timingSafeEqual(given, secretHash)) return json({ error: "unauthorized" }, 401);
+      if (inner === "/agent/sapbert/match") return this.sapbert(request);
       if (inner === "/agent/anking-feedback") return this.feedback(request);
-      const sb = inner.match(new RegExp(`^/agent/sapbert/a/(${ACCOUNT_RE})/(match|parse|quota)$`));
-      if (sb && sb[2] === "quota") return this.quota(request, sb[1]);
-      if (sb) return this.sapbert(request, "/" + sb[2], sb[1]);
-      if (inner === "/agent/sapbert/match" || inner === "/agent/sapbert/parse") {   // add-ons from before the notes limit
-        return json({ error: "sapbert_update", message: "Update the AIConnector add-on to keep using cloud matching " +
-          "(Tools > Add-ons > Check for Updates)." }, 403);
-      }
+      if (inner === "/agent/sapbert/parse") return this.sapbert(request, "/parse");
       if (inner !== "/agent/connect") return json({ error: "not found" }, 404);
       if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
         return json({ error: "expected a WebSocket" }, 426);
@@ -226,80 +208,9 @@ export class Mailbox {
     return json({ ok: r.status === 201 }, r.status === 201 ? 201 : 503);
   }
 
-  // Today's limits: {limit, day, resets, pool?: {limit}} and the counters for the account, this install and the pool.
-  limits(account) {
-    const n = (v, d) => Math.max(0, Math.floor(Number(v ?? d)));
-    const limit = n(this.env.SAPBERT_NOTES_PER_DAY, SAPBERT_NOTES_PER_DAY);
-    const poolLimit = n(this.env.SAPBERT_DAILY_POOL, 0);     // 0: no shared cap
-    const now = new Date();
-    const day = now.toISOString().slice(0, 10);
-    const resets = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
-    const counter = (name) => this.env.QUOTA.get(this.env.QUOTA.idFromName(name));
-    return { limit, poolLimit, day, resets, account: account ? counter("account:" + account) : null,
-      pool: poolLimit ? counter("pool") : null };
-  }
-
-  // POST /quota {"notes": [hashes]}: today's numbers for the account, and "new": how many of those notes it hasn't
-  // matched today (so the add-on can say up front that a deck is too big).
-  async quota(request, account) {
-    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
-    let notes = [];
-    try { notes = ((await request.json()) || {}).notes || []; } catch {}
-    notes = Array.isArray(notes) ? notes.filter((h) => typeof h === "string" && /^[0-9a-f]{16}$/.test(h)).slice(0, 50_000) : [];
-    const L = this.limits(await sha256(account));
-    const a = await quotaCall(L.account, "peek", L.day, L.limit, notes);
-    const out = { used: a.used, limit: L.limit, left: Math.max(0, L.limit - a.used), new: a.new, resets: L.resets };
-    if (L.pool) {
-      const p = await quotaCall(L.pool, "add", L.day, L.poolLimit, [], 0);   // adding 0: just read it
-      out.pool = { used: p.used, limit: L.poolLimit, left: Math.max(0, L.poolLimit - p.used) };
-    }
-    return json(out);
-  }
-
-  // Counts a /match request's notes against today's limits (account, this install, pool; all or none). Returns null
-  // when allowed, else the 429 to answer.
-  async chargeNotes(account, queries) {
-    const hashes = [...new Set((await Promise.all(queries.filter((q) => typeof q === "string" && q)
-      .map((q) => sha256(q)))).map((h) => h.slice(0, 16)))];
-    if (!hashes.length) return null;
-    const L = this.limits(await sha256(account));
-    const back = `They come back at ${L.resets.slice(11, 16)} UTC.`;
-    const refuse = (error, message, used) => json({ error, message, used, limit: L.limit,
-      left: Math.max(0, L.limit - used), resets: L.resets }, 429, { "retry-after": "3600" });
-    // This install: the same limit, kept here.
-    const mine = (await this.state.storage.get("sapbertNotes")) || {};
-    const seen = new Set(mine.day === L.day ? mine.hashes : []);
-    const fresh = hashes.filter((h) => !seen.has(h));
-    if (seen.size + fresh.length > L.limit) {
-      return refuse("sapbert_limit", `This Anki has matched ${seen.size} of its ${L.limit} notes today, and this ` +
-        `needs ${fresh.length} more. ${back}`, seen.size);
-    }
-    const a = await quotaCall(L.account, "peek", L.day, L.limit, hashes);
-    if (a.used + a.new > L.limit) {
-      return refuse("sapbert_limit", `Your AnkiWeb account has matched ${a.used} of its ${L.limit} notes today, and ` +
-        `this needs ${a.new} more. ${back}`, a.used);
-    }
-    if (L.pool && a.new) {
-      const p = await quotaCall(L.pool, "add", L.day, L.poolLimit, [], a.new);
-      if (!p.ok) {
-        return refuse("sapbert_pool", `The shared cloud matching budget for today is used up (everyone together). ${back}`,
-          a.used);
-      }
-    }
-    const took = await quotaCall(L.account, "take", L.day, L.limit, hashes);
-    if (!took.ok) {   // another request took the last ones in between
-      if (L.pool && a.new) await quotaCall(L.pool, "add", L.day, L.poolLimit, [], -a.new);
-      return refuse("sapbert_limit", `Your AnkiWeb account has matched ${took.used} of its ${L.limit} notes today. ${back}`,
-        took.used);
-    }
-    for (const h of fresh) seen.add(h);
-    await this.state.storage.put("sapbertNotes", { day: L.day, hashes: [...seen] });
-    return null;
-  }
-
-  // SapBERT matching for this install's add-on: the notes limit and a daily request limit, then on to the SapBERT
-  // service with the relay's key. The relay keeps no card text or result; only today's note hashes (see the top).
-  async sapbert(request, path = "/match", account = "") {
+  // SapBERT matching for this install's add-on: a daily limit, then on to the SapBERT service with the relay's key.
+  // The relay keeps nothing: no card text or result is stored or logged.
+  async sapbert(request, path = "/match") {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
     const parse = path === "/parse";
     const declared = Number(request.headers.get("content-length") || 0);
@@ -328,11 +239,6 @@ export class Mailbox {
       body = await request.arrayBuffer();
       if (body.byteLength > SAPBERT_MAX_BODY) return json({ error: "request too large" }, 413);
       headers = { "content-type": "application/json" };
-      let queries = [];
-      try { queries = JSON.parse(new TextDecoder().decode(body)).queries; } catch {}
-      if (!Array.isArray(queries)) return json({ error: "queries must be a list" }, 400);
-      const refused = await this.chargeNotes(account, queries);
-      if (refused) return refused;
     }
     try {
       const r = await fetch(target + path, {
@@ -438,43 +344,6 @@ export class Mailbox {
     const status = Number.isInteger(reply.status) && reply.status >= 200 && reply.status <= 599 ? reply.status : 502;
     const isRedirect = status >= 300 && status < 400;
     return new Response(isRedirect || status === 204 ? null : fromB64(reply.body), { status, headers: out });
-  }
-}
-
-async function quotaCall(stub, op, day, limit, hashes, n = 0) {
-  const r = await stub.fetch(`https://quota/${op}?day=${day}&limit=${limit}&n=${n}`,
-    { method: "POST", body: JSON.stringify(hashes) });
-  return { ok: r.status === 200, ...(await r.json()) };
-}
-
-// Today's notes, one counter per AnkiWeb account (named by a hash of the add-on's hash) and "pool" for everyone.
-// POST /peek|take [hashes] -> {used, new}; take adds the new ones, or answers 429 (taking none) past the limit.
-// POST /add?n=N (the pool: a plain count) -> {used}; 429 (adding nothing) past the limit.
-// Only today's hashes (16 hex characters of a card text's SHA-256) are kept: no text, names or install ids.
-export class Quota {
-  constructor(state) { this.state = state; }
-  async fetch(request) {
-    const url = new URL(request.url);
-    const day = url.searchParams.get("day") || "", limit = Number(url.searchParams.get("limit"));
-    const op = url.pathname.slice(1);
-    const saved = (await this.state.storage.get("d")) || {};
-    const today = saved.day === day;
-    if (op === "add") {
-      const n = Number(url.searchParams.get("n")) || 0, used = today ? saved.used || 0 : 0;
-      if (n > 0 && used + n > limit) return json({ used }, 429);
-      await this.state.storage.put("d", { day, used: Math.max(0, used + n) });
-      return json({ used: Math.max(0, used + n) });
-    }
-    let hashes = [];
-    try { hashes = await request.json(); } catch {}
-    const seen = new Set(today ? saved.hashes || [] : []);
-    const fresh = [...new Set(Array.isArray(hashes) ? hashes : [])].filter((h) => !seen.has(h));
-    if (op === "peek") return json({ used: seen.size, new: fresh.length });
-    if (op !== "take") return json({ error: "not found" }, 404);
-    if (seen.size + fresh.length > limit) return json({ used: seen.size, new: fresh.length }, 429);
-    for (const h of fresh) seen.add(h);
-    await this.state.storage.put("d", { day, hashes: [...seen] });
-    return json({ used: seen.size, new: 0 });
   }
 }
 

@@ -130,7 +130,6 @@ jobs:
                       test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:best_score \
                       test_anking_in_target:anking_finder:notes_in_target \
                       test_anking_feedback:anking_finder:anking_feedback \
-                      test_anking_sapbert:anking_finder:anki_account test_sapbert_relay:sapbert_client:note_hash \
                       test_anking_scope:anking_scope; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue

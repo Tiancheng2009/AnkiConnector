@@ -52,16 +52,5 @@ check("finder with suspend / unsuspend: its suite must run", "status=1" in out a
 out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
           ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
 check("... and when it ran: ok", "status=0" in out)
-# The daily notes limit for cloud SapBERT (anki_account in the finder, note_hash in the client): its suites must run
-# where the branch has it, and aren't demanded where it doesn't.
-out = run(["anking_finder.py", "anking_concept.py", "sapbert_client.py=def post(): pass"], ALL)
-check("finder / client without the daily notes limit: its suites aren't demanded", "status=0" in out)
-out = run(["anking_finder.py=def anki_account(): pass", "anking_concept.py", "sapbert_client.py=def note_hash(): pass"],
-          ALL)
-check("with the daily notes limit: the window and relay suites must run",
-      "status=1" in out and "test_anking_sapbert" in out and "test_sapbert_relay" in out)
-out = run(["anking_finder.py=def anki_account(): pass", "anking_concept.py", "sapbert_client.py=def note_hash(): pass"],
-          ALL + " test_anking_sapbert test_sapbert_relay")
-check("... and when both ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -35,7 +35,7 @@ with level, text, list item, table as Markdown, a picture's text, page header/fo
 checks. The image installs CPU-only PyTorch and downloads the layout and TableFormer models at build time (~670 MB;
 the container has no internet), so the image is about 1.5 GB bigger than before. Docling is loaded on the first
 PDF (a few seconds, ~2 GB of memory more); matching doesn't wait for it. Without Docling installed, /parse answers 409.
-The relay passes PDFs on at `/u/<id>/agent/sapbert/a/<account>/parse` and counts each as 5 requests toward the daily request backstop.
+The relay passes PDFs on at `/u/<id>/agent/sapbert/parse` and counts each as 5 requests toward the daily limit.
 
 The add-on's scope check also uses the existing `/match` endpoints: SapBERT ranks a BM25 shortlist of PDF passages
 per card, and MedCPT (`rerank`) reads each card with its top 10 passages.
@@ -72,11 +72,8 @@ add-on --(its relay secret)--> relay /u/<id>/agent/sapbert/match --(SAPBERT_KEY)
 
 - The add-on uses the relay when its config says `"sapbert_url": "relay"`; it signs in with the same relay address
   and secret it uses for remote access (made on first use if needed). It never holds `SAPBERT_KEY`.
-- The relay checks the add-on's secret and the daily notes limit, and adds `SAPBERT_KEY`. The add-on sends to
-  `/u/<id>/agent/sapbert/a/<hash of the AnkiWeb account name>/match`; each AnkiWeb account (and each install) may match
-  400 different notes per UTC day (`SAPBERT_NOTES_PER_DAY`, plus an optional everyone-together `SAPBERT_DAILY_POOL`,
-  both in `relay/wrangler.toml`). The relay recognises a note by the first 16 hex characters of the SHA-256 of its
-  text and keeps only today's hashes. A backstop of 400 requests per install per day still applies. Its `SAPBERT_URL` / `SAPBERT_KEY` are Cloudflare secrets set by the Deploy SapBERT workflow (a new
+- The relay checks the add-on's secret, allows 400 requests (~40,000 cards) per install per day, and adds
+  `SAPBERT_KEY`. Its `SAPBERT_URL` / `SAPBERT_KEY` are Cloudflare secrets set by the Deploy SapBERT workflow (a new
   random key each run, never in GitHub); without them it answers "isn't switched on yet".
 - The Worker refuses anything without `SAPBERT_KEY` before waking the container. Nothing logs request bodies.
 - Tested locally end to end (`wrangler dev` for the relay and for this Worker + container): `tests/test_sapbert_relay.py`.

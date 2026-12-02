@@ -350,12 +350,8 @@ def _sapbert_service() -> Callable[[], tuple[str, str]] | None:
     if not relay:
         return None
 
-    from . import sapbert_client as sc
-
-    account = sc.account_id(anki_account())   # read here, on the main thread
-
-    def api() -> tuple[str, str]:
-        from . import remote
+    def through_relay() -> tuple[str, str]:
+        from . import remote, sapbert_client as sc
 
         state = remote.load_state()
         if not state.get("id") or state.get("relay") != relay:
@@ -367,32 +363,7 @@ def _sapbert_service() -> Callable[[], tuple[str, str]] | None:
                 raise sc.SapbertError(f"couldn't sign in to the relay: {e}") from None
         return f"{relay}/u/{state['id']}/agent/sapbert", state["secret"]
 
-    def through_relay() -> tuple[str, str]:
-        """The base URL for this AnkiWeb account's requests (the relay counts its notes per day) and the secret."""
-        if not account:
-            raise sc.no_account_error()
-        base, secret = api()
-        return f"{base}/a/{account}", secret
-
-    def quota(texts: list[str] | None = None) -> dict:
-        """Today's notes for this AnkiWeb account; with texts, also how many of them would be new today."""
-        base, secret = through_relay()
-        return sc.quota(base, secret, texts)
-
-    through_relay.api = api        # type: ignore[attr-defined] - the relay address without the account (feedback)
-    through_relay.quota = quota    # type: ignore[attr-defined]
     return through_relay
-
-
-def anki_account() -> str:
-    """The AnkiWeb account this Anki profile syncs with, or "" when it isn't signed in (main thread)."""
-    try:
-        from aqt import mw
-
-        prof = mw.pm.profile or {}
-        return str(prof.get("syncUser") or "") if prof.get("syncKey") else ""
-    except Exception:  # noqa: BLE001
-        return ""
 
 
 def _feedback_poster() -> Callable[[str], None] | None:
@@ -411,7 +382,7 @@ def _feedback_poster() -> Callable[[str], None] | None:
     def post(body: str) -> None:
         import requests  # bundled with Anki
 
-        url, secret = getattr(service, "api", service)()   # the relay address only: feedback isn't matching
+        url, secret = service()
         r = requests.post(url.removesuffix("/sapbert") + "/anking-feedback", data=body.encode("utf-8"),
                           headers={"authorization": f"Bearer {secret}", "content-type": "application/x-ndjson"},
                           timeout=60)
@@ -1220,12 +1191,6 @@ def show_window() -> None:
                     "<span style='color:#c62828'>No AnKing deck found. Download AnKing first.</span>")
     target.setWordWrap(True)
     layout.addWidget(target)
-    uses = QLabel()          # today's cloud matching notes left (through the relay); hidden until known
-    uses.setObjectName("uses")
-    uses.setWordWrap(True)
-    uses.setStyleSheet("color: #555")
-    uses.hide()
-    layout.addWidget(uses)
 
 
     results_panel = QWidget()
@@ -1261,24 +1226,6 @@ def show_window() -> None:
     find.setDefault(True)
     cloud_service = _sapbert_service()     # SapBERT in the cloud is always used when it is set up (the default)
     show_mode("online" if cloud_service is not None else "offline")
-
-    def show_uses(info: dict | None = None, error: str = "") -> None:
-        from . import sapbert_client as sc
-
-        text = sc.quota_text(info) if info else error
-        uses.setText(text)
-        uses.setVisible(bool(text))
-        uses.setStyleSheet("color: #c62828" if info and not info.get("left") else "color: #555")
-
-    def refresh_uses() -> None:     # off the main thread: it asks the relay
-        try:
-            info, error = cloud_service.quota(), ""
-        except Exception as e:  # noqa: BLE001 - shown in the line, never fatal
-            info, error = None, str(e)
-        mw.taskman.run_on_main(lambda: show_uses(info, error))
-
-    if getattr(cloud_service, "quota", None):
-        threading.Thread(target=refresh_uses, name="aiconnector-uses", daemon=True).start()
     table.setColumnHidden(COLUMNS.index("Concept match"), cloud_service is not None)   # an offline-only score
     move = QPushButton("Move to subdeck")
     move.setToolTip("Move the matches into an AnKing subdeck named after your deck")
@@ -1605,16 +1552,7 @@ def show_window() -> None:
             # (answers) in the background again.
             if service is not None:
                 try:
-                    if getattr(service, "quota", None):   # the daily notes limit: say up front if the deck won't fit
-                        from . import sapbert_client as sc
-
-                        info = service.quota(texts)
-                        mw.taskman.run_on_main(lambda: show_uses(info))
-                        if sc.too_many(info, len(texts)):
-                            raise sc.SapbertError(sc.too_many(info, len(texts)), 429)
                     found = sapbert_matches(texts, everything, service, progress, tags=tags)
-                    if getattr(service, "quota", None):
-                        threading.Thread(target=refresh_uses, name="aiconnector-uses", daemon=True).start()
                     return mw.taskman.run_on_main(
                         lambda: (set_busy(False), show_results(nids, texts, answers, found, everything)))
                 except Exception as e:  # noqa: BLE001 - match offline instead, and say why
