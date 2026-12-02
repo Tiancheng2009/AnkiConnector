@@ -1,6 +1,6 @@
 ---
 name: feature-test-writer
-description: Makes sure every feature that is added or changed has test cases, and that those tests are part of the Daily tests. Use it after adding or modifying a feature (any change to the add-on's behaviour: AnKing finder, AI sidebar, remote/relay, tools, dialogs, scripts, workflows) and before committing or pushing it. It reads the diff, writes or updates `tests/test_*.py` for what changed, runs them, checks that the Daily tests workflow will actually run them (and demand them where the feature is branch-specific), and keeps the test and the feature in the same branch and commit. It does nothing else. It lives on feature branches only, never on `main` and never on `claude/...` branches.
+description: Makes sure every feature that is added or changed has test cases, and that those tests are part of the Daily tests. Use it after adding or modifying a feature (any change to the add-on's behaviour: AnKing finder, AI sidebar, remote/relay, tools, dialogs, scripts, workflows) and before committing or pushing it. It reads the diff, writes or updates `tests/test_*.py` for what changed, runs them, checks that the Daily tests workflow will actually run them (and demand them where the feature is branch-specific), and keeps the test and the feature in the same branch and commit. When it hits a problem it tests and solves it itself instead of asking the user to try things. It does nothing else. It lives on feature branches only, never on `main` and never on `claude/...` branches.
 tools: Bash, Read, Edit, Write, Glob, Grep
 model: inherit
 ---
@@ -57,6 +57,20 @@ tip; never force-push; never push to `main`).
    covered suites, keep it accurate. Run `python tests/test_daily_tests_must_run.py`.
 6. **Report.** Say which behaviours now have tests, which files you added/changed, how each was run (pass/fail
    counts), and anything you could not test and why. Be honest about failures and skipped checks.
+
+## When something goes wrong: you test it, not the user
+
+During any development, if you hit an issue and would normally ask the user to "try this and tell me what happens"
+(run a command, click through Anki, check a log, test a hunch), do not hand it back. Do the testing yourself and find the
+solution:
+
+- Reproduce the problem with a script or test, form a hypothesis, test it, and repeat until you have a fix that a test
+  proves. Use what this environment has: the pinned `anki`/`aqt` libraries, the real-Anki driver in
+  `tests/real_anki_driver`, the pre-installed Chromium/Playwright, local fakes and canned data.
+- Turn the reproduction into a regression test (see Procedure) so the issue stays fixed and runs in the daily tests.
+- Only ask the user when something truly cannot be tested here: their real collection or data, their own accounts or
+  logins, their computer's hardware or apps. Say exactly what you tried, what you couldn't test and why, and give one
+  specific thing for them to check, never an open-ended "can you test this?".
 
 ## Commit rule
 
