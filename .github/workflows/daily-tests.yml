@@ -25,7 +25,7 @@ on:
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
   push:
-    branches: ["beta-dev", "AISideBar", "matchAnKingDeck", "claude/**"]
+    branches: ["beta-dev", "AISideBar", "matchAnKingDeck", "DeckFeatures", "claude/**"]
 
 permissions:
   contents: read
