@@ -276,6 +276,52 @@ def narrow_check():
     finish()
 
 
+def overlap_check():
+    """Another add-on (AnkiHub's "View on AnkiHub") puts a button beside Edit in the bottom bar: Explain must not
+    cover it, whether it is there from the start or added a moment later."""
+    m = sb()
+    patch_sites()
+    from anki.collection import ImportAnkiPackageRequest, ImportAnkiPackageOptions
+    mw.col.import_anki_package(ImportAnkiPackageRequest(package_path=DECK, options=ImportAnkiPackageOptions(with_scheduling=False)))
+    mw.col.decks.select(mw.col.decks.id_for_name("AI sidebar - try it"))
+    mw.moveToState("overview"); yield ("sleep", 1); mw.moveToState("review")
+    yield ("until", lambda: mw.state == "review" and mw.reviewer.card is not None, 15)
+    yield ("sleep", 1.5)
+    probe = ("(() => { const bs = [...document.querySelectorAll('button')].filter(e => e.offsetWidth > 0 && "
+             "getComputedStyle(e).display !== 'none').map(e => { const r = e.getBoundingClientRect(); "
+             "return {t: e.textContent.trim(), l: Math.round(r.left), r: Math.round(r.right), "
+             "top: Math.round(r.top), b: Math.round(r.bottom)}; }); const hits = []; "
+             "for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) { "
+             "const a = bs[i], c = bs[j]; if (a.l < c.r && c.l < a.r && a.top < c.b && c.top < a.b) "
+             "hits.push([a.t, c.t]); } return {buttons: bs, overlaps: hits}; })()")
+    before = yield ("js", mw.reviewer.bottom.web, probe)
+    results.append({"step": "no other add-on button", "result": before})
+    # Late, the way an add-on that adds its button after the bar has loaded does.
+    mw.reviewer.bottom.web.eval(
+        "(() => { const edit = document.querySelector(\"button[onclick*='edit']\"); const e = document.createElement('button');"
+        " e.textContent = 'View on AnkiHub'; e.setAttribute('onclick', \"pycmd('ankihub')\"); "
+        "edit.parentNode.insertBefore(e, edit.nextSibling); })()")
+    yield ("sleep", 1)
+    after = yield ("js", mw.reviewer.bottom.web, probe)
+    results.append({"step": "AnkiHub button added later", "result": after})
+    shot("overlap-late")
+    # Already there when the bar is first built: reload the bottom bar with the button in its HTML.
+    def add_early(web_content, context):
+        from aqt.reviewer import ReviewerBottomBar
+        if isinstance(context, ReviewerBottomBar):
+            web_content.body += ("<script>(function(){var ed=document.querySelector(\"button[onclick*='edit']\");"
+                                 "if(!ed)return;var e=document.createElement('button');e.textContent='View on AnkiHub';"
+                                 "ed.parentNode.insertBefore(e,ed.nextSibling);})();</script>")
+    gui_hooks.webview_will_set_content.append(add_early)
+    mw.moveToState("overview"); yield ("sleep", 1); mw.moveToState("review")
+    yield ("until", lambda: mw.state == "review" and mw.reviewer.card is not None, 15)
+    yield ("sleep", 1.5)
+    early = yield ("js", mw.reviewer.bottom.web, probe)
+    results.append({"step": "AnkiHub button there from the start", "result": early})
+    shot("overlap-early")
+    finish()
+
+
 def decks_scenario():
     from aqt.theme import Theme, theme_manager
     """The deck list's hover buttons in real Anki: real deck browser page, real hover, real clicks, real collection."""
@@ -386,7 +432,7 @@ def decks_scenario():
 
 def start():
     mode = os.environ.get("DRIVER_MODE")
-    run(decks_scenario() if mode == "decks" else narrow_check() if mode == "size" else scenario())
+    run(decks_scenario() if mode == "decks" else overlap_check() if mode == "overlap" else narrow_check() if mode == "size" else scenario())
 
 
 gui_hooks.profile_did_open.append(lambda: QTimer.singleShot(1500, start))

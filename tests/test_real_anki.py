@@ -160,6 +160,17 @@ for width, which in ((667, "small"), (1280, "full")):
         check("the sidebar leaves the review area wide enough for Anki's full bottom bar",
               (steps.get("with the sidebar open") or {}).get("dock") == 480 and bar.get("width", 0) >= 584, steps)
 
+print("\nanother add-on's button beside Edit (AnkiHub's View on AnkiHub), in real Anki")
+steps_o, raw_o, log_o = run_anki("overlap")
+for name in ("no other add-on button", "AnkiHub button added later", "AnkiHub button there from the start"):
+    res = (steps_o.get(name) or {}).get("result") or {}
+    texts = [b["t"] for b in res.get("buttons", [])]
+    check(f"Explain is in the bar and covers nothing: {name}", "Explain" in texts and not res.get("overlaps"),
+          (res, log_o[-800:]))
+    if "AnkiHub" in name:
+        check(f"Explain sits right of View on AnkiHub: {name}", "View on AnkiHub" in texts and "Explain" in texts
+              and texts.index("Explain") > texts.index("View on AnkiHub"), res)
+
 shutil.rmtree(work, ignore_errors=True)
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

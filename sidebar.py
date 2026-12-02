@@ -1132,11 +1132,32 @@ BUTTON_JS = """
     wrap.style.position = "static";
     b.style.position = "absolute";
     b.style.margin = "0";        // Edit's offsets already include its margin; ours would shift the button again
+    // Other add-ons (AnkiHub's "View on AnkiHub") add their own buttons beside Edit, in this cell or elsewhere in
+    // the bar. Start just right of Edit, then step right past any other visible button that our button would cover.
+    // Placed again when one arrives (they can be added after this script runs).
     var place = function () {
-      b.style.left = (edit.offsetLeft + edit.offsetWidth + 4) + "px";
-      b.style.top = edit.offsetTop + "px";
+      var cr = cell.getBoundingClientRect(), er = edit.getBoundingClientRect();
+      var others = [].filter.call(document.querySelectorAll("button, a.btn, input[type=button]"), function (el) {
+        var oc = el.getAttribute("onclick") || "";
+        return el !== b && el !== small && el !== edit && !/ease|answer|flip|more/i.test(oc + el.id) &&
+               el.offsetWidth > 0 && Math.abs(el.getBoundingClientRect().top - er.top) < er.height;
+      });
+      var x = er.right + 4;
+      for (var n = 0; n < 8; n++) {
+        var hit = null;
+        for (var i = 0; i < others.length; i++) {
+          var r = others[i].getBoundingClientRect();
+          if (r.right > x && r.left < x + b.offsetWidth && r.right + 4 > x) { hit = r; break; }
+        }
+        if (!hit) break;
+        x = hit.right + 4;
+      }
+      b.style.left = (x - cr.left) + "px";
+      b.style.top = (er.top - cr.top) + "px";
     };
     place();
+    if (window.MutationObserver) new MutationObserver(place).observe(document.body, {childList: true, subtree: true});
+    [300, 1000, 2500, 5000].forEach(function (t) { setTimeout(place, t); });
     window.addEventListener("resize", place);
     window.addEventListener("load", place);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(place);

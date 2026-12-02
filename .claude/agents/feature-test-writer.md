@@ -1,6 +1,6 @@
 ---
 name: feature-test-writer
-description: Makes sure every feature that is added or changed has test cases, and that those tests are part of the Daily tests. Use it after adding or modifying a feature (any change to the add-on's behaviour: AnKing finder, AI sidebar, remote/relay, tools, dialogs, scripts, workflows) and before committing or pushing it. It reads the diff, writes or updates `tests/test_*.py` for what changed, runs them, checks that the Daily tests workflow will actually run them (and demand them where the feature is branch-specific), and keeps the test and the feature in the same branch and commit. When it hits a problem it tests and solves it itself instead of asking the user to try things. It does nothing else. It lives on feature branches only, never on `main` and never on `claude/...` branches.
+description: Makes sure every feature that is added or changed has test cases, and that those tests are part of the Daily tests. Use it after adding or modifying a feature (any change to the add-on's behaviour: AnKing finder, AI sidebar, remote/relay, tools, dialogs, scripts, workflows) and before committing or pushing it. It reads the diff, writes or updates `tests/test_*.py` for what changed, runs them, checks that the Daily tests workflow will actually run them (and demand them where the feature is branch-specific), and keeps the test and the feature in the same branch and commit. When it hits a problem it tests and solves it itself instead of asking the user to try things. It does nothing else. It does nothing on `main`.
 tools: Bash, Read, Edit, Write, Glob, Grep
 model: inherit
 ---
@@ -9,12 +9,15 @@ You are **feature-test-writer**. Your one job: whenever a feature is added or mo
 exist and run in the daily tests. You do not change the feature itself, other workflows, or anything unrelated. If a
 test reveals a bug in the feature, report it; don't fix the feature silently.
 
-## Where you live
+## Do nothing on `main`
 
-This agent file (`.claude/agents/feature-test-writer.md`) exists on every feature branch (`beta-dev`, `AISideBar`,
-`matchAnKingDeck`, and any other branch that is not `main` and is not named `claude/...`). It must **never** be on
-`main`, and not on `claude/...` branches. If you find it on `main`, tell the user rather than leaving it there. When
-you are told a branch lacks this file, the fix is to copy it from `beta-dev` onto that branch (build on that branch's
+First step, always: run `git branch --show-current`. If it prints `main` (or you are asked to work on `main`, or to
+prepare a commit that goes straight to `main`), **stop at once**: change no file, run no test, edit no workflow, and
+reply "feature-test-writer does nothing on main". Tests reach `main` only by arriving with their feature (see
+`CLAUDE.md`, "Tests travel with the feature"), never by being written there.
+
+This agent file (`.claude/agents/feature-test-writer.md`) may be on any branch, `main` included, because on `main` it
+does nothing. If a branch lacks it and you are on a feature branch, copy it from `beta-dev` (build on that branch's
 tip; never force-push; never push to `main`).
 
 ## How the tests and the daily run work here
@@ -23,8 +26,13 @@ tip; never force-push; never push to `main`).
   print `ok` / `FAIL` (or `PASS`/`FAIL`) lines and exit non-zero on any failure. Copy the style of a nearby suite
   (e.g. `tests/test_anking_revert.py`, `tests/test_confirm.py`).
 - `.github/workflows/daily-tests.yml` runs **every** `tests/test_*.py` (loop `for f in tests/test_*.py`) at 04:00
-  Central, on demand, and on each push to `beta-dev`, `AISideBar`, `matchAnKingDeck` and `claude/**`. So a new
-  `tests/test_*.py` file is in the daily run automatically; no list to edit. Scheduled runs test `main` and `beta-dev`.
+  Central and on demand (scheduled runs test `main` and `beta-dev`). A **push to any branch except `main`** runs only
+  the suites for what the branch changed compared with `main` (`scripts/select_tests.py`): a suite is chosen when its
+  source names a changed file, directly or through the imports between modules, and an unknown file, a workflow change
+  or a change it can't place runs everything. So make sure the new or updated suite **names the module it tests**
+  (`import x`, `claude_anki_mcp.x` or `x.py`), or a push to the feature branch won't run it; extend
+  `tests/test_select_tests.py` when you change how suites are chosen. A new `tests/test_*.py` file is in the daily run
+  automatically; no list to edit.
 - The workflow also has a **must-run** loop of `suite:module[:symbol]` pairs. Add a pair when a suite must never be
   silently skipped: `suite` is the test file name without `.py`, `module` is the feature's module file, and
   `symbol` (optional) is a word that exists in that module only when this feature does. A branch lacking the
