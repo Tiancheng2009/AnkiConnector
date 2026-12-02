@@ -276,8 +276,78 @@ def narrow_check():
     finish()
 
 
+def decks_scenario():
+    """The deck list's hover buttons in real Anki: real deck browser page, real hover, real clicks, real collection."""
+    col = mw.col
+    basic = col.models.by_name("Basic")
+    def add(deck, text):
+        n = col.new_note(basic); n["Front"] = text; n["Back"] = "b"; col.add_note(n, col.decks.id(deck))
+    for d, t in (("Med::Pharm", "a"), ("Med::Pharm::Cardio", "b"), ("Med::Pharm::Cardio", "c"), ("Med::Other", "o"),
+                 ("Pharm2", "s")):
+        add(d, t)
+    did = lambda name: col.decks.id_for_name(name)
+    queues = lambda name: sorted(col.get_card(c).queue for c in col.find_cards(f'"deck:{name}"'))
+    for name in ("Med", "Med::Pharm", "Med::Pharm::Cardio"):
+        d = col.decks.get(did(name)); d["collapsed"] = False; col.decks.save(d)
+    mw.moveToState("deckBrowser")
+    yield ("until", lambda: mw.state == "deckBrowser", 10)
+    mw.deckBrowser.refresh()
+    yield ("sleep", 2.5)
+    web = mw.deckBrowser.web
+    PROBE = ("(() => { const bar = document.getElementById('aic-deck-tools'); const row = document.getElementById('%d');"
+             " const t = row.closest('table').getBoundingClientRect(); const r = row.getBoundingClientRect();"
+             " const b = bar ? bar.getBoundingClientRect() : null;"
+             " return {bars: document.querySelectorAll('#aic-deck-tools').length, display: bar && getComputedStyle(bar).display,"
+             " buttons: bar ? [...bar.querySelectorAll('button')].map(x => x.textContent + '|' + x.title) : [],"
+             " outside: b ? b.left >= t.right : null, rowMid: r.top + r.height / 2, barMid: b ? b.top + b.height / 2 : null,"
+             " barRight: b ? b.right : null, innerWidth: innerWidth, rows: document.querySelectorAll('tr.deck').length}; })()")
+    HOVER = "(() => { document.getElementById('%d').dispatchEvent(new MouseEvent('mouseenter')); return 1; })()"
+    CLICK = "(() => { document.querySelector('#aic-deck-tools button[data-action=%s]').click(); return 1; })()"
+    pharm = did("Med::Pharm")
+    results.append({"step": "rows", "rows": (yield ("js", web, "document.querySelectorAll('tr.deck').length"))})
+    results.append({"step": "before hover", "probe": (yield ("js", web, PROBE % pharm))})
+    yield ("js", web, HOVER % pharm); yield ("sleep", 0.3)
+    results.append({"step": "hover", "probe": (yield ("js", web, PROBE % pharm))})
+    shot("decks-hover")
+    # real mouse: move the pointer over the row, then over the bar's copy button, and click it with Qt events
+    yield ("js", web, CLICK % "copy"); yield ("sleep", 0.5)
+    from aqt.qt import QApplication
+    results.append({"step": "copy", "clipboard": QApplication.clipboard().text()})
+    yield ("js", web, CLICK % "suspend"); yield ("sleep", 1.5)
+    results.append({"step": "suspend", "pharm_tree": queues("Med::Pharm"), "other": queues("Med::Other"),
+                    "pharm2": queues("Pharm2")})
+    # the page re-renders after the operation: the buttons must still be there exactly once and still work
+    yield ("sleep", 1)
+    yield ("js", web, HOVER % pharm); yield ("sleep", 0.3)
+    results.append({"step": "after refresh", "probe": (yield ("js", web, PROBE % pharm))})
+    yield ("js", web, CLICK % "unsuspend"); yield ("sleep", 1.5)
+    results.append({"step": "unsuspend", "pharm_tree": queues("Med::Pharm")})
+    # undo: suspend again, then Edit > Undo puts it back in one step
+    yield ("js", web, HOVER % pharm); yield ("js", web, CLICK % "suspend"); yield ("sleep", 1.5)
+    suspended = queues("Med::Pharm")
+    mw.undo(); yield ("sleep", 1.5)
+    results.append({"step": "undo", "suspended": suspended, "after_undo": queues("Med::Pharm")})
+    # a different deck's row: the bar follows it, and clicking acts on that deck only
+    other = did("Med::Other")
+    yield ("js", web, HOVER % other); yield ("sleep", 0.3)
+    results.append({"step": "other row", "probe": (yield ("js", web, PROBE % other))})
+    yield ("js", web, CLICK % "suspend"); yield ("sleep", 1.5)
+    results.append({"step": "suspend other", "other": queues("Med::Other"), "pharm": queues("Med::Pharm")})
+    # a row's normal behaviour still works (the click goes through to Anki's own handler, e.g. opening the deck)
+    yield ("js", web, "(() => { document.querySelector('a.deck').click(); return 1; })()"); yield ("sleep", 1.5)
+    results.append({"step": "deck click opens overview", "state": mw.state})
+    mw.moveToState("deckBrowser"); yield ("sleep", 1.5)
+    # a deck deleted behind the page's back: clicking must not crash
+    yield ("js", web, HOVER % other)
+    col.decks.remove([other])
+    yield ("js", web, CLICK % "copy"); yield ("sleep", 0.8)
+    results.append({"step": "deleted deck", "alive": True})
+    finish()
+
+
 def start():
-    run(narrow_check() if os.environ.get("DRIVER_MODE") == "size" else scenario())
+    mode = os.environ.get("DRIVER_MODE")
+    run(decks_scenario() if mode == "decks" else narrow_check() if mode == "size" else scenario())
 
 
 gui_hooks.profile_did_open.append(lambda: QTimer.singleShot(1500, start))

@@ -21,6 +21,7 @@ BUTTONS = [  # (action, symbol, tooltip)
 
 DECK_JS = """
 <style>
+body { padding-right: 84px; box-sizing: border-box; }  /* room for the buttons beside the table */
 #aic-deck-tools { position: absolute; display: none; gap: 2px; z-index: 50; align-items: center; }
 #aic-deck-tools button { all: unset; cursor: pointer; font-size: 15px; line-height: 1; padding: 3px 4px;
   border-radius: 5px; }
