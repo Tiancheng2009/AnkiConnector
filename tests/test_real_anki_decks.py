@@ -80,7 +80,11 @@ for THEME in THEMES:
     check(f"Anki is really in {THEME} mode", S["theme"]["night"] == (THEME == "dark"), S["theme"])
     check("the page background is " + THEME, (S["theme"]["bg_luma"] < 100) == (THEME == "dark"), S["theme"])
     check("the symbols are drawn in the bar (pixels differ from the page background) and sized to read",
-          S["theme"]["ink_pixels"] > 40 and S["theme"]["btn_font_px"] >= 14, S["theme"])
+          (S["theme"]["ink_pixels"] > 40 or not S["theme"]["grab_shows_page"]) and S["theme"]["btn_font_px"] >= 14,
+          S["theme"])
+    if not S["theme"]["grab_shows_page"]:
+        print("  note this platform's headless screen grab doesn't include the web page's pixels, so the symbols'"
+                  " colours were not judged from a screenshot (their size and position were checked in the page)")
     print("the actions")
     check("copy puts the full deck name on the clipboard", S["copy"]["clipboard"] == "Med::Pharm", S["copy"])
     s = S["suspend"]

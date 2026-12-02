@@ -325,6 +325,11 @@ def decks_scenario():
     off = web.mapTo(mw, QPoint(0, 0))
     img = mw.grab().toImage(); x, y, w, h = [int(v) for v in t["bar"]]; x += off.x(); y += off.y()
     bgc = img.pixelColor(x + w + 20, y + h // 2)
+    # Some platforms' headless screen grab (macOS) returns the window without the web page's pixels; then colours
+    # can't be judged from it. Detect that by the page background not matching what the page says it is.
+    bg = t["bg"]
+    t["grab_shows_page"] = abs(bgc.red() - bg[0]) + abs(bgc.green() - bg[1]) + abs(bgc.blue() - bg[2]) <= 30
+    t["grab_bg"] = [bgc.red(), bgc.green(), bgc.blue()]
     ink = 0
     for yy in range(y, y + h):
         for xx in range(x, x + w):
