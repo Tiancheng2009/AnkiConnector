@@ -339,6 +339,8 @@ def decks_scenario():
             if abs(c.red() - bgc.red()) + abs(c.green() - bgc.green()) + abs(c.blue() - bgc.blue()) > 60:
                 ink += 1
     t["ink_pixels"] = ink
+    t["grab_info"] = {"size": [img.width(), img.height()], "dpr": ratio, "bar_px": [x, y, w, h], "off": [off.x(), off.y()]}
+    img.save(os.path.join(OUT, "grab-" + ("dark" if theme_manager.night_mode else "light") + ".png")); 
     # real mouse: move the pointer over the row, then over the bar's copy button, and click it with Qt events
     yield ("js", web, CLICK % "copy"); yield ("sleep", 0.5)
     from aqt.qt import QApplication

@@ -3,7 +3,7 @@ browser page, the add-on installed from the release package (scripts/package.py)
 a real collection, Edit > Undo. A test-only add-on (tests/real_anki_driver/, DRIVER_MODE=decks) does the clicking and
 records what happened. Offline. Needs `pip install aqt==<Anki version>` and, on Linux, libegl1, libnss3, libxkbfile1.
 Run from the repo root."""
-import json, os, shutil, subprocess, sys, tempfile, zipfile
+import glob, json, os, shutil, subprocess, sys, tempfile, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ok = fail = 0
@@ -104,6 +104,11 @@ for THEME in THEMES:
     check("clicking a button for a deck deleted meanwhile does not crash", S["deleted deck"]["alive"] and "Traceback" not in log, log[-1500:])
 
 
+if os.environ.get("SHOTS_DIR"):  # CI uploads these so a platform's screenshots can be looked at
+    os.makedirs(os.environ["SHOTS_DIR"], exist_ok=True)
+    for t_ in THEMES:
+        for f_ in glob.glob(os.path.join(work, "out-" + t_, "*.png")):
+            shutil.copy(f_, os.path.join(os.environ["SHOTS_DIR"], os.path.basename(f_)))
 if os.environ.get("KEEP_WORK"): print("kept", work)
 else: shutil.rmtree(work, ignore_errors=True)
 print(f"\n{ok} passed, {fail} failed")

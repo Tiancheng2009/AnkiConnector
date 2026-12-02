@@ -183,6 +183,7 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
           PYTHONUTF8: "1"
+          SHOTS_DIR: shots
         run: |
           status=0
           # Only suites this branch has (tests travel with their feature, so main/beta-dev aren't failed for lacking one).
@@ -193,3 +194,12 @@ jobs:
             echo "::endgroup::"
           done
           exit $status
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck-shots-${{ matrix.os }}-${{ matrix.ref }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
