@@ -55,7 +55,7 @@ import re
 import threading
 from typing import Any, Callable
 
-from . import anking_concept, anking_embed
+from . import anking_concept, anking_embed, anking_feedback
 
 BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anking_bundle")
 INDEX_FILE = os.path.join(BUNDLE_DIR, "anking_index.bin.gz")
@@ -315,6 +315,12 @@ def apply_cutoffs(found: dict, in_subdeck: set[int], new_cutoff: float, subdeck_
             "min_score": new_cutoff, "subdeck_min_score": subdeck_cutoff}
 
 
+def notes_in_target(col: Any, source_deck: str, anking: list[str], note_ids: list[int]) -> set[int]:
+    """The AnKing notes that already have a card in the target subdeck ("<AnKing deck>::<source deck>"): moving them
+    would change nothing, so their rows are hidden (or greyed out and disabled, by the Advanced option)."""
+    return landing_notes(col, {"move": {}}, anking, source_deck, note_ids) if note_ids else set()
+
+
 def ticked_by_default(found: dict, score: float) -> bool:
     """Does a match already in another subdeck start ticked in the Move to subdeck column? With SapBERT, when it scores
     at or above the subdeck cutoff; offline scores aren't on SapBERT's scale, so offline matches start unticked."""
@@ -358,6 +364,31 @@ def _sapbert_service() -> Callable[[], tuple[str, str]] | None:
         return f"{relay}/u/{state['id']}/agent/sapbert", state["secret"]
 
     return through_relay
+
+
+def _feedback_poster() -> Callable[[str], None] | None:
+    """How to send the weekly feedback batch (anking_feedback.py) to this install's relay, or None when sapbert_url
+    isn't "relay". Call the result off the main thread; it raises when the relay refuses."""
+    service = _sapbert_service()
+    try:
+        from aqt import mw
+
+        config = mw.addonManager.getConfig(__name__.split(".")[0]) or {}
+    except Exception:  # noqa: BLE001
+        return None
+    if service is None or str(config.get("sapbert_url") or "").strip().lower() != "relay":
+        return None
+
+    def post(body: str) -> None:
+        import requests  # bundled with Anki
+
+        url, secret = service()
+        r = requests.post(url.removesuffix("/sapbert") + "/anking-feedback", data=body.encode("utf-8"),
+                          headers={"authorization": f"Bearer {secret}", "content-type": "application/x-ndjson"},
+                          timeout=60)
+        r.raise_for_status()
+
+    return post
 
 
 def _anking_all(col: Any, deck_ids: list[int]) -> dict[int, str]:
@@ -469,6 +500,7 @@ def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
     count: collections.Counter = collections.Counter(n for picks in per_card for n in set(picks))
     return {n: k for n, k in count.items() if k >= 2}
 SAME_CARD_TIP = "Another AnKing match for the note above."
+IN_TARGET_TIP = "Already in the subdeck it would move to: nothing to do."
 CUTOFFS_OFFLINE_NOTE = "These cut-offs apply to online matching only; offline matches use their own checks."
 
 
@@ -1114,7 +1146,7 @@ def _deck_picker(names: list[str]):
 
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QColor, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
+    from aqt.qt import (QAbstractItemView, QCheckBox, QColor, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
                         QFormLayout, QLabel, QProgressBar, QPushButton, Qt,
                         QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning
@@ -1243,6 +1275,10 @@ def show_window() -> None:
     cutoffs_note.setStyleSheet("color: gray")
     cutoffs_note.hide()
     form.addRow(cutoffs_note)
+    show_done = QCheckBox("Show matches already in the target subdeck (greyed out, disabled)")
+    show_done.setObjectName("show_in_target")
+    show_done.setToolTip("Off: an AnKing note that is already in the subdeck it would move to gets no row at all.")
+    form.addRow(show_done)
     advanced_panel.hide()
     layout.addWidget(advanced_panel)
 
@@ -1260,6 +1296,8 @@ def show_window() -> None:
             show_results(*last)
     new_cutoff.valueChanged.connect(cutoff_changed)
     sub_cutoff.valueChanged.connect(cutoff_changed)
+    show_done.toggled.connect(lambda _on: state.get("last_args") and not state["running"]
+                              and show_results(*state["last_args"]))
 
     def fill_table(rows: list[tuple[str, ...]]) -> None:
         table.blockSignals(True)
@@ -1269,6 +1307,11 @@ def show_window() -> None:
                 item = QTableWidgetItem(value)
                 if c < 2:
                     item.setToolTip(value)
+                done = state["row_notes"][r] in state.get("in_target", set())
+                if done:                              # already in the target subdeck: greyed out, disabled
+                    item.setFlags(Qt.ItemFlag.NoItemFlags)
+                    item.setForeground(QColor(150, 150, 150))
+                    item.setToolTip(IN_TARGET_TIP)
                 if r > 0 and not row[0] and state["row_notes"][r] is not None:   # another match of the card above
                     item.setBackground(QColor(128, 128, 128, 40))
                     if c == 0:
@@ -1287,13 +1330,13 @@ def show_window() -> None:
                 if locked:
                     box.setToolTip(LOCKED_MOVE_TIP.format(n=shared))
             else:
-                box.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                box.setFlags(Qt.ItemFlag.NoItemFlags if done else Qt.ItemFlag.ItemIsEnabled)
             if shared:                               # an AnKing note shared by 2+ of your notes: an empty Lock box
                 lock.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
                 lock.setCheckState(Qt.CheckState.Checked if locked else Qt.CheckState.Unchecked)
                 lock.setToolTip(LOCK_TIP.format(n=shared))
             else:
-                lock.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                lock.setFlags(Qt.ItemFlag.NoItemFlags if done else Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS), box)
             table.setItem(r, len(COLUMNS) + 1, lock)
         # Row numbers count your notes, not matches: a note's extra matches get no number of their own.
@@ -1356,8 +1399,17 @@ def show_window() -> None:
             for n in picks:
                 sc_n = float((info.get(n) or {}).get("score") or 0)
                 best_score[n] = max(best_score.get(n, sc_n), sc_n)
+        try:
+            in_target = notes_in_target(mw.col, state["deck"], anking, state["present"])
+        except Exception:  # noqa: BLE001 - hide nothing rather than crash
+            in_target = set()
+        state["in_target"] = in_target if show_done.isChecked() else set()
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
+            if picks and not show_done.isChecked():   # notes already in the target subdeck get no row
+                picks = [n for n in picks if n not in in_target]
+                if not picks:
+                    continue
             if picks:
                 info = {m["note_id"]: m for m in results[i]["matches"]}
                 for k, n in enumerate(picks):
@@ -1394,10 +1446,25 @@ def show_window() -> None:
         new_cutoff.setEnabled(state["cutoffs_apply"] and not state["running"])
         sub_cutoff.setEnabled(state["cutoffs_apply"] and not state["running"])
         cutoffs_note.setVisible(not state["cutoffs_apply"])
+        state["last_args"] = (nids, texts, answers, raw, lookup)
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
         state["shown"] = (texts, found, lookup)
+        state["unrecorded"] = (texts, found, lookup) if found.get("engine") == "sapbert" else None
         update_headline()
         move.setEnabled(bool(state["present"]) or bool(texts))
+
+    def record_try(judged: bool) -> None:
+        """Log this try for the weekly feedback batch (anking_feedback.py): once, with the boxes as they are now when
+        the user moved (judged), or with no judgement when they re-ran Find or closed the window. Never raises."""
+        pending, state["unrecorded"] = state.get("unrecorded"), None
+        if not pending:
+            return
+        try:
+            texts_, found_, lookup_ = pending
+            kept = ({n for n in state["present"]} - unticked_notes()) if judged else None
+            anking_feedback.append(anking_feedback.build_record(found_, texts_, lookup_, kept))
+        except Exception:  # noqa: BLE001 - feedback must never get in the way
+            pass
 
     def unticked_notes() -> set[int]:
         """The AnKing notes whose "Move to subdeck" box is unticked (on any of their rows)."""
@@ -1436,6 +1503,7 @@ def show_window() -> None:
     def run() -> None:
         if state["running"] or mw.col is None:
             return
+        record_try(False)
         deck = deck_box.currentText()          # also names the subdeck
         nids = _deck_note_ids(mw.col, deck)
         texts, answers = _note_parts(mw.col, nids)
@@ -1601,6 +1669,7 @@ def show_window() -> None:
                                                     defaultno=True))   # Enter never moves cards by accident
         if not confirm(move_text(plan)):
             return
+        record_try(True)
         moved = move_and_remember(mw.col, plan)
         _refresh_anki(mw)
         state["shown"] = None   # keep saying what was moved, even if a box is ticked afterwards
@@ -1626,6 +1695,14 @@ def show_window() -> None:
         mw.taskman.run_on_main(lambda: find.setEnabled(bool(anking) and not state["running"]))
 
     threading.Thread(target=load, name="aiconnector-anking-load", daemon=True).start()
+
+    def send_feedback() -> None:   # the weekly batch (Sundays); off the main thread, silent
+        post = _feedback_poster()
+        if post is not None:
+            anking_feedback.maybe_upload(post)
+
+    threading.Thread(target=send_feedback, name="aiconnector-anking-feedback", daemon=True).start()
     deck_changed()
     dialog.resize(940, 620)
     dialog.exec()
+    record_try(False)
