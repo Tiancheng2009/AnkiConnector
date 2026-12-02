@@ -324,6 +324,8 @@ def decks_scenario():
     from aqt.qt import QPoint
     off = web.mapTo(mw, QPoint(0, 0))
     img = mw.grab().toImage(); x, y, w, h = [int(v) for v in t["bar"]]; x += off.x(); y += off.y()
+    ratio = img.devicePixelRatio() or 1  # Retina screens (macOS): the grab has 2x the pixels
+    x, y, w, h = [int(round(v * ratio)) for v in (x, y, w, h)]
     bgc = img.pixelColor(x + w + 20, y + h // 2)
     # Some platforms' headless screen grab (macOS) returns the window without the web page's pixels; then colours
     # can't be judged from it. Detect that by the page background not matching what the page says it is.
