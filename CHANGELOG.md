@@ -4,6 +4,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
+  text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job
+  collects it, reports how many shown matches were wrong and what cutoff would fix it, refits the match chance, and
+  deletes the batches.
+
 ## 0.3.0
 
 - **The AI sidebar is now AGPL-3.0** (the rest stays MIT), to match Anki Terminator, which it's based on. Added

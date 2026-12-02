@@ -128,6 +128,8 @@ jobs:
           for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept \
                       test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
                       test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:best_score \
+                      test_anking_in_target:anking_finder:notes_in_target \
+                      test_anking_feedback:anking_finder:anking_feedback \
                       test_anking_scope:anking_scope; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue

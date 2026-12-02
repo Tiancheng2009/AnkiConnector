@@ -7,6 +7,9 @@
 //   Public (ChatGPT / Claude):  https://<relay>/u/<id>/...  and  /.well-known/<kind>/u/<id>/...
 //   Anki add-on:                POST /api/register  ->  {id, secret}
 //                               GET  /u/<id>/agent/connect  (WebSocket; requests go down it, answers come back)
+//                               POST /u/<id>/agent/anking-feedback  (the weekly batch of how the AnKing finder did, with the
+//                                    cards' text, kept privately until the Sunday job collects and deletes it; see
+//                                    anking_feedback.py. This is the one thing the relay stores besides addresses.)
 //                               POST /u/<id>/agent/sapbert/match  (SapBERT matching: passed to the SapBERT service
 //                                    with the relay's own SAPBERT_KEY, which the add-on never sees; see sapbert_server/)
 //                               POST /u/<id>/agent/sapbert/parse  (a lecture PDF for Docling on the same service, for
@@ -26,6 +29,9 @@ const MAX_BODY = 1_000_000;           // bytes, each way
 const PUBLIC_PER_MINUTE = 120;        // requests per install per minute from the internet
 const REGISTRATIONS_PER_HOUR = 10;    // new addresses per IP per hour
 const SAPBERT_PER_DAY = 400;          // SapBERT requests per install per day (100 cards each: ~40,000 cards)
+const FEEDBACK_MAX_BODY = 100_000;    // bytes per upload (a Durable Object value holds up to 128 KiB)
+const FEEDBACK_PER_DAY = 40;          // uploads per install per day
+const FEEDBACK_MAX_BATCHES = 5_000;   // stored at once, across installs; further uploads are refused until collected
 const SAPBERT_MAX_BODY = 2_000_000;   // bytes; a whole-AnKing request of 100 cards is ~30 KB
 const SAPBERT_TIMEOUT_MS = 300_000;   // a sleeping container has to start first
 const PARSE_MAX_BODY = 40 * 1024 * 1024;   // bytes; one lecture PDF (sapbert_server/docling_parse.py's limit)
@@ -105,6 +111,15 @@ export default {
       return json({ id, secret, base: `${url.origin}/u/${id}` }, 201);
     }
 
+    if (path === "/api/feedback" || path === "/api/feedback/ack") {   // the Sunday job (needs FEEDBACK_ADMIN_KEY)
+      const want = env.FEEDBACK_ADMIN_KEY || "";
+      const auth = request.headers.get("authorization") || "";
+      const given = auth.startsWith("Bearer ") ? await sha256(auth.slice(7)) : "";
+      if (!want || !timingSafeEqual(given, await sha256(want))) return json({ error: "not found" }, 404);
+      const stub = env.FEEDBACK.get(env.FEEDBACK.idFromName("all"));
+      return stub.fetch(new Request("https://feedback" + path, { method: request.method, body: request.body }));
+    }
+
     // OAuth discovery documents at the root, with the install's path appended (RFC 8414 / RFC 9728 style).
     let m = path.match(new RegExp(`^/\\.well-known/(oauth-protected-resource|oauth-authorization-server|openid-configuration)/u/(${ID_RE})(/.*)?$`));
     if (m) return forward(env, m[2], `/.well-known/${m[1]}${m[3] || ""}`, request);
@@ -160,6 +175,7 @@ export class Mailbox {
       const given = auth.startsWith("Bearer ") ? await sha256(auth.slice(7)) : "";
       if (!timingSafeEqual(given, secretHash)) return json({ error: "unauthorized" }, 401);
       if (inner === "/agent/sapbert/match") return this.sapbert(request);
+      if (inner === "/agent/anking-feedback") return this.feedback(request);
       if (inner === "/agent/sapbert/parse") return this.sapbert(request, "/parse");
       if (inner !== "/agent/connect") return json({ error: "not found" }, 404);
       if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
@@ -174,6 +190,22 @@ export class Mailbox {
       return new Response(null, { status: 101, webSocket: client });
     }
     return this.fromPublic(inner, request);
+  }
+
+  // The weekly feedback batch from the add-on: a daily limit, then into the shared Feedback store.
+  async feedback(request) {
+    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    const now = Date.now();
+    const hits = ((await this.state.storage.get("feedbackHits")) || []).filter((t) => now - t < 86_400_000);
+    if (hits.length >= FEEDBACK_PER_DAY) return json({ error: "feedback_limit" }, 429, { "retry-after": "3600" });
+    const body = await request.arrayBuffer();
+    if (body.byteLength > FEEDBACK_MAX_BODY) return json({ error: "request too large" }, 413);
+    if (!body.byteLength) return json({ error: "empty" }, 400);
+    hits.push(now);
+    await this.state.storage.put("feedbackHits", hits);
+    const stub = this.env.FEEDBACK.get(this.env.FEEDBACK.idFromName("all"));
+    const r = await stub.fetch(new Request("https://feedback/put", { method: "POST", body }));
+    return json({ ok: r.status === 201 }, r.status === 201 ? 201 : 503);
   }
 
   // SapBERT matching for this install's add-on: a daily limit, then on to the SapBERT service with the relay's key.
@@ -327,5 +359,32 @@ export class Limits {
     hits.push(now);
     await this.state.storage.put("hits", hits);
     return new Response("ok", { status: 200 });
+  }
+}
+
+// Where the weekly feedback batches wait for the Sunday job. Nothing here is tied to an install or an address.
+// GET /api/feedback -> up to 40 batches {key, body}; POST /api/feedback/ack {keys: [...]} deletes them.
+export class Feedback {
+  constructor(state) { this.state = state; }
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/put") {
+      const have = await this.state.storage.list({ prefix: "b:", limit: FEEDBACK_MAX_BATCHES });
+      if (have.size >= FEEDBACK_MAX_BATCHES) return new Response("full", { status: 507 });
+      await this.state.storage.put(`b:${String(Date.now()).padStart(15, "0")}:${randomId(6)}`, await request.text());
+      return new Response("stored", { status: 201 });
+    }
+    if (path === "/api/feedback" && request.method === "GET") {
+      const rows = await this.state.storage.list({ prefix: "b:", limit: 40 });
+      return json({ batches: [...rows].map(([key, body]) => ({ key, body })) });
+    }
+    if (path === "/api/feedback/ack" && request.method === "POST") {
+      let keys = [];
+      try { keys = (await request.json()).keys || []; } catch {}
+      keys = keys.filter((k) => typeof k === "string" && k.startsWith("b:")).slice(0, 128);
+      if (keys.length) await this.state.storage.delete(keys);
+      return json({ deleted: keys.length });
+    }
+    return json({ error: "not found" }, 404);
   }
 }

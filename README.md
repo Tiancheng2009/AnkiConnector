@@ -234,8 +234,11 @@ needs an internet connection: while Anki can't reach the matching service the me
      then reads each card together with its top AnKing matches, and the Score column is the **match chance**: how
      likely (0 to 1) the AnKing card tests the same fact as yours (about a minute for a 2,400-card deck). If the
      service can't run MedCPT, the match chance comes from SapBERT alone and the window says so. Your deck's card
-     text is sent to that service, which keeps nothing. Every match with a match chance of **0.15** and up is kept
-     (no limit per card). AnKing cards already in another AnKing subdeck are shown too, with a box in the **Move to
+     text is sent to that service, which keeps nothing.
+     To tune the match chance, each try is also logged on your computer (the matches' scores, the card and AnKing
+     text, and which matches you left ticked when you clicked Move to subdeck). On Sundays the log is sent to your
+     relay, which holds it only until the weekly tuning job collects and deletes it.
+     Every match with a match chance of **0.15** and up is kept (no limit per card). AnKing cards already in another AnKing subdeck are shown too, with a box in the **Move to
      subdeck** column: ticked from **0.50**, unticked below. Move to subdeck moves the ticked ones too; change the
      ticks as you like.
    - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so these
