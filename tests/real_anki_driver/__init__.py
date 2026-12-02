@@ -323,22 +323,29 @@ def decks_scenario():
     t = results[-1]
     from aqt.qt import QPoint
     off = web.mapTo(mw, QPoint(0, 0))
-    img = mw.grab().toImage(); x, y, w, h = [int(v) for v in t["bar"]]; x += off.x(); y += off.y()
-    ratio = img.devicePixelRatio() or 1  # Retina screens (macOS): the grab has 2x the pixels
-    x, y, w, h = [int(round(v * ratio)) for v in (x, y, w, h)]
-    bgc = img.pixelColor(x + w + 20, y + h // 2)
-    # Some platforms' headless screen grab (macOS) returns the window without the web page's pixels; then colours
-    # can't be judged from it. Detect that by the page background not matching what the page says it is.
     bg = t["bg"]
-    t["grab_shows_page"] = abs(bgc.red() - bg[0]) + abs(bgc.green() - bg[1]) + abs(bgc.blue() - bg[2]) <= 30
-    t["grab_bg"] = [bgc.red(), bgc.green(), bgc.blue()]
-    ink = 0
-    for yy in range(y, y + h):
-        for xx in range(x, x + w):
-            c = img.pixelColor(xx, yy)
-            if abs(c.red() - bgc.red()) + abs(c.green() - bgc.green()) + abs(c.blue() - bgc.blue()) > 60:
-                ink += 1
+    for attempt in range(10):
+        # Ask for a fresh frame each time: on macOS a headless grab can return the frame from before the hover was painted.
+        web.update(); web.repaint(); mw.repaint()
+        img = mw.grab().toImage(); x, y, w, h = [int(v) for v in t["bar"]]; x += off.x(); y += off.y()
+        ratio = img.devicePixelRatio() or 1  # Retina screens (macOS): the grab has 2x the pixels
+        x, y, w, h = [int(round(v * ratio)) for v in (x, y, w, h)]
+        bgc = img.pixelColor(x + w + 20, y + h // 2)
+        # Some platforms' headless grab returns the window without the web page's pixels; then colours can't be judged
+        # from it. Detect that by the page background not matching what the page says it is.
+        t["grab_shows_page"] = abs(bgc.red() - bg[0]) + abs(bgc.green() - bg[1]) + abs(bgc.blue() - bg[2]) <= 30
+        t["grab_bg"] = [bgc.red(), bgc.green(), bgc.blue()]
+        ink = 0
+        for yy in range(y, y + h):
+            for xx in range(x, x + w):
+                c = img.pixelColor(xx, yy)
+                if abs(c.red() - bgc.red()) + abs(c.green() - bgc.green()) + abs(c.blue() - bgc.blue()) > 60:
+                    ink += 1
+        if ink > 40:
+            break
+        yield ("sleep", 0.5)
     t["ink_pixels"] = ink
+    t["grab_attempts"] = attempt + 1
     t["grab_info"] = {"size": [img.width(), img.height()], "dpr": ratio, "bar_px": [x, y, w, h], "off": [off.x(), off.y()]}
     img.save(os.path.join(OUT, "grab-" + ("dark" if theme_manager.night_mode else "light") + ".png")); 
     # real mouse: move the pointer over the row, then over the bar's copy button, and click it with Qt events
