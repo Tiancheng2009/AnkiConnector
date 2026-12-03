@@ -45,7 +45,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Waits while the monthly code cleanup (a scheduled Claude task) holds its lock, so nothing else runs alongside it.
+  # Goes ahead after 330 min, or if the lock is stale or can't be read (scripts/cleanup_lock.py).
+  cleanup-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/cleanup_lock.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Wait for the monthly code cleanup to finish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/cleanup_lock.py wait --max-wait-minutes 330
+
   when:
+    needs: cleanup-lock
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.check.outputs.run }}
