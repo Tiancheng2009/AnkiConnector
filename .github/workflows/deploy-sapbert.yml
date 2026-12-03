@@ -105,6 +105,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
         run: |
+          # Stamped into the image and reported by /health ("build"), so the check below knows the new image is live.
+          echo "$GITHUB_SHA" > BUILD
           npm install --no-audit --no-fund --silent
           secrets="$RUNNER_TEMP/sapbert-secrets.json"
           (umask 077; jq -n --arg k "$SAPBERT_KEY" '{SAPBERT_KEY: $k}' > "$secrets")
@@ -133,11 +135,12 @@ jobs:
           done
           [ "$code" = "401" ] || { echo "::error::Without the key the service must refuse (got $code)."; exit 1; }
           # The worker names its container after the key, so this new key starts a fresh container. Until Cloudflare has
-          # rolled the new image out, that container can still be on the old one (no "cpus" in /health): wait for it.
+          # rolled the new image out, that container can still be on the old one: wait until /health reports this
+          # commit as its build (an older image reports another commit, or no build at all).
           for i in $(seq 1 40); do
             if out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" "$url/health"); then
               echo "$out"
-              if ! echo "$out" | jq -e 'has("cpus")' >/dev/null; then
+              if ! echo "$out" | jq -e --arg b "$GITHUB_SHA" '.build == $b' >/dev/null; then
                 echo "still the old image (Cloudflare is rolling the new one out); waiting"; sleep 30; continue
               fi
               echo "$out" | jq -e '.anking_notes > 0' >/dev/null || { echo "::error::Service has no AnKing index"; exit 1; }
@@ -174,7 +177,9 @@ jobs:
           reg=$(curl -fsS -X POST "$relay/api/register")
           id=$(echo "$reg" | jq -r .id); secret=$(echo "$reg" | jq -r .secret)
           echo "::add-mask::$secret"
-          for i in $(seq 1 6); do    # the relay's new secrets take a few seconds to reach every location
+          # The relay's new secrets can take a minute or two to reach every Cloudflare location: until then the service
+          # refuses the relay's old key (the relay answers 502 "unauthorized"). Hence 12 tries, 15 s apart.
+          for i in $(seq 1 12); do
             out=$(curl -sS --max-time 120 -H "Authorization: Bearer $secret" -H "content-type: application/json" \
               -d '{"queries": ["What is the mode of inheritance of Friedreich ataxia? Autosomal recessive"], "search": "anking", "top_k": 1}' \
               "$relay/u/$id/agent/sapbert/match" || true)
@@ -184,6 +189,11 @@ jobs:
             fi
             if echo "$out" | jq -e '.results[0][0][1] > 0.85' >/dev/null 2>&1; then
               echo "Through the relay: $(echo "$out" | jq -c '.results[0][0]')"
+              # The busy check (80% capacity) answers through the relay too: {"busy": false, "load": {...}}.
+              st=$(curl -sS --max-time 120 -H "Authorization: Bearer $secret" -H "content-type: application/json" \
+                -d '{"status": true, "job": "deploy-check"}' "$relay/u/$id/agent/sapbert/match" || true)
+              echo "$st" | jq -e '.busy | type == "boolean"' >/dev/null 2>&1 || { echo "::error::The busy check didn't answer through the relay: $(echo "$st" | head -c 200)"; exit 1; }
+              echo "Busy check: $(echo "$st" | jq -c .)"
               echo "SapBERT matching is on." >> "$GITHUB_STEP_SUMMARY"; exit 0
             fi
             echo "not yet: $(echo "$out" | jq -c '{error, message}' 2>/dev/null || echo "$out" | head -c 200)"; sleep 15

@@ -14,7 +14,7 @@ FROM python:3.12-slim
 RUN pip install --no-cache-dir onnxruntime==1.32.0 tokenizers==0.23.3 numpy==2.5.5
 COPY --from=export /model /app/model
 COPY --from=export /medcpt /app/medcpt
-COPY app.py /app/
+COPY app.py BUILD /app/
 COPY index/ /app/index/
 # THREADS = the container's vCPUs (wrangler.toml instance_type.vcpu): onnxruntime's own default counts the host's
 # cores, and extra threads on one vCPU cost ~20% more billed CPU and run slower. Change both together.
