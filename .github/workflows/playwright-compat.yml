@@ -1,0 +1,56 @@
+# Checks every day that the Playwright pinned in the workflows (playwright==X.Y.Z in daily-tests.yml,
+# watch-sidebar-sites.yml, biweekly-merge-sidebar.yml) still installs and starts Chromium on the runner GitHub is using
+# now (scripts/playwright_compat.py). The other workflows carry on with only a warning when Playwright's Chromium won't
+# install, so without this a runner image change could break the AI sidebar site check and tests/test_site_check.py
+# quietly. Here an incompatibility is a red run, and GitHub sends a notification.
+#
+# When it's red: run the playwright-compat-checker agent (.claude/agents/), whose report ends with
+# `HANDOFF: workflow-fixer "<Workflow>" — <reason>`; then run workflow-fixer on that workflow (CLAUDE.md).
+#
+# Also runs on a push to any branch except main that changes a Playwright pin or this check, so a pin bump is tested
+# before it's merged. Read-only: changes nothing in the repo.
+name: Playwright compatibility
+
+on:
+  schedule:
+    - cron: "41 11 * * *"   # daily, 11:41 UTC
+  workflow_dispatch:
+  push:
+    branches-ignore: ["main"]
+    paths: [".github/workflows/daily-tests.yml", ".github/workflows/watch-sidebar-sites.yml",
+            ".github/workflows/biweekly-merge-sidebar.yml", ".github/workflows/playwright-compat.yml",
+            "scripts/playwright_compat.py", "scripts/watch_sidebar_sites.py", "tests/test_site_check.py",
+            "tests/test_playwright_compat.py"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playwright-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # The same runner and Python as the workflows that install Playwright.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Check Playwright on this runner
+        run: python scripts/playwright_compat.py --json playwright-compat.json
+
+      - name: Keep the findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-compat
+          path: playwright-compat.json
+          if-no-files-found: ignore
+          retention-days: 14
