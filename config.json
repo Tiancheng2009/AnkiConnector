@@ -12,6 +12,7 @@
     "sidebar_ai": "chatgpt",
     "sidebar_prompt": "",
     "sidebar_show_when_reviewing": false,
+    "sidebar_keep_open": false,
     "sidebar_shortcut": "Ctrl+Shift+K",
     "sidebar_stay_signed_in": true,
     "sidebar_projects": {},

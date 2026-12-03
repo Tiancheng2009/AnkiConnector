@@ -367,6 +367,105 @@ pump(1.0)
 check("user's clipboard put back", QApplication.clipboard().text() == "the user's own clipboard",
       QApplication.clipboard().text())
 
+print("explain: afterwards the review screen keeps the keyboard, and the next key or click there closes the panel")
+from aqt.qt import QEvent, QKeyEvent, QMouseEvent, QPoint, QPointF
+def focus_in_reviewer():
+    f = QApplication.focusWidget()
+    return f is not None and (f is reviewer_web or reviewer_web.isAncestorOf(f))
+def press_key(key=Qt.Key.Key_Space, text=" ", mods=Qt.KeyboardModifier.NoModifier):
+    target = QApplication.focusWidget() or mw
+    for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        QApplication.sendEvent(target, QKeyEvent(kind, key, mods, text))
+def click(widget, pos=None):
+    pos = QPointF(pos or QPoint(5, 5))
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        QApplication.sendEvent(widget, QMouseEvent(kind, pos, widget.mapToGlobal(pos), Qt.MouseButton.LeftButton,
+                                                   Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+def view_target(view):
+    return view.focusProxy() or view
+mw.activateWindow(); pump(0.3)
+check("after Explain the keyboard is back on the review screen", focus_in_reviewer(), QApplication.focusWidget())
+check("the panel is still open to read the answer", dock.isVisible())
+press_key(Qt.Key.Key_Shift, "")
+pump(0.5)
+check("a modifier key alone (start of the Explain shortcut) doesn't close the panel", dock.isVisible())
+# A click in the panel's page (not in the chat box) gives the keyboard back to the review screen.
+dock.view.setFocus(); pump(0.1)
+js("(function(){document.activeElement && document.activeElement.blur(); return 1})()")
+click(view_target(dock.view), QPoint(5, 5))
+wait_until(focus_in_reviewer, 3)
+check("clicking in the panel leaves the keyboard with the review screen", focus_in_reviewer(), QApplication.focusWidget())
+check("clicking in the panel doesn't close it", dock.isVisible())
+# A click into the chat box keeps the keyboard there, for a follow-up question.
+dock.view.setFocus(); pump(0.1)
+_r = js("(function(){var b=document.getElementById('prompt-textarea'); b.focus(); var r=b.getBoundingClientRect();"
+       " return [Math.round(r.left+r.width/2), Math.round(r.top+r.height/2)]})()")
+click(view_target(dock.view), QPoint(*_r))
+pump(0.5)
+check("clicking into the chat box keeps the keyboard there (follow-up questions)", not focus_in_reviewer()
+      and dock.isVisible(), QApplication.focusWidget())
+press_key(Qt.Key.Key_A, "a")
+pump(0.5)
+check("typing in the chat box doesn't close the panel", dock.isVisible())
+js("(function(){var b=document.getElementById('prompt-textarea'); b.innerHTML=''; b.blur(); return 1})()")
+reviewer_web.setFocus(); pump(0.2)
+press_key()
+wait_until(lambda: not dock.isVisible(), 3)
+check("the next key on the review screen closes the panel", not dock.isVisible())
+check("and the review screen still has the keyboard", focus_in_reviewer(), QApplication.focusWidget())
+search()
+check("Explain opens the panel again", dock.isVisible() and len(js("window.sent")) == 2, js("window.sent"))
+click(view_target(reviewer_web))
+wait_until(lambda: not dock.isVisible(), 3)
+check("a click on the review screen closes the panel too", not dock.isVisible())
+dock.show(); pump(0.3)
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("opened by hand (not by Explain), a key doesn't close it", dock.isVisible())
+search()
+sidebar._keeper.armed = True
+dock.sender = "reading the card"   # as if that key was the Explain shortcut, starting a new Explain
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("a key that starts a new Explain doesn't close the panel", dock.isVisible())
+dock.sender = None; sidebar._keeper.armed = False
+config["sidebar_keep_open"] = True
+search()
+check("with Keep the sidebar open on, the keyboard still goes back to the review screen", focus_in_reviewer())
+reviewer_web.setFocus(); press_key(); pump(0.6)
+click(view_target(reviewer_web)); pump(0.6)
+check("with Keep the sidebar open on, keys and clicks on the review screen leave it open", dock.isVisible())
+config["sidebar_keep_open"] = "yes"
+check("only a real true turns Keep the sidebar open on", sidebar.keep_open() is False)
+config["sidebar_keep_open"] = False
+# A click in the panel that selects text (to copy part of the answer) keeps the keyboard in the panel.
+search()
+dock.view.setFocus(); pump(0.1)
+js("(function(){var p=document.createElement('p'); p.id='answer'; p.textContent='the answer to copy';"
+   " document.body.appendChild(p); document.activeElement && document.activeElement.blur(); return 1})()")
+click(view_target(dock.view), QPoint(5, 5))
+# The page selects the text right after the click, as a drag-select would (before the panel looks, 50 ms on).
+dock.view.page().runJavaScript("setTimeout(function(){var r=document.createRange();"
+                               " r.selectNodeContents(document.getElementById('answer'));"
+                               " var s=getSelection(); s.removeAllRanges(); s.addRange(r);}, 5)")
+pump(0.6)
+check("clicking to select text in the panel keeps the keyboard there (to copy it)", not focus_in_reviewer()
+      and dock.isVisible(), QApplication.focusWidget())
+js("(function(){getSelection().removeAllRanges(); var p=document.getElementById('answer'); p && p.remove();"
+   " return 1})()")
+# A key typed in another window (a dialog over Anki) doesn't close the panel.
+from aqt.qt import QDialog as _Dialog
+other = _Dialog(mw); other_box = QLineEdit(other); other.show(); other.activateWindow(); other_box.setFocus(); pump(0.2)
+press_key(Qt.Key.Key_A, "a"); pump(0.6)
+check("a key typed in another window doesn't close the panel", dock.isVisible(),
+      (QApplication.focusWidget(), other.isActiveWindow()))
+other.close(); other.deleteLater(); mw.activateWindow(); pump(0.2)
+# Closing the panel by hand ends the watch: opened again by hand, a key doesn't close it.
+check("still watching after Explain", sidebar._keeper.armed)
+dock.hide(); pump(0.1)
+check("closing the panel stops the watch", not sidebar._keeper.armed)
+dock.show(); pump(0.2)
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("so a key after reopening it by hand leaves it open", dock.isVisible())
+
 print("explain: images wait for upload")
 open_page(chat_page())
 show_card('Name this: <img src="heart%20diagram.png"><img src="second.jpg">')
@@ -411,6 +510,9 @@ sidebar.FIND_TRIES = 3
 search()
 check("explains to sign in", "sign in" in dock.status.text().lower() and "Gemini" in dock.status.text(),
       dock.status.text())
+check("a failed Explain doesn't start watching for the next key", not sidebar._keeper.armed)
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("so the panel stays open to show what went wrong", dock.isVisible())
 
 
 # ---------------------------------------------------------------- signing in safely
@@ -577,11 +679,17 @@ check("and takes it back once free", sidebar._menu_actions["send"].shortcut().to
 
 print("settings")
 from aqt.qt import QPlainTextEdit, QPushButton, QDialogButtonBox, QLabel
-check("the standard instructions ask for 3 things to look for on histology, lectures first, else the web (max 3)",
+check("the standard instructions ask for 3 things to look for on histology and at most 3 main points",
       "histology" in sidebar.DEFAULT_PROMPT and "3 main things to look for" in sidebar.DEFAULT_PROMPT
-      and "lecture PDFs" in sidebar.DEFAULT_PROMPT and "at most 3 big main points" in sidebar.DEFAULT_PROMPT)
+      and "at most 3 big main points" in sidebar.DEFAULT_PROMPT)
+check("the standard instructions no longer ask to put lecture PDFs first", "lecture" not in sidebar.DEFAULT_PROMPT.lower())
 config["sidebar_prompt"] = "Help me understand this Anki flashcard:"
 check("the old standard text is upgraded to the new one", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+config["sidebar_prompt"] = ("Explain this Anki flashcard.\n"
+    "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
+    "- Use my lecture PDFs as the source if you have them (in this project or chat), and say which lecture. "
+    "If they don't cover it, search the web and give at most 3 big main points.")
+check("the previous standard text (lecture PDFs first) is upgraded too", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
 config["sidebar_prompt"] = ""
 seen = {}
 def settings_dialog():
@@ -593,6 +701,10 @@ def fill_settings():
     d = settings_dialog()
     d.findChild(QComboBox).setCurrentIndex(1)  # Claude
     d.findChild(QCheckBox).setChecked(True)
+    seen["keep_open_box"] = [b for b in d.findChildren(QCheckBox) if b.text().startswith("Keep the sidebar open")]
+    seen["keep_open_was"] = [b.isChecked() for b in seen["keep_open_box"]]
+    for b in seen["keep_open_box"]:
+        b.setChecked(True)
     d.findChild(QLineEdit).setText("https://claude.ai.evil.example/project/abc")  # not Claude's own site
     save_button(d).click()
     app.processEvents()
@@ -610,6 +722,9 @@ check("Explain opens the project with the lecture PDFs",
       dock.site_url == "https://claude.ai/project/0193-histology", getattr(dock, "site_url", None))
 check("chats in that project count as the user's own",
       sidebar_sites.is_chat_page("https://claude.ai/project/0193-histology", "claude", sidebar.project_path("claude")))
+check("settings has a Keep the sidebar open box, off by default", len(seen.get("keep_open_box", [])) == 1
+      and seen.get("keep_open_was") == [False], seen.get("keep_open_was"))
+check("ticking it saves sidebar_keep_open", config.get("sidebar_keep_open") is True)
 check("settings saved", config["sidebar_ai"] == "claude" and config["sidebar_show_when_reviewing"] is True
       and config["sidebar_prompt"] == "Quiz me on this:", {k: v for k, v in config.items() if "sidebar" in k})
 check("sidebar switched to the chosen AI", dock.site_key == "claude" and dock.windowTitle() == "Claude",
@@ -636,6 +751,14 @@ check("menu tick follows the sidebar", sidebar._menu_actions["show"].isChecked()
 dock.hide()
 fake_toolbar.link_handlers[sidebar.TOOLBAR_CMD]()
 check("the toolbar's AI link opens the sidebar", dock.isVisible() and sidebar._menu_actions["show"].isChecked())
+mw.state = "review"; mw.activateWindow(); dock.view.setFocus(); pump(0.2)
+fake_toolbar.link_handlers[sidebar.TOOLBAR_CMD]()
+pump(0.2)
+check("clicking the toolbar's AI link again closes the sidebar", not dock.isVisible()
+      and not sidebar._menu_actions["show"].isChecked())
+check("and the review screen gets the keyboard back", focus_in_reviewer(), QApplication.focusWidget())
+fake_toolbar.link_handlers[sidebar.TOOLBAR_CMD]()
+check("and a third click opens it again", dock.isVisible())
 check("the add-on never downloads its site list (fixes ship in releases)",
       not hasattr(sidebar_sites, "fetch_latest") and "urlopen" not in open(sidebar_sites.__file__).read()
       and "urlopen" not in open(sidebar.__file__).read())

@@ -4,6 +4,14 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: Anki keeps the keyboard after Explain.** Once the card is sent, Space, 1–4 and the other review keys
+  work right away, and the next key or click on the review screen closes the sidebar. Clicking in the sidebar to read
+  doesn't take the keyboard (clicking its chat box does, for follow-up questions). A new setting, **Keep the sidebar
+  open after Explain**, leaves it open instead. The **AI** link in the top toolbar now closes the sidebar too when
+  it's open.
+- **AI sidebar: Explain no longer asks the AI to use lecture PDFs first.** It asks for the histology clues and at most
+  3 big main points.
+
 - **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
   text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job
   collects it, reports how many shown matches were wrong and what cutoff would fix it, refits the match chance, and

@@ -72,13 +72,15 @@ bottom of the review screen that asks the AI about the front of the card you're 
 
 - **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
 - **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions: for a
-  histology image or diagram, the 3 main things to look for; use your lecture PDFs if the AI has them (and say which
-  lecture), otherwise search the web for at most 3 big main points.
+  histology image or diagram, the 3 main things to look for; then at most 3 big main points.
 - **sidebar_projects** – your project with your lecture PDFs, per AI, e.g.
   `{"claude": "https://claude.ai/project/..."}` (a ChatGPT project, Claude project or Gemini Gem address). Explain
   opens it. Easiest to set in **AI sidebar settings...**.
 - **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Explain. `true`:
   it also opens whenever you start reviewing.
+- **sidebar_keep_open** – `false` (default): after Explain, the keyboard goes back to the review screen and the next
+  key or click there (Space for the answer, an answer button, the next card) closes the sidebar. `true`: the sidebar
+  stays open until you close it (the keyboard still goes back to the review screen).
 - **sidebar_stay_signed_in** – `true` (default): the AI's sign-in cookie is kept (in a private folder) so you
   stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
   **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in at any time.

@@ -339,14 +339,19 @@ toolbar (after Sync) that opens the sidebar. The AIConnector menu has one shortc
 3. The first time, sign in to the AI inside the panel. It remembers you after that.
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
-press Explain. Close it with its **×** or untick **Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you
-start reviewing, tick that box in the settings.
+press Explain. Close it with its **×**, by clicking the **AI** link in the top toolbar again, or by unticking
+**Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you start reviewing, tick that box in the
+settings.
+
+After Explain, your keyboard stays on the card: Space, 1–4 and Anki's other keys keep working. The next key or click
+on the review screen (showing the answer, answering, moving to the next card) closes the panel. Clicking in the panel
+to read or scroll doesn't take the keyboard away from the card; clicking in its chat box does, so you can type a
+follow-up question. To keep the panel open instead, tick **Keep the sidebar open after Explain** in the settings.
 
 **What Explain asks for** (you can change it in the settings):
 
 - For a **histology** image or diagram: the **3 main things to look for** to recognise it.
-- **Your lecture PDFs first:** the answer uses your lectures when they cover the card, and says which lecture.
-  Otherwise the AI searches the web and gives **at most 3 big main points**.
+- **At most 3 big main points.**
 - If the card's deck or tags mention histology, the AI is told so.
 
 **Your lecture PDFs:** upload them once to a ChatGPT project, a Claude project or a Gemini Gem, then paste its
