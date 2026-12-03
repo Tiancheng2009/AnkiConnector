@@ -1,17 +1,18 @@
-"""The SapBERT service split into two Cloudflare containers (matching and Docling), sized to cut cost.
+"""The SapBERT service, sized to cut cost, with one Cloudflare container that only ever gets text.
 
-Checks, offline and without the models:
+Lecture PDFs are read on the user's computer now (anking_pdf.py), so the Docling container is gone. Checks, offline
+and without the models:
   - app.py: usable_cpus() (CPU affinity capped by the cgroup cpu.max quota), model_threads() (THREADS, else usable
-    CPUs), memory_mb() (peak RSS, cgroup memory.max), the new /health fields, the parse-only handler (embed=None:
-    /match is 409, parser true), the match-only handler, and main() picking what to load by SAPBERT_ROLE;
-  - docling_parse.threads();
-  - wrangler.toml: two container classes with custom sizes that meet Cloudflare's 3 GiB-per-vCPU rule, the DOCLING
-    binding and migration v2; each Dockerfile's THREADS matches its container's vcpu; the matching image has no
-    Docling/torch at runtime;
-  - worker/index.js routing, run in Node with a stand-in @cloudflare/containers that records which container and
-    instance got each request (skipped if Node isn't installed);
-  - the deploy workflow's checks: its jq health checks and its 150-page test PDF.
-Needs numpy (reportlab for the PDF check). Run from the repo root."""
+    CPUs), memory_mb() (peak RSS, cgroup memory.max), the /health fields (cpus, memory_mb; no parser/role any more),
+    /match answering and /parse gone (404), main() loading SapBERT, the index and MedCPT (no SAPBERT_ROLE);
+  - no Docling anywhere in sapbert_server (no docling_parse.py, no Dockerfile.docling, nothing in the code);
+  - wrangler.toml: one container class with a custom size that meets Cloudflare's 3 GiB-per-vCPU rule, the SAPBERT
+    binding only, and migration v3 deleting DoclingContainer; the Dockerfile's THREADS matches its vcpu;
+  - worker/index.js routing, run in Node with a stand-in @cloudflare/containers: only POST /match and GET /health
+    reach the container (skipped if Node isn't installed);
+  - the deploy workflow: its jq health checks, waiting while /health comes from the old image (no "cpus"), and the
+    step retiring the Docling container before the deploy.
+Needs numpy. Run from the repo root."""
 import hashlib
 import importlib.util
 import io
@@ -42,7 +43,6 @@ def load(name, path):
 
 
 app = load("sapbert_app_split", "sapbert_server/app.py")
-dp = load("docling_parse_split", "sapbert_server/docling_parse.py")
 
 ok = fail = 0
 
@@ -183,14 +183,15 @@ def post(url, data, ctype="application/json", key=""):
 BODY = json.dumps({"queries": ["digoxin inhibits na k atpase"],
                    "candidates": ["digoxin inhibits the na k atpase pump", "krebs cycle"]}).encode()
 
-print("== /health: role, CPUs and memory")
+print("== /health: CPUs and memory (no parser, no role)")
 with Env(THREADS="1"):
-    srv, url = serve(app.make_handler(fake_embed, "", role="match"))
+    srv, url = serve(app.make_handler(fake_embed, ""))
     h = get(url + "/health")
     srv.shutdown()
 check("health keeps the old fields", h.get("ok") is True and h.get("model") == app.MODEL_NAME
-      and h.get("anking_notes") == 0 and h.get("reranker") == "" and h.get("parser") is False, h)
-check("health says the role", h.get("role") == "match", h)
+      and h.get("anking_notes") == 0 and h.get("reranker") == "", h)
+check("health no longer says parser or role (there's one container, matching only)",
+      "parser" not in h and "role" not in h, h)
 cpus = h.get("cpus") or {}
 check("health: cpus.seen / usable / threads are numbers", all(isinstance(cpus.get(k), int) for k in
                                                                ("seen", "usable", "threads")), cpus)
@@ -199,53 +200,27 @@ check("health: cpus.threads follows THREADS, usable <= seen", cpus.get("threads"
 mem = h.get("memory_mb") or {}
 check("health: memory_mb.peak and .limit are numbers, peak > 0",
       isinstance(mem.get("peak"), int) and isinstance(mem.get("limit"), int) and mem["peak"] > 0, mem)
-srv, url = serve(app.make_handler(fake_embed, ""))
-check("role defaults to \"all\"", get(url + "/health").get("role") == "all")
-srv.shutdown()
 
-print("== parse-only container (embed=None)")
-parsed = []
-
-
-def fake_parse(data, name):
-    parsed.append((data, name))
-    return {"model": "Docling test", "pages": 1, "items": [{"page": 1, "label": "title", "level": 0, "text": "Renal"}]}
-
-
-srv, url = serve(app.make_handler(None, "k", None, None, fake_parse, role="parse"))
-h = get(url + "/health")
-check("health: parser true, no matcher (model \"\"), role parse",
-      h.get("parser") is True and h.get("model") == "" and h.get("role") == "parse" and h.get("reranker") == "", h)
-code, res = post(url + "/match", BODY, key="k")
-check("/match answers 409 (matching is on the other container)", code == 409 and "PDF" in res.get("error", ""),
-      (code, res))
-code, res = post(url + "/match", BODY)
-check("/match without the key is still 401", code == 401, code)
-code, res = post(url + "/parse", b"%PDF-1.4 test", "application/pdf", key="k")
-check("/parse works", code == 200 and res.get("pages") == 1 and parsed and parsed[-1][0] == b"%PDF-1.4 test",
-      (code, res))
-srv.shutdown()
-try:
-    app.match(json.loads(BODY), None)
-    check("match() with no embedder raises NoMatcher", False)
-except app.NoMatcher:
-    check("match() with no embedder raises NoMatcher", True)
-
-print("== match-only container (no Docling)")
-srv, url = serve(app.make_handler(fake_embed, "k", None, None, None, role="match"))
-h = get(url + "/health")
-check("health: parser false, matcher present, role match",
-      h.get("parser") is False and h.get("model") == app.MODEL_NAME and h.get("role") == "match", h)
+print("== the handler: /match only, no /parse")
+check("make_handler(embed, key, index=None, cross=None): no parse_pdf or role parameter",
+      list(__import__("inspect").signature(app.make_handler).parameters) == ["embed", "key", "index", "cross"])
+srv, url = serve(app.make_handler(fake_embed, "k"))
 code, res = post(url + "/match", BODY, key="k")
 check("/match answers", code == 200 and res["results"][0][0][0] == 0, (code, res))
-code, res = post(url + "/parse", b"%PDF-1.4", "application/pdf", key="k")
-check("/parse answers 409 (no Docling here)", code == 409, code)
+code, res = post(url + "/match", BODY)
+check("/match without the key is 401", code == 401, code)
+code, res = post(url + "/parse", b"%PDF-1.4 test", "application/pdf", key="k")
+check("/parse is gone: 404 (PDFs are read on the user's computer)", code == 404, (code, res))
+code, res = post(url + "/parse", b"%PDF-1.4 test", "application/pdf")
+check("/parse without the key: 404 too, nothing read", code == 404, code)
 srv.shutdown()
+for gone in ("NoParser", "NoMatcher", "MAX_PDF_BYTES"):
+    check(f"app.py has no {gone} any more", not hasattr(app, gone))
 
-print("== main(): SAPBERT_ROLE picks what loads")
+print("== main(): always loads SapBERT, the index and MedCPT")
 
 
-def run_main(role):
+def run_main(role=None):
     seen = {"embedder": 0, "index": 0, "handler": None}
 
     class FakeEmbedder:
@@ -268,9 +243,9 @@ def run_main(role):
         seen["index"] += 1
         return None
 
-    def rec_handler(embed, key, index=None, cross=None, parse_pdf=None, role="all"):
-        seen["args"] = (embed, parse_pdf, role)
-        return orig[3](embed, key, index, cross, parse_pdf, role)
+    def rec_handler(*args, **kw):
+        seen["args"] = (args, kw)
+        return orig[3](*args, **kw)
 
     app.Embedder, app.ThreadingHTTPServer, app.make_handler = FakeEmbedder, FakeServer, rec_handler
     app.AnkingIndex.load = staticmethod(fake_load)
@@ -280,72 +255,62 @@ def run_main(role):
         with Env(SAPBERT_ROLE=role, MEDCPT_DIR=tempfile.gettempdir() + "/no-medcpt-here"):
             sys.stdout = out
             app.main()
-        return seen, None
+        return seen, None, out.getvalue()
     except SystemExit as e:
-        return seen, e
+        return seen, e, out.getvalue()
     finally:
         sys.stdout = old_stdout
         app.Embedder, app.AnkingIndex.load, app.ThreadingHTTPServer, app.make_handler = orig
 
 
-s, err = run_main("parse")
-check("parse: no SapBERT model or index is loaded", err is None and s["embedder"] == 0 and s["index"] == 0
-      and s["args"][0] is None and s["args"][2] == "parse", (s, err))
-s, err = run_main("match")
-check("match: SapBERT loads, Docling is never looked for", err is None and s["embedder"] == 1
-      and s["args"][1] is None and s["args"][2] == "match", (s, err))
-s, err = run_main(" MATCH ")
-check("role is trimmed and case-insensitive", err is None and s["args"][2] == "match", (s, err))
-s, err = run_main("")
-check("unset role = all", err is None and s["embedder"] == 1 and s["args"][2] == "all", (s, err))
-s, err = run_main("bogus")
-check("an unknown role stops the server with a clear message", err is not None and "SAPBERT_ROLE" in str(err), err)
+s, err, out = run_main()
+check("main(): SapBERT and the index load, the handler gets (embed, key, index, cross)",
+      err is None and s["embedder"] == 1 and s["index"] == 1 and len(s["args"][0]) == 4 and not s["args"][1], (s, err))
+check("main() prints no PDF reader", "PDF" not in out and "Docling" not in out, out)
+s, err, _ = run_main("parse")
+check("a leftover SAPBERT_ROLE is ignored (no role any more): still loads the matcher", err is None
+      and s["embedder"] == 1, (s, err))
 
-print("== docling_parse.threads()")
-for env, want, label in (({"THREADS": "2", "OMP_NUM_THREADS": "4"}, 2, "THREADS first"),
-                         ({"THREADS": None, "OMP_NUM_THREADS": "4"}, 4, "then OMP_NUM_THREADS"),
-                         ({"THREADS": "x", "OMP_NUM_THREADS": "3"}, 3, "invalid THREADS -> OMP_NUM_THREADS"),
-                         ({"THREADS": "0", "OMP_NUM_THREADS": "0"}, 1, "both 0 -> 1"),
-                         ({"THREADS": None, "OMP_NUM_THREADS": None}, 1, "neither -> 1"),
-                         ({"THREADS": "-1", "OMP_NUM_THREADS": "bad"}, 1, "both invalid -> 1")):
-    with Env(**env):
-        check(f"threads(): {label}", dp.threads() == want, dp.threads())
-dsrc = open(os.path.join(SRV, "docling_parse.py")).read()
-check("Docling's AcceleratorOptions get threads(), guarded for older Docling",
-      "AcceleratorOptions(num_threads=threads()" in dsrc and re.search(r"try:.*?AcceleratorOptions.*?except", dsrc, re.S))
+print("== no Docling anywhere in sapbert_server")
+check("docling_parse.py is gone", not os.path.exists(os.path.join(SRV, "docling_parse.py")))
+check("Dockerfile.docling is gone", not os.path.exists(os.path.join(SRV, "Dockerfile.docling")))
+code_files = []
+for d, dirs, files in os.walk(SRV):
+    dirs[:] = [x for x in dirs if x not in ("__pycache__", "node_modules", "index", "model", "medcpt")]
+    for f in files:
+        if f.endswith((".py", ".js", ".mjs", ".sh", ".txt")) or f.startswith("Dockerfile"):
+            code_files.append(os.path.join(d, f))
+with_docling = [os.path.relpath(f, ROOT) for f in code_files
+                if re.search(r"docling|/parse\b|SAPBERT_ROLE", open(f, encoding="utf-8").read(), re.I)]
+check("no code, Dockerfile or requirements in sapbert_server mention Docling, /parse or SAPBERT_ROLE",
+      not with_docling and code_files, with_docling)
 
-print("== wrangler.toml: two right-sized containers")
+print("== wrangler.toml: one right-sized container")
 cfg = tomllib.load(open(os.path.join(SRV, "wrangler.toml"), "rb"))
 cons = {c["class_name"]: c for c in cfg.get("containers", [])}
-check("two container classes: SapbertContainer and DoclingContainer",
-      set(cons) == {"SapbertContainer", "DoclingContainer"}, list(cons))
-for name, image, disk_min in (("SapbertContainer", "./Dockerfile", 1000), ("DoclingContainer", "./Dockerfile.docling", 4000)):
-    c = cons.get(name, {})
-    it = c.get("instance_type")
-    check(f"{name}: image {image}", c.get("image") == image, c.get("image"))
-    check(f"{name}: a custom instance type (vcpu, memory_mib, disk_mb)",
-          isinstance(it, dict) and all(isinstance(it.get(k), int) for k in ("vcpu", "memory_mib", "disk_mb")), it)
-    if isinstance(it, dict):
-        check(f"{name}: >= 3 GiB memory per vCPU (Cloudflare's rule for custom sizes)",
-              it.get("memory_mib", 0) >= 3072 * it.get("vcpu", 1), it)
-        check(f"{name}: disk holds its image (>= {disk_min} MB)", it.get("disk_mb", 0) >= disk_min, it)
-check("SapbertContainer: 1 vCPU / 3 GiB (the cheap size)",
-      cons.get("SapbertContainer", {}).get("instance_type") == {"vcpu": 1, "memory_mib": 3072, "disk_mb": 4000})
-check("DoclingContainer: 1 vCPU / 3 GiB / 8 GB disk, one instance",
-      cons.get("DoclingContainer", {}).get("instance_type") == {"vcpu": 1, "memory_mib": 3072, "disk_mb": 8000}
-      and cons.get("DoclingContainer", {}).get("max_instances") == 1)
-check("both containers roll a new image out in one step (else a fresh container can start on the old image)",
-      all(cons.get(n, {}).get("rollout_step_percentage") == 100 for n in ("SapbertContainer", "DoclingContainer")))
+check("one container class: SapbertContainer", set(cons) == {"SapbertContainer"}, list(cons))
+c = cons.get("SapbertContainer", {})
+it = c.get("instance_type")
+check("SapbertContainer: image ./Dockerfile", c.get("image") == "./Dockerfile", c.get("image"))
+check("SapbertContainer: a custom instance type (vcpu, memory_mib, disk_mb)",
+      isinstance(it, dict) and all(isinstance(it.get(k), int) for k in ("vcpu", "memory_mib", "disk_mb")), it)
+if isinstance(it, dict):
+    check("SapbertContainer: >= 3 GiB memory per vCPU (Cloudflare's rule for custom sizes)",
+          it.get("memory_mib", 0) >= 3072 * it.get("vcpu", 1), it)
+check("SapbertContainer: 1 vCPU / 3 GiB / 4 GB disk (the cheap size)",
+      it == {"vcpu": 1, "memory_mib": 3072, "disk_mb": 4000}, it)
+check("the container rolls a new image out in one step (else a fresh container can start on the old image)",
+      c.get("rollout_step_percentage") == 100)
 binds = {b["name"]: b["class_name"] for b in cfg.get("durable_objects", {}).get("bindings", [])}
-check("bindings SAPBERT -> SapbertContainer, DOCLING -> DoclingContainer",
-      binds == {"SAPBERT": "SapbertContainer", "DOCLING": "DoclingContainer"}, binds)
+check("bindings: only SAPBERT -> SapbertContainer", binds == {"SAPBERT": "SapbertContainer"}, binds)
 migs = cfg.get("migrations", [])
-check("migration v1 kept (SapbertContainer), v2 adds DoclingContainer as a new SQLite class",
-      [m.get("tag") for m in migs] == ["v1", "v2"] and migs[0].get("new_sqlite_classes") == ["SapbertContainer"]
-      and migs[1].get("new_sqlite_classes") == ["DoclingContainer"], migs)
+check("migrations v1, v2 kept (Cloudflare replays them), v3 deletes DoclingContainer",
+      [m.get("tag") for m in migs] == ["v1", "v2", "v3"] and migs[0].get("new_sqlite_classes") == ["SapbertContainer"]
+      and migs[1].get("new_sqlite_classes") == ["DoclingContainer"]
+      and migs[2].get("deleted_classes") == ["DoclingContainer"], migs)
 check("no request logs (cards are private)", cfg.get("observability", {}).get("enabled") is False)
 
-print("== Dockerfiles: threads match vCPUs; matching image has no Docling")
+print("== Dockerfile: threads match vCPUs; no Docling")
 
 
 def env_of(dockerfile):
@@ -358,28 +323,17 @@ def env_of(dockerfile):
     return text, env
 
 
-for name, dockerfile, role in (("SapbertContainer", "Dockerfile", "match"),
-                               ("DoclingContainer", "Dockerfile.docling", "parse")):
-    text, env = env_of(dockerfile)
-    vcpu = (cons.get(name, {}).get("instance_type") or {}).get("vcpu")
-    check(f"{dockerfile}: THREADS = OMP_NUM_THREADS = wrangler vcpu ({vcpu})",
-          env.get("THREADS") == str(vcpu) and env.get("OMP_NUM_THREADS") == str(vcpu), env)
-    check(f"{dockerfile}: SAPBERT_ROLE={role}", env.get("SAPBERT_ROLE") == role, env)
 match_text, match_env = env_of("Dockerfile")
+vcpu = (it or {}).get("vcpu")
+check(f"Dockerfile: THREADS = OMP_NUM_THREADS = wrangler vcpu ({vcpu})",
+      match_env.get("THREADS") == str(vcpu) and match_env.get("OMP_NUM_THREADS") == str(vcpu), match_env)
+check("Dockerfile: no SAPBERT_ROLE any more", "SAPBERT_ROLE" not in match_env, match_env)
 runtime = match_text.split("\nFROM ")[-1]       # the last stage is what runs
-check("Dockerfile: the runtime stage installs no Docling or torch and copies no docling_parse.py",
+check("Dockerfile: the runtime stage installs no Docling or torch",
       "docling" not in runtime.lower() and "torch" not in runtime and "whl/cpu" not in runtime, runtime[:200])
 check("Dockerfile: the runtime stage has onnxruntime, the models and app.py",
       "onnxruntime==" in runtime and "/app/model" in runtime and "/app/medcpt" in runtime and "app.py" in runtime)
-doc_text, doc_env = env_of("Dockerfile.docling")
-check("Dockerfile.docling: Docling, CPU-only torch, its models, offline",
-      "docling==" in doc_text and "whl/cpu" in doc_text and "docling-tools models download" in doc_text
-      and doc_env.get("HF_HUB_OFFLINE") == "1" and doc_env.get("DOCLING_ARTIFACTS_PATH") == "/app/docling_models")
-check("Dockerfile.docling: copies app.py and docling_parse.py, and numpy (app.py imports it)",
-      re.search(r"COPY app\.py docling_parse\.py /app/", doc_text) and "numpy==" in doc_text)
-check("Dockerfile.docling: no ONNX models (matching isn't here)", "onnxruntime" not in doc_text
-      and "/app/model" not in doc_text)
-check("both images run as nobody", "USER nobody" in match_text and "USER nobody" in doc_text)
+check("the image runs as nobody", "USER nobody" in match_text)
 
 print("== worker/index.js routing (Node)")
 node = shutil.which("node")
@@ -399,24 +353,25 @@ export class Container { constructor(ctx, env) { this.ctx = ctx; this.env = env;
 export function getContainer(binding, name) {
   return { fetch: async (req) => {
     const u = new URL(req.url);
-    calls.push({ binding: binding.name, name, method: req.method, path: u.pathname,
+    calls.push({ binding: binding && binding.name, name, method: req.method, path: u.pathname,
                  auth: req.headers.get("authorization"), body: req.method === "POST" ? await req.text() : null });
-    return new Response(JSON.stringify({ from: binding.name }), { headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ from: binding && binding.name }), { headers: { "content-type": "application/json" } });
   } };
 }
 """)
         with open(os.path.join(d, "run.mjs"), "w") as f:
             f.write("""
-import worker, { SapbertContainer, DoclingContainer } from "./index.mjs";
+import * as mod from "./index.mjs";
 import { calls } from "@cloudflare/containers";
+const worker = mod.default, { SapbertContainer } = mod;
 const env = { SAPBERT_KEY: "k3y", SAPBERT: { name: "SAPBERT" }, DOCLING: { name: "DOCLING" } };
 const auth = { authorization: "Bearer k3y" };
 const cases = [
-  ["GET", "/health", auth], ["POST", "/match", auth, "{}"], ["POST", "/parse", auth, "%PDF"],
-  ["GET", "/parse/health", auth], ["GET", "/parse/health/", auth], ["POST", "/match/", auth, "{}"],
-  ["POST", "/parse", {}, "%PDF"], ["GET", "/health", { authorization: "Bearer nope" }],
-  ["GET", "/parse/health", {}], ["GET", "/parse", auth], ["POST", "/health", auth, "x"], ["GET", "/other", auth],
-  ["POST", "/parse/health", auth, "x"],
+  ["GET", "/health", auth], ["POST", "/match", auth, "{}"], ["GET", "/health/", auth], ["POST", "/match/", auth, "{}"],
+  ["POST", "/match", {}, "{}"], ["GET", "/health", { authorization: "Bearer nope" }],
+  ["POST", "/parse", auth, "%PDF"], ["GET", "/parse/health", auth], ["GET", "/parse/health/", auth],
+  ["POST", "/parse", {}, "%PDF"], ["GET", "/parse", auth], ["GET", "/match", auth], ["POST", "/health", auth, "x"],
+  ["GET", "/other", auth], ["PUT", "/match", auth, "{}"],
 ];
 const out = [];
 for (const [method, path, headers, body] of cases) {
@@ -424,12 +379,10 @@ for (const [method, path, headers, body] of cases) {
   const r = await worker.fetch(new Request("https://svc.example" + path, { method, headers, body }), env);
   out.push({ method, path, status: r.status, call: calls.length > before ? calls[calls.length - 1] : null });
 }
-const nokey = await worker.fetch(new Request("https://svc.example/health", { headers: auth }),
-                                 { SAPBERT: env.SAPBERT, DOCLING: env.DOCLING });
-const s = new SapbertContainer({}, env), dc = new DoclingContainer({}, env);
-console.log(JSON.stringify({ out, nokey: nokey.status, calls: calls.length,
-  sapbert: { sleepAfter: s.sleepAfter, port: s.defaultPort, internet: s.enableInternet, env: s.envVars },
-  docling: { sleepAfter: dc.sleepAfter, port: dc.defaultPort, internet: dc.enableInternet, env: dc.envVars } }));
+const nokey = await worker.fetch(new Request("https://svc.example/health", { headers: auth }), { SAPBERT: env.SAPBERT });
+const s = new SapbertContainer({}, env);
+console.log(JSON.stringify({ out, nokey: nokey.status, calls: calls.length, exports: Object.keys(mod).sort(),
+  sapbert: { sleepAfter: s.sleepAfter, port: s.defaultPort, internet: s.enableInternet, env: s.envVars } }));
 """)
         p = subprocess.run([node, "run.mjs"], cwd=d, capture_output=True, text=True, timeout=60)
         try:
@@ -438,106 +391,74 @@ console.log(JSON.stringify({ out, nokey: nokey.status, calls: calls.length,
             res = None
         check("the worker runs under Node with a stand-in @cloudflare/containers", res is not None, p.stderr[-800:])
         if res:
-            by = {}
-            for o in res["out"][:6]:        # the first six cases carry the right key
-                by[(o["method"], o["path"])] = o
-
-            def routed(method, path):
-                return (by[(method, path)]["call"] or {}) if by[(method, path)]["status"] == 200 else {}
-
-            c = routed("GET", "/health")
-            check("GET /health -> SAPBERT, instance main-<hash>", c.get("binding") == "SAPBERT"
+            out = res["out"]
+            check("the worker exports only the default handler and SapbertContainer (no DoclingContainer)",
+                  res["exports"] == ["SapbertContainer", "default"], res["exports"])
+            c = out[0]["call"] or {}
+            check("GET /health -> SAPBERT, instance main-<hash>", out[0]["status"] == 200 and c.get("binding") == "SAPBERT"
                   and re.fullmatch(r"main-[0-9a-f]{12}", c.get("name", "")) and c.get("path") == "/health", c)
             main_name = c.get("name")
-            c = routed("POST", "/match")
-            check("POST /match -> SAPBERT, same instance, body passed on", c.get("binding") == "SAPBERT"
-                  and c.get("name") == main_name and c.get("body") == "{}", c)
-            c = routed("POST", "/parse")
-            check("POST /parse -> DOCLING, instance docling-<hash>, PDF passed on", c.get("binding") == "DOCLING"
-                  and re.fullmatch(r"docling-[0-9a-f]{12}", c.get("name", "")) and c.get("body") == "%PDF"
-                  and c.get("path") == "/parse", c)
-            doc_name = c.get("name")
-            check("both instance names hash the same key (never the key itself)",
-                  main_name and doc_name and main_name[5:] == doc_name[8:] and "k3y" not in main_name + doc_name)
-            c = routed("GET", "/parse/health")
-            check("GET /parse/health -> DOCLING's own /health (path rewritten), auth header kept",
-                  c.get("binding") == "DOCLING" and c.get("name") == doc_name and c.get("path") == "/health"
+            check("the instance name hashes the key (never the key itself)", main_name and "k3y" not in main_name)
+            c = out[1]["call"] or {}
+            check("POST /match -> SAPBERT, same instance, body and key passed on", out[1]["status"] == 200
+                  and c.get("binding") == "SAPBERT" and c.get("name") == main_name and c.get("body") == "{}"
                   and c.get("auth") == "Bearer k3y", c)
-            c = routed("GET", "/parse/health/")
-            check("a trailing slash still routes (/parse/health/)", c.get("binding") == "DOCLING"
-                  and c.get("path") == "/health", c)
-            check("POST /match/ (trailing slash) -> SAPBERT", routed("POST", "/match/").get("binding") == "SAPBERT")
-            o_parse_noauth = res["out"][6]
-            o_bad_key = res["out"][7]
-            o_ph_noauth = res["out"][8]
-            check("no key on /parse: 401 and no container woken",
-                  o_parse_noauth["status"] == 401 and o_parse_noauth["call"] is None, o_parse_noauth)
-            check("wrong key on /health: 401 and no container woken",
-                  o_bad_key["status"] == 401 and o_bad_key["call"] is None, o_bad_key)
-            check("no key on /parse/health: 401 and no container woken",
-                  o_ph_noauth["status"] == 401 and o_ph_noauth["call"] is None, o_ph_noauth)
-            for o in res["out"][9:]:
-                check(f"{o['method']} {o['path']}: 404, no container woken", o["status"] == 404 and o["call"] is None, o)
+            check("trailing slashes still route (/health/, /match/)",
+                  all(o["status"] == 200 and (o["call"] or {}).get("binding") == "SAPBERT" for o in out[2:4]), out[2:4])
+            check("no key on /match: 401 and no container woken", out[4]["status"] == 401 and out[4]["call"] is None,
+                  out[4])
+            check("wrong key on /health: 401 and no container woken", out[5]["status"] == 401 and out[5]["call"] is None,
+                  out[5])
+            for o in out[6:]:
+                if o["path"] == "/parse" and o["method"] == "POST" and o["status"] == 401:
+                    check("POST /parse without the key: 401, no container woken", o["call"] is None, o)
+                    continue
+                check(f"{o['method']} {o['path']}: 404, no container woken (only /match and /health route)",
+                      o["status"] == 404 and o["call"] is None, o)
             check("no SAPBERT_KEY on the worker: 503", res["nokey"] == 503, res["nokey"])
-            check("exactly the 6 good requests reached a container", res["calls"] == 6, res["calls"])
-            for k in ("sapbert", "docling"):
-                cfg_c = res[k]
-                check(f"{k} container: sleepAfter stays 10m, port 8080, no internet, gets the key",
-                      cfg_c["sleepAfter"] == "10m" and cfg_c["port"] == 8080 and cfg_c["internet"] is False
-                      and cfg_c["env"] == {"SAPBERT_KEY": "k3y"}, cfg_c)
+            check("exactly the 4 good requests reached a container, all SAPBERT", res["calls"] == 4, res["calls"])
+            cfg_c = res["sapbert"]
+            check("container: sleepAfter stays 10m, port 8080, no internet, gets the key",
+                  cfg_c["sleepAfter"] == "10m" and cfg_c["port"] == 8080 and cfg_c["internet"] is False
+                  and cfg_c["env"] == {"SAPBERT_KEY": "k3y"}, cfg_c)
+    wsrc = open(os.path.join(SRV, "worker", "index.js")).read()
+    check("worker/index.js has no DOCLING binding or /parse route", "DOCLING" not in wsrc and "/parse" not in wsrc)
 
-print("== deploy workflow: health checks and the Docling memory test")
+print("== deploy workflow: health checks and retiring the Docling container")
 wf = open(os.path.join(ROOT, ".github", "workflows", "deploy-sapbert.yml")).read()
 jq = shutil.which("jq")
-good = {"ok": True, "anking_notes": 5, "reranker": "MedCPT cross-encoder", "role": "match",
+good = {"ok": True, "anking_notes": 5, "reranker": "MedCPT cross-encoder",
         "cpus": {"seen": 8, "usable": 1, "threads": 1}, "memory_mb": {"peak": 650, "limit": 3072}}
 exprs = re.findall(r"jq -e '([^']+)'", wf)
-check("the workflow checks role and threads <= usable with jq",
-      ".role == \"match\"" in exprs and ".cpus.threads <= .cpus.usable" in exprs, exprs)
+check("the workflow checks threads <= usable with jq", ".cpus.threads <= .cpus.usable" in exprs, exprs)
+check("the workflow no longer checks role or parser", not any(".role" in e or ".parser" in e or "role" in e
+                                                              for e in exprs), exprs)
 if jq:
     def jq_ok(expr, obj):
         return subprocess.run([jq, "-e", expr], input=json.dumps(obj), capture_output=True, text=True).returncode == 0
-    health_exprs = [e for e in exprs if e.split()[0] in (".anking_notes", ".reranker", ".role", ".cpus.threads")]
-    check("a good matching /health passes every check", all(jq_ok(e, good) for e in health_exprs),
+    health_exprs = [e for e in exprs if e.split()[0] in (".anking_notes", ".reranker", ".cpus.threads")]
+    check("a good /health passes every check", health_exprs and all(jq_ok(e, good) for e in health_exprs),
           [e for e in health_exprs if not jq_ok(e, good)])
     check("4 threads on 1 usable CPU fails", not jq_ok(".cpus.threads <= .cpus.usable",
                                                        dict(good, cpus={"seen": 8, "usable": 1, "threads": 4})))
-    check("the Docling container answering /health fails the role check",
-          not jq_ok('.role == "match"', dict(good, role="parse")))
-    pe = [e for e in exprs if e.startswith(".parser")]
-    check("the Docling /parse/health check accepts parser+parse and refuses the matcher",
-          pe and jq_ok(pe[0], {"parser": True, "role": "parse"}) and not jq_ok(pe[0], {"parser": True, "role": "match"}))
+    check('the new image\'s /health has "cpus"; the old image\'s (no cpus) doesn\'t',
+          jq_ok('has("cpus")', good) and not jq_ok('has("cpus")', {"ok": True, "anking_notes": 5}))
 else:
     print("SKIP jq isn't installed; the workflow's jq expressions weren't run")
-check("the health check waits while /health still comes from the old image (no role yet) instead of failing",
-      'has("role")' in wf and "still the old image" in wf and "continue" in wf)
-check("the memory check fails above 90% of the limit",
-      "peak * 10" in wf and "limit * 9" in wf and "/parse/health" in wf)
-mpy = next((m for m in re.finditer(r"python - <<'PY'\n(.*?)\n\s*PY\n", wf, re.S) if "lecture.pdf" in m.group(1)),
-           None)
-check("the workflow builds its test PDF with an inline script", bool(mpy))
-try:
-    import reportlab  # noqa: F401
-    have_rl = True
-except ImportError:
-    have_rl = False
-if mpy and have_rl:
-    lines = mpy.group(1).splitlines()
-    indent = min(len(l) - len(l.lstrip()) for l in lines if l.strip())
-    script = "\n".join(l[indent:] for l in lines)
-    with tempfile.TemporaryDirectory() as d:
-        p = subprocess.run([sys.executable, "-c", script], cwd=d, capture_output=True, text=True, timeout=300)
-        pdf = os.path.join(d, "lecture.pdf")
-        pages = 0
-        if os.path.exists(pdf):
-            pages = len(re.findall(rb"/Type\s*/Page[^s]", open(pdf, "rb").read()))
-        check("the workflow's script makes a 150-page lecture.pdf", p.returncode == 0 and pages == 150,
-              (p.returncode, pages, p.stderr[-400:]))
-        if os.path.exists(pdf):
-            size = os.path.getsize(pdf)
-            check("the test PDF fits the Docling upload limit", 0 < size <= app.MAX_PDF_BYTES, size)
-elif not have_rl:
-    print("SKIP reportlab isn't installed; the test PDF wasn't built")
+check("the health check waits while /health still comes from the old image (no cpus yet) instead of failing",
+      'has("cpus")' in wf and "still the old image" in wf and "continue" in wf)
+check("no Docling PDF step or /parse request left", "/parse" not in wf and "lecture.pdf" not in wf
+      and "Dockerfile.docling" not in wf)
+steps = re.findall(r"^      - name: (.+)$", wf, re.M)
+retire = next((i for i, n in enumerate(steps) if "Retire the Docling container" in n), None)
+deploy = next((i for i, n in enumerate(steps) if n.startswith("Deploy to Cloudflare")), None)
+check("a step retires the Docling container before the deploy (migration v3 needs it gone)",
+      retire is not None and deploy is not None and retire < deploy, steps)
+m = re.search(r"- name: Retire the Docling container.*?(?=\n      - name:)", wf, re.S)
+block = m.group(0) if m else ""
+check("the retire step finds the Docling container by name and deletes it, and does nothing when it's gone",
+      "containers list" in block and "doclingcontainer" in block and "containers delete" in block
+      and "exit 0" in block and "CLOUDFLARE_API_TOKEN" in block, block[:300])
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

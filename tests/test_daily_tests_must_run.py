@@ -61,5 +61,19 @@ out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "")
 check("SapBERT service with the split: test_sapbert_split must run", "status=1" in out and "test_sapbert_split" in out)
 out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "test_sapbert_split")
 check("... and when it ran: ok", "status=0" in out)
+# The lecture-PDF reader (read on the user's computer): both its suites, demanded where anking_pdf.py exists.
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py"], ALL + " test_anking_scope")
+check("branch without anking_pdf.py: the PDF reader's suites aren't demanded",
+      "status=0" in out and "test_anking_pdf" not in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"], ALL + " test_anking_scope")
+check("branch with anking_pdf.py: test_anking_pdf and test_anking_pdf_e2e must run",
+      "status=1" in out and "test_anking_pdf.py did not run" in out and "test_anking_pdf_e2e.py did not run" in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
+          ALL + " test_anking_scope test_anking_pdf")
+check("... the end-to-end one can't be skipped on its own", "status=1" in out and "test_anking_pdf_e2e.py did not run" in out
+      and "test_anking_pdf.py did not run" not in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
+          ALL + " test_anking_scope test_anking_pdf test_anking_pdf_e2e")
+check("... and when both ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

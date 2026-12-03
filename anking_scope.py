@@ -37,8 +37,6 @@ import math
 import os
 import re
 import threading
-import urllib.error
-import urllib.request
 from typing import Any, Callable
 
 from . import anking_concept, anking_finder as af

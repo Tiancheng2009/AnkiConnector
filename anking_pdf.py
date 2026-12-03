@@ -63,6 +63,8 @@ BULLET_RE = re.compile(r"^\s*(?:[•●▪◦‣∙·■□◆◇⁃–—"
                        r"|\(?\d{1,2}[.)]|\(?[a-hA-H][.)])\s+")
 PAGE_NUMBER_RE = re.compile(r"^\s*(?:(?:page|slide|p\.)\s*)?\d{1,4}(?:\s*(?:/|of)\s*\d{1,4})?\s*$", re.I)
 _PRIVATE = re.compile(r"[-�]")   # glyphs some PDF makers map to private codes
+# Bullets drawn with a symbol font come through as private codes: keep them as bullets (_PRIVATE would drop them).
+_PRIVATE_BULLET = re.compile("^(\\s*)[\uf0b7\uf0a7\uf076\uf0d8\uf0fc\uf0a8\uf06e\uf071]")
 
 
 class PdfReadError(Exception):
@@ -102,7 +104,7 @@ def page_lines(runs: list[list]) -> list[dict]:
         lines.append(cur)
     out = []
     for ln in lines:
-        text = _clean(ln["text"])
+        text = _clean(_PRIVATE_BULLET.sub("\\1\u2022 ", ln["text"]))
         if text:
             out.append({"text": text, "x": ln["x"], "y": ln["y"], "size": round(ln["size"], 1)})
     return out
@@ -165,7 +167,7 @@ def items_from_pages(pages: list[dict]) -> list[dict]:
                 page_items.append((top, {"page": page, "label": "page_footer", "level": 0, "text": text}))
                 continue
             prev = page_items[-1][1] if page_items else None
-            if ln["size"] in heading_sizes:
+            if ln["size"] in heading_sizes and len(text.split()) <= MAX_HEADING_WORDS:
                 level = 1 + heading_sizes.index(ln["size"])
                 label = "title" if page == 1 and level == 1 and not any(
                     it["label"] == "title" for _, it in page_items) else "section_header"
