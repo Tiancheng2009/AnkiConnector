@@ -42,6 +42,18 @@ def model_name() -> str:
         return "Docling"
 
 
+def threads() -> int:
+    """Docling's threads: THREADS (Dockerfile.docling sets it to the container's vCPUs), else OMP_NUM_THREADS, else 1."""
+    for var in ("THREADS", "OMP_NUM_THREADS"):
+        try:
+            n = int(os.environ.get(var, "0"))
+        except ValueError:
+            n = 0
+        if n > 0:
+            return n
+    return 1
+
+
 def converter() -> Any:
     """One Docling converter, made on first use (loads the layout and table models, a few seconds)."""
     global _converter
@@ -58,6 +70,12 @@ def converter() -> Any:
             opts.do_ocr = False
             opts.do_table_structure = True
             opts.generate_page_images = False
+            try:   # one thread per usable vCPU: more just fight over the container's CPU (and are billed)
+                from docling.datamodel.accelerator_options import AcceleratorOptions
+
+                opts.accelerator_options = AcceleratorOptions(num_threads=threads(), device="cpu")
+            except Exception:  # noqa: BLE001 - older Docling: it reads OMP_NUM_THREADS (set in Dockerfile.docling)
+                pass
             artifacts = os.environ.get("DOCLING_ARTIFACTS_PATH")
             if artifacts:
                 opts.artifacts_path = artifacts

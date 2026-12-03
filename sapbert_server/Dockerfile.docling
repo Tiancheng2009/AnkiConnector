@@ -1,0 +1,16 @@
+# Docling container (DoclingContainer in wrangler.toml): reads lecture PDFs for "Filter AnKing subdeck by lectures"
+# (docling_parse.py, POST /parse). Kept apart from matching (Dockerfile) so matching runs on a small container and
+# Docling's ~2 GB is only paid for while a PDF is being read. CPU-only PyTorch plus Docling's layout and TableFormer
+# models (~670 MB), downloaded here because the container has no internet. /match answers 409 here.
+FROM python:3.12-slim
+RUN pip install --no-cache-dir numpy==2.5.5 \
+ && pip install --no-cache-dir torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir docling==2.154.0 \
+ && HF_HUB_DISABLE_XET=1 docling-tools models download layout tableformer -o /app/docling_models
+COPY app.py docling_parse.py /app/
+# THREADS / OMP_NUM_THREADS = the container's vCPUs (wrangler.toml instance_type.vcpu); change them together.
+ENV PORT=8080 SAPBERT_ROLE=parse THREADS=1 OMP_NUM_THREADS=1 \
+    DOCLING_ARTIFACTS_PATH=/app/docling_models HF_HUB_OFFLINE=1 HF_HOME=/tmp/hf
+EXPOSE 8080
+USER nobody
+CMD ["python", "/app/app.py"]

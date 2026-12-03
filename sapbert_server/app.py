@@ -21,8 +21,16 @@ It keeps nothing: no card text or result is stored or logged.
     POST /parse   (body: a PDF, Content-Type: application/pdf): read it with Docling for "Filter AnKing subdeck by
                    lectures" (docling_parse.py) -> {"model", "pages", "items": [{"page", "label", "level", "text"}]}
                    409 if this server has no Docling
-    GET  /health  -> {"ok": true, "model": str, "anking_notes": int (0 = no index), "reranker": str ("" = none),
-                      "parser": bool (Docling installed)}
+    GET  /health  -> {"ok": true, "model": str ("" = no matching here), "anking_notes": int (0 = no index),
+                      "reranker": str ("" = none), "parser": bool (Docling installed), "role": str,
+                      "cpus": {"seen", "usable", "threads"}, "memory_mb": {"peak", "limit"}}
+                   "cpus" says how many CPUs Python sees, how many it may really use (affinity and the cgroup CPU quota)
+                   and how many threads the models run on, so a deploy can confirm no CPU is wasted on extra threads.
+                   "memory_mb" is this process's peak memory so far and the container's limit (0 = unknown).
+
+On Cloudflare it runs as two containers (wrangler.toml), chosen by SAPBERT_ROLE: "match" (SapBERT, the AnKing index and
+MedCPT; no Docling) and "parse" (Docling only; /match answers 409). Unset or "all" runs everything in one process, for
+local testing.
 
 Auth: if SAPBERT_KEY is set, requests need "Authorization: Bearer <SAPBERT_KEY>" (the relay adds it); unset = open,
 for local testing only. Runs with: python app.py (PORT, default 8080; MODEL_DIR, default ./model; MEDCPT_DIR, default
@@ -33,6 +41,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import math
 import os
 import re
 import threading
@@ -96,6 +105,56 @@ class AnkingIndex:
 
 class BadRequest(ValueError):
     pass
+
+
+class NoMatcher(Exception):
+    pass
+
+
+def usable_cpus() -> int:
+    """The CPUs this process may really use: its CPU affinity, capped by the cgroup CPU quota. onnxruntime's default
+    (intra_op_num_threads = 0) counts every core of the machine and ignores both, so on a 1-vCPU container on a bigger
+    host it would start one thread per host core; those threads fight over the one vCPU (~20% more CPU billed)."""
+    try:
+        n = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        n = os.cpu_count() or 1
+    try:
+        with open("/sys/fs/cgroup/cpu.max") as f:      # cgroup v2: "<quota> <period>" or "max <period>"
+            quota, period = f.read().split()[:2]
+        if quota != "max":
+            n = min(n, max(1, math.ceil(int(quota) / int(period))))
+    except (OSError, ValueError):
+        pass
+    return max(1, n)
+
+
+def model_threads() -> int:
+    """Threads for each model: THREADS if set (the Dockerfile sets it to the container's vCPUs), else usable_cpus()."""
+    try:
+        t = int(os.environ.get("THREADS", "0"))
+    except ValueError:
+        t = 0
+    return t if t > 0 else usable_cpus()
+
+
+def memory_mb() -> dict:
+    """This process's peak memory so far and the container's memory limit (0 = unknown), in MB."""
+    peak = 0
+    try:
+        import resource
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024    # KB on Linux
+    except (ImportError, OSError):
+        pass
+    limit = 0
+    try:
+        with open("/sys/fs/cgroup/memory.max") as f:
+            v = f.read().strip()
+        limit = 0 if v == "max" else int(v) // (1024 * 1024)
+    except (OSError, ValueError):
+        pass
+    return {"peak": int(peak), "limit": limit}
 
 
 def clean(text: str) -> str:
@@ -164,9 +223,11 @@ def rerank(body: Any, cross: Callable[[list[tuple[str, str]]], np.ndarray] | Non
     return {"model": RERANK_MODEL, "results": out}
 
 
-def match(body: Any, embed: Callable[[list[str]], np.ndarray], index: "AnkingIndex | None" = None,
+def match(body: Any, embed: Callable[[list[str]], np.ndarray] | None, index: "AnkingIndex | None" = None,
           cross: Callable[[list[tuple[str, str]]], np.ndarray] | None = None) -> dict:
     """The whole /match: only the candidates some query needs are embedded (or none, with the stored AnKing index)."""
+    if embed is None:
+        raise NoMatcher()
     if isinstance(body, dict) and body.get("rerank") is not None:
         if body.get("rerank") != "medcpt":
             raise BadRequest('rerank must be "medcpt"')
@@ -204,7 +265,7 @@ class Embedder:
         self.tok.enable_truncation(MAX_TOKENS)
         self.tok.enable_padding(pad_id=0, pad_token="[PAD]")
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = int(os.environ.get("THREADS", "0"))
+        opts.intra_op_num_threads = model_threads()
         self.sess = ort.InferenceSession(os.path.join(model_dir, "sapbert.onnx"), opts,
                                          providers=["CPUExecutionProvider"])
         self.lock = threading.Lock()
@@ -242,7 +303,7 @@ class CrossEncoder:
         self.tok.enable_truncation(MAX_PAIR_TOKENS)
         self.tok.enable_padding(pad_id=0, pad_token="[PAD]")
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = int(os.environ.get("THREADS", "0"))
+        opts.intra_op_num_threads = model_threads()
         self.sess = ort.InferenceSession(os.path.join(model_dir, "medcpt.onnx"), opts,
                                          providers=["CPUExecutionProvider"])
         self.inputs = {i.name for i in self.sess.get_inputs()}
@@ -268,9 +329,9 @@ class CrossEncoder:
         return out
 
 
-def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "AnkingIndex | None" = None,
+def make_handler(embed: Callable[[list[str]], np.ndarray] | None, key: str, index: "AnkingIndex | None" = None,
                  cross: Callable[[list[tuple[str, str]]], np.ndarray] | None = None,
-                 parse_pdf: Callable[[bytes, str], dict] | None = None) -> type:
+                 parse_pdf: Callable[[bytes, str], dict] | None = None, role: str = "all") -> type:
     class Handler(BaseHTTPRequestHandler):
         server_version = "SapBERTMatch"
 
@@ -293,10 +354,13 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
 
         def do_GET(self) -> None:
             if self.path.rstrip("/") in ("", "/health"):
-                return self._reply(200, {"ok": True, "model": MODEL_NAME,
+                return self._reply(200, {"ok": True, "model": MODEL_NAME if embed is not None else "",
                                          "anking_notes": 0 if index is None else len(index.ids),
                                          "reranker": RERANK_MODEL if cross is not None else "",
-                                         "parser": parse_pdf is not None})
+                                         "parser": parse_pdf is not None, "role": role,
+                                         "cpus": {"seen": os.cpu_count() or 0, "usable": usable_cpus(),
+                                                  "threads": model_threads()},
+                                         "memory_mb": memory_mb()})
             self._reply(404, {"error": "not found"})
 
         def _parse(self) -> None:
@@ -337,6 +401,8 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
             try:
                 body = json.loads(self.rfile.read(length))
                 self._reply(200, match(body, embed, index, cross))
+            except NoMatcher:
+                self._reply(409, {"error": "this server only reads PDFs; matching is on the SapBERT container"})
             except NoIndex:
                 self._reply(409, {"error": "this server has no AnKing index; send a shortlist"})
             except NoReranker:
@@ -350,33 +416,40 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
 
 
 def main() -> None:
-    embed = Embedder(os.environ.get("MODEL_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "model")))
+    role = (os.environ.get("SAPBERT_ROLE") or "all").strip().lower()
+    if role not in ("all", "match", "parse"):
+        raise SystemExit(f"SAPBERT_ROLE must be all, match or parse (got {role!r})")
+    here = os.path.dirname(os.path.abspath(__file__))
     port = int(os.environ.get("PORT", "8080"))
-    index = AnkingIndex.load(INDEX_FILE)
-    medcpt_dir = os.environ.get("MEDCPT_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "medcpt"))
-    cross = CrossEncoder(medcpt_dir) if CrossEncoder.available(medcpt_dir) else None
-    parse_pdf = None
-    try:
-        import importlib.util
+    embed, index, cross, parse_pdf = None, None, None, None
+    if role != "parse":
+        embed = Embedder(os.environ.get("MODEL_DIR", os.path.join(here, "model")))
+        index = AnkingIndex.load(INDEX_FILE)
+        medcpt_dir = os.environ.get("MEDCPT_DIR", os.path.join(here, "medcpt"))
+        cross = CrossEncoder(medcpt_dir) if CrossEncoder.available(medcpt_dir) else None
+    if role != "match":
+        try:
+            import importlib.util
 
-        if importlib.util.find_spec("docling") is not None:
-            import sys
+            if importlib.util.find_spec("docling") is not None:
+                import sys
 
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            import docling_parse
+                sys.path.insert(0, here)
+                import docling_parse
 
-            def parse_pdf(data: bytes, name: str) -> dict:
-                try:
-                    return docling_parse.parse(data, name)
-                except docling_parse.NoDocling:
-                    raise NoParser() from None
-    except Exception:  # noqa: BLE001 - matching works without it
-        parse_pdf = None
+                def parse_pdf(data: bytes, name: str) -> dict:
+                    try:
+                        return docling_parse.parse(data, name)
+                    except docling_parse.NoDocling:
+                        raise NoParser() from None
+        except Exception:  # noqa: BLE001 - matching works without it
+            parse_pdf = None
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(embed, os.environ.get("SAPBERT_KEY", ""), index,
-                                                                 cross, parse_pdf))
-    print(f"SapBERT matcher listening on :{port}; AnKing index: "
+                                                                 cross, parse_pdf, role))
+    print(f"SapBERT service ({role}) listening on :{port}; matcher: {'SapBERT' if embed else 'none'}; AnKing index: "
           f"{'none' if index is None else f'{len(index.ids)} notes ({index.name})'}; "
-          f"reranker: {RERANK_MODEL if cross else 'none'}; PDF reader: {'Docling' if parse_pdf else 'none'}", flush=True)
+          f"reranker: {RERANK_MODEL if cross else 'none'}; PDF reader: {'Docling' if parse_pdf else 'none'}; "
+          f"threads: {model_threads()} of {usable_cpus()} usable CPUs", flush=True)
     server.serve_forever()
 
 
