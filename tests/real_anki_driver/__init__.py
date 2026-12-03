@@ -230,7 +230,9 @@ def scenario():
     yield from search("5 code-looking card: shortcut, Claude", shortcut)
     results.append({"step": "no alert ran in the chat page", "alerted": (yield ("js", m._dock.view, "window.alerted"))})
 
-    # 6. Histology card (tagged "histology", a drawing of tissue): the note about histology goes with it
+    # 6. Histology card (tagged "histology", a drawing of tissue), in Histology mode: the histology instructions and
+    # the note about histology go with it
+    m._save_config(sidebar_histology_mode=True)
     next_card()
     yield ("sleep", 3.5)
     yield from search("6 histology card")

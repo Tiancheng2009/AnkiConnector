@@ -33,21 +33,32 @@ from typing import Any, Callable
 
 from aqt import gui_hooks, mw
 from aqt.qt import (QAction, QActionGroup, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QEvent,
-                    QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMenu, QMimeData, QTimer, Qt, QVBoxLayout,
-                    QWidget)
+                    QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMenu, QMimeData, QObject, QTimer, Qt,
+                    QVBoxLayout, QWidget)
 
 from . import card_front, sidebar_sites
 
 ADDON_KEY = __name__.split(".")[0]
 HERE = os.path.dirname(os.path.abspath(__file__))
-# What Explain asks for, before the card. Users can change it in AI sidebar settings.
+# What Explain asks for, before the card: general, or for histology with Histology mode on (AI sidebar settings,
+# off by default). Users can also write their own there, which is used in either mode.
 DEFAULT_PROMPT = (
+    "Explain this Anki flashcard.\n"
+    "- Give at most 3 big main points."
+)
+HISTOLOGY_PROMPT = (
+    "Explain this Anki flashcard.\n"
+    "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
+    "- Give at most 3 big main points."
+)
+STANDARD_PROMPTS = (DEFAULT_PROMPT, HISTOLOGY_PROMPT)
+OLD_DEFAULT_PROMPTS = {  # saved by earlier versions: upgraded
+    "Help me understand this Anki flashcard:",
     "Explain this Anki flashcard.\n"
     "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
     "- Use my lecture PDFs as the source if you have them (in this project or chat), and say which lecture. "
-    "If they don't cover it, search the web and give at most 3 big main points."
-)
-OLD_DEFAULT_PROMPTS = {"Help me understand this Anki flashcard:"}  # saved by earlier versions: upgraded
+    "If they don't cover it, search the web and give at most 3 big main points.",
+}
 DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
 PYCMD = "aiconnector:search_card"
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
@@ -94,13 +105,27 @@ def project_path(key: str) -> str | None:
     return sidebar_sites.project_path(projects().get(key, ""), key)
 
 
+def histology_mode() -> bool:
+    """Histology mode (off by default): Explain asks histology questions and says when a card is from histology."""
+    return _config().get("sidebar_histology_mode", False) is True
+
+
+def standard_prompt(histology: bool | None = None) -> str:
+    return HISTOLOGY_PROMPT if (histology_mode() if histology is None else histology) else DEFAULT_PROMPT
+
+
 def prompt_text() -> str:
-    saved = str(_config().get("sidebar_prompt", DEFAULT_PROMPT)).strip()
-    return DEFAULT_PROMPT if not saved or saved in OLD_DEFAULT_PROMPTS else saved
+    saved = str(_config().get("sidebar_prompt") or "").strip()
+    if not saved or saved in OLD_DEFAULT_PROMPTS or saved in STANDARD_PROMPTS:
+        return standard_prompt()
+    return saved
 
 
 def _card_context(card: Any) -> str:
-    """A note for the AI from the card's deck and tags (e.g. that it's histology); empty if there's nothing to say."""
+    """A note for the AI from the card's deck and tags (that it's histology, in Histology mode); empty if there's
+    nothing to say."""
+    if not histology_mode():
+        return ""
     try:
         deck = mw.col.decks.name(getattr(card, "odid", 0) or card.did)
         tags = list(card.note().tags)
@@ -196,6 +221,11 @@ def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
 def _note_sign_out_pending() -> None:
     with open(_sign_out_marker(), "w", encoding="utf-8") as f:
         f.write("delete sidebar_browser before the sidebar opens again\n")
+
+
+def keep_open() -> bool:
+    """Keep the sidebar open after Explain, instead of closing it at the next key or click on the review screen."""
+    return _config().get("sidebar_keep_open", False) is True
 
 
 def stay_signed_in() -> bool:
@@ -456,6 +486,7 @@ class SidebarDock(QDockWidget):
         self.open_site(chosen_site())
         self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
         self.visibilityChanged.connect(_sync_menu)
+        self.visibilityChanged.connect(lambda visible: visible or setattr(_keeper, "armed", False))
 
     def _url_changed(self, url: Any) -> None:
         _show_address(self.address, url.toString(), self.site_key)
@@ -718,6 +749,8 @@ class _Sender:
             print("AI Assistant Connector: sidebar used a guessed message box; the site may have changed.")
         self.dock.say(message, error)
         self.dock.sender = None
+        if not error:
+            _after_explain()
 
 
 # ---------------------------------------------------------------- the front of the card, as the user sees it
@@ -786,6 +819,7 @@ def send_card() -> None:
     dock = show(True)
     if dock.sender is not None:
         return
+    _keeper.armed = False
     dock.sender = "reading the card"  # busy from the press on: a second press while reading does nothing
 
     def go(front: tuple[str, list[str]] | None, why: str) -> None:
@@ -799,6 +833,121 @@ def send_card() -> None:
         dock.sender.start()
 
     read_front(go)
+
+
+# ---------------------------------------------------------------- after Explain: Anki keeps the keyboard
+
+CLOSE_CHECK_MS = 250   # a key or click that was itself Explain (shortcut, button) starts a new one within this
+MODIFIER_KEYS = {Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta, Qt.Key.Key_AltGr,
+                 Qt.Key.Key_CapsLock}
+# Whether a click in the panel was meant for its page: typing in a text box, or selecting text to copy.
+_WANTS_KEYS_JS = """(function () {
+  var a = document.activeElement, sel = String(window.getSelection ? window.getSelection() : "");
+  var edit = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  return JSON.stringify({edit: edit, selected: sel.length > 0});
+})()"""
+
+
+def _focus_reviewer() -> None:
+    web = getattr(getattr(mw, "reviewer", None), "web", None)
+    if mw.state == "review" and web is not None:
+        web.setFocus()
+
+
+def _after_explain() -> None:
+    """The card went out: give the keyboard back to the review screen, and close the panel at the next key or click
+    there (it still does what it normally does, e.g. Space shows the answer), unless "Keep the sidebar open" is on."""
+    if _dock is None or not _dock.isVisible():
+        return
+    _keeper.install()
+    _keeper.armed = True
+    _focus_reviewer()
+
+
+def _in_dock(widget: Any) -> bool:
+    return _dock is not None and widget is not None and (widget is _dock or _dock.isAncestorOf(widget))
+
+
+class _FocusKeeper(QObject):
+    """Watches Anki's keys and clicks after an Explain (`armed`):
+
+    - a key pressed or a click in Anki's main window, outside the panel, closes the panel;
+    - a click in the panel hands the keyboard straight back to the review screen, unless it went into a text box (a
+      follow-up question) or selected text, so review keys keep working."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.armed = False
+        self.installed = False
+        self.close_pending = False
+
+    def install(self) -> None:
+        if not self.installed:
+            QApplication.instance().installEventFilter(self)
+            self.installed = True
+
+    def eventFilter(self, obj: Any, event: Any) -> bool:  # noqa: N802 - Qt's name
+        try:
+            if self.armed and _dock is not None and _dock.isVisible():
+                kind = event.type()
+                if kind == QEvent.Type.KeyPress:
+                    self._key(event)
+                elif kind == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget):
+                    self._click(obj)
+        except RuntimeError:  # a widget Qt has already deleted
+            pass
+        return False  # never swallow anything: the key or click still does its normal job
+
+    def _key(self, event: Any) -> None:
+        if event.key() in MODIFIER_KEYS:
+            return
+        focus = QApplication.focusWidget()
+        if focus is not None and focus.window() is mw and not _in_dock(focus):
+            self._close_soon()
+
+    def _click(self, widget: QWidget) -> None:
+        if widget.window() is not mw:
+            return
+        if not _in_dock(widget):
+            return self._close_soon()
+        QTimer.singleShot(0, self._give_back_focus)
+
+    def _give_back_focus(self) -> None:
+        from aqt.qt import QWebEngineScript
+
+        dock = _dock
+        if dock is None or not self.armed:
+            return
+
+        def got(result: Any) -> None:
+            try:
+                r = json.loads(result) if isinstance(result, str) else {}
+            except ValueError:
+                r = {}
+            if self.armed and _dock is dock and not r.get("edit") and not r.get("selected"):
+                _focus_reviewer()
+
+        # Run after the page has handled the click (focus moved, selection made).
+        QTimer.singleShot(50, lambda: dock.view.page().runJavaScript(
+            _WANTS_KEYS_JS, QWebEngineScript.ScriptWorldId.ApplicationWorld, got))
+
+    def _close_soon(self) -> None:
+        if self.close_pending or keep_open():
+            return
+        self.close_pending = True
+
+        def close() -> None:
+            self.close_pending = False
+            # Not if that key or click was Explain itself (its shortcut or button), which is running again now.
+            if self.armed and _dock is not None and _dock.sender is None:
+                self.armed = False
+                _dock.hide()
+                _focus_reviewer()
+
+        QTimer.singleShot(CLOSE_CHECK_MS, close)
+
+
+_keeper = _FocusKeeper()
 
 
 # ---------------------------------------------------------------- signing out
@@ -955,6 +1104,16 @@ def show_settings() -> None:
     auto = QCheckBox("Also open the sidebar whenever I start reviewing", dialog)
     auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
     layout.addWidget(auto)
+    histology = QCheckBox("Histology mode: ask histology questions (what to look for on a slide)", dialog)
+    histology.setToolTip("Off: Explain uses general instructions for any card. On: it asks for the 3 main things to "
+                         "look for on histology images, and tells the AI when a card's deck or tags say histology.")
+    histology.setChecked(histology_mode())
+    layout.addWidget(histology)
+    stay_open = QCheckBox("Keep the sidebar open after Explain (don't close it at the next key or click)", dialog)
+    stay_open.setToolTip("Off: after Explain, the next key or click on the review screen (e.g. Space for the answer, "
+                         "or moving to the next card) closes the sidebar. On: it stays open until you close it.")
+    stay_open.setChecked(keep_open())
+    layout.addWidget(stay_open)
     keep = QCheckBox("Keep me signed in after closing Anki", dialog)
     keep.setToolTip("Off: nothing about your sign-in is saved on this computer, and closing Anki signs you out.")
     keep.setChecked(stay_signed_in())
@@ -964,7 +1123,14 @@ def show_settings() -> None:
     prompt.setMinimumHeight(110)
     layout.addWidget(prompt)
     reset = QPushButton("Use the standard instructions", dialog)
-    reset.clicked.connect(lambda: prompt.setPlainText(DEFAULT_PROMPT))
+    reset.clicked.connect(lambda: prompt.setPlainText(standard_prompt(histology.isChecked())))
+
+    def mode_switched(on: bool) -> None:
+        # Standard instructions follow the mode; instructions the user wrote are left alone.
+        if prompt.toPlainText().strip() in STANDARD_PROMPTS:
+            prompt.setPlainText(standard_prompt(on))
+
+    histology.toggled.connect(mode_switched)
     layout.addWidget(reset)
     tip = QLabel(f"Explain ({_shortcut()}, or the button at the bottom of the review screen) opens the "
                  "sidebar and asks the AI about the front of the card you're on. Sign in to the AI inside the "
@@ -996,8 +1162,9 @@ def show_settings() -> None:
                 _forget_saved_sign_in_soon()
         text = prompt.toPlainText().strip()
         _save_config(sidebar_ai=choice.currentData(), sidebar_show_when_reviewing=auto.isChecked(),
+                     sidebar_keep_open=stay_open.isChecked(), sidebar_histology_mode=histology.isChecked(),
                      sidebar_stay_signed_in=keep.isChecked(),
-                     sidebar_prompt=text if text and text != DEFAULT_PROMPT else "",
+                     sidebar_prompt=text if text and text not in STANDARD_PROMPTS else "",
                      sidebar_projects={k: sidebar_sites.project_url(v, k) for k, v in typed.items() if v})
         apply_config()
 
@@ -1077,7 +1244,10 @@ def _sync_ai_menu() -> None:
 
 
 def _toolbar_clicked() -> None:
-    show(True)
+    """The AI link in the top toolbar opens the panel, or closes it when it's open."""
+    show(not (_dock is not None and _dock.isVisible()))
+    if not _dock.isVisible():
+        _focus_reviewer()
 
 
 def _toolbar_link(links: list, toolbar: Any) -> None:
