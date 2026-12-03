@@ -17,6 +17,9 @@ class_name = "SapbertContainer"
 image = "./Dockerfile"
 instance_type = { vcpu = 1, memory_mib = 3072, disk_mb = 4000 }
 max_instances = 2
+# Roll a new image out to every instance in one step. The default rolls out gradually, so for a while after a deploy a
+# fresh container could still start on the old image (the deploy check then saw the old /health).
+rollout_step_percentage = 100
 
 # Docling (lecture PDFs): ~2 GB once it has read a PDF; the deploy check sends a large PDF and fails if the peak gets
 # within 10% of 3 GiB (then raise memory_mib to 4096). Only awake while PDFs are being read. disk_mb holds the ~3 GB image.
@@ -25,6 +28,7 @@ class_name = "DoclingContainer"
 image = "./Dockerfile.docling"
 instance_type = { vcpu = 1, memory_mib = 3072, disk_mb = 8000 }
 max_instances = 1
+rollout_step_percentage = 100
 
 [[durable_objects.bindings]]
 name = "SAPBERT"

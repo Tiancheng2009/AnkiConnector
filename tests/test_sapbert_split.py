@@ -334,6 +334,8 @@ check("SapbertContainer: 1 vCPU / 3 GiB (the cheap size)",
 check("DoclingContainer: 1 vCPU / 3 GiB / 8 GB disk, one instance",
       cons.get("DoclingContainer", {}).get("instance_type") == {"vcpu": 1, "memory_mib": 3072, "disk_mb": 8000}
       and cons.get("DoclingContainer", {}).get("max_instances") == 1)
+check("both containers roll a new image out in one step (else a fresh container can start on the old image)",
+      all(cons.get(n, {}).get("rollout_step_percentage") == 100 for n in ("SapbertContainer", "DoclingContainer")))
 binds = {b["name"]: b["class_name"] for b in cfg.get("durable_objects", {}).get("bindings", [])}
 check("bindings SAPBERT -> SapbertContainer, DOCLING -> DoclingContainer",
       binds == {"SAPBERT": "SapbertContainer", "DOCLING": "DoclingContainer"}, binds)
@@ -507,6 +509,8 @@ if jq:
           pe and jq_ok(pe[0], {"parser": True, "role": "parse"}) and not jq_ok(pe[0], {"parser": True, "role": "match"}))
 else:
     print("SKIP jq isn't installed; the workflow's jq expressions weren't run")
+check("the health check waits while /health still comes from the old image (no role yet) instead of failing",
+      'has("role")' in wf and "still the old image" in wf and "continue" in wf)
 check("the memory check fails above 90% of the limit",
       "peak * 10" in wf and "limit * 9" in wf and "/parse/health" in wf)
 mpy = next((m for m in re.finditer(r"python - <<'PY'\n(.*?)\n\s*PY\n", wf, re.S) if "lecture.pdf" in m.group(1)),

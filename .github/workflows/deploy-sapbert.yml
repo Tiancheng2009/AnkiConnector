@@ -115,10 +115,14 @@ jobs:
             echo "address not live yet ($code); waiting"; sleep 10
           done
           [ "$code" = "401" ] || { echo "::error::Without the key the service must refuse (got $code)."; exit 1; }
-          # The worker names its container after the key, so this new key starts a fresh container on the new image.
-          for i in $(seq 1 8); do
+          # The worker names its container after the key, so this new key starts a fresh container. Until Cloudflare has
+          # rolled the new image out, that container can still be on the old one (no "role" in /health): wait for it.
+          for i in $(seq 1 40); do
             if out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" "$url/health"); then
               echo "$out"
+              if ! echo "$out" | jq -e 'has("role")' >/dev/null; then
+                echo "still the old image (Cloudflare is rolling the new one out); waiting"; sleep 30; continue
+              fi
               echo "$out" | jq -e '.anking_notes > 0' >/dev/null || { echo "::error::Service has no AnKing index"; exit 1; }
               echo "$out" | jq -e '.reranker | startswith("MedCPT")' >/dev/null || { echo "::error::The service has no reranker (MedCPT); check the image build."; exit 1; }
               echo "$out" | jq -e '.role == "match"' >/dev/null || { echo "::error::/health should come from the matching container (role match)."; exit 1; }
@@ -130,7 +134,7 @@ jobs:
             fi
             echo "not up yet; waiting"; sleep 20
           done
-          echo "::error::The service didn't come up within a few minutes."; exit 1
+          echo "::error::The service didn't come up on the new image within about 20 minutes."; exit 1
 
       - name: Check Docling with a large PDF (does it fit in its container's memory?)
         # The Docling container is 1 vCPU / 3 GiB (wrangler.toml). This sends one long lecture-like PDF (text, headings,
