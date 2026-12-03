@@ -25,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
 ADDON_FILES = ["LICENSE", "LICENSE-AGPL", "README.md", "__init__.py", "appnap.py", "diagnostics.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
                "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_scope.py", "anking_concept.py", "anking_embed.py", "anking_feedback.py",
-               "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
+               "deck_actions.py", "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
                "sapbert_client.py", "head_gestures.py", "head_gestures.html", "anking_pdf.py", "pdf_read.html",
                "pdf_bundle/pdf.min.mjs", "pdf_bundle/pdf.worker.min.mjs", "pdf_bundle/tesseract.min.js",
                "pdf_bundle/worker.min.js", "pdf_bundle/tesseract-core-simd-lstm.wasm.js",

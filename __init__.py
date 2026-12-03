@@ -13,7 +13,7 @@
 
 from aqt import gui_hooks, mw
 
-from . import appnap, head_gestures, server, setup, sidebar
+from . import appnap, deck_actions, head_gestures, server, setup, sidebar
 
 
 def _on_config_changed(config: dict) -> None:
@@ -49,6 +49,7 @@ def _start() -> None:
     server.start(config)
     setup.init()
     sidebar.init()
+    deck_actions.init()
     try:
         head_gestures.init(mw.form.menuAIConnector)
     except Exception as e:  # noqa: BLE001 - never let this break Anki startup
