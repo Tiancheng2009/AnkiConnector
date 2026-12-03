@@ -121,6 +121,25 @@ jobs:
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Switch it on in the relay (its SAPBERT_URL and SAPBERT_KEY secrets)
+        # Right after the deploy: the deploy gave the service a new key, and until the relay has it every add-on's
+        # cloud matching is refused. Done before the wait for the new image so that gap stays seconds, not minutes,
+        # and the relay's new secrets have the whole wait to reach every Cloudflare location.
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          secrets="$RUNNER_TEMP/relay-secrets.json"
+          (umask 077; jq -n --arg u "$url" --arg k "$SAPBERT_KEY" '{SAPBERT_URL: $u, SAPBERT_KEY: $k}' > "$secrets")
+          set -o pipefail
+          npx --yes wrangler@4.157.0 secret bulk "$secrets" 2>&1 | tail -n 5 || { rm -f "$secrets"; exit 1; }
+          rm -f "$secrets"
+          relay=$(jq -r .relay_url ../config.json)
+          echo "relay=$relay" >> "$GITHUB_ENV"
+          echo "Relay: $relay"
+
       - name: Check the live service (one request starts the matching container)
         # Kept short on purpose: a container is billed for as long as it is awake (memory for the whole time, plus
         # sleepAfter), so this makes ONE successful /health call (it reports the index, the reranker and the CPUs the
@@ -155,31 +174,16 @@ jobs:
           done
           echo "::error::The service didn't come up on the new image within about 20 minutes."; exit 1
 
-      - name: Switch it on in the relay (its SAPBERT_URL and SAPBERT_KEY secrets)
-        working-directory: relay
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WRANGLER_SEND_METRICS: "false"
-        run: |
-          secrets="$RUNNER_TEMP/relay-secrets.json"
-          (umask 077; jq -n --arg u "$url" --arg k "$SAPBERT_KEY" '{SAPBERT_URL: $u, SAPBERT_KEY: $k}' > "$secrets")
-          set -o pipefail
-          npx --yes wrangler@4.157.0 secret bulk "$secrets" 2>&1 | tail -n 5 || { rm -f "$secrets"; exit 1; }
-          rm -f "$secrets"
-          relay=$(jq -r .relay_url ../config.json)
-          echo "relay=$relay" >> "$GITHUB_ENV"
-          echo "Relay: $relay"
-
       - name: Check end to end (a new install -> relay -> SapBERT)
         run: |
           [ -n "$relay" ] || { echo "::warning::No relay_url in config.json; skipping."; exit 0; }
           reg=$(curl -fsS -X POST "$relay/api/register")
           id=$(echo "$reg" | jq -r .id); secret=$(echo "$reg" | jq -r .secret)
           echo "::add-mask::$secret"
-          # The relay's new secrets can take a minute or two to reach every Cloudflare location: until then the service
-          # refuses the relay's old key (the relay answers 502 "unauthorized"). Hence 12 tries, 15 s apart.
-          for i in $(seq 1 12); do
+          # The relay's new secrets can take minutes to reach every Cloudflare location: until then the service refuses
+          # the relay's old key (the relay answers 502 "unauthorized"). Hence up to 40 tries, 15 s apart (10 minutes);
+          # a refused key is answered by the Worker without waking the container, so waiting costs nothing.
+          for i in $(seq 1 40); do
             out=$(curl -sS --max-time 120 -H "Authorization: Bearer $secret" -H "content-type: application/json" \
               -d '{"queries": ["What is the mode of inheritance of Friedreich ataxia? Autosomal recessive"], "search": "anking", "top_k": 1}' \
               "$relay/u/$id/agent/sapbert/match" || true)
