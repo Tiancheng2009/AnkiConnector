@@ -9,8 +9,10 @@ Each version's section becomes the "What's new" part of its GitHub release.
   doesn't take the keyboard (clicking its chat box does, for follow-up questions). A new setting, **Keep the sidebar
   open after Explain**, leaves it open instead. The **AI** link in the top toolbar now closes the sidebar too when
   it's open.
-- **AI sidebar: Explain no longer asks the AI to use lecture PDFs first.** It asks for the histology clues and at most
-  3 big main points.
+- **AI sidebar: Explain no longer asks the AI to use lecture PDFs first.** It asks for at most 3 big main points.
+- **AI sidebar: new Histology mode** (off by default, in AI sidebar settings). Off, Explain uses general instructions
+  for any card. On, it also asks for the 3 main things to look for on a histology image and tells the AI when a
+  card's deck or tags mention histology. Instructions you wrote yourself are used either way.
 
 - **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
   text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job

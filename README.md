@@ -350,9 +350,9 @@ follow-up question. To keep the panel open instead, tick **Keep the sidebar open
 
 **What Explain asks for** (you can change it in the settings):
 
-- For a **histology** image or diagram: the **3 main things to look for** to recognise it.
-- **At most 3 big main points.**
-- If the card's deck or tags mention histology, the AI is told so.
+- An explanation of the card in **at most 3 big main points**.
+- **Histology mode** (off by default; tick it in the settings): for a histology image or diagram, also the **3 main
+  things to look for** to recognise it, and if the card's deck or tags mention histology, the AI is told so.
 
 **Your lecture PDFs:** upload them once to a ChatGPT project, a Claude project or a Gemini Gem, then paste its
 address into **AI sidebar settings...** under that AI. Explain then opens your project, so every card is answered

@@ -40,12 +40,18 @@ from . import card_front, sidebar_sites
 
 ADDON_KEY = __name__.split(".")[0]
 HERE = os.path.dirname(os.path.abspath(__file__))
-# What Explain asks for, before the card. Users can change it in AI sidebar settings.
+# What Explain asks for, before the card: general, or for histology with Histology mode on (AI sidebar settings,
+# off by default). Users can also write their own there, which is used in either mode.
 DEFAULT_PROMPT = (
+    "Explain this Anki flashcard.\n"
+    "- Give at most 3 big main points."
+)
+HISTOLOGY_PROMPT = (
     "Explain this Anki flashcard.\n"
     "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
     "- Give at most 3 big main points."
 )
+STANDARD_PROMPTS = (DEFAULT_PROMPT, HISTOLOGY_PROMPT)
 OLD_DEFAULT_PROMPTS = {  # saved by earlier versions: upgraded
     "Help me understand this Anki flashcard:",
     "Explain this Anki flashcard.\n"
@@ -99,13 +105,25 @@ def project_path(key: str) -> str | None:
     return sidebar_sites.project_path(projects().get(key, ""), key)
 
 
+def histology_mode() -> bool:
+    """Histology mode (off by default): Explain asks histology questions and says when a card is from histology."""
+    return _config().get("sidebar_histology_mode", False) is True
+
+
+def standard_prompt(histology: bool | None = None) -> str:
+    return HISTOLOGY_PROMPT if (histology_mode() if histology is None else histology) else DEFAULT_PROMPT
+
+
 def prompt_text() -> str:
-    saved = str(_config().get("sidebar_prompt", DEFAULT_PROMPT)).strip()
-    return DEFAULT_PROMPT if not saved or saved in OLD_DEFAULT_PROMPTS else saved
+    saved = str(_config().get("sidebar_prompt") or "").strip()
+    if not saved or saved in OLD_DEFAULT_PROMPTS or saved in STANDARD_PROMPTS:
+        return standard_prompt()
+    return saved
 
 
 def _card_context(card: Any) -> str:
-    """A note for the AI from the card's deck and tags (e.g. that it's histology); empty if there's nothing to say."""
+    """A note for the AI from the card's deck and tags (that it's histology, in Histology mode); empty if there's
+    nothing to say."""
     try:
         deck = mw.col.decks.name(getattr(card, "odid", 0) or card.did)
         tags = list(card.note().tags)
@@ -1084,6 +1102,11 @@ def show_settings() -> None:
     auto = QCheckBox("Also open the sidebar whenever I start reviewing", dialog)
     auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
     layout.addWidget(auto)
+    histology = QCheckBox("Histology mode: ask histology questions (what to look for on a slide)", dialog)
+    histology.setToolTip("Off: Explain uses general instructions for any card. On: it asks for the 3 main things to "
+                         "look for on histology images, and tells the AI when a card's deck or tags say histology.")
+    histology.setChecked(histology_mode())
+    layout.addWidget(histology)
     stay_open = QCheckBox("Keep the sidebar open after Explain (don't close it at the next key or click)", dialog)
     stay_open.setToolTip("Off: after Explain, the next key or click on the review screen (e.g. Space for the answer, "
                          "or moving to the next card) closes the sidebar. On: it stays open until you close it.")
@@ -1098,7 +1121,13 @@ def show_settings() -> None:
     prompt.setMinimumHeight(110)
     layout.addWidget(prompt)
     reset = QPushButton("Use the standard instructions", dialog)
-    reset.clicked.connect(lambda: prompt.setPlainText(DEFAULT_PROMPT))
+    reset.clicked.connect(lambda: prompt.setPlainText(standard_prompt(histology.isChecked())))
+
+    def mode_switched(on: bool) -> None:
+        # Standard instructions follow the mode; instructions the user wrote are left alone.
+        pass
+
+    histology.toggled.connect(mode_switched)
     layout.addWidget(reset)
     tip = QLabel(f"Explain ({_shortcut()}, or the button at the bottom of the review screen) opens the "
                  "sidebar and asks the AI about the front of the card you're on. Sign in to the AI inside the "
@@ -1130,9 +1159,9 @@ def show_settings() -> None:
                 _forget_saved_sign_in_soon()
         text = prompt.toPlainText().strip()
         _save_config(sidebar_ai=choice.currentData(), sidebar_show_when_reviewing=auto.isChecked(),
-                     sidebar_keep_open=stay_open.isChecked(),
+                     sidebar_keep_open=stay_open.isChecked(), sidebar_histology_mode=histology.isChecked(),
                      sidebar_stay_signed_in=keep.isChecked(),
-                     sidebar_prompt=text if text and text != DEFAULT_PROMPT else "",
+                     sidebar_prompt=text if text and text not in STANDARD_PROMPTS else "",
                      sidebar_projects={k: sidebar_sites.project_url(v, k) for k, v in typed.items() if v})
         apply_config()
 
@@ -1214,8 +1243,6 @@ def _sync_ai_menu() -> None:
 def _toolbar_clicked() -> None:
     """The AI link in the top toolbar opens the panel, or closes it when it's open."""
     show(not (_dock is not None and _dock.isVisible()))
-    if not _dock.isVisible():
-        _focus_reviewer()
 
 
 def _toolbar_link(links: list, toolbar: Any) -> None:

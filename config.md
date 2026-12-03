@@ -71,8 +71,11 @@ bottom of the review screen that asks the AI about the front of the card you're 
 **Tools > 🤖 AI sidebar > AI sidebar settings...**.
 
 - **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
-- **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions: for a
-  histology image or diagram, the 3 main things to look for; then at most 3 big main points.
+- **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions:
+  explain the card in at most 3 big main points (in Histology mode, also the 3 main things to look for on a
+  histology image or diagram).
+- **sidebar_histology_mode** – `false` (default): general instructions for any card. `true`: histology instructions,
+  and the AI is told when the card's deck or tags mention histology.
 - **sidebar_projects** – your project with your lecture PDFs, per AI, e.g.
   `{"claude": "https://claude.ai/project/..."}` (a ChatGPT project, Claude project or Gemini Gem address). Explain
   opens it. Easiest to set in **AI sidebar settings...**.

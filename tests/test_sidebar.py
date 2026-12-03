@@ -465,6 +465,25 @@ check("closing the panel stops the watch", not sidebar._keeper.armed)
 dock.show(); pump(0.2)
 reviewer_web.setFocus(); press_key(); pump(0.6)
 check("so a key after reopening it by hand leaves it open", dock.isVisible())
+# The AI link in the top toolbar toggles the panel; closing it hands the keyboard back to the review screen.
+search()
+check("armed after Explain, before the toolbar link", sidebar._keeper.armed and dock.isVisible())
+dock.view.setFocus(); pump(0.2)
+check("(the panel has the keyboard before the toolbar click)", not focus_in_reviewer(), QApplication.focusWidget())
+sidebar._toolbar_clicked(); pump(0.3)
+check("the toolbar AI link closes the panel when it's open", not dock.isVisible())
+check("and gives the keyboard back to the review screen", focus_in_reviewer(), QApplication.focusWidget())
+check("and closing it that way stops the watch", not sidebar._keeper.armed)
+sidebar._toolbar_clicked(); pump(0.3)
+check("the toolbar AI link opens the panel when it's closed", dock.isVisible())
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("opened by the toolbar link (not by Explain), a key doesn't close it", dock.isVisible())
+mw.state = "deckBrowser"
+sidebar._toolbar_clicked(); pump(0.3)
+check("away from the review screen the toolbar link still closes it", not dock.isVisible())
+sidebar._toolbar_clicked(); pump(0.3)
+check("and opens it again", dock.isVisible())
+mw.state = "review"
 
 print("explain: images wait for upload")
 open_page(chat_page())
@@ -679,12 +698,41 @@ check("and takes it back once free", sidebar._menu_actions["send"].shortcut().to
 
 print("settings")
 from aqt.qt import QPlainTextEdit, QPushButton, QDialogButtonBox, QLabel
-check("the standard instructions ask for 3 things to look for on histology and at most 3 main points",
-      "histology" in sidebar.DEFAULT_PROMPT and "3 main things to look for" in sidebar.DEFAULT_PROMPT
-      and "at most 3 big main points" in sidebar.DEFAULT_PROMPT)
-check("the standard instructions no longer ask to put lecture PDFs first", "lecture" not in sidebar.DEFAULT_PROMPT.lower())
+check("the standard instructions are general: at most 3 main points, nothing about histology",
+      "at most 3 big main points" in sidebar.DEFAULT_PROMPT and "histolog" not in sidebar.DEFAULT_PROMPT.lower())
+check("the histology instructions ask for 3 things to look for on histology and at most 3 main points",
+      "histology" in sidebar.HISTOLOGY_PROMPT and "3 main things to look for" in sidebar.HISTOLOGY_PROMPT
+      and "at most 3 big main points" in sidebar.HISTOLOGY_PROMPT)
+check("neither asks to put lecture PDFs first",
+      not any("lecture" in t.lower() for t in (sidebar.DEFAULT_PROMPT, sidebar.HISTOLOGY_PROMPT)))
+check("Histology mode is off by default", config.get("sidebar_histology_mode") is False
+      and not sidebar.histology_mode() and sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+config["sidebar_histology_mode"] = True
+check("with Histology mode on, Explain uses the histology instructions", sidebar.prompt_text() == sidebar.HISTOLOGY_PROMPT)
+config["sidebar_prompt"] = sidebar.DEFAULT_PROMPT   # a standard text saved by hand follows the mode too
+check("a saved standard text follows the mode", sidebar.prompt_text() == sidebar.HISTOLOGY_PROMPT)
+config["sidebar_prompt"] = "Quiz me:"
+check("instructions the user wrote are used in Histology mode", sidebar.prompt_text() == "Quiz me:")
+config["sidebar_histology_mode"] = False
+check("and with it off", sidebar.prompt_text() == "Quiz me:")
+config["sidebar_prompt"] = ""
+_histo_card = types.SimpleNamespace(odid=0, did=7, note=lambda: types.SimpleNamespace(tags=["histology"]))
+_col_decks = getattr(mw.col, "decks", None)
+mw.col.decks = types.SimpleNamespace(name=lambda did: "Med::Block 2")
+check("Histology mode off: no histology note about the card", sidebar._card_context(_histo_card) == "")
+config["sidebar_histology_mode"] = True
+check("Histology mode on: a histology-tagged card gets the note",
+      sidebar._card_context(_histo_card) == "This card is from my histology studies.")
+config["sidebar_histology_mode"] = False
+if _col_decks is None:
+    del mw.col.decks
+else:
+    mw.col.decks = _col_decks
 config["sidebar_prompt"] = "Help me understand this Anki flashcard:"
 check("the old standard text is upgraded to the new one", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+config["sidebar_histology_mode"] = True
+check("and to the histology one in Histology mode", sidebar.prompt_text() == sidebar.HISTOLOGY_PROMPT)
+config["sidebar_histology_mode"] = False
 config["sidebar_prompt"] = ("Explain this Anki flashcard.\n"
     "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
     "- Use my lecture PDFs as the source if you have them (in this project or chat), and say which lecture. "
@@ -705,6 +753,23 @@ def fill_settings():
     seen["keep_open_was"] = [b.isChecked() for b in seen["keep_open_box"]]
     for b in seen["keep_open_box"]:
         b.setChecked(True)
+    histo_box = [b for b in d.findChildren(QCheckBox) if b.text().startswith("Histology mode")]
+    seen["histo_box_was"] = [b.isChecked() for b in histo_box]
+    box = d.findChild(QPlainTextEdit)
+    seen["prompt_before"] = box.toPlainText()
+    for b in histo_box:
+        b.setChecked(True)
+    seen["prompt_histo"] = box.toPlainText()
+    for b in histo_box:
+        b.setChecked(False)
+    seen["prompt_general"] = box.toPlainText()
+    box.setPlainText("My own words")
+    for b in histo_box:
+        b.setChecked(True)
+    seen["prompt_own"] = box.toPlainText()
+    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Use the standard instructions")
+    reset.click()
+    seen["prompt_reset"] = box.toPlainText()
     d.findChild(QLineEdit).setText("https://claude.ai.evil.example/project/abc")  # not Claude's own site
     save_button(d).click()
     app.processEvents()
@@ -725,6 +790,14 @@ check("chats in that project count as the user's own",
 check("settings has a Keep the sidebar open box, off by default", len(seen.get("keep_open_box", [])) == 1
       and seen.get("keep_open_was") == [False], seen.get("keep_open_was"))
 check("ticking it saves sidebar_keep_open", config.get("sidebar_keep_open") is True)
+check("settings has a Histology mode box, off by default", seen.get("histo_box_was") == [False], seen.get("histo_box_was"))
+check("the instructions box shows the general instructions with it off", seen.get("prompt_before") == sidebar.DEFAULT_PROMPT)
+check("ticking Histology mode swaps in the histology instructions, unticking swaps back",
+      seen.get("prompt_histo") == sidebar.HISTOLOGY_PROMPT and seen.get("prompt_general") == sidebar.DEFAULT_PROMPT)
+check("instructions the user wrote aren't replaced by ticking it", seen.get("prompt_own") == "My own words")
+check("Use the standard instructions gives the histology ones in Histology mode",
+      seen.get("prompt_reset") == sidebar.HISTOLOGY_PROMPT)
+check("Histology mode is saved", config.get("sidebar_histology_mode") is True)
 check("settings saved", config["sidebar_ai"] == "claude" and config["sidebar_show_when_reviewing"] is True
       and config["sidebar_prompt"] == "Quiz me on this:", {k: v for k, v in config.items() if "sidebar" in k})
 check("sidebar switched to the chosen AI", dock.site_key == "claude" and dock.windowTitle() == "Claude",

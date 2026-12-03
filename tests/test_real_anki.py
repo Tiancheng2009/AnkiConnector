@@ -88,6 +88,7 @@ def flat(text):
     """The stand-in chat page shows each pasted line as its own paragraph: compare text without blank lines."""
     return re.sub(r"\n+", "\n", text or "").strip()
 DEFAULT_PROMPT = flat(DEFAULT_PROMPT)
+HISTOLOGY_PROMPT = flat(ast.literal_eval(re.search(r"^HISTOLOGY_PROMPT = (\(.*?\n\))", _src, re.S | re.M).group(1)))
 PROMPT = DEFAULT_PROMPT + "\nThe card:\n"
 def sent(name):
     r = dict((steps.get(name) or {}).get("last_sent") or {})
@@ -139,8 +140,8 @@ check("the user's clipboard is back after every search",
 check("no step shows an error", not [r for r in raw if r.get("status") and r["step"] != "4a draft in the box"],
       [(r["step"], r.get("status")) for r in raw if r.get("status")])
 histo = sent("6 histology card")
-check("histology card: the picture, with a note that it's histology, under the standard instructions",
-      histo.get("files") == 1 and histo.get("text", "").startswith(DEFAULT_PROMPT)
+check("histology card in Histology mode: the picture, with a note that it's histology, under the histology instructions",
+      histo.get("files") == 1 and histo.get("text", "").startswith(HISTOLOGY_PROMPT)
       and "This card is from my histology studies." in histo.get("text", "")
       and histo.get("text", "").endswith("Identify this tissue."), histo)
 so = steps.get("sign out") or {}
