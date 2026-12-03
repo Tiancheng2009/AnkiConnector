@@ -57,3 +57,16 @@ Daily tests workflow's push runs pick them with `scripts/select_tests.py` (a cha
 that test it; a changed file no suite tests runs nothing and is listed as "untested"). Don't add a rule that turns a
 push into "run everything" (no `.github/` or unknown-file catch-alls); if something isn't covered, write the suite that
 names it. Only scheduled and manual runs run everything.
+
+## Playwright ↔ GitHub Actions compatibility
+
+The **Playwright compatibility** workflow (`.github/workflows/playwright-compat.yml`, `scripts/playwright_compat.py`)
+checks every day that the pinned Playwright still installs and starts Chromium on GitHub's current runner.
+
+- When that workflow is red, a change touches Playwright (a `playwright==` pin in `.github/workflows/`,
+  `scripts/watch_sidebar_sites.py`, `tests/test_site_check.py`), or a workflow run warns that Playwright's Chromium
+  didn't install, run the `playwright-compat-checker` agent.
+- If its report ends with `HANDOFF: workflow-fixer "<Workflow>" — <reason>`, immediately run the `workflow-fixer`
+  agent with that workflow name and the reason/evidence from the report. After workflow-fixer pushes, run
+  `playwright-compat-checker` once more to confirm `VERDICT: COMPATIBLE`.
+- Keep every workflow on the same `playwright==` pin; the daily check fails when they differ.
