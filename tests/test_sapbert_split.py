@@ -15,7 +15,9 @@ and without the models:
   - the deploy workflow: its jq health checks and the step retiring the Docling container before the deploy; and, run
     in bash with a stand-in curl/npx/sleep, the deploy step stamping BUILD with $GITHUB_SHA before wrangler deploy,
     the live check waiting while /health reports another build or none (an old image has cpus too), and the
-    end-to-end check (12 tries through the relay, then the busy check through the relay) (skipped without bash/jq).
+    end-to-end check (40 tries through the relay, then the busy check through the relay); the step order (the relay
+    gets the new key right after the deploy, before the wait for the new image) and the steps from the deploy to the
+    end-to-end check run one after another, sharing GITHUB_ENV as on GitHub (skipped without bash/jq).
 Needs numpy. Run from the repo root."""
 import hashlib
 import importlib.util
@@ -534,6 +536,51 @@ check("the retire step finds the Docling container by name and deletes it, and d
       "containers list" in block and "doclingcontainer" in block and "containers delete" in block
       and "exit 0" in block and "CLOUDFLARE_API_TOKEN" in block, block[:300])
 
+print("== deploy workflow: the relay gets the new key right after the deploy")
+# Run 47179809691: the relay was switched only after the 16-minute wait for the new image, so every add-on's cloud
+# matching was refused (the service already had the new key, the relay the old one) for the whole wait.
+idx = {k: next((i for i, n in enumerate(steps) if n.startswith(k)), None)
+       for k in ("Deploy to Cloudflare", "Switch it on in the relay", "Check the live service", "Check end to end")}
+order = [idx[k] for k in idx]
+check("step order: Deploy -> Switch it on in the relay -> Check the live service -> Check end to end",
+      None not in order and order == sorted(order), {k: v for k, v in idx.items()})
+check("the relay step comes straight after the deploy step (nothing in between to wait on)",
+      None not in order and idx["Switch it on in the relay"] == idx["Deploy to Cloudflare"] + 1, steps)
+
+
+def step_block(name_start):
+    m = re.search(r"^      - name: " + re.escape(name_start) + r".*?(?=^      - name:|\Z)", wf, re.S | re.M)
+    return m.group(0) if m else ""
+
+
+def shell_vars(script):
+    """(variables a script reads, variables it assigns itself). Single-quoted text ($u in a jq filter) isn't shell."""
+    used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", re.sub(r"'[^']*'", "''", script)))
+    assigned = set(re.findall(r"(?:^|[\s;(])([A-Za-z_][A-Za-z0-9_]*)=", script, re.M))
+    assigned |= set(re.findall(r"\bfor ([A-Za-z_][A-Za-z0-9_]*) in\b", script))
+    return used, assigned
+
+
+relay_block = step_block("Switch it on in the relay")
+relay_m = re.search(r"^        run: \|\n(.*)", relay_block, re.S | re.M)
+relay_sh = relay_m.group(1) if relay_m else ""
+used, assigned = shell_vars(relay_sh)
+needs = used - assigned - {"RUNNER_TEMP", "GITHUB_ENV"}
+check("the relay step reads only url and SAPBERT_KEY from earlier steps", needs == {"url", "SAPBERT_KEY"}, needs)
+deploy_block = step_block("Deploy to Cloudflare")
+check("... url comes from the deploy step's GITHUB_ENV", 'echo "url=$url" >> "$GITHUB_ENV"' in deploy_block)
+key_i = next((i for i, n in enumerate(steps) if n.startswith("Make a new key")), None)
+check("... SAPBERT_KEY from the key step, which runs before the deploy",
+      key_i is not None and None not in order and key_i < idx["Deploy to Cloudflare"]
+      and 'SAPBERT_KEY=$key" >> "$GITHUB_ENV"' in step_block("Make a new key"), key_i)
+live_block = step_block("Check the live service")
+check("... and the live check hands nothing on (no GITHUB_ENV), so the relay step can't depend on it",
+      live_block and "GITHUB_ENV" not in live_block)
+check("the relay step still runs in relay/ with the Cloudflare token and reads relay_url from config.json",
+      "working-directory: relay\n" in relay_block and "CLOUDFLARE_API_TOKEN" in relay_block
+      and "../config.json" in relay_sh and 'echo "relay=$relay" >> "$GITHUB_ENV"' in relay_sh)
+check("the relay step says why it runs before the wait", "before the wait" in relay_block, relay_block[:400])
+
 print("== deploy workflow steps run in bash with stand-in curl / npm / npx / sleep")
 
 
@@ -576,8 +623,11 @@ sys.stdout.write(ans if isinstance(ans, str) else json.dumps(ans))
 '''
 
 
-def run_step(script, plan, env_extra, files=None):
-    """Run a workflow step's script under bash with the stubs first on PATH. Returns (code, output, calls, dir)."""
+def run_steps(steps, plan, env_extra, files=None):
+    """Run workflow steps' scripts one after another under bash with the stubs first on PATH, as GitHub does: each in
+    its working directory (relative to the checkout), with what earlier steps wrote to $GITHUB_ENV in its environment;
+    stops at the first failing step. steps: [(script, working_directory or "")]; files: {path in the checkout: text}.
+    Returns ([exit code per step run], output, calls, dir)."""
     d = tempfile.mkdtemp()
     stub = os.path.join(d, "stub")
     binp = os.path.join(d, "bin")
@@ -587,22 +637,46 @@ def run_step(script, plan, env_extra, files=None):
     with open(os.path.join(stub, "plan.json"), "w") as f:
         json.dump(plan, f)
     tools = {"curl": STUB_CURL, "sleep": "#!/bin/sh\nexit 0\n", "npm": "#!/bin/sh\nexit 0\n",
-             "npx": '#!/bin/sh\necho "npx $*" >> "$STUB/npx.log"\ncp BUILD "$STUB/BUILD.at-deploy" 2>/dev/null\n'
+             "npx": '#!/bin/sh\necho "npx $*" >> "$STUB/npx.log"\n'
+                    # Logged in calls.jsonl too, so a run of several steps shows what happened in which order.
+                    'printf \'{"kind": "npx", "url": "", "body": "%s"}\\n\' "$*" >> "$STUB/calls.jsonl"\n'
+                    'case "$*" in *"secret bulk"*) for a; do last="$a"; done; cp "$last" "$STUB/relay-secrets.at-bulk";'
+                    ' echo "Finished processing secrets file"; exit 0;; esac\n'
+                    'cp BUILD "$STUB/BUILD.at-deploy" 2>/dev/null\n'
                     'echo "Deployed to https://aiconnector-sapbert.example.workers.dev"\n'}
     for name, src in tools.items():
         with open(os.path.join(binp, name), "w") as f:
             f.write(src)
         os.chmod(os.path.join(binp, name), 0o755)
     for name, src in (files or {}).items():
+        os.makedirs(os.path.dirname(os.path.join(work, name)), exist_ok=True)
         with open(os.path.join(work, name), "w") as f:
             f.write(src)
-    env = dict(os.environ, PATH=binp + os.pathsep + os.environ.get("PATH", ""), STUB=stub, RUNNER_TEMP=d,
-               GITHUB_ENV=os.path.join(d, "github_env"), GITHUB_STEP_SUMMARY=os.path.join(d, "summary"), **env_extra)
-    p = subprocess.run(["bash", "-e", "-c", script], cwd=work, env=env, capture_output=True, text=True, timeout=60)
+    github_env = os.path.join(d, "github_env")
+    codes, out = [], ""
+    for script, wd in steps:
+        shared = {}
+        if os.path.exists(github_env):
+            shared = dict(ln.rstrip("\n").split("=", 1) for ln in open(github_env) if "=" in ln)
+        env = dict(os.environ, PATH=binp + os.pathsep + os.environ.get("PATH", ""), STUB=stub, RUNNER_TEMP=d,
+                   GITHUB_ENV=github_env, GITHUB_STEP_SUMMARY=os.path.join(d, "summary"), **{**shared, **env_extra})
+        cwd = os.path.join(work, wd) if wd else work
+        os.makedirs(cwd, exist_ok=True)
+        p = subprocess.run(["bash", "-e", "-c", script], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+        codes.append(p.returncode)
+        out += p.stdout + p.stderr
+        if p.returncode:
+            break
     calls = []
     if os.path.exists(os.path.join(stub, "calls.jsonl")):
         calls = [json.loads(ln) for ln in open(os.path.join(stub, "calls.jsonl"))]
-    return p.returncode, p.stdout + p.stderr, calls, d
+    return codes, out, calls, d
+
+
+def run_step(script, plan, env_extra, files=None):
+    """Run one workflow step's script in the checkout's root. Returns (code, output, calls, dir)."""
+    codes, out, calls, d = run_steps([(script, "")], plan, env_extra, files)
+    return codes[0], out, calls, d
 
 
 SHA = "feedc0de" * 5
@@ -661,7 +735,7 @@ else:
     check("live check: too many threads on the new image still fails", code == 1 and "more threads" in out,
           (code, out[-300:]))
 
-    # End to end: 12 tries through the relay, then the busy check through the relay too.
+    # End to end: up to 40 tries through the relay (its new secrets can take minutes to spread), then the busy check.
     e2e_sh = step_run("Check end to end")
     good_match = {"results": [[[17, 0.93]]]}
     unauth = {"error": "unauthorized", "message": "the service refused the relay's key"}
@@ -672,16 +746,26 @@ else:
         summary = open(os.path.join(d, "summary")).read() if os.path.exists(os.path.join(d, "summary")) else ""
         shutil.rmtree(d, ignore_errors=True)
         return code, out, [c for c in calls if c["kind"] == "match"], [c for c in calls if c["kind"] == "status"], summary
-    check("the end-to-end script was found", "seq 1 12" in e2e_sh and "seq 1 6" not in e2e_sh, e2e_sh[:200])
+    check("the end-to-end script was found", "agent/sapbert/match" in e2e_sh and "seq 1 40" in e2e_sh
+          and not re.search(r"seq 1 (6|12)\b", e2e_sh), e2e_sh[:200])
+    check("e2e: 15 s between tries (40 x 15 s = 10 minutes)", re.search(r"; sleep 15\n\s*done", e2e_sh) is not None)
     code, out, m, st, summ = e2e([unauth] * 11 + [good_match])
     check("e2e: 11 \"unauthorized\" (relay secrets still spreading) then a match -> passes on the 12th try",
           code == 0 and len(m) == 12 and "SapBERT matching is on." in summ, (code, len(m), out[-400:]))
     check("e2e: after the match it asks the busy check through the relay: {\"status\": true, \"job\": \"deploy-check\"}",
           len(st) == 1 and json.loads(st[0]["body"]) == {"status": True, "job": "deploy-check"}
           and st[0]["url"] == "https://relay.example/u/u1/agent/sapbert/match", st)
+    code, out, m, st, summ = e2e([unauth] * 12 + [good_match])
+    check("e2e: 12 \"unauthorized\" (what run 47179809691 saw) then a match -> passes on the 13th try (was a failure)",
+          code == 0 and len(m) == 13 and "SapBERT matching is on." in summ, (code, len(m), out[-400:]))
+    code, out, m, st, summ = e2e([unauth] * 39 + [good_match])
+    check("e2e: 39 \"unauthorized\" then a match -> passes on the 40th (last) try",
+          code == 0 and len(m) == 40 and len(st) == 1 and "SapBERT matching is on." in summ, (code, len(m), out[-400:]))
+    code, out, m, st, summ = e2e([unauth] * 40 + [good_match])
+    check("e2e: 40 \"unauthorized\" -> fails; no 41st try", code == 1 and len(m) == 40 and not st, (code, len(m)))
     code, out, m, st, summ = e2e([unauth])
-    check("e2e: \"unauthorized\" every time -> fails after exactly 12 tries, no busy check",
-          code == 1 and len(m) == 12 and not st and "didn't pass SapBERT requests through" in out, (code, len(m)))
+    check("e2e: \"unauthorized\" every time -> fails after exactly 40 tries, no busy check",
+          code == 1 and len(m) == 40 and not st and "didn't pass SapBERT requests through" in out, (code, len(m)))
     code, out, m, st, summ = e2e([good_match], [{"busy": True, "load": {"jobs": 4}}])
     check("e2e: busy true is a fine answer (the check only needs a boolean)", code == 0 and len(st) == 1, (code, out[-300:]))
     code, out, m, st, summ = e2e([good_match], ['{"error": "bad request: no queries"}'])
@@ -694,6 +778,55 @@ else:
     code, out, m, st, summ = e2e([{"error": "not found"}])
     check("e2e: a relay without the SapBERT route still ends with the warning, no busy check",
           code == 0 and len(m) == 1 and not st and "doesn't have the SapBERT route" in out, (code, out[-300:]))
+
+    # The steps from the deploy to the end-to-end check, run in the workflow's order and sharing GITHUB_ENV.
+    names = [n for n in steps[idx["Deploy to Cloudflare"]:] if n]
+    flow = []
+    for n in names:
+        blk = step_block(n)
+        wd = re.search(r"^        working-directory: (\S+)", blk, re.M)
+        flow.append((n, step_run(n), wd.group(1) if wd else ""))
+    check("the steps from the deploy on are the four expected ones, each with a script",
+          [n.split(" (")[0] for n, _, _ in flow] == ["Deploy to Cloudflare", "Switch it on in the relay",
+                                                     "Check the live service", "Check end to end"]
+          and all(sh for _, sh, _ in flow), [n for n, _, _ in flow])
+    KEY = "k" * 64
+
+    def pipeline(healths, matches):
+        plan = {"code": ["401"], "health": healths, "register": [{"id": "u1", "secret": "s3"}],
+                "match": list(matches), "status": [{"busy": False, "load": {"jobs": 0}}]}
+        codes, out, calls, d = run_steps([(sh, wd) for _, sh, wd in flow], plan, {"GITHUB_SHA": SHA,
+                                         "SAPBERT_KEY": KEY},
+                                         files={"sapbert_server/BUILD": "dev\n",
+                                                "config.json": json.dumps({"relay_url": "https://relay.example"})})
+        bulk = os.path.join(d, "stub", "relay-secrets.at-bulk")
+        relay_secrets = json.load(open(bulk)) if os.path.exists(bulk) else None
+        summary = open(os.path.join(d, "summary")).read() if os.path.exists(os.path.join(d, "summary")) else ""
+        shutil.rmtree(d, ignore_errors=True)
+        return codes, out, calls, relay_secrets, summary
+
+    old_img = dict(good, load={"jobs": 0, "capacity": 4})
+    codes, out, calls, rs, summ = pipeline([old_img] * 5 + [new_h], [unauth] * 20 + [good_match])
+    kinds = [(c["kind"], c["body"]) for c in calls]
+    bulk_i = next((i for i, (k, b) in enumerate(kinds) if k == "npx" and "secret bulk" in (b or "")), None)
+    deploy_i = next((i for i, (k, b) in enumerate(kinds) if k == "npx" and " deploy " in f" {b} "), None)
+    health_i = next((i for i, (k, _) in enumerate(kinds) if k in ("code", "health")), None)
+    n_match = sum(k == "match" for k, _ in kinds)
+    check("pipeline: deploy, relay, live check (old image x5), end to end (20 \"unauthorized\" then a match) -> all pass",
+          codes == [0, 0, 0, 0] and "SapBERT matching is on." in summ, (codes, out[-600:]))
+    check("pipeline: the relay gets the service's address and the new key (from the deploy step's GITHUB_ENV)",
+          rs == {"SAPBERT_URL": "https://aiconnector-sapbert.example.workers.dev", "SAPBERT_KEY": KEY}, rs)
+    check("pipeline: the relay's secrets are set after the deploy and before the first look at the live service",
+          None not in (deploy_i, bulk_i, health_i) and deploy_i < bulk_i < health_i, (deploy_i, bulk_i, health_i))
+    check("pipeline: the end-to-end check went through the relay 21 times", n_match == 21, n_match)
+    codes, out, calls, rs, summ = pipeline([new_h], [unauth] * 39 + [good_match])
+    check("pipeline: 39 \"unauthorized\" then a match still passes", codes == [0, 0, 0, 0], (codes, out[-400:]))
+    codes, out, calls, rs, summ = pipeline([new_h], [unauth])
+    check("pipeline: \"unauthorized\" every time -> only the end-to-end step fails, after 40 tries",
+          codes == [0, 0, 0, 1] and sum(c["kind"] == "match" for c in calls) == 40, codes)
+    codes, out, calls, rs, summ = pipeline([old_img], [good_match])
+    check("pipeline: the new image never comes up -> the live check fails, but the relay was already switched",
+          codes == [0, 0, 1] and rs is not None and rs.get("SAPBERT_KEY") == KEY, (codes, rs))
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

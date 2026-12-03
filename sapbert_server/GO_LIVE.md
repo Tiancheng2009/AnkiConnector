@@ -19,10 +19,13 @@ Ask Claude: "merge the SapBERT branch into main" (it needs your OK to push to `m
    (Claude can start it too, with the GitHub tools.)
 2. It takes roughly 15 to 30 minutes the first time. It:
    - makes a new random key, stored only on Cloudflare (nothing to add in GitHub settings);
-   - builds the image (PyTorch + SapBERT + the AnKing index), deploys it and checks the live service: refuses
-     without the key, reports the index, and matches a known card above 0.85;
-   - stores the service address and key as the relay's secrets (`SAPBERT_URL`, `SAPBERT_KEY`; relay deploys keep
-     them), then registers a test install and matches a card through the relay.
+   - builds the image (PyTorch + SapBERT + the AnKing index) and deploys it;
+   - right away stores the service address and new key as the relay's secrets (`SAPBERT_URL`, `SAPBERT_KEY`; relay
+     deploys keep them), so add-ons are cut off for seconds only;
+   - waits until the container runs this commit's image (Cloudflare can take 15+ minutes to switch) and checks it:
+     refuses without the key, reports the index, the reranker and the CPUs;
+   - registers a test install, matches a known card above 0.85 through the relay (up to 10 minutes while the
+     relay's new key spreads) and asks the busy question.
 3. Green = SapBERT is live for any add-on with `"sapbert_url": "relay"`. Running it again later rotates the key.
 
 If it fails, open the red step:
