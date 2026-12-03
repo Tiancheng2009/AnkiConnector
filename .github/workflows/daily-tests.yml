@@ -1,6 +1,7 @@
-# Runs every test suite in tests/ (safety, grammar, restrict, edge cases, connection, dialog, AI sidebar, AnKing finder + its
-# isolation checks, diagnostics, confirm, remote access + relay) every day at 04:00 US Central time
-# (America/Chicago), and on demand from the Actions tab.
+# Runs every test suite in tests/ on the daily and on-demand runs (safety, grammar, restrict, edge cases, connection,
+# dialog, AI sidebar, AnKing finder + its isolation checks, the lecture-PDF reader (anking_pdf.py, end to end in Anki's
+# Qt WebEngine, offline), the SapBERT service and its busy check, diagnostics, confirm, remote access + relay) every day
+# at 04:00 US Central time (America/Chicago), and on demand from the Actions tab.
 #
 # GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
 # standard time (CST). Both are scheduled; the "when" job lets only the one that is 04:00 in Chicago that day go
@@ -14,9 +15,17 @@
 # upstream releases; scripts/preflight.py). If the environment looks broken it waits, re-checking, up to 20 minutes
 # before the tests start. When tests fail, its findings are repeated next to the failure.
 #
-# It also runs on every push to beta-dev, AISideBar, matchAnKingDeck or a claude/... branch, testing just that
-# branch, so a fix Claude pushes is tested on GitHub's own runner without anyone having to start a run. A newer push
-# to the same branch cancels the older run.
+# A "desktop" job runs the real-Anki deck suites on macOS and Windows too (the rest runs on Linux); a push runs
+# only the ones its changes need, like the Linux job.
+#
+# It also runs on every push to any branch except main, testing just that branch, so a fix Claude pushes is tested on
+# GitHub's own runner without anyone having to start a run. A push, which includes every branch with a pull request into
+# main, runs only the suites relevant to what the branch changed compared with main, never everything
+# (scripts/select_tests.py, worked out once by the "select" job). A changed workflow or script runs the suites that test
+# it; a changed file no suite tests runs nothing (listed as "untested" in the select job's log); only when the changes
+# can't be worked out at all does a push run everything. When a push needs no suite, pre-flight and the test jobs are
+# skipped, and the macOS/Windows job only starts when a deck suite is needed. Scheduled and manual runs, which check
+# main and beta-dev, always run everything. A newer push to the same branch cancels the older run.
 name: Daily tests
 
 on:
@@ -25,7 +34,7 @@ on:
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
   push:
-    branches: ["beta-dev", "AISideBar", "matchAnKingDeck", "claude/**"]
+    branches-ignore: ["main"]
 
 permissions:
   contents: read
@@ -71,12 +80,41 @@ jobs:
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
+  # Works out once which suites this run needs: ALL for scheduled and manual runs; for a push, only the suites relevant
+  # to what the branch changed compared with main (scripts/select_tests.py).
+  select:
+    needs: when
+    if: needs.when.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      suites: ${{ steps.pick.outputs.suites }}
+      desktop: ${{ steps.pick.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@v5
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0   # the push's changes are worked out against main
+
+      - id: pick
+        run: |
+          want=ALL
+          if [ "${{ github.event_name }}" = push ]; then
+            want=$(python scripts/select_tests.py --base origin/main) || want=ALL
+            [ -n "$want" ] || want=ALL
+          fi
+          echo "Suites for this run: $want"
+          # The macOS/Windows job runs only the deck suites; start it only when one of them is needed.
+          desktop=false
+          case " $want " in *" ALL "*|*" test_deck_actions "*|*" test_real_anki_decks "*) desktop=true ;; esac
+          echo "suites=$want" >> "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+
   # Runs first and checks the world around the tests: network, GitHub's status, runner speed, the browser's speed,
   # fresh upstream releases (scripts/preflight.py). It never blocks the tests for long; it waits up to 20 min for a
   # broken environment to recover, then reports, so a test failure can be told apart from an environment problem.
   preflight:
-    needs: when
-    if: needs.when.outputs.run == 'true'
+    needs: [when, select]
+    if: needs.when.outputs.run == 'true' && needs.select.outputs.suites != 'NONE'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     outputs:
@@ -101,9 +139,9 @@ jobs:
         run: python scripts/preflight.py --json preflight.json --wait-healthy 20
 
   test:
-    needs: [when, preflight]
-    # Runs even if pre-flight itself broke: pre-flight only reports.
-    if: ${{ !cancelled() && needs.when.outputs.run == 'true' }}
+    needs: [when, select, preflight]
+    # Runs even if pre-flight itself broke: pre-flight only reports. Skipped when the push needs no suite.
+    if: ${{ !cancelled() && needs.when.outputs.run == 'true' && needs.select.result == 'success' && needs.select.outputs.suites != 'NONE' }}
     name: test (${{ matrix.ref }})
     strategy:
       fail-fast: false
@@ -115,12 +153,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ matrix.ref }}
+          fetch-depth: 0   # the push's changes are worked out against main (scripts/select_tests.py)
 
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
-      - name: Install the Anki library and Anki's GUI (for the dialog, AnKing finder and install-screenshot tests)
+      - name: Install the Anki library and Anki's GUI (for the dialog, AnKing finder, PDF reader and install-screenshot tests)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
           pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow reportlab playwright==1.64.0
@@ -131,15 +170,24 @@ jobs:
       - name: Run tests
         run: |
           status=0
-          # Every suite in tests/, so a new test file is part of the daily run without editing this list.
+          # A scheduled or manual run runs every suite in tests/, so a new test file is part of it without editing a
+          # list. A push runs only the suites relevant to what the branch changed (worked out by the select job).
+          want="${{ needs.select.outputs.suites }}"
+          echo "Suites for this run: $want"
           ran=""
           for f in tests/test_*.py; do
+            name=$(basename "$f" .py)
+            case "$want" in ALL) ;; *" $name "*|"$name "*|*" $name"|"$name") ;; *) skipped="$skipped $name"; continue ;; esac
             echo "::group::$f"
             python "$f" || { status=1; echo "::error file=$f::$f failed"; }
             echo "::endgroup::"
-            ran="$ran $(basename "$f" .py)"
+            ran="$ran $name"
           done
           echo "Ran:$ran"
+          [ -z "$skipped" ] || echo "Not needed for this push:$skipped"
+          # A suite this push didn't need counts as accounted for below: the loop only catches a suite that was
+          # supposed to run and silently didn't.
+          ran="$ran $skipped"
           # The AnKing finder suites must run whenever the branch has the code they test. A branch that doesn't have the
           # feature yet (beta-dev can be behind main) isn't failed for lacking its tests: tests travel with the feature.
           # suite:module, or suite:module:symbol when the suite tests one feature inside the module (demanded only
@@ -149,7 +197,10 @@ jobs:
                       test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:best_score \
                       test_anking_in_target:anking_finder:notes_in_target \
                       test_anking_feedback:anking_finder:anking_feedback \
-                      test_anking_scope:anking_scope; do
+                      test_anking_scope:anking_scope \
+                      test_anking_pdf:anking_pdf test_anking_pdf_e2e:anking_pdf \
+                      test_sapbert_split:sapbert_server/app:usable_cpus \
+                      test_sapbert_busy:sapbert_server/app:BUSY_SHARE test_sapbert_busy:sapbert_client:SapbertBusy; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue
             [ -z "$symbol" ] || grep -qw -- "$symbol" "$module.py" || continue
@@ -165,3 +216,65 @@ jobs:
           # Next to the failure, so a broken environment (network, GitHub, a slow runner or browser, a fresh release)
           # is the first thing to rule out.
           echo "::error title=Tests failed. Pre-flight saw::$NOTES"
+
+  # The desktop apps people really use. The `test` job above runs everything on Linux; Anki's window, web view and fonts
+  # differ on macOS and Windows, so the suites that drive real Qt / Anki run there too (deck list buttons, with the
+  # packaged add-on in real Anki). Named "desktop (...)" on purpose: the scripts that judge a ref by its "test (...)" job
+  # (scripts/daily_tests_status.py) are unchanged by it; a red run here is read in the Actions tab.
+  desktop:
+    needs: [when, select]
+    if: ${{ !cancelled() && needs.when.outputs.run == 'true' && needs.select.outputs.desktop == 'true' }}
+    name: desktop (${{ matrix.os }}, ${{ matrix.ref }})
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        ref: ${{ fromJSON(github.event_name == 'push' && format('["{0}"]', github.ref_name) || '["main", "beta-dev"]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0   # the push's changes are worked out against main (scripts/select_tests.py)
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install Anki's library and GUI
+        run: pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow
+
+      - name: Run the desktop suites
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+          SHOTS_DIR: shots
+        run: |
+          status=0
+          # A push runs only the deck suites its changes need (worked out by the select job); scheduled and manual
+          # runs run both.
+          want="${{ needs.select.outputs.suites }}"
+          echo "Suites for this run: $want"
+          # Only suites this branch has (tests travel with their feature, so main/beta-dev aren't failed for lacking one).
+          for f in tests/test_deck_actions.py tests/test_real_anki_decks.py; do
+            [ -f "$f" ] || continue
+            name=$(basename "$f" .py)
+            case "$want" in ALL) ;; *" $name "*|"$name "*|*" $name"|"$name") ;; *) echo "Not needed for this push: $name"; continue ;; esac
+            echo "::group::$f"
+            python "$f" || { status=1; echo "::error file=$f::$f failed on ${{ matrix.os }}"; }
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck-shots-${{ matrix.os }}-${{ matrix.ref }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
