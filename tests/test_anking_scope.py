@@ -223,7 +223,7 @@ watched = (ROOT, folder)
 old_dir_existed = os.path.exists(s.old_cache_dir())
 before = files_under(*watched)
 s.clear_cache(os.path.join(folder, "none-yet"))
-check("readings are kept in memory (at most 30 PDFs), starting empty", s._CACHE == {} and s.CACHE_PDFS == 30)
+check("readings are kept in memory (at most 10 PDFs), starting empty", s._CACHE == {} and s.CACHE_PDFS == 10)
 check("there is no on-disk cache any more: no cache_dir(), and read_pdf takes no folder",
       not hasattr(s, "cache_dir") and "folder" not in __import__("inspect").signature(s.read_pdf).parameters)
 check("the old cache folder is user_files/scope_cache in the add-on's folder",

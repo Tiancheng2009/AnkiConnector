@@ -443,7 +443,7 @@ def find_evidence(cards: list[str], answers: list[list[list[str]]], chunks: list
 # (or checking another subdeck) doesn't read it again. Nothing read from a PDF is written to the computer: the memory
 # goes when Anki closes, and clear_cache() also deletes the folder older versions saved readings in.
 _CACHE: dict[str, dict] = {}
-CACHE_PDFS = 30          # most PDFs kept in memory at once (the oldest is dropped; a 150-page lecture is ~0.5 MB)
+CACHE_PDFS = 10          # most PDFs kept in memory at once (the oldest is dropped; a 150-page lecture is ~0.5 MB)
 _cache_lock = threading.Lock()
 
 
