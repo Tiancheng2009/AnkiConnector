@@ -4,8 +4,11 @@
 - "not assessed" labels: in a header they cover the section, alone on a slide the slide, in a sentence the sentence;
   footers repeated on most pages are dropped; chunks keep their heading
 - BM25, the light stemmer, the answer check, rank fusion, coverage and the three verdicts
-- the add-on: a PDF is read on this computer once (a stand-in reader here) and then taken from the cache; a cache from
-  the old cloud reader (version 1) is read again; reader errors and oversize PDFs say why; nothing PDF-shaped is ever
+- the add-on: a PDF is read on this computer once (a stand-in reader here) and then taken from memory (by SHA-256;
+  a changed file is read again; at most CACHE_PDFS kept, the oldest dropped); nothing is written to disk;
+  clear_cache() empties memory and deletes the old user_files/scope_cache folder; init() does that at startup and
+  hooks it to profile_will_close once; __init__._start() survives anking_scope.init() raising;
+  reader errors and oversize PDFs say why; nothing PDF-shaped is ever
   sent to the service (it has no /parse any more); Check scope -> MedCPT -> verdicts, with a note when MedCPT isn't on
   the service
 - the real window (Anki's Qt, no screen) on a real collection: add PDFs, Check scope, the Show filter, editing the
@@ -203,10 +206,30 @@ served_paths.clear()
 srv, base = serve()
 pdf = b"%PDF-1.4 fake lecture"
 folder = tempfile.mkdtemp()
-cache = os.path.join(folder, "cache")
 lec = os.path.join(folder, "Renal 4.pdf"); open(lec, "wb").write(pdf)
+
+
+def files_under(*tops):
+    """Every file and folder below these folders (to see that reading a PDF writes nothing)."""
+    out = set()
+    for top in tops:
+        for d, dirs, names in os.walk(top):
+            dirs[:] = [x for x in dirs if x not in (".git", "__pycache__")]
+            out |= {os.path.join(d, x) for x in dirs + names}
+    return out
+
+
+watched = (ROOT, folder)
+old_dir_existed = os.path.exists(s.old_cache_dir())
+before = files_under(*watched)
+s.clear_cache(os.path.join(folder, "none-yet"))
+check("readings are kept in memory (at most 30 PDFs), starting empty", s._CACHE == {} and s.CACHE_PDFS == 30)
+check("there is no on-disk cache any more: no cache_dir(), and read_pdf takes no folder",
+      not hasattr(s, "cache_dir") and "folder" not in __import__("inspect").signature(s.read_pdf).parameters)
+check("the old cache folder is user_files/scope_cache in the add-on's folder",
+      s.old_cache_dir() == os.path.join(ROOT, "user_files", "scope_cache"))
 progress_seen = []
-got = s.read_pdf(lec, progress_seen.append, cache, reader=fake_reader)
+got = s.read_pdf(lec, progress_seen.append, reader=fake_reader)
 check("a PDF is read on this computer: the reader gets the file's bytes, progress is passed on",
       read_calls == [pdf] and progress_seen == ["page 1 of 5"])
 check("the result: name, pages (the last page with an item), items, chunks, labels",
@@ -214,34 +237,36 @@ check("the result: name, pages (the last page with an item), items, chunks, labe
       and got["chunks"] == s.chunks_from_items(ITEMS, "Renal 4.pdf") and got["labels"] == s.found_labels(ITEMS))
 def no_reader(data, progress=None):
     raise AssertionError("read again")
-again = s.read_pdf(lec, None, cache, reader=no_reader)
-check("the same file is then taken from the cache, not read again", again["chunks"] == got["chunks"]
+again = s.read_pdf(lec, None, reader=no_reader)
+check("the same file is then taken from memory, not read again", again["chunks"] == got["chunks"]
       and len(read_calls) == 1)
-cached_files = os.listdir(cache)
-cached = json.load(open(os.path.join(cache, cached_files[0])))
-check("the cache is named by the file's SHA-256 and records version 2 and the local reader",
-      cached_files == [hashlib.sha256(pdf).hexdigest() + ".json"] and cached["version"] == s.PARSER_VERSION == 2
-      and "on this computer" in cached["parser"] and "PDF.js" in cached["parser"] and "Tesseract" in cached["parser"])
-cached["version"] = 1
-json.dump(cached, open(os.path.join(cache, cached_files[0]), "w"))
-s.read_pdf(lec, None, cache, reader=fake_reader)
-check("a PDF cached by the old cloud reader (version 1) is read again on this computer", len(read_calls) == 2)
-open(os.path.join(cache, cached_files[0]), "w").write("{not json")
-s.read_pdf(lec, None, cache, reader=fake_reader)
-check("a broken cache file is read again", len(read_calls) == 3)
+digest = hashlib.sha256(pdf).hexdigest()
+mem = s._CACHE.get(digest) or {}
+check("the memory is keyed by the file's SHA-256 and records version 2 and the local reader",
+      list(s._CACHE) == [digest] and mem.get("version") == s.PARSER_VERSION == 2
+      and "on this computer" in mem.get("parser", "") and "PDF.js" in mem["parser"] and "Tesseract" in mem["parser"])
+copy = os.path.join(folder, "Renal 4 (copy).pdf"); open(copy, "wb").write(pdf)
+dup = s.read_pdf(copy, None, reader=no_reader)
+check("the same bytes under another name come from memory too, with their own name",
+      dup["name"] == "Renal 4 (copy).pdf" and dup["path"] == copy and len(read_calls) == 1)
+open(lec, "wb").write(pdf + b" edited")
+s.read_pdf(lec, None, reader=fake_reader)
+check("a changed file is read again (its SHA-256 differs)", len(read_calls) == 2
+      and read_calls[-1] == pdf + b" edited" and len(s._CACHE) == 2)
+open(lec, "wb").write(pdf)
 broken = os.path.join(folder, "broken.pdf"); open(broken, "wb").write(b"%PDF BROKEN")
 try:
-    s.read_pdf(broken, None, cache, reader=fake_reader)
+    s.read_pdf(broken, None, reader=fake_reader)
     check("a PDF the reader can't read raises PdfReadError with the reason", False)
 except ap.PdfReadError as e:
     check("a PDF the reader can't read raises PdfReadError with the reason", "bad xref" in str(e))
-check("... and nothing is cached for it", hashlib.sha256(b"%PDF BROKEN").hexdigest() + ".json" not in os.listdir(cache))
+check("... and nothing is kept for it", hashlib.sha256(b"%PDF BROKEN").hexdigest() not in s._CACHE)
 check("PDFs up to 200 MB are read (no 40 MB service limit)", s.MAX_PDF_BYTES == 200 * 1024 * 1024)
 old_max = s.MAX_PDF_BYTES
 s.MAX_PDF_BYTES = len(pdf) - 1
 try:
     n = len(read_calls)
-    s.read_pdf(lec, None, os.path.join(folder, "cache2"), reader=fake_reader)
+    s.read_pdf(lec, None, reader=fake_reader)
     check("an oversize PDF is refused before it's read, saying why", False)
 except ap.PdfReadError as e:
     check("an oversize PDF is refused before it's read, saying why", "Renal 4.pdf is over" in str(e)
@@ -249,10 +274,122 @@ except ap.PdfReadError as e:
 finally:
     s.MAX_PDF_BYTES = old_max
 try:
-    s.read_pdf(os.path.join(folder, "missing.pdf"), None, cache, reader=fake_reader)
+    s.read_pdf(os.path.join(folder, "missing.pdf"), None, reader=fake_reader)
     check("a missing file raises OSError (the window shows it)", False)
 except OSError:
     check("a missing file raises OSError (the window shows it)", True)
+after = files_under(*watched)
+made = sorted(p for p in after - before if not p.startswith(os.path.join(folder, "")))
+check("reading PDFs writes nothing to disk (the add-on's folder, user_files, the PDFs' folder)", not made)
+if made:
+    print("     new files:", made[:10])
+check("... and the old cache folder isn't created", os.path.exists(s.old_cache_dir()) == old_dir_existed)
+check("... only the test's own PDFs are in its folder",
+      sorted(os.listdir(folder)) == ["Renal 4 (copy).pdf", "Renal 4.pdf", "broken.pdf"])
+
+print("== the memory cap and clearing")
+old_cap, s.CACHE_PDFS = s.CACHE_PDFS, 3
+s.clear_cache(os.path.join(folder, "none-yet"))
+cap_dir = tempfile.mkdtemp()
+cap_files = []
+for i in range(5):
+    p = os.path.join(cap_dir, f"L{i}.pdf"); open(p, "wb").write(b"%%PDF cap %d" % i); cap_files.append(p)
+    s.read_pdf(p, None, reader=fake_reader)
+keys = [hashlib.sha256(b"%%PDF cap %d" % i).hexdigest() for i in range(5)]
+check("over the cap, the oldest readings are dropped (the newest 3 kept, in order)", list(s._CACHE) == keys[2:])
+n = len(read_calls)
+s.read_pdf(cap_files[4], None, reader=no_reader)
+s.read_pdf(cap_files[0], None, reader=fake_reader)
+check("... a kept one comes from memory; a dropped one is read again (and drops the next oldest)",
+      len(read_calls) == n + 1 and list(s._CACHE) == keys[3:] + keys[:1])
+s.CACHE_PDFS = old_cap
+leftover = os.path.join(tempfile.mkdtemp(), "user_files", "scope_cache")
+os.makedirs(os.path.join(leftover, "sub"))
+for name in ("a.json", "sub/b.json"):
+    open(os.path.join(leftover, name), "w").write("{}")
+s.clear_cache(leftover)
+check("clear_cache() empties the memory", s._CACHE == {})
+check("... and deletes the old cache folder with the files in it", not os.path.exists(leftover)
+      and os.path.isdir(os.path.dirname(leftover)))
+try:
+    s.clear_cache(leftover)
+    s.clear_cache(os.path.join(folder, "never-existed"))
+    check("clearing when the folder is missing doesn't fail", True)
+except Exception as e:  # noqa: BLE001
+    check(f"clearing when the folder is missing doesn't fail ({e})", False)
+s.read_pdf(lec, None, reader=fake_reader)
+real_old = s.old_cache_dir
+fake_old = os.path.join(tempfile.mkdtemp(), "user_files", "scope_cache")
+s.old_cache_dir = lambda: fake_old
+os.makedirs(fake_old); open(os.path.join(fake_old, "x.json"), "w").write("{}")
+s.clear_cache()
+check("with no folder given, clear_cache() deletes old_cache_dir()", not os.path.exists(fake_old) and s._CACHE == {})
+
+print("== init(): at startup and when the profile closes")
+from aqt import gui_hooks
+hooks = gui_hooks.profile_will_close._hooks
+hooks_before = list(hooks)
+os.makedirs(fake_old); open(os.path.join(fake_old, "x.json"), "w").write("{}")
+s.read_pdf(lec, None, reader=fake_reader)
+s.init()
+check("init() deletes a folder left by an older version (or a crash) and empties the memory",
+      not os.path.exists(fake_old) and s._CACHE == {})
+check("init() registers clear_cache on profile_will_close", hooks.count(s.clear_cache) == 1)
+s.init(); s.init()
+check("... once, however often init() runs", hooks.count(s.clear_cache) == 1
+      and len(hooks) == len(hooks_before) + 1)
+s.read_pdf(lec, None, reader=fake_reader)
+os.makedirs(fake_old); open(os.path.join(fake_old, "y.json"), "w").write("{}")
+check("(a reading is in memory before the profile closes)", len(s._CACHE) == 1)
+gui_hooks.profile_will_close()
+check("closing the profile (Anki closing or switching profile) forgets every reading and deletes the old folder",
+      s._CACHE == {} and not os.path.exists(fake_old))
+n = len(read_calls)
+s.read_pdf(lec, None, reader=fake_reader)
+check("... so the next read reads the PDF again", len(read_calls) == n + 1)
+hooks.remove(s.clear_cache)
+s.old_cache_dir = real_old
+s.clear_cache(os.path.join(folder, "none-yet"))
+
+print("== Anki's startup survives anking_scope.init() failing")
+start_pkg = types.ModuleType("aic_start"); start_pkg.__path__ = [ROOT]; sys.modules["aic_start"] = start_pkg
+calls = []
+def stub(name, **funcs):
+    m = types.ModuleType(f"aic_start.{name}")
+    for k, f in funcs.items():
+        setattr(m, k, f)
+    sys.modules[m.__name__] = m; setattr(start_pkg, name, m)
+# The modules __init__.py imports, read from its own import line (named here, the push-time suite selector would tie this
+# suite to every one of them).
+init_src = open(os.path.join(ROOT, "__init__.py"), encoding="utf-8").read()
+for name in re.search(r"(?m)^from \. import (.+)$", init_src).group(1).replace(" ", "").split(","):
+    stub(name, start=lambda *a, n=name: calls.append(n), init=lambda *a, n=name: calls.append(n),
+         init_toolbar=lambda: None, apply=lambda *a, n=name: calls.append(n + ".apply"))
+def broken_init():
+    calls.append("anking_scope"); raise RuntimeError("disk on fire")
+stub("anking_scope", init=broken_init)
+start_mw = types.SimpleNamespace(addonManager=types.SimpleNamespace(
+    getConfig=lambda n: {}, setConfigUpdatedAction=lambda n, f: calls.append("config_action")),
+    form=types.SimpleNamespace(menuAIConnector=None))
+had_mw, aqt.mw = getattr(aqt, "mw", None), start_mw
+did_init_before = list(gui_hooks.main_window_did_init._hooks)
+try:
+    init_mod = load("aic_start.__init__", "__init__.py")
+    init_mod._start()
+    check("_start() goes on after anking_scope.init() raises: head gestures and the config action still set up",
+          calls[calls.index("anking_scope") + 1:][1:] == [calls[-2], "config_action"] and calls[-2].endswith(".apply")
+          and len(calls[calls.index("anking_scope") + 1:]) == 3)
+    stub("anking_scope", init=lambda: calls.append("scope ok"))
+    calls.clear(); init_mod._start()
+    check("... and _start() calls anking_scope.init() once, after the server starts and before power saving",
+          calls.count("scope ok") == 1 and 0 < calls.index("scope ok") < [c.endswith(".apply") for c in calls].index(True))
+except Exception as e:  # noqa: BLE001
+    check(f"_start() goes on after anking_scope.init() raises ({type(e).__name__}: {e})", False)
+finally:
+    gui_hooks.main_window_did_init._hooks[:] = did_init_before
+    aqt.mw = had_mw
+    for k in [k for k in sys.modules if k == "aic_start" or k.startswith("aic_start.")]:
+        del sys.modules[k]
 cards = ["Lithium can cause {{c1::nephrogenic diabetes insipidus}}",
          "Lithium in pregnancy causes {{c1::Ebstein anomaly}}",
          "Acetazolamide is used for {{c1::altitude sickness}}",
@@ -303,7 +440,6 @@ mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f))
 aqt.mw = mw
 srv, base = serve()
 af._sapbert_service = lambda: (lambda: (base, ""))
-s.cache_dir = lambda: os.path.join(tmp, "scope_cache")
 lec2 = os.path.join(tmp, "Renal 4.pdf"); open(lec2, "wb").write(b"%PDF window")
 s.choose_pdfs = lambda: [lec2]
 window_reads = []

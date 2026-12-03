@@ -9,7 +9,7 @@ pdf_read.html, pdf_bundle/), offline:
   only connect to 127.0.0.1, and the stand-in for Anki's web server only hands out what the add-on exports
   (the reader's pattern combined with head gestures', as register_web_exports() leaves it);
 - anking_scope.read_pdf() then reads the same PDF through it into chunks and the "Not tested" label on page 4, and
-  caches the result;
+  keeps the result in memory (nothing on disk);
 - Tesseract's plain (non-SIMD) core, for old processors, reads the pictures too; ocr=False skips pictures; a file that
   isn't a PDF, a page that stops answering, a missing bundle and a message from another address are handled.
 
@@ -305,9 +305,10 @@ check("web exports: the reader's files were added next to head gestures' (not re
 
 print("== anking_scope.read_pdf reads it through the same reader")
 s = load(f"{ADDON}.anking_scope", "anking_scope.py")
-cache = tempfile.mkdtemp()
+s.clear_cache(tempfile.mkdtemp())
+old_dir_existed = os.path.exists(s.old_cache_dir())
 scope_progress = []
-parsed, err, secs = in_worker(lambda: s.read_pdf(FIXTURE, scope_progress.append, cache))
+parsed, err, secs = in_worker(lambda: s.read_pdf(FIXTURE, scope_progress.append))
 print(f"     read in {secs:.1f} s")
 check("anking_scope.read_pdf reads the PDF on this computer", err is None and parsed, repr(err))
 parsed = parsed or {"chunks": [], "labels": [], "items": [], "pages": 0}
@@ -322,12 +323,12 @@ check("page 4's chunk is marked not assessed; slides 2 and 3 aren't",
       all(c["na"] for c in parsed["chunks"] if c["page"] == 4) and any(c["page"] == 4 for c in parsed["chunks"])
       and not any(c["na"] for c in parsed["chunks"] if c["page"] in (2, 3)), parsed["chunks"])
 check("progress reached the window's callback", any("page" in p for p in scope_progress), scope_progress)
-cached = os.path.join(cache, hashlib.sha256(data).hexdigest() + ".json")
-check("the result is cached on this computer (by the file's SHA-256, version 2)",
-      os.path.exists(cached) and json.load(open(cached))["version"] == 2)
+kept = s._CACHE.get(hashlib.sha256(data).hexdigest()) or {}
+check("the result is kept in memory only (by the file's SHA-256, version 2), not on disk",
+      kept.get("version") == 2 and os.path.exists(s.old_cache_dir()) == old_dir_existed)
 n = len(served)
-again, err, _ = in_worker(lambda: s.read_pdf(FIXTURE, None, cache))
-check("read again: from the cache, the page isn't even loaded", err is None and again["chunks"] == parsed["chunks"]
+again, err, _ = in_worker(lambda: s.read_pdf(FIXTURE, None))
+check("read again: from memory, the page isn't even loaded", err is None and again["chunks"] == parsed["chunks"]
       and len(served) == n, (err, served[n:]))
 
 print("== old processors: Tesseract's plain (non-SIMD) core")
