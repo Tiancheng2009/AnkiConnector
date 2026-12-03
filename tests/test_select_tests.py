@@ -54,6 +54,9 @@ check("a changed script runs the CI suite that tests it (wait_for_daily_tests.py
       "test_daily_tests_status" in st.select(["scripts/wait_for_daily_tests.py"])
       and len(st.select(["scripts/wait_for_daily_tests.py"])) <= 2,
       st.select(["scripts/wait_for_daily_tests.py"]))
+for f in ("scripts/package.py", "build.py"):
+    check(f"a change to {f} runs the no-tests-in-the-release suite", "test_release_no_tests" in st.select([f]),
+          st.select([f]))
 check("a folder named as a path counts (pdf_bundle/a.js names pdf_bundle/b.js)",
       st.names_folder('x = "pdf_bundle/a.js"', "pdf_bundle/b.js"))
 check("... so does os.path.join(ROOT, 'relay', ...)", st.names_folder('os.path.join(ROOT, "relay", "src")', "relay/src/index.js"))

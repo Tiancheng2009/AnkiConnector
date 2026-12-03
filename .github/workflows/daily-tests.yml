@@ -172,12 +172,14 @@ jobs:
           # feature yet (beta-dev can be behind main) isn't failed for lacking its tests: tests travel with the feature.
           # suite:module, or suite:module:symbol when the suite tests one feature inside the module (demanded only
           # where the module has that symbol).
+          # The release must never ship tests: test_release_no_tests is demanded wherever package.py has the guard.
           for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept \
                       test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
                       test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:best_score \
                       test_anking_in_target:anking_finder:notes_in_target \
                       test_anking_feedback:anking_finder:anking_feedback \
-                      test_anking_scope:anking_scope; do
+                      test_anking_scope:anking_scope \
+                      test_release_no_tests:scripts/package:dev_only_files; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue
             [ -z "$symbol" ] || grep -qw -- "$symbol" "$module.py" || continue

@@ -21,6 +21,7 @@ def run(files, ran):
     with tempfile.TemporaryDirectory() as d:
         for f in files:
             name, _, body = f.partition("=")   # "anking_finder.py=NEW_CUTOFF ..." writes that text into the file
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)   # "scripts/package.py=..."
             with open(os.path.join(d, name), "w") as fh:
                 fh.write(body)
         script = f'status=0\nran=" {ran}"\n{loop}\necho status=$status'
@@ -51,6 +52,13 @@ out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef pla
 check("finder with suspend / unsuspend: its suite must run", "status=1" in out and "test_anking_suspend" in out)
 out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
           ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
+check("... and when it ran: ok", "status=0" in out)
+out = run(["scripts/package.py=def build(): pass"], "")
+check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
+out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
+check("package.py with the dev-only guard: test_release_no_tests must run",
+      "status=1" in out and "test_release_no_tests" in out)
+out = run(["scripts/package.py=def dev_only_files(names): pass"], "test_release_no_tests")
 check("... and when it ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
