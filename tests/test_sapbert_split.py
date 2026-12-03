@@ -10,8 +10,12 @@ and without the models:
     binding only, and migration v3 deleting DoclingContainer; the Dockerfile's THREADS matches its vcpu;
   - worker/index.js routing, run in Node with a stand-in @cloudflare/containers: only POST /match and GET /health
     reach the container (skipped if Node isn't installed);
-  - the deploy workflow: its jq health checks, waiting while /health comes from the old image (no "cpus"), and the
-    step retiring the Docling container before the deploy.
+  - build_id() (sapbert_server/BUILD: the commit, stripped, max 64 chars, "dev" if missing/empty) and /health "build";
+    the Dockerfile copying BUILD;
+  - the deploy workflow: its jq health checks and the step retiring the Docling container before the deploy; and, run
+    in bash with a stand-in curl/npx/sleep, the deploy step stamping BUILD with $GITHUB_SHA before wrangler deploy,
+    the live check waiting while /health reports another build or none (an old image has cpus too), and the
+    end-to-end check (12 tries through the relay, then the busy check through the relay) (skipped without bash/jq).
 Needs numpy. Run from the repo root."""
 import hashlib
 import importlib.util
@@ -201,6 +205,56 @@ mem = h.get("memory_mb") or {}
 check("health: memory_mb.peak and .limit are numbers, peak > 0",
       isinstance(mem.get("peak"), int) and isinstance(mem.get("limit"), int) and mem["peak"] > 0, mem)
 
+print("== build_id(): the commit the image was built from (sapbert_server/BUILD), reported by /health")
+
+
+def build_with(content):
+    """build_id() for an app.py whose BUILD holds `content` (None: no BUILD; a dict: BUILD is a directory)."""
+    real = app.__file__
+    with tempfile.TemporaryDirectory() as d:
+        if isinstance(content, dict):
+            os.mkdir(os.path.join(d, "BUILD"))
+        elif content is not None:
+            with open(os.path.join(d, "BUILD"), "w", encoding="utf-8") as f:
+                f.write(content)
+        app.__file__ = os.path.join(d, "app.py")
+        try:
+            return app.build_id()
+        finally:
+            app.__file__ = real
+
+
+sha = "0123456789abcdef0123456789abcdef01234567"
+check("BUILD present: its commit, newline stripped", build_with(sha + "\n") == sha, build_with(sha + "\n"))
+check("BUILD with spaces around: stripped", build_with("  abc123 \n\n") == "abc123", build_with("  abc123 \n\n"))
+check('no BUILD: "dev"', build_with(None) == "dev", build_with(None))
+check('empty BUILD: "dev"', build_with("") == "dev", build_with(""))
+check('whitespace-only BUILD: "dev"', build_with(" \n\t\n") == "dev", build_with(" \n\t\n"))
+check('BUILD unreadable (a directory): "dev", no crash', build_with({}) == "dev", build_with({}))
+long_id = "x" * 100
+check("a long BUILD is cut to 64 characters", build_with(long_id) == "x" * 64, len(build_with(long_id)))
+check("exactly 64 characters are kept whole", build_with("y" * 64) == "y" * 64)
+with open(os.path.join(SRV, "BUILD"), encoding="utf-8") as f:
+    committed = f.read().strip()
+check('sapbert_server/BUILD is committed as "dev" (the deploy overwrites it with the commit)', committed == "dev",
+      committed)
+check("build_id() of the real app.py reads that file", app.build_id() == committed, app.build_id())
+check('/health reports "build" = build_id()', h.get("build") == app.build_id(), h.get("build"))
+real_file = app.__file__
+with tempfile.TemporaryDirectory() as d:
+    with open(os.path.join(d, "BUILD"), "w") as f:
+        f.write(sha + "\n")
+    app.__file__ = os.path.join(d, "app.py")
+    try:
+        srv, url = serve(app.make_handler(fake_embed, "k"))
+        h2 = get(url + "/health", key="k")
+        srv.shutdown()
+    finally:
+        app.__file__ = real_file
+check("/health reports the deployed commit when BUILD holds it", h2.get("build") == sha, h2.get("build"))
+check("/health keeps cpus and load next to build (an old image has those too, so they can't tell images apart)",
+      "cpus" in h2 and "load" in h2, sorted(h2))
+
 print("== the handler: /match only, no /parse")
 check("make_handler(embed, key, index=None, cross=None, load=None): no parse_pdf or role parameter",
       list(__import__("inspect").signature(app.make_handler).parameters) == ["embed", "key", "index", "cross", "load"])
@@ -334,6 +388,17 @@ check("Dockerfile: the runtime stage installs no Docling or torch",
 check("Dockerfile: the runtime stage has onnxruntime, the models and app.py",
       "onnxruntime==" in runtime and "/app/model" in runtime and "/app/medcpt" in runtime and "app.py" in runtime)
 check("the image runs as nobody", "USER nobody" in match_text)
+copies = [ln.split()[1:] for ln in runtime.splitlines() if ln.startswith("COPY ") and "--from" not in ln]
+build_copy = [c for c in copies if "BUILD" in c[:-1]]
+check("Dockerfile: the runtime stage copies BUILD next to app.py in /app/ (build_id() reads it there)",
+      any(c[-1] in ("/app/", "/app") and "app.py" in c[:-1] for c in build_copy), copies)
+ignored = ""
+for ign in (".dockerignore", ".gitignore"):
+    p = os.path.join(SRV, ign)
+    if os.path.exists(p):
+        ignored += open(p).read()
+check("BUILD isn't ignored by sapbert_server/.dockerignore or .gitignore (the build context needs it)",
+      not re.search(r"^/?BUILD/?$", ignored, re.M), ignored)
 
 print("== worker/index.js routing (Node)")
 node = shutil.which("node")
@@ -441,12 +506,21 @@ if jq:
           [e for e in health_exprs if not jq_ok(e, good)])
     check("4 threads on 1 usable CPU fails", not jq_ok(".cpus.threads <= .cpus.usable",
                                                        dict(good, cpus={"seen": 8, "usable": 1, "threads": 4})))
-    check('the new image\'s /health has "cpus"; the old image\'s (no cpus) doesn\'t',
-          jq_ok('has("cpus")', good) and not jq_ok('has("cpus")', {"ok": True, "anking_notes": 5}))
+    new_rule = re.search(r"jq -e --arg b \"\$GITHUB_SHA\" '([^']+)'", wf)
+    new_rule = new_rule.group(1) if new_rule else ""
+
+    def is_new(obj, sha="c0ffee"):
+        return subprocess.run([jq, "-e", "--arg", "b", sha, new_rule], input=json.dumps(obj), capture_output=True,
+                              text=True).returncode == 0
+    check("the new image is told apart by its build (this commit), not by having cpus", new_rule == ".build == $b"
+          and is_new(dict(good, build="c0ffee")) and not is_new(dict(good, build="0ld")) and not is_new(good)
+          and not is_new({"ok": True, "anking_notes": 5}) and not is_new(dict(good, build="dev")), new_rule)
 else:
     print("SKIP jq isn't installed; the workflow's jq expressions weren't run")
-check("the health check waits while /health still comes from the old image (no cpus yet) instead of failing",
-      'has("cpus")' in wf and "still the old image" in wf and "continue" in wf)
+check("the health check no longer takes has(\"cpus\") as proof of the new image (the old image has cpus too)",
+      'has("cpus")' not in wf, re.findall(r".*has\(\"cpus\"\).*", wf))
+check("the health check waits while /health reports another build or none, instead of failing",
+      ".build == $b" in wf and "still the old image" in wf and "continue" in wf)
 check("no Docling PDF step or /parse request left", "/parse" not in wf and "lecture.pdf" not in wf
       and "Dockerfile.docling" not in wf)
 steps = re.findall(r"^      - name: (.+)$", wf, re.M)
@@ -459,6 +533,167 @@ block = m.group(0) if m else ""
 check("the retire step finds the Docling container by name and deletes it, and does nothing when it's gone",
       "containers list" in block and "doclingcontainer" in block and "containers delete" in block
       and "exit 0" in block and "CLOUDFLARE_API_TOKEN" in block, block[:300])
+
+print("== deploy workflow steps run in bash with stand-in curl / npm / npx / sleep")
+
+
+def step_run(name_start):
+    """The `run: |` script of the step whose name starts with name_start, dedented."""
+    m = re.search(r"^      - name: " + re.escape(name_start) + r".*?^        run: \|\n(.*?)(?=^      - name:|\Z)",
+                  wf, re.S | re.M)
+    if not m:
+        return ""
+    return "".join(ln[10:] if ln.startswith(" " * 10) else ln.lstrip(" ") for ln in m.group(1).splitlines(True))
+
+
+STUB_CURL = r'''#!/usr/bin/env python3
+"""Stand-in curl: answers from $STUB/plan.json by kind (status code probe, health, register, match, status); the
+n-th call of a kind gets the n-th answer (the last one repeats). Every call is logged to $STUB/calls.jsonl."""
+import json, os, sys
+d = os.environ["STUB"]
+args = sys.argv[1:]
+plan = json.load(open(os.path.join(d, "plan.json")))
+body = args[args.index("-d") + 1] if "-d" in args else None
+url = next((a for a in args if a.startswith("http")), "")
+if "-w" in args:
+    kind = "code"
+elif url.endswith("/health"):
+    kind = "health"
+elif url.endswith("/api/register"):
+    kind = "register"
+elif body and json.loads(body).get("status"):
+    kind = "status"
+else:
+    kind = "match"
+cnt = os.path.join(d, "count_" + kind)
+n = int(open(cnt).read()) if os.path.exists(cnt) else 0
+open(cnt, "w").write(str(n + 1))
+with open(os.path.join(d, "calls.jsonl"), "a") as f:
+    f.write(json.dumps({"kind": kind, "url": url, "body": body}) + "\n")
+answers = plan.get(kind, [""])
+ans = answers[min(n, len(answers) - 1)]
+sys.stdout.write(ans if isinstance(ans, str) else json.dumps(ans))
+'''
+
+
+def run_step(script, plan, env_extra, files=None):
+    """Run a workflow step's script under bash with the stubs first on PATH. Returns (code, output, calls, dir)."""
+    d = tempfile.mkdtemp()
+    stub = os.path.join(d, "stub")
+    binp = os.path.join(d, "bin")
+    work = os.path.join(d, "work")
+    for p in (stub, binp, work):
+        os.makedirs(p)
+    with open(os.path.join(stub, "plan.json"), "w") as f:
+        json.dump(plan, f)
+    tools = {"curl": STUB_CURL, "sleep": "#!/bin/sh\nexit 0\n", "npm": "#!/bin/sh\nexit 0\n",
+             "npx": '#!/bin/sh\necho "npx $*" >> "$STUB/npx.log"\ncp BUILD "$STUB/BUILD.at-deploy" 2>/dev/null\n'
+                    'echo "Deployed to https://aiconnector-sapbert.example.workers.dev"\n'}
+    for name, src in tools.items():
+        with open(os.path.join(binp, name), "w") as f:
+            f.write(src)
+        os.chmod(os.path.join(binp, name), 0o755)
+    for name, src in (files or {}).items():
+        with open(os.path.join(work, name), "w") as f:
+            f.write(src)
+    env = dict(os.environ, PATH=binp + os.pathsep + os.environ.get("PATH", ""), STUB=stub, RUNNER_TEMP=d,
+               GITHUB_ENV=os.path.join(d, "github_env"), GITHUB_STEP_SUMMARY=os.path.join(d, "summary"), **env_extra)
+    p = subprocess.run(["bash", "-e", "-c", script], cwd=work, env=env, capture_output=True, text=True, timeout=60)
+    calls = []
+    if os.path.exists(os.path.join(stub, "calls.jsonl")):
+        calls = [json.loads(ln) for ln in open(os.path.join(stub, "calls.jsonl"))]
+    return p.returncode, p.stdout + p.stderr, calls, d
+
+
+SHA = "feedc0de" * 5
+bash = shutil.which("bash")
+if not (bash and jq):
+    print("SKIP bash or jq isn't installed; the workflow steps weren't run")
+else:
+    # The deploy step: BUILD holds this commit when wrangler deploy builds the image.
+    deploy_sh = step_run("Deploy to Cloudflare")
+    check("the deploy step's script was found", "wrangler" in deploy_sh and "deploy" in deploy_sh, deploy_sh[:200])
+    w = deploy_sh.find('echo "$GITHUB_SHA" > BUILD')
+    dpl = deploy_sh.find("wrangler@")
+    check("the deploy step writes BUILD from $GITHUB_SHA before wrangler deploy", 0 <= w < dpl, (w, dpl))
+    check("the deploy step runs in sapbert_server (where the Dockerfile copies BUILD from)",
+          re.search(r"- name: Deploy to Cloudflare.*?\n        working-directory: sapbert_server\n", wf, re.S) is not None)
+    code, out, _, d = run_step(deploy_sh, {}, {"GITHUB_SHA": SHA, "SAPBERT_KEY": "k"}, files={"BUILD": "dev\n"})
+    at_deploy = open(os.path.join(d, "stub", "BUILD.at-deploy")).read() if os.path.exists(
+        os.path.join(d, "stub", "BUILD.at-deploy")) else None
+    check("deploy step (stubbed) succeeds", code == 0, out[-400:])
+    check("... and wrangler deploy sees BUILD = this commit (not the committed \"dev\")",
+          at_deploy is not None and at_deploy.strip() == SHA, at_deploy)
+    check("... and the address goes to GITHUB_ENV", "url=https://aiconnector-sapbert.example.workers.dev" in
+          open(os.path.join(d, "github_env")).read())
+    shutil.rmtree(d, ignore_errors=True)
+
+    # The live check: waits on the old image (even one with cpus and load), passes once build == this commit.
+    live_sh = step_run("Check the live service")
+    new_h = dict(good, reranker="MedCPT cross-encoder", load={"jobs": 0, "capacity": 4}, build=SHA)
+    old_cpus = dict(good, load={"jobs": 0, "capacity": 4})                 # the image before this one: no build
+    old_other = dict(new_h, build="0123abcd" * 5)                          # an older image built with BUILD
+
+    def live(healths):
+        code, out, calls, d = run_step(live_sh, {"code": ["401"], "health": healths},
+                                       {"url": "https://svc.example", "SAPBERT_KEY": "k", "GITHUB_SHA": SHA})
+        shutil.rmtree(d, ignore_errors=True)
+        return code, out, sum(c["kind"] == "health" for c in calls)
+    check("the live check's script was found", ".build == $b" in live_sh, live_sh[:200])
+    code, out, n = live([new_h])
+    check("live check: the new image straight away -> passes on the first /health", code == 0 and n == 1, (code, n,
+                                                                                                         out[-300:]))
+    code, out, n = live([old_cpus, old_cpus, new_h])
+    check("live check: the old image (has cpus and load, no build) -> waits, then passes on the new one",
+          code == 0 and n == 3 and out.count("still the old image") == 2, (code, n, out[-400:]))
+    code, out, n = live([old_other, new_h])
+    check("live check: an image from another commit -> waits, then passes", code == 0 and n == 2
+          and "still the old image" in out, (code, n, out[-400:]))
+    code, out, n = live([dict(new_h, build="dev"), new_h])
+    check('live check: a "dev" build (BUILD not stamped) isn\'t taken for the new image', code == 0 and n == 2, (code, n))
+    code, out, n = live([old_cpus])
+    check("live check: the old image never goes -> fails after 40 tries with a clear error",
+          code == 1 and n == 40 and "didn't come up on the new image" in out, (code, n, out[-300:]))
+    code, out, n = live([old_cpus, dict(new_h, anking_notes=0)])
+    check("live check: the new image without the AnKing index still fails (checks run on the new image)",
+          code == 1 and "no AnKing index" in out, (code, out[-300:]))
+    code, out, n = live([dict(new_h, cpus={"seen": 8, "usable": 1, "threads": 4})])
+    check("live check: too many threads on the new image still fails", code == 1 and "more threads" in out,
+          (code, out[-300:]))
+
+    # End to end: 12 tries through the relay, then the busy check through the relay too.
+    e2e_sh = step_run("Check end to end")
+    good_match = {"results": [[[17, 0.93]]]}
+    unauth = {"error": "unauthorized", "message": "the service refused the relay's key"}
+
+    def e2e(matches, statuses=({"busy": False, "load": {"jobs": 0}},)):
+        code, out, calls, d = run_step(e2e_sh, {"register": [{"id": "u1", "secret": "s3"}], "match": list(matches),
+                                                "status": list(statuses)}, {"relay": "https://relay.example"})
+        summary = open(os.path.join(d, "summary")).read() if os.path.exists(os.path.join(d, "summary")) else ""
+        shutil.rmtree(d, ignore_errors=True)
+        return code, out, [c for c in calls if c["kind"] == "match"], [c for c in calls if c["kind"] == "status"], summary
+    check("the end-to-end script was found", "seq 1 12" in e2e_sh and "seq 1 6" not in e2e_sh, e2e_sh[:200])
+    code, out, m, st, summ = e2e([unauth] * 11 + [good_match])
+    check("e2e: 11 \"unauthorized\" (relay secrets still spreading) then a match -> passes on the 12th try",
+          code == 0 and len(m) == 12 and "SapBERT matching is on." in summ, (code, len(m), out[-400:]))
+    check("e2e: after the match it asks the busy check through the relay: {\"status\": true, \"job\": \"deploy-check\"}",
+          len(st) == 1 and json.loads(st[0]["body"]) == {"status": True, "job": "deploy-check"}
+          and st[0]["url"] == "https://relay.example/u/u1/agent/sapbert/match", st)
+    code, out, m, st, summ = e2e([unauth])
+    check("e2e: \"unauthorized\" every time -> fails after exactly 12 tries, no busy check",
+          code == 1 and len(m) == 12 and not st and "didn't pass SapBERT requests through" in out, (code, len(m)))
+    code, out, m, st, summ = e2e([good_match], [{"busy": True, "load": {"jobs": 4}}])
+    check("e2e: busy true is a fine answer (the check only needs a boolean)", code == 0 and len(st) == 1, (code, out[-300:]))
+    code, out, m, st, summ = e2e([good_match], ['{"error": "bad request: no queries"}'])
+    check("e2e: the busy check answered by an old app (400, no busy) -> fails with a clear error",
+          code == 1 and "busy check didn't answer" in out and "SapBERT matching is on." not in summ, (code, out[-300:]))
+    code, out, m, st, summ = e2e([good_match], [{"busy": "no"}])
+    check("e2e: busy that isn't a boolean -> fails", code == 1 and "busy check didn't answer" in out, (code, out[-300:]))
+    code, out, m, st, summ = e2e([good_match], ["<html>502 Bad Gateway</html>"])
+    check("e2e: a non-JSON busy answer -> fails", code == 1 and "busy check didn't answer" in out, (code, out[-300:]))
+    code, out, m, st, summ = e2e([{"error": "not found"}])
+    check("e2e: a relay without the SapBERT route still ends with the warning, no busy check",
+          code == 0 and len(m) == 1 and not st and "doesn't have the SapBERT route" in out, (code, out[-300:]))
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

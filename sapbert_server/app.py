@@ -21,7 +21,8 @@ It keeps nothing: no card text or result is stored or logged.
     POST /match   {"status": true, "job": str}: is the service busy? Nothing is matched and the job isn't counted.
                -> {"busy": bool, "load": {"jobs", "capacity", "busy_at", "memory_mb", "memory_limit_mb"}}
     GET  /health  -> {"ok": true, "model": str, "anking_notes": int (0 = no index), "reranker": str ("" = none),
-                      "cpus": {"seen", "usable", "threads"}, "memory_mb": {"peak", "limit"}, "load": {...}}
+                      "cpus": {"seen", "usable", "threads"}, "memory_mb": {"peak", "limit"}, "load": {...},
+                      "build": the commit the image was built from}
 
 Busy (several people at once): every /match may carry "job", a random id the add-on makes for one run (one deck
 matched, one scope check). The service counts the jobs seen in the last JOB_IDLE seconds against CAPACITY_JOBS (how
@@ -54,6 +55,16 @@ from typing import Any, Callable
 import numpy as np
 
 MODEL_NAME = "SapBERT-from-PubMedBERT-fulltext (int8 ONNX)"
+
+
+def build_id() -> str:
+    """The commit this image was built from (BUILD, written by the Deploy SapBERT workflow; "dev" for local builds):
+    /health reports it so the deploy can tell the new image from the old one still answering during a rollout."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "BUILD"), encoding="utf-8") as f:
+            return f.read().strip()[:64] or "dev"
+    except (OSError, UnicodeDecodeError):
+        return "dev"
 MAX_BODY = 8 * 1024 * 1024
 MAX_QUERIES = 2000
 MAX_CANDIDATES = 40000
@@ -437,7 +448,7 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
                                          "reranker": RERANK_MODEL if cross is not None else "",
                                          "cpus": {"seen": os.cpu_count() or 0, "usable": usable_cpus(),
                                                   "threads": model_threads()},
-                                         "memory_mb": memory_mb(), "load": load.snapshot()})
+                                         "memory_mb": memory_mb(), "load": load.snapshot(), "build": build_id()})
             self._reply(404, {"error": "not found"})
 
         def do_POST(self) -> None:
