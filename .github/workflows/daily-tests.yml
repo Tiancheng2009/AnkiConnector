@@ -18,10 +18,13 @@
 # only the ones its changes need, like the Linux job.
 #
 # It also runs on every push to any branch except main, testing just that branch, so a fix Claude pushes is tested on
-# GitHub's own runner without anyone having to start a run. A push runs only the suites that exercise what the branch
-# changed compared with main (scripts/select_tests.py); anything it can't place, or a change to this workflow, runs
-# everything. Scheduled and manual runs, which check main and beta-dev, always run everything. A newer push to the same
-# branch cancels the older run.
+# GitHub's own runner without anyone having to start a run. A push, which includes every branch with a pull request into
+# main, runs only the suites relevant to what the branch changed compared with main, never everything
+# (scripts/select_tests.py, worked out once by the "select" job). A changed workflow or script runs the suites that test
+# it; a changed file no suite tests runs nothing (listed as "untested" in the select job's log); only when the changes
+# can't be worked out at all does a push run everything. When a push needs no suite, pre-flight and the test jobs are
+# skipped, and the macOS/Windows job only starts when a deck suite is needed. Scheduled and manual runs, which check
+# main and beta-dev, always run everything. A newer push to the same branch cancels the older run.
 name: Daily tests
 
 on:
@@ -57,12 +60,41 @@ jobs:
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
+  # Works out once which suites this run needs: ALL for scheduled and manual runs; for a push, only the suites relevant
+  # to what the branch changed compared with main (scripts/select_tests.py).
+  select:
+    needs: when
+    if: needs.when.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      suites: ${{ steps.pick.outputs.suites }}
+      desktop: ${{ steps.pick.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@v5
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0   # the push's changes are worked out against main
+
+      - id: pick
+        run: |
+          want=ALL
+          if [ "${{ github.event_name }}" = push ]; then
+            want=$(python scripts/select_tests.py --base origin/main) || want=ALL
+            [ -n "$want" ] || want=ALL
+          fi
+          echo "Suites for this run: $want"
+          # The macOS/Windows job runs only the deck suites; start it only when one of them is needed.
+          desktop=false
+          case " $want " in *" ALL "*|*" test_deck_actions "*|*" test_real_anki_decks "*) desktop=true ;; esac
+          echo "suites=$want" >> "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+
   # Runs first and checks the world around the tests: network, GitHub's status, runner speed, the browser's speed,
   # fresh upstream releases (scripts/preflight.py). It never blocks the tests for long; it waits up to 20 min for a
   # broken environment to recover, then reports, so a test failure can be told apart from an environment problem.
   preflight:
-    needs: when
-    if: needs.when.outputs.run == 'true'
+    needs: [when, select]
+    if: needs.when.outputs.run == 'true' && needs.select.outputs.suites != 'NONE'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     outputs:
@@ -87,9 +119,9 @@ jobs:
         run: python scripts/preflight.py --json preflight.json --wait-healthy 20
 
   test:
-    needs: [when, preflight]
-    # Runs even if pre-flight itself broke: pre-flight only reports.
-    if: ${{ !cancelled() && needs.when.outputs.run == 'true' }}
+    needs: [when, select, preflight]
+    # Runs even if pre-flight itself broke: pre-flight only reports. Skipped when the push needs no suite.
+    if: ${{ !cancelled() && needs.when.outputs.run == 'true' && needs.select.result == 'success' && needs.select.outputs.suites != 'NONE' }}
     name: test (${{ matrix.ref }})
     strategy:
       fail-fast: false
@@ -119,10 +151,8 @@ jobs:
         run: |
           status=0
           # A scheduled or manual run runs every suite in tests/, so a new test file is part of it without editing a
-          # list. A push runs only the suites for what the branch changed (scripts/select_tests.py prints ALL when it
-          # can't tell, which runs everything).
-          want=ALL
-          if [ "${{ github.event_name }}" = push ]; then want=$(python scripts/select_tests.py --base origin/main) || want=ALL; fi
+          # list. A push runs only the suites relevant to what the branch changed (worked out by the select job).
+          want="${{ needs.select.outputs.suites }}"
           echo "Suites for this run: $want"
           ran=""
           for f in tests/test_*.py; do
@@ -169,8 +199,8 @@ jobs:
   # packaged add-on in real Anki). Named "desktop (...)" on purpose: the scripts that judge a ref by its "test (...)" job
   # (scripts/daily_tests_status.py) are unchanged by it; a red run here is read in the Actions tab.
   desktop:
-    needs: [when]
-    if: ${{ !cancelled() && needs.when.outputs.run == 'true' }}
+    needs: [when, select]
+    if: ${{ !cancelled() && needs.when.outputs.run == 'true' && needs.select.outputs.desktop == 'true' }}
     name: desktop (${{ matrix.os }}, ${{ matrix.ref }})
     timeout-minutes: 30
     strategy:
@@ -202,10 +232,9 @@ jobs:
           SHOTS_DIR: shots
         run: |
           status=0
-          # A push runs only the deck suites its changes need (scripts/select_tests.py; ALL when it can't tell);
-          # scheduled and manual runs run both.
-          want=ALL
-          if [ "${{ github.event_name }}" = push ]; then want=$(python scripts/select_tests.py --base origin/main) || want=ALL; fi
+          # A push runs only the deck suites its changes need (worked out by the select job); scheduled and manual
+          # runs run both.
+          want="${{ needs.select.outputs.suites }}"
           echo "Suites for this run: $want"
           # Only suites this branch has (tests travel with their feature, so main/beta-dev aren't failed for lacking one).
           for f in tests/test_deck_actions.py tests/test_real_anki_decks.py; do

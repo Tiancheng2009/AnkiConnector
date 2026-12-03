@@ -49,3 +49,11 @@ to leave it out.
 When you hit an issue during any development and would ask the user to test something out, test and solve it yourself
 instead: reproduce it, try fixes, and prove the fix with a test. Ask the user only for what can't be tested here (their
 real collection, accounts or computer), and then say what you tried and give one specific thing to check.
+
+## Pull requests into main run only the relevant tests
+
+Any branch with a pull request into `main` triggers only the tests relevant to what it changed, never every suite. The
+Daily tests workflow's push runs pick them with `scripts/select_tests.py` (a changed workflow or script runs the suites
+that test it; a changed file no suite tests runs nothing and is listed as "untested"). Don't add a rule that turns a
+push into "run everything" (no `.github/` or unknown-file catch-alls); if something isn't covered, write the suite that
+names it. Only scheduled and manual runs run everything.

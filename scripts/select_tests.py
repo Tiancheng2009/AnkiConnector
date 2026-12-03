@@ -7,23 +7,43 @@ How a suite is matched to a changed file: no list to keep up to date. A suite is
 changed file: `import sidebar`, `from sidebar import`, "sidebar.py", a quoted "sidebar" or "sapbert_server/app.py".
 So a new suite or a new module is picked up as soon as one names the other.
 
-Fail-safe: when a changed file is not a test, not documentation, and no suite names it (a workflow, a script nothing
-tests, a file this script can't place), or the changes can't be worked out at all, it prints ALL, which runs everything.
-A change to the workflow, to this script or to tests/test_daily_tests_must_run.py also prints ALL.
+Only the relevant suites, never everything: a branch with a pull request into main runs the suites for what it
+changed, not every suite. A changed workflow, script or other file runs the suites that name it (a workflow file by its
+name, e.g. "daily-tests.yml"; a file inside a folder also by that folder, e.g. "pdf_bundle/" or "sapbert_server"). A
+changed file no suite names has no relevant suite, so it runs nothing; it is listed on stderr as "untested" so the gap
+can be seen. The one case that still prints ALL is when the changes can't be worked out at all (no merge base with
+main), because then nothing can be placed.
 
     python scripts/select_tests.py [--base origin/main] [--files a.py b.py]
-prints `ALL`, or the suite names (without .py) separated by spaces, or `NONE` when only documentation changed."""
+prints `ALL`, or the suite names (without .py) separated by spaces, or `NONE` when nothing changed that a suite tests."""
 import argparse, ast, glob, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ALWAYS_ALL = (".github/", "scripts/select_tests.py", "tests/test_daily_tests_must_run.py", "tests/test_select_tests.py")
 DOCS = (".md", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".pdf", ".apkg")
 DOC_DIRS = ("docs/", "reports/", "try-it/", ".claude/", "assets/")
+# Suites that test the test machinery (workflows, this script, the daily-run status). Their test data is full of module
+# names ("anking_finder.py", "sidebar"), so they are matched only for changes to workflows and scripts.
+CI_SUITES = ("test_select_tests", "test_daily_tests_must_run", "test_daily_tests_status")
+CI_PATHS = (".github/", "scripts/")
 
 
 def suites():
     return {os.path.basename(p)[:-3]: open(p, encoding="utf-8", errors="ignore").read()
             for p in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.py")))}
+
+
+def names_folder(source, path):
+    """True when a suite's source names a folder this file is in (other than tests/ and the repo root): "pdf_bundle/",
+    "sapbert_server" or "relay/src". A bundled or generated file is usually reached through its folder."""
+    parts = os.path.dirname(path).split("/")
+    for i in range(len(parts), 0, -1):
+        folder = "/".join(parts[:i])
+        if folder in ("", "tests", "scripts", ".github", ".github/workflows"):
+            continue
+        # As a path, not as a word: "relay/src/index.js", "pdf_bundle/", os.path.join(ROOT, "relay", ...).
+        if re.search(r"(?<![\w.-])" + re.escape(folder) + "/|ROOT,\\s*[\"']" + re.escape(folder) + "[\"']", source):
+            return True
+    return False
 
 
 def names_file(source, path):
@@ -39,9 +59,14 @@ def names_file(source, path):
         parent = os.path.dirname(path).replace("/", ".")
         dotted = (parent + "." if parent else "") + mod
         # `import sidebar`, `from sidebar import ...`, import_module("claude_anki_mcp.sidebar") and a quoted "sidebar".
-        return bool(re.search(r"(?m)^\s*(import|from)\s+" + re.escape(dotted) + r"\b", source) or
-                    re.search(r"claude_anki_mcp\." + re.escape(mod) + r"(?![\w])", source) or
-                    re.search(r"""["']""" + re.escape(mod) + r"""["']""", source))
+        if re.search(r"(?m)^\s*(import|from)\s+" + re.escape(dotted) + r"\b", source) or \
+                re.search(r"claude_anki_mcp\." + re.escape(mod) + r"(?![\w])", source):
+            return True
+        # A quoted "sidebar" names sidebar.py; for a module in a folder ("app" -> sapbert_server/app.py) the suite must
+        # also name the folder, or every dict key "app" would count.
+        return bool(re.search(r"""["']""" + re.escape(mod) + r"""["']""", source) and
+                    (not parent or re.search(r"(?<![\w])" + re.escape(os.path.basename(os.path.dirname(path))) +
+                                             r"(?![\w])", source)))
     return False
 
 
@@ -87,8 +112,16 @@ def affected(path, modules):
                     names.add(v)
         for n in names:
             for target in by_base.get(n, ()):
-                if target != m:
-                    importers.setdefault(target, set()).add(m)
+                if target == m:
+                    continue
+                # A module inside a folder (sapbert_server/app.py) is only imported by a module that names that folder
+                # or sits in it: `from aqt import app` elsewhere is not an import of sapbert_server/app.py.
+                folder = os.path.dirname(target)
+                if os.path.basename(target) == "__init__.py":
+                    folder = os.path.dirname(folder)
+                if folder and folder != os.path.dirname(m) and not set(folder.split("/")) & names:
+                    continue
+                importers.setdefault(target, set()).add(m)
     seen, todo = {path}, [path]
     while todo:
         for importer in importers.get(todo.pop(), ()):
@@ -101,16 +134,19 @@ def with_parents(every, chosen):
     """A suite that runs another suite's source (test_edge runs test_safety's setup) needs that suite's code too, so
     when a suite is chosen, so is every suite that builds on it."""
     chosen = set(chosen)
+    # Comments don't count: "asking itself is tested in tests/test_confirm.py" doesn't run that suite.
+    every = {name: re.sub(r"(?m)^\s*#.*$|\s#\s.*$", "", source) for name, source in every.items()}
     while True:
-        more = {name for name, source in every.items() if name not in chosen and
+        more = {name for name, source in every.items() if name not in chosen and name not in CI_SUITES and
                 any(re.search(r"(?<![\w.])" + re.escape(c) + r"\.py", source) for c in chosen if c != name)}
         if not more:
             return chosen
         chosen |= more
 
 
-def select(changed):
-    """-> "ALL", "NONE" or a sorted list of suite names."""
+def select(changed, untested=None):
+    """-> "NONE" or a sorted list of suite names: only the suites relevant to the changed files. A changed file that
+    no suite names is added to `untested` (when given) and runs nothing."""
     every = suites()
     modules = repo_modules()
     chosen = set()
@@ -118,17 +154,21 @@ def select(changed):
         path = path.strip().replace("\\", "/")
         if not path:
             continue
-        if path.startswith(ALWAYS_ALL):
-            return "ALL"
         if re.fullmatch(r"tests/test_[\w]+\.py", path):
             chosen.add(os.path.basename(path)[:-3])
             continue
         if path.startswith("tests/real_anki_driver/"):
             chosen.add("test_real_anki")
             continue
-        if path.startswith(DOC_DIRS) or path.endswith(DOCS) or path in ("LICENSE", "LICENSE-AGPL", "CHANGELOG.md"):
+        is_deps = os.path.basename(path).startswith("requirements")   # requirements.txt is code, not documentation
+        if not is_deps and (path.startswith(DOC_DIRS) or path.endswith(DOCS) or
+                            path in ("LICENSE", "LICENSE-AGPL", "CHANGELOG.md")):
             continue
-        files = affected(path, modules) if path.endswith(".py") else {path}
+        twin = os.path.splitext(path)[0] + ".py"   # sidebar_sites.json is read by sidebar_sites.py
+        if not path.endswith(".py") and twin in modules:
+            files = {path} | affected(twin, modules)
+        else:
+            files = affected(path, modules) if path.endswith(".py") else {path}
         if "__init__.py" in files:
             # The add-on's root __init__.py only runs inside Anki (the other suites load its modules one by one), so
             # a change to anything it imports is checked by the one suite that runs real Anki.
@@ -137,9 +177,17 @@ def select(changed):
                 chosen.add("test_real_anki")
             if not files and path == "__init__.py":
                 continue
-        hits = {name for name, source in every.items() if any(names_file(source, f) for f in files)}
+        hits = {name for name, source in every.items() if any(names_file(source, f) for f in files)
+                and (name not in CI_SUITES or path.startswith(CI_PATHS))}
+        if not hits or not path.endswith(".py"):
+            # A bundled file, a page or the relay's JavaScript is run by whatever loads its folder.
+            hits |= {name for name, source in every.items() if names_folder(source, path)}
         if not hits:
-            return "ALL"  # nothing tests it, or we can't tell: run everything rather than skip something
+            # No suite tests this file, so no suite is relevant to it. Running everything instead is what a pull
+            # request into main must not do; the file is reported so a missing test can be written.
+            if untested is not None:
+                untested.append(path)
+            continue
         chosen |= hits
     return sorted(with_parents(every, chosen)) if chosen else "NONE"
 
@@ -165,7 +213,10 @@ def main():
     if files is None:
         print("ALL")
         return
-    result = select(files)
+    untested = []
+    result = select(files, untested)
+    if untested:
+        print("untested (no suite names these, so none ran for them): " + " ".join(untested), file=sys.stderr)
     print(result if isinstance(result, str) else " ".join(result))
 
 
