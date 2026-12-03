@@ -465,25 +465,35 @@ check("closing the panel stops the watch", not sidebar._keeper.armed)
 dock.show(); pump(0.2)
 reviewer_web.setFocus(); press_key(); pump(0.6)
 check("so a key after reopening it by hand leaves it open", dock.isVisible())
-# The AI link in the top toolbar toggles the panel; closing it hands the keyboard back to the review screen.
+# The AI link in the top toolbar toggles the panel. Clicking the link puts the keyboard in Anki's top toolbar (a
+# stand-in box here), so closing the panel must hand it to the review screen itself, not leave it in the toolbar.
+from aqt.qt import QToolBar
+_top_bar = QToolBar(mw); _toolbar_web = QLineEdit(_top_bar); _top_bar.addWidget(_toolbar_web); mw.addToolBar(_top_bar)
+pump(0.1)
 search()
 check("armed after Explain, before the toolbar link", sidebar._keeper.armed and dock.isVisible())
-dock.view.setFocus(); pump(0.2)
-check("(the panel has the keyboard before the toolbar click)", not focus_in_reviewer(), QApplication.focusWidget())
+_toolbar_web.setFocus(); pump(0.2)
+check("(clicking the link: the top toolbar has the keyboard)", QApplication.focusWidget() is _toolbar_web,
+      QApplication.focusWidget())
 sidebar._toolbar_clicked(); pump(0.3)
 check("the toolbar AI link closes the panel when it's open", not dock.isVisible())
-check("and gives the keyboard back to the review screen", focus_in_reviewer(), QApplication.focusWidget())
+check("and moves the keyboard from the top toolbar to the review screen", focus_in_reviewer(), QApplication.focusWidget())
 check("and closing it that way stops the watch", not sidebar._keeper.armed)
+_toolbar_web.setFocus(); pump(0.1)
 sidebar._toolbar_clicked(); pump(0.3)
 check("the toolbar AI link opens the panel when it's closed", dock.isVisible())
 reviewer_web.setFocus(); press_key(); pump(0.6)
 check("opened by the toolbar link (not by Explain), a key doesn't close it", dock.isVisible())
 mw.state = "deckBrowser"
+_toolbar_web.setFocus(); pump(0.1)
 sidebar._toolbar_clicked(); pump(0.3)
 check("away from the review screen the toolbar link still closes it", not dock.isVisible())
+check("without pulling the keyboard to the (hidden) review screen", QApplication.focusWidget() is _toolbar_web,
+      QApplication.focusWidget())
 sidebar._toolbar_clicked(); pump(0.3)
 check("and opens it again", dock.isVisible())
 mw.state = "review"
+mw.removeToolBar(_top_bar); _top_bar.deleteLater(); reviewer_web.setFocus(); pump(0.1)
 
 print("explain: images wait for upload")
 open_page(chat_page())

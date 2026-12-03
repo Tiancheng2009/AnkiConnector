@@ -124,6 +124,8 @@ def prompt_text() -> str:
 def _card_context(card: Any) -> str:
     """A note for the AI from the card's deck and tags (that it's histology, in Histology mode); empty if there's
     nothing to say."""
+    if not histology_mode():
+        return ""
     try:
         deck = mw.col.decks.name(getattr(card, "odid", 0) or card.did)
         tags = list(card.note().tags)
@@ -1125,7 +1127,8 @@ def show_settings() -> None:
 
     def mode_switched(on: bool) -> None:
         # Standard instructions follow the mode; instructions the user wrote are left alone.
-        pass
+        if prompt.toPlainText().strip() in STANDARD_PROMPTS:
+            prompt.setPlainText(standard_prompt(on))
 
     histology.toggled.connect(mode_switched)
     layout.addWidget(reset)
@@ -1243,6 +1246,8 @@ def _sync_ai_menu() -> None:
 def _toolbar_clicked() -> None:
     """The AI link in the top toolbar opens the panel, or closes it when it's open."""
     show(not (_dock is not None and _dock.isVisible()))
+    if not _dock.isVisible():
+        _focus_reviewer()
 
 
 def _toolbar_link(links: list, toolbar: Any) -> None:
