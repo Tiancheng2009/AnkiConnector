@@ -53,7 +53,7 @@ def _start() -> None:
     try:
         from . import anking_scope
 
-        anking_scope.init()   # PDF readings live in memory only; delete any left on disk
+        anking_scope.init()   # delete saved PDF readings now and whenever the profile closes
     except Exception as e:  # noqa: BLE001 - never let this break Anki startup
         print(f"AI Assistant Connector: could not clear the lecture PDF cache: {e}")
     try:
