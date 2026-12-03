@@ -9,7 +9,9 @@
   sent to the service (it has no /parse any more); Check scope -> MedCPT -> verdicts, with a note when MedCPT isn't on
   the service
 - the real window (Anki's Qt, no screen) on a real collection: add PDFs, Check scope, the Show filter, editing the
-  not-assessed pages, Suspend and Tag (each one Edit > Undo step)
+  not-assessed pages, Suspend and Tag (each one Edit > Undo step); the cloud busy (80% of its capacity): the busy
+  banner, no verdicts and no BM25-only fallback, also when busy arrives at the first matching request; the banner
+  hides again on the next Check scope
 Needs `pip install anki aqt==<Anki version>` and numpy. Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -406,6 +408,88 @@ check("a stricter cutoff puts more cards out of scope", "out of scope" in seen.g
       and seen["strict"] != seen["headline"])
 check("no errors inside the window", not slot_errors)
 srv.shutdown()
+
+print("== the window: the cloud is busy (80% of its capacity)")
+class MidRunBusy(srv_app.Load):
+    """Says it isn't busy when asked, then refuses the run's first request: busy arriving between the question and
+    the SapBERT stage (find_evidence must pass SapbertBusy up, not fall back to BM25)."""
+    def status(self):
+        return {"busy": False, "load": self.snapshot()}
+    def start(self, job):
+        return None
+scope_load = srv_app.Load(memory_limit_mb=1, memory=lambda: 0)
+def serve_load(load_):
+    Base = srv_app.make_handler(fake_embed, "", None, fake_cross, load=load_)
+    class H(Base):
+        def do_POST(self):
+            served_paths.append(self.path); return super().do_POST()
+    srv_ = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv_.serve_forever, daemon=True).start()
+    return srv_, f"http://127.0.0.1:{srv_.server_address[1]}"
+busy_srv, busy_base = serve_load(scope_load)
+mid_srv, mid_base = serve_load(MidRunBusy(memory_limit_mb=1, memory=lambda: 0))
+target = {"base": busy_base}
+af._sapbert_service = lambda: (lambda: (target["base"], ""))
+for i in range(scope_load.busy_at):                      # other people checking right now
+    scope_load.jobs[f"job:someone-{i}"] = scope_load.clock()
+bseen = {}
+def drive_busy():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    try:
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        box = next(b for b in d.findChildren(QComboBox) if b.objectName() != "show_box")
+        box.setCurrentIndex(box.findText("AnKing Step Deck::Renal::Pharm"))
+        labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel) if l.isVisible())
+        banner = d.findChild(QLabel, "busy_banner")
+        table = d.findChild(QTableWidget, "results")
+        pdfs = d.findChild(QTableWidget, "pdf_table")
+        bseen["banner_text"] = banner.text() if banner else None
+        bseen["hidden_at_start"] = banner is not None and banner.isHidden()
+        buttons["Add PDFs..."].click()
+        pump(lambda: pdfs.rowCount() == 1 and buttons["Check scope"].isEnabled())
+        def check_scope(until):
+            n = len(served_paths)
+            buttons["Check scope"].click()
+            pump(lambda: buttons["Check scope"].isEnabled() and until())
+            return len(served_paths) - n
+        bseen["requests"] = check_scope(lambda: banner.isVisible())
+        bseen["shown"] = banner.isVisible()
+        bseen["headline"] = labels()
+        bseen["rows"] = table.rowCount()
+        bseen["suspend"] = buttons["Suspend ticked"].isEnabled()
+        target["base"] = mid_base                       # asked: not busy; the first matching request: busy
+        banner.hide()
+        bseen["mid_requests"] = check_scope(lambda: banner.isVisible())
+        bseen["mid_shown"] = banner.isVisible()
+        bseen["mid_headline"] = labels()
+        bseen["mid_rows"] = table.rowCount()
+        target["base"] = busy_base
+        for j in [j for j in scope_load.jobs if j.startswith("job:someone-")]:
+            scope_load.jobs.pop(j)                       # the others are done
+        check_scope(lambda: buttons["Suspend ticked"].isEnabled())
+        bseen["after_hidden"] = banner.isHidden()
+        bseen["after_rows"] = table.rowCount()
+        bseen["after_headline"] = labels()
+    finally:
+        d.accept()
+slot_errors.clear()
+QTimer.singleShot(50, drive_busy)
+s.show_window()
+check("the busy banner (objectName busy_banner) has the finder's busy text and starts hidden",
+      bseen.get("banner_text") == af.banner("busy")[0] and bseen.get("hidden_at_start"))
+check("busy: Check scope shows the busy banner", bseen.get("shown"))
+check("... the headline says to click Check scope again in a few minutes",
+      "The cloud is busy right now. Click Check scope again in a few minutes." in bseen.get("headline", ""))
+check("... only the 'are you busy?' question was sent, and no verdicts are shown (no BM25-only fallback)",
+      bseen.get("requests") == 1 and bseen.get("rows") == 0 and not bseen.get("suspend")
+      and "BM25 only" not in bseen.get("headline", ""))
+check("busy at the first matching request (after 'not busy'): the busy banner too, not a BM25-only result",
+      bseen.get("mid_shown") and bseen.get("mid_requests") == 2 and bseen.get("mid_rows") == 0
+      and "The cloud is busy right now." in bseen.get("mid_headline", "") and "BM25 only" not in bseen.get("mid_headline", ""))
+check("once the others are done: Check scope hides the banner and gives verdicts",
+      bseen.get("after_hidden") and bseen.get("after_rows", 0) > 0 and "out of scope" in bseen.get("after_headline", ""))
+check("no errors inside the window when busy", not slot_errors)
+busy_srv.shutdown(); mid_srv.shutdown()
 
 print("== the menu and the release")
 setup_src = open(os.path.join(ROOT, "setup.py")).read()

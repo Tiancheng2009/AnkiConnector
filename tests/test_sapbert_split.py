@@ -202,8 +202,8 @@ check("health: memory_mb.peak and .limit are numbers, peak > 0",
       isinstance(mem.get("peak"), int) and isinstance(mem.get("limit"), int) and mem["peak"] > 0, mem)
 
 print("== the handler: /match only, no /parse")
-check("make_handler(embed, key, index=None, cross=None): no parse_pdf or role parameter",
-      list(__import__("inspect").signature(app.make_handler).parameters) == ["embed", "key", "index", "cross"])
+check("make_handler(embed, key, index=None, cross=None, load=None): no parse_pdf or role parameter",
+      list(__import__("inspect").signature(app.make_handler).parameters) == ["embed", "key", "index", "cross", "load"])
 srv, url = serve(app.make_handler(fake_embed, "k"))
 code, res = post(url + "/match", BODY, key="k")
 check("/match answers", code == 200 and res["results"][0][0][0] == 0, (code, res))

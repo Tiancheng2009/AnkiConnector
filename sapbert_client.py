@@ -85,6 +85,39 @@ class SapbertError(Exception):
         self.status = status
 
 
+class SapbertBusy(SapbertError):
+    """The service is near capacity (other people are using it): show the busy banner and try again later."""
+
+
+BUSY_MESSAGE = "The cloud is busy right now: other people are matching cards. Try again in a few minutes."
+
+
+def new_job() -> str:
+    """A random id for one run (one deck matched, one scope check): the service counts runs, not requests, so a run
+    that has started is never told it's busy halfway through."""
+    import secrets
+
+    return secrets.token_urlsafe(12)
+
+
+def with_job(send: Callable[[dict], dict], job: str) -> Callable[[dict], dict]:
+    """send, with every request marked as part of this run."""
+    return lambda body: send({**body, "job": job})
+
+
+def check_busy(url: str, key: str, job: str, timeout: float = 30) -> None:
+    """Raise SapbertBusy if the service is near capacity, before a run starts. A service too old to answer the
+    question (or any other error here) counts as not busy: the run's own requests then say what's wrong."""
+    try:
+        out = post(url, key, {"status": True, "job": job}, timeout=timeout)
+    except SapbertBusy:
+        raise
+    except SapbertError:
+        return
+    if isinstance(out, dict) and out.get("busy") is True:
+        raise SapbertBusy(BUSY_MESSAGE, 503)
+
+
 def build_requests(your_texts: list[str], lexical: list[dict], anking_text: dict[int, str],
                    max_queries: int | None = None) -> list[dict]:
     """The /match request bodies (batched under the service's limits) for the cards and their lexical shortlists.
@@ -177,9 +210,12 @@ def post(url: str, key: str, body: dict, timeout: float = TIMEOUT) -> dict:
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
         try:  # the relay explains itself ("isn't switched on yet", "daily limit reached")
-            said = json.loads(e.read() or b"{}").get("message") or ""
+            answer = json.loads(e.read() or b"{}")
+            said = answer.get("message") or ""
         except (ValueError, AttributeError, OSError):
-            said = ""
+            answer, said = {}, ""
+        if e.code == 503 and isinstance(answer, dict) and answer.get("error") == "busy":
+            raise SapbertBusy(said or BUSY_MESSAGE, 503) from None
         if e.code in (401, 403):
             raise SapbertError("The SapBERT service refused the add-on (sign-in problem).", e.code) from None
         raise SapbertError(said or f"The SapBERT service answered with an error ({e.code}).", e.code) from None

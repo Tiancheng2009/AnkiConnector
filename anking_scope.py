@@ -393,6 +393,8 @@ def find_evidence(cards: list[str], answers: list[list[list[str]]], chunks: list
                 done += 1
                 if progress:
                     progress(done, total)
+        except sc.SapbertBusy:
+            raise
         except sc.SapbertError as e:
             note, send = f"SapBERT couldn't rank the chunks ({e}); BM25 only.", None
     top = []
@@ -564,6 +566,13 @@ def show_window() -> None:
     mode.setStyleSheet("background: %s; color: %s; border-radius: 4px; padding: 6px 8px;"
                        % (("#e3f4e6", "#1b5e20") if service else ("#fff3e0", "#8a4b00")))
     layout.addWidget(mode)
+    busy_text, busy_style = af.banner("busy")   # shown when the cloud is near capacity (sapbert_client.SapbertBusy)
+    busy_banner = QLabel(busy_text)
+    busy_banner.setObjectName("busy_banner")
+    busy_banner.setWordWrap(True)
+    busy_banner.setStyleSheet(busy_style)
+    busy_banner.hide()
+    layout.addWidget(busy_banner)
 
     deck_row = QHBoxLayout()
     deck_row.addWidget(QLabel("AnKing subdeck:"))
@@ -783,6 +792,7 @@ def show_window() -> None:
             fields = list(mw.col.get_note(nid).items())
             texts.append(anking_concept.reveal(af.note_text(fields)))
             answers.append(anking_concept.note_answers(fields))
+        busy_banner.hide()
         set_busy(True)
         progress_bar.setRange(0, 0)
         headline.setText(f"Checking {len(nids)} AnKing notes against {len(chunks)} PDF passages...")
@@ -790,17 +800,28 @@ def show_window() -> None:
         def progress(done: int, total: int) -> None:
             mw.taskman.run_on_main(lambda: (progress_bar.setRange(0, total), progress_bar.setValue(done)))
 
+        def cloud_busy() -> None:
+            set_busy(False)
+            busy_banner.show()
+            headline.setText("The cloud is busy right now. Click Check scope again in a few minutes.")
+
         def work() -> None:
             send = None
             note = ""
             if service is not None:
                 try:
                     base, key = service()
-                    send = lambda body: sc.post(base, key, body)  # noqa: E731
+                    job = sc.new_job()             # the service counts runs: a started check is never refused
+                    sc.check_busy(base, key, job)  # near capacity: show the busy banner and stop
+                    send = sc.with_job(lambda body: sc.post(base, key, body), job)
+                except sc.SapbertBusy:
+                    return mw.taskman.run_on_main(cloud_busy)
                 except sc.SapbertError as e:
                     note = f"Couldn't reach the matching service ({e}); BM25 only."
             try:
                 found = find_evidence(texts, answers, chunks, send, progress)
+            except sc.SapbertBusy:
+                return mw.taskman.run_on_main(cloud_busy)
             except Exception as e:  # noqa: BLE001
                 err = e
                 mw.taskman.run_on_main(lambda: (set_busy(False), headline.setText(f"Check scope failed: {err}")))

@@ -18,8 +18,16 @@ It keeps nothing: no card text or result is stored or logged.
                    card's top SapBERT matches from the user's own AnKing deck, so the service still keeps no AnKing text.
                -> {"model": str, "results": [[[candidate index, score], ...in shortlist order] per query]}
                    409 if this server has no reranker (the add-on then ranks with SapBERT alone)
+    POST /match   {"status": true, "job": str}: is the service busy? Nothing is matched and the job isn't counted.
+               -> {"busy": bool, "load": {"jobs", "capacity", "busy_at", "memory_mb", "memory_limit_mb"}}
     GET  /health  -> {"ok": true, "model": str, "anking_notes": int (0 = no index), "reranker": str ("" = none),
-                      "cpus": {"seen", "usable", "threads"}, "memory_mb": {"peak", "limit"}}
+                      "cpus": {"seen", "usable", "threads"}, "memory_mb": {"peak", "limit"}, "load": {...}}
+
+Busy (several people at once): every /match may carry "job", a random id the add-on makes for one run (one deck
+matched, one scope check). The service counts the jobs seen in the last JOB_IDLE seconds against CAPACITY_JOBS (how
+many people the container serves at a sensible speed; its requests wait for each other on one vCPU). At BUSY_SHARE
+(80%) of that, or at 80% of the container's memory, a NEW job is refused with 503 {"error": "busy", "message"} and
+the add-on shows a "busy" banner; jobs already running carry on, so nobody is cut off halfway.
                    "cpus" says how many CPUs Python sees, how many it may really use (affinity and the cgroup CPU quota)
                    and how many threads the models run on, so a deploy can confirm no CPU is wasted on extra threads.
                    "memory_mb" is this process's peak memory so far and the container's limit (0 = unknown).
@@ -66,6 +74,90 @@ class NoIndex(Exception):
 
 class NoReranker(Exception):
     pass
+
+
+CAPACITY_JOBS = int(os.environ.get("CAPACITY_JOBS", "5"))   # people at once (Dockerfile; scale with vcpu)
+BUSY_SHARE = 0.8
+JOB_IDLE = 300            # seconds without a request after which a job counts as finished
+BUSY_MESSAGE = ("The cloud is busy right now: other people are matching cards. Try again in a few minutes.")
+
+
+def rss_mb() -> int:
+    """This process's memory now (not its peak), in MB."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+class Load:
+    """Which jobs (runs of the add-on) are using the service, and whether a new one should be told it's busy."""
+
+    def __init__(self, capacity: int = CAPACITY_JOBS, memory_limit_mb: int | None = None,
+                 clock: Callable[[], float] | None = None, memory: Callable[[], int] | None = None) -> None:
+        import time
+
+        self.capacity = max(1, int(capacity))
+        self.memory_limit_mb = (int(os.environ.get("MEMORY_LIMIT_MB", "0") or 0) if memory_limit_mb is None
+                                else int(memory_limit_mb)) or memory_mb()["limit"]
+        self.clock = clock or time.monotonic
+        self.memory = memory or rss_mb
+        self.jobs: dict[str, float] = {}       # job -> when it was last seen
+        self.running: dict[str, int] = {}      # job -> requests in progress
+        self.lock = threading.Lock()
+        self._anon = 0
+
+    @property
+    def busy_at(self) -> int:
+        return max(1, math.ceil(self.capacity * BUSY_SHARE))
+
+    def _prune(self) -> None:
+        now = self.clock()
+        for job in [j for j, t in self.jobs.items() if now - t > JOB_IDLE and not self.running.get(j)]:
+            del self.jobs[job]
+
+    def _busy(self) -> bool:
+        if len(self.jobs) >= self.busy_at:
+            return True
+        return bool(self.memory_limit_mb) and self.memory() >= BUSY_SHARE * self.memory_limit_mb
+
+    def status(self) -> dict:
+        with self.lock:
+            self._prune()
+            return {"busy": self._busy(), "load": self.snapshot()}
+
+    def snapshot(self) -> dict:
+        return {"jobs": len(self.jobs), "capacity": self.capacity, "busy_at": self.busy_at,
+                "memory_mb": self.memory(), "memory_limit_mb": self.memory_limit_mb}
+
+    def start(self, job: Any) -> str | None:
+        """Count a request in; returns its job key, or None when the service is busy and this is a new job."""
+        with self.lock:
+            self._prune()
+            if isinstance(job, str) and job.strip():
+                key = "job:" + job.strip()[:64]
+            else:                                  # an add-on that sends no job id: each request is its own job
+                self._anon += 1
+                key = f"anon:{self._anon}"
+            if key not in self.jobs and self._busy():
+                return None
+            self.jobs[key] = self.clock()
+            self.running[key] = self.running.get(key, 0) + 1
+            return key
+
+    def finish(self, key: str) -> None:
+        with self.lock:
+            self.running[key] = self.running.get(key, 1) - 1
+            if self.running[key] <= 0:
+                self.running.pop(key, None)
+                if key.startswith("anon:"):
+                    self.jobs.pop(key, None)
+                elif key in self.jobs:
+                    self.jobs[key] = self.clock()
 
 
 class AnkingIndex:
@@ -314,7 +406,10 @@ class CrossEncoder:
 
 
 def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "AnkingIndex | None" = None,
-                 cross: Callable[[list[tuple[str, str]]], np.ndarray] | None = None) -> type:
+                 cross: Callable[[list[tuple[str, str]]], np.ndarray] | None = None,
+                 load: "Load | None" = None) -> type:
+    load = load or Load()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "SapBERTMatch"
 
@@ -342,7 +437,7 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
                                          "reranker": RERANK_MODEL if cross is not None else "",
                                          "cpus": {"seen": os.cpu_count() or 0, "usable": usable_cpus(),
                                                   "threads": model_threads()},
-                                         "memory_mb": memory_mb()})
+                                         "memory_mb": memory_mb(), "load": load.snapshot()})
             self._reply(404, {"error": "not found"})
 
         def do_POST(self) -> None:
@@ -358,6 +453,15 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
                 return self._reply(413, {"error": f"body must be 1..{MAX_BODY} bytes"})
             try:
                 body = json.loads(self.rfile.read(length))
+            except ValueError as e:
+                return self._reply(400, {"error": str(e)})
+            if isinstance(body, dict) and body.get("status") is True:
+                return self._reply(200, load.status())
+            job = load.start(body.get("job") if isinstance(body, dict) else None)
+            if job is None:
+                return self._reply(503, {"error": "busy", "message": BUSY_MESSAGE, "retry_after": 120,
+                                         "load": load.snapshot()})
+            try:
                 self._reply(200, match(body, embed, index, cross))
             except NoIndex:
                 self._reply(409, {"error": "this server has no AnKing index; send a shortlist"})
@@ -367,6 +471,8 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
                 self._reply(400, {"error": str(e)})
             except Exception:  # noqa: BLE001 - never echo internals (or card text) back
                 self._reply(500, {"error": "internal error"})
+            finally:
+                load.finish(job)
 
     return Handler
 

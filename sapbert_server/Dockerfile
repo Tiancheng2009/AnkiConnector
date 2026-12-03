@@ -18,7 +18,10 @@ COPY app.py /app/
 COPY index/ /app/index/
 # THREADS = the container's vCPUs (wrangler.toml instance_type.vcpu): onnxruntime's own default counts the host's
 # cores, and extra threads on one vCPU cost ~20% more billed CPU and run slower. Change both together.
-ENV MODEL_DIR=/app/model MEDCPT_DIR=/app/medcpt PORT=8080 THREADS=1 OMP_NUM_THREADS=1
+# CAPACITY_JOBS: people matching at once before new ones are told the cloud is busy (at 80%: app.py, Load);
+# MEMORY_LIMIT_MB: the container's memory (wrangler.toml memory_mib), for the 80% memory check.
+ENV MODEL_DIR=/app/model MEDCPT_DIR=/app/medcpt PORT=8080 THREADS=1 OMP_NUM_THREADS=1 \
+    CAPACITY_JOBS=5 MEMORY_LIMIT_MB=3072
 EXPOSE 8080
 USER nobody
 CMD ["python", "/app/app.py"]

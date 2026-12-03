@@ -243,18 +243,22 @@ def sapbert_matches(texts: list[str], lookup: dict[int, str],
                     tags: dict[int, list[str]] | None = None) -> dict:
     """Find matches with SapBERT in the cloud (sapbert_client): every card compared with all of AnKing. lookup =
     {AnKing note id: Text field} of EVERY note in the user's AnKing deck (only those can be matched). service()
-    gives (url, key) and may contact the relay, so call this off the main thread. Raises sapbert_client.SapbertError when the service can't help; the window then
-    matches offline. tags = {AnKing note id: its tags} (_anking_tags): the tag search then also finds the AnKing notes
+    gives (url, key) and may contact the relay, so call this off the main thread. Raises sapbert_client.SapbertBusy
+    when the cloud is near capacity (the window shows the busy banner and stops) and SapbertError when the service
+    can't help (the window then matches offline). tags = {AnKing note id: its tags} (_anking_tags): the tag search then also finds the AnKing notes
     under the tags and systems the deck's matches share (sapbert_client.tag_candidates). Returns the same shape as
     refine_by_concept, plus "engine": "sapbert", "seconds" and "tag_found" (matches the tag search added)."""
     from . import sapbert_client as sc
 
     url, key = service()
+    job = sc.new_job()            # the service counts runs: this one is never told "busy" once it has started
+    sc.check_busy(url, key, job)  # raises SapbertBusy when the cloud is near capacity (the window says so)
+    send = sc.with_job(lambda b: sc.post(url, key, b), job)
     idx = load_index()
     gi = idx.gi
     systems_of = {int(gi.ids[d]): idx.systems[gi.sysc[d]] for d in range(len(gi.ids)) if gi.sysc[d] >= 0}
     n = len(texts)
-    out = sc.run(texts, lookup, lambda b: sc.post(url, key, b),
+    out = sc.run(texts, lookup, send,
                  lambda: idx.match_cards(texts, top_k=sc.SHORTLIST), systems_of,
                  progress=(lambda i, total: progress(n * i // max(1, total), n)) if progress else None,
                  anking_tags=tags)
@@ -423,6 +427,8 @@ BANNERS = {   # mode -> (text, background, text colour); explicit colours so it 
     "offline": ("<b>Offline.</b> On this computer; nothing is sent.", "#eceff1", "#37474f"),
     "fallback": ("<b>Couldn't reach the matching service{why}.</b> Offline matches shown; check your internet.",
                  "#fff3e0", "#8a4b00"),
+    "busy": ("<b>The cloud is busy right now.</b> Other people are matching cards; try again in a few minutes.",
+             "#fff8e1", "#7a5200"),
 }
 
 
@@ -1556,6 +1562,9 @@ def show_window() -> None:
                     return mw.taskman.run_on_main(
                         lambda: (set_busy(False), show_results(nids, texts, answers, found, everything)))
                 except Exception as e:  # noqa: BLE001 - match offline instead, and say why
+                    if type(e).__name__ == "SapbertBusy":   # near capacity: say so and stop (try again later)
+                        return mw.taskman.run_on_main(lambda: (set_busy(False), show_mode("busy"), headline.setText(
+                            "The cloud is busy right now. Click Find matches again in a few minutes.")))
                     why = str(e) if type(e).__name__ == "SapbertError" else f"{type(e).__name__}: {e}"
                     state["offline_note"] = "Matching service unavailable: offline matches."
                     mw.taskman.run_on_main(lambda: (show_mode("fallback", why), progress_bar.setValue(0), headline.setText(

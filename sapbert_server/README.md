@@ -77,6 +77,13 @@ needs at least 3 GiB of memory per vCPU.
   default counts the host's cores, and extra threads on one vCPU cost ~20% more billed CPU and run slower. `/health`
   reports `cpus` (seen / usable / threads) and the deploy fails if threads exceed usable CPUs. Changing `vcpu` in
   `wrangler.toml` means changing `THREADS` in that container's Dockerfile too.
+- **Busy check (80% capacity).** Both windows that use the cloud (Find matching AnKing cards and Filter AnKing
+  subdeck by lectures) mark every request of one run with a random `job` id and first ask `{"status": true}`. The
+  service counts runs in progress (`CAPACITY_JOBS`, 5 in the Dockerfile; a run idle for 5 minutes stops counting) and
+  its memory (`MEMORY_LIMIT_MB`). At 80% (4 runs, or 80% of memory) it refuses *new* runs with
+  `503 {"error": "busy", ...}` and the add-on shows a "The cloud is busy right now" banner; runs already going carry
+  on. Everyone shares one container (the Worker names it after the key), so if people see the banner
+  often, raise `CAPACITY_JOBS` together with the container's size (`vcpu`, `memory_mib`, `THREADS`).
 - **Faster instead of cheaper:** matching on 2 vCPUs (`memory_mib = 6144`, `THREADS=2`) is ~2x faster at about the old
   `standard-2` price.
 

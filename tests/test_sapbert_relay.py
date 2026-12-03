@@ -5,6 +5,8 @@ relay Worker run locally by `npx wrangler dev` (needs Node) and a SapBERT servic
 - answers pass through unchanged (whole-AnKing search and shortlists); the relay's per-install daily limit holds
 - only text: the relay has no PDF route (/agent/sapbert/parse is 404 and never reaches the service; lecture PDFs
   are read on the user's computer, anking_pdf.py)
+- the cloud busy (sapbert_server/app.py Load): the service's 503 "busy" passes through the relay, so the add-on
+  reads it as SapbertBusy; a run that had started carries on
 - a relay with SapBERT not switched on says so, in words the add-on shows; a service that refuses the relay's key
   is the operator's problem (502), not reported to the add-on as a sign-in problem
 Needs numpy and requests. Run from the repo root."""
@@ -41,7 +43,8 @@ SERVICE_KEY = "service-key-only-the-relay-knows"
 seen_auth = []
 index = app.AnkingIndex(np.array([11, 12]), fake_embed(["digoxin inhibits the pump", "lithium causes nephrogenic di"]))
 seen_paths = []
-Handler = app.make_handler(fake_embed, SERVICE_KEY, index, None)
+svc_load = app.Load(memory_limit_mb=1, memory=lambda: 0)   # the "cloud is busy" check; memory never makes it busy
+Handler = app.make_handler(fake_embed, SERVICE_KEY, index, None, load=svc_load)
 class Watching(Handler):
     def do_POST(self):
         seen_auth.append(self.headers.get("Authorization")); seen_paths.append(self.path); super().do_POST()
@@ -122,6 +125,29 @@ try:
         check("the add-on shows the relay's words for the limit", "Daily SapBERT limit" in str(e) and e.status == 429)
     theirs = f"{on}/u/{other['id']}/agent/sapbert"
     check("another install has its own limit", sc.post(theirs, other["secret"], body)["results"])
+
+    print("== the cloud is busy: the relay passes it on")
+    check("not busy: the add-on's question gets through the relay", sc.check_busy(theirs, other["secret"], "early") is None)
+    early = sc.with_job(lambda b: sc.post(theirs, other["secret"], b), "early")
+    early(body)                                          # a run that started before the others came
+    for i in range(svc_load.busy_at):
+        svc_load.jobs[f"job:someone-{i}"] = svc_load.clock()
+    try:
+        sc.check_busy(theirs, other["secret"], "late")
+        check("busy: check_busy through the relay raises SapbertBusy", False)
+    except sc.SapbertBusy:
+        check("busy: check_busy through the relay raises SapbertBusy", True)
+    r = http.post(theirs + "/match", json={**body, "job": "late"}, headers={"Authorization": f"Bearer {other['secret']}"})
+    check("busy: a new job gets the service's 503 {'error': 'busy'} through the relay unchanged",
+          r.status_code == 503 and r.json().get("error") == "busy" and r.json().get("message") == app.BUSY_MESSAGE)
+    try:
+        sc.post(theirs, other["secret"], {**body, "job": "late"})
+        check("... which the add-on reads as SapbertBusy", False)
+    except sc.SapbertBusy as e:
+        check("... which the add-on reads as SapbertBusy", e.status == 503)
+    check("busy: the run that had started carries on through the relay", early(body)["results"])
+    for i in range(svc_load.busy_at):
+        svc_load.jobs.pop(f"job:someone-{i}", None)
 
     print("== not switched on / misconfigured")
     off = relay({})
