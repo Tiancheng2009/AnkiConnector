@@ -28,15 +28,10 @@ each pair by reading both cards together. The add-on turns SapBERT's and MedCPT'
 and the add-on uses a SapBERT-only match chance. Speed: ~55 pairs/s per vCPU, so ~0.2 s per card on the 1-vCPU
 matching container (a 100-card session deck: ~20 s; a 2,400-card deck: several minutes; 2 vCPUs halve that).
 
-**PDF reader (Docling, POST /parse):** for **Filter AnKing subdeck by lectures** (`anking_scope.py`) the add-on sends
-each lecture PDF (raw bytes, up to 40 MB) and `docling_parse.py` reads it with Docling: DocLayNet layout model and
-TableFormer, text from PDFium, no OCR. The answer is the document's items in reading order (title, section header
-with level, text, list item, table as Markdown, a picture's text, page header/footer), which the add-on chunks and
-checks. Docling runs in its own container (`Dockerfile.docling`, `DoclingContainer`): CPU-only PyTorch plus the layout and
-TableFormer models downloaded at build time (~670 MB; the container has no internet). Docling is loaded on the first
-PDF (a few seconds, ~2 GB of memory); that container only starts when a PDF arrives, so matching never pays for it.
-Without Docling installed, /parse answers 409.
-The relay passes PDFs on at `/u/<id>/agent/sapbert/parse` and counts each as 5 requests toward the daily limit.
+**Lecture PDFs never come here.** For **Filter AnKing subdeck by lectures** the add-on reads each PDF on the user's
+computer (`anking_pdf.py`: PDF.js for the text, Tesseract OCR for the text in pictures) and sends only passages of
+text. (An earlier version read PDFs here with Docling, in a second container that needed ~2.4 GB and 13 minutes for a
+150-page lecture; the deploy retires that container.)
 
 The add-on's scope check also uses the existing `/match` endpoints: SapBERT ranks a BM25 shortlist of PDF passages
 per card, and MedCPT (`rerank`) reads each card with its top 10 passages.
@@ -68,9 +63,7 @@ cards from IIH Exam 2 and SFoM Exams 1-2 (`scripts/fit_match_chance.py`).
 
 ```
 add-on --(its relay secret)--> relay /u/<id>/agent/sapbert/match --(SAPBERT_KEY)--> Worker (worker/index.js)
-       --> /match, /health:        SapbertContainer (Dockerfile: app.py + SapBERT + MedCPT + AnKing index)
-       --> /parse, /parse/health:  DoclingContainer (Dockerfile.docling: app.py + docling_parse.py + Docling)
-       each sleeps after 10 min idle
+       --> container (Dockerfile: app.py + SapBERT + MedCPT + AnKing index), sleeps after 10 min idle
 ```
 
 ## Cost and size (`wrangler.toml`)
@@ -78,15 +71,12 @@ add-on --(its relay secret)--> relay /u/<id>/agent/sapbert/match --(SAPBERT_KEY)
 Cloudflare bills memory and disk for every second a container is awake and CPU only while it works; a custom size
 needs at least 3 GiB of memory per vCPU.
 
-- **Two containers.** Matching uses ~650 MB, Docling ~2 GB once it has read a PDF. Apart, matching runs on
-  1 vCPU / 3 GiB (half the memory cost of `standard-2`'s 6 GiB, same speed) and Docling's memory is only paid for while
-  PDFs are read.
+- **Size.** Matching uses ~650 MB, so it runs on 1 vCPU / 3 GiB: half the memory cost of `standard-2`'s 6 GiB, same
+  speed. No PDF reader runs here (PDFs are read on the user's computer).
 - **Threads.** The models run on `THREADS` threads (both Dockerfiles: 1, the containers' vCPU). onnxruntime's own
   default counts the host's cores, and extra threads on one vCPU cost ~20% more billed CPU and run slower. `/health`
   reports `cpus` (seen / usable / threads) and the deploy fails if threads exceed usable CPUs. Changing `vcpu` in
   `wrangler.toml` means changing `THREADS` in that container's Dockerfile too.
-- **Docling's memory.** The deploy sends a 150-page lecture-like PDF and fails if Docling's peak memory gets within 10%
-  of its limit (`/parse/health` reports `memory_mb`); then raise `DoclingContainer`'s `memory_mib` to 4096.
 - **Faster instead of cheaper:** matching on 2 vCPUs (`memory_mib = 6144`, `THREADS=2`) is ~2x faster at about the old
   `standard-2` price.
 

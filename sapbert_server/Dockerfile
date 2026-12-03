@@ -1,4 +1,5 @@
-# SapBERT matching container (SapbertContainer in wrangler.toml; Docling has its own image, Dockerfile.docling).
+# SapBERT matching container (SapbertContainer in wrangler.toml). It only gets text: lecture PDFs are read on the
+# user's computer (anking_pdf.py).
 # Stage 1 exports SapBERT and the MedCPT cross-encoder (the reranker) to int8 ONNX (needs torch, thrown away
 # afterwards); stage 2 is the small runtime image (onnxruntime + tokenizers + numpy, ~110 MB each).
 # index/anking_index.npz (from build_index.py, ~45 MB, not in git) goes in if present: the service then compares each
@@ -17,8 +18,7 @@ COPY app.py /app/
 COPY index/ /app/index/
 # THREADS = the container's vCPUs (wrangler.toml instance_type.vcpu): onnxruntime's own default counts the host's
 # cores, and extra threads on one vCPU cost ~20% more billed CPU and run slower. Change both together.
-ENV MODEL_DIR=/app/model MEDCPT_DIR=/app/medcpt PORT=8080 SAPBERT_ROLE=match \
-    THREADS=1 OMP_NUM_THREADS=1
+ENV MODEL_DIR=/app/model MEDCPT_DIR=/app/medcpt PORT=8080 THREADS=1 OMP_NUM_THREADS=1
 EXPOSE 8080
 USER nobody
 CMD ["python", "/app/app.py"]

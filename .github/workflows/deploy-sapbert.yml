@@ -72,14 +72,31 @@ jobs:
           PY
 
       - name: Free disk space for the image build
-        # The image holds CPU-only PyTorch, Docling and its models (~2.5 GB) and the build stage exports two models:
-        # more than the runner's free disk. Remove preinstalled toolchains this job never uses.
+        # The build stage installs CPU-only PyTorch and exports two models: more than the runner's free disk.
+        # Remove preinstalled toolchains this job never uses.
         run: |
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
             /usr/local/share/boost /usr/share/swift /usr/local/julia* /opt/az /usr/local/share/powershell
           docker system prune -af >/dev/null 2>&1 || true
           df -h /
+
+      - name: Retire the Docling container (lecture PDFs are read on the user's computer now)
+        # wrangler.toml deletes the DoclingContainer class (migration v3); its container application has to go first.
+        # Nothing to do once it's gone.
+        working-directory: sapbert_server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          ids=$(npx --yes wrangler@4.157.0 containers list --json 2>/dev/null \
+                | jq -r '.[]? | select(.name == "aiconnector-sapbert-doclingcontainer") | .id' || true)
+          if [ -z "$ids" ]; then echo "No Docling container to retire."; exit 0; fi
+          for id in $ids; do
+            echo "Deleting the Docling container application $id"
+            yes | npx --yes wrangler@4.157.0 containers delete "$id" || echo "::warning::Couldn't delete container application $id; delete it in Cloudflare > Workers & Pages > Containers."
+          done
 
       - name: Deploy to Cloudflare (builds the image, which downloads SapBERT and exports it to ONNX)
         working-directory: sapbert_server
@@ -116,16 +133,15 @@ jobs:
           done
           [ "$code" = "401" ] || { echo "::error::Without the key the service must refuse (got $code)."; exit 1; }
           # The worker names its container after the key, so this new key starts a fresh container. Until Cloudflare has
-          # rolled the new image out, that container can still be on the old one (no "role" in /health): wait for it.
+          # rolled the new image out, that container can still be on the old one (no "cpus" in /health): wait for it.
           for i in $(seq 1 40); do
             if out=$(curl -fsS --max-time 120 -H "Authorization: Bearer $SAPBERT_KEY" "$url/health"); then
               echo "$out"
-              if ! echo "$out" | jq -e 'has("role")' >/dev/null; then
+              if ! echo "$out" | jq -e 'has("cpus")' >/dev/null; then
                 echo "still the old image (Cloudflare is rolling the new one out); waiting"; sleep 30; continue
               fi
               echo "$out" | jq -e '.anking_notes > 0' >/dev/null || { echo "::error::Service has no AnKing index"; exit 1; }
               echo "$out" | jq -e '.reranker | startswith("MedCPT")' >/dev/null || { echo "::error::The service has no reranker (MedCPT); check the image build."; exit 1; }
-              echo "$out" | jq -e '.role == "match"' >/dev/null || { echo "::error::/health should come from the matching container (role match)."; exit 1; }
               # Threads beyond the usable vCPUs only fight over them (more CPU billed, slower): THREADS in the Dockerfile
               # must match wrangler.toml's vcpu.
               echo "$out" | jq -e '.cpus.threads <= .cpus.usable' >/dev/null || { echo "::error::The models run on more threads than the container's usable CPUs ($(echo "$out" | jq -c .cpus)); set THREADS in sapbert_server/Dockerfile to wrangler.toml's vcpu."; exit 1; }
@@ -135,48 +151,6 @@ jobs:
             echo "not up yet; waiting"; sleep 20
           done
           echo "::error::The service didn't come up on the new image within about 20 minutes."; exit 1
-
-      - name: Check Docling with a large PDF (does it fit in its container's memory?)
-        # The Docling container is 1 vCPU / 3 GiB (wrangler.toml). This sends one long lecture-like PDF (text, headings,
-        # lists and tables on every page), then reads the container's peak memory. Over 90% of its limit fails the
-        # deploy: raise DoclingContainer's memory_mib to 4096 in wrangler.toml. Docling's container then sleeps again.
-        run: |
-          [ -n "$url" ] || exit 0
-          pip install -q reportlab==4.4.5
-          python - <<'PY'
-          from reportlab.lib.pagesizes import landscape, letter
-          from reportlab.lib.styles import getSampleStyleSheet
-          from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Table
-          ss = getSampleStyleSheet()
-          story = []
-          for p in range(1, 151):
-              story += [Paragraph(f"Renal physiology {p}: tubular transport", ss["Title"]),
-                        Paragraph("Learning objectives", ss["Heading2"])]
-              story += [Paragraph(f"&bull; Objective {i}: describe how the loop of Henle and the collecting duct "
-                                  "handle sodium, potassium and water, and how diuretics change that.", ss["BodyText"])
-                        for i in range(1, 6)]
-              story.append(Table([["Drug", "Site", "Mechanism", "Adverse effect"]]
-                                 + [[f"Drug {p}.{i}", "Thick ascending limb", "Blocks NKCC2", "Hypokalemia"] for i in range(8)]))
-              story.append(PageBreak())
-          SimpleDocTemplate("lecture.pdf", pagesize=landscape(letter)).build(story)
-          PY
-          ls -l lecture.pdf
-          auth=(-H "Authorization: Bearer $SAPBERT_KEY")
-          for i in $(seq 1 3); do
-            code=$(curl -sS -o parse.json -w '%{http_code}' --max-time 1200 "${auth[@]}" -H "Content-Type: application/pdf" \
-              -H "X-Filename: lecture.pdf" --data-binary @lecture.pdf "$url/parse" || echo 000)
-            [ "$code" = "200" ] && break
-            echo "Docling answered $code; retrying"; sleep 20
-          done
-          [ "$code" = "200" ] || { echo "::error::Docling couldn't read the test PDF (HTTP $code): it may have run out of memory; raise DoclingContainer's memory_mib in wrangler.toml."; exit 1; }
-          echo "Docling read $(jq .pages parse.json) pages into $(jq '.items | length' parse.json) items."
-          out=$(curl -fsS --max-time 120 "${auth[@]}" "$url/parse/health")
-          echo "$out"
-          echo "$out" | jq -e '.parser == true and .role == "parse"' >/dev/null || { echo "::error::The Docling container can't read PDFs; check the Dockerfile.docling build."; exit 1; }
-          peak=$(echo "$out" | jq .memory_mb.peak); limit=$(echo "$out" | jq .memory_mb.limit)
-          [ "$limit" -gt 0 ] || limit=3072
-          echo "Docling peak memory: $peak MB of $limit MB (150-page test PDF)" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ $(( peak * 10 )) -le $(( limit * 9 )) ] || { echo "::error::Docling used $peak MB of $limit MB: raise DoclingContainer's memory_mib to 4096 in sapbert_server/wrangler.toml."; exit 1; }
 
       - name: Switch it on in the relay (its SAPBERT_URL and SAPBERT_KEY secrets)
         working-directory: relay

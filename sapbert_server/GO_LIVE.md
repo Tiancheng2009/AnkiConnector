@@ -61,9 +61,8 @@ matching with nothing to set up.
   > delete `SAPBERT_URL`. The add-on then says it isn't switched on; nothing else changes. Run Deploy SapBERT to
   switch it back on.
 - Stop all container cost: Cloudflare > Workers & Pages > `aiconnector-sapbert` > Settings > **Delete**.
-- Each container sleeps after 10 idle minutes (`worker/index.js`, `sleepAfter`). Matching runs on 1 vCPU / 3 GiB and
-  Docling (lecture PDFs) on its own 1 vCPU / 3 GiB container that only starts for PDFs (`wrangler.toml`, `instance_type`;
-  README.md > "Cost and size"). Matching on 2 vCPUs (`memory_mib = 6144` and `THREADS=2` in `Dockerfile`) is about twice
+- The container sleeps after 10 idle minutes (`worker/index.js`, `sleepAfter`). It runs on 1 vCPU / 3 GiB
+  (`wrangler.toml`, `instance_type`; README.md > "Cost and size"). Lecture PDFs are read on the user's computer. Matching on 2 vCPUs (`memory_mib = 6144` and `THREADS=2` in `Dockerfile`) is about twice
   as fast and costs about what the old `standard-2` did.
 - Each install can make 400 requests a day (about 20,000 cards: each 100 cards take one search and one rerank
   request): `SAPBERT_PER_DAY` in `relay/src/index.js`.

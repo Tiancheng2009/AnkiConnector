@@ -304,9 +304,10 @@ labelled as not assessed ("not tested", "not examinable", "FYI", "for your inter
 It needs an internet connection.
 
 1. Pick the **AnKing subdeck** (any deck under your AnKing deck).
-2. Click **Add PDFs...** and choose your lecture PDFs (slides or notes, up to 40 MB each). Each PDF is read once by
-   Docling, a document reader from IBM, on the add-on's own service, which keeps nothing; the result stays on your
-   computer, so the same PDF isn't sent again. The list shows each PDF's pages and the not-assessed labels found:
+2. Click **Add PDFs...** and choose your lecture PDFs (slides or notes). Each PDF is read once, on your computer:
+   its text, and the text inside its pictures (labelled diagrams, tables pasted as images) with OCR. No PDF or picture
+   leaves your computer, and the result is kept so the same PDF isn't read again. A long lecture full of pictures can
+   take a few minutes on an older laptop; the window shows which page it's on. The list shows each PDF's pages and the not-assessed labels found:
    a label in a heading covers that section, a label standing alone on a slide covers the slide, a label inside a
    sentence covers that sentence. If a PDF marks material another way (a red box, a strikethrough), type those pages
    in the **Also not assessed** column (for example `3, 7-9`).
@@ -321,8 +322,8 @@ It needs an internet connection.
    **Edit > Undo** step.
 
 The cutoff for In scope (0.50) is under **Advanced**. It's a starting point: look over the cards near it and move it
-if the split looks wrong (higher puts more cards out of scope). The subdeck's card text (Text field) and the PDFs go
-to the service; nothing is stored there, and ChatGPT and Claude can't use this window.
+if the split looks wrong (higher puts more cards out of scope). Only text goes to the service: the subdeck's card
+text (Text field) and the passages read from the PDFs; nothing is stored there, and ChatGPT and Claude can't use this window.
 
 ## AI sidebar: Explain
 

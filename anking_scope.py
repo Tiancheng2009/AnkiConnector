@@ -3,17 +3,16 @@ cards that are out of scope: they test material beyond the PDFs, or material the
 
 How it works (the methods are from document parsing and fact-checking research):
 
-1. Reading the PDFs: Docling (IBM, MIT licence; DocLayNet layout model + TableFormer) on the SapBERT cloud service
-   (sapbert_server/docling_parse.py, through the relay like Find matching AnKing cards). Docling sorts each page into
-   titles, section headers, body text, list items, tables, captions and page headers/footers, in reading order, so
-   a slide's text stays in one piece and repeated footers can be ignored. Anki can't run Docling: it needs PyTorch.
-   The PDF is sent, read and forgotten (the service keeps nothing); the result is kept on this computer
-   (user_files/scope_cache/) so the same PDF isn't sent again.
+1. Reading the PDFs, on this computer (anking_pdf.py): PDF.js reads each page's text with its size and position, and
+   Tesseract OCR reads the text inside each picture (a labelled diagram, a table pasted as an image), both running
+   in a hidden page inside Anki. Headings come from font size, list items from bullets, wrapped lines are joined,
+   page numbers and repeated logos dropped. No PDF and no picture leaves the computer; the result is kept here
+   (user_files/scope_cache/) so the same PDF isn't read twice.
 2. Not assessed: lines such as "not tested", "not examinable", "FYI", "for your interest only", "beyond the scope".
    One in a section header marks that whole section (until the next header at its level or above); one anywhere
-   else marks its page (a slide). The pages found are shown per PDF and can be edited, for labels Docling can't see
+   else marks its page (a slide). The pages found are shown per PDF and can be edited, for labels the reader can't see
    (a red box, a strikethrough).
-3. Chunks: Docling's items, grouped under their section header the way Docling's hierarchical chunker does, merged
+3. Chunks: the PDF's items, grouped under their section header the way Docling's hierarchical chunker does, merged
    up to about a card's size (MAX_CHUNK_CHARS); each chunk carries its heading (a "contextual chunk header").
 4. Evidence for each AnKing card, retrieve-then-rerank as in FEVER-style claim verification: BM25 (on this computer)
    shortlists SHORTLIST chunks, SapBERT (cloud) ranks them, the two rankings are fused (reciprocal rank fusion), and
@@ -25,8 +24,8 @@ How it works (the methods are from document parsing and fact-checking research):
    The coverage weights are hand-set, not fitted on judged pairs like the AnKing finder's match chance: check the
    cards near the cutoff, and move the cutoff (Advanced) if the split looks wrong.
 
-Nothing changes until Suspend or Tag is clicked (each asks first and is one Edit > Undo step). Only the subdeck's card
-text (the Text field) and the PDFs go to the cloud; nothing is stored there. This window is not an MCP tool.
+Nothing changes until Suspend or Tag is clicked (each asks first and is one Edit > Undo step). Only text goes to the
+cloud: the subdeck's card text (the Text field) and the passages read from the PDFs; nothing is stored there. This window is not an MCP tool.
 The pure helpers (no Qt) are at the top so tests can use them without Anki's GUI.
 """
 
@@ -52,9 +51,8 @@ MAX_CHUNK_CHARS = 600   # a chunk is merged from items under one heading up to a
 MIN_CHUNK_WORDS = 3
 COVERAGE_CUTOFF = 0.5
 CUTOFF_RANGE = (0.05, 0.95)
-MAX_PDF_BYTES = 40 * 1024 * 1024   # the service's limit (sapbert_server/docling_parse.py)
-PARSE_TIMEOUT = 300
-PARSER_VERSION = 1      # bump to re-read cached PDFs after a change to what the service returns
+MAX_PDF_BYTES = 200 * 1024 * 1024   # read on this computer; bigger is almost surely not a lecture
+PARSER_VERSION = 2      # bump to re-read cached PDFs after a change to how they are read (2: on this computer)
 UNDO_SUSPEND = "Suspend out-of-scope AnKing cards"
 UNDO_TAG = "Tag out-of-scope AnKing cards"
 TAGS = {"beyond": "OutOfScope::beyond_lectures", "not_assessed": "OutOfScope::not_assessed"}
@@ -92,7 +90,7 @@ def split_sentences(text: str) -> list[str]:
 
 
 def drop_repeats(items: list[dict]) -> list[dict]:
-    """Without text that repeats on most pages (a footer or header Docling read as body text)."""
+    """Without text that repeats on most pages (a footer or header read as body text)."""
     pages = {int(it.get("page") or 0) for it in items}
     seen: dict[str, set[int]] = {}
     for it in items:
@@ -441,55 +439,20 @@ def find_evidence(cards: list[str], answers: list[list[list[str]]], chunks: list
     return {"evidence": evidence, "note": note}
 
 
-def parse_url(match_base: str) -> str:
-    """The service's PDF endpoint from the base sapbert_client.post adds /match to."""
-    return match_base.rstrip("/") + "/parse"
-
-
-def post_pdf(base: str, key: str, data: bytes, name: str, timeout: float = PARSE_TIMEOUT) -> dict:
-    """Send one PDF to the service's Docling endpoint. Raises sapbert_client.SapbertError with a message to show."""
-    from . import sapbert_client as sc
-
-    if len(data) > MAX_PDF_BYTES:
-        raise sc.SapbertError(f"{name} is over {MAX_PDF_BYTES // (1024 * 1024)} MB. Save a smaller copy "
-                              "(for example without pictures, or only the pages you need) and add that.")
-    req = urllib.request.Request(parse_url(base), data=data, method="POST",
-                                 headers={"Content-Type": "application/pdf", "User-Agent": sc.USER_AGENT,
-                                          "X-Filename": re.sub(r"[^\x20-\x7e]", "_", name)[:120]})
-    if key:
-        req.add_header("Authorization", f"Bearer {key}")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - https URL from the add-on config
-            out = json.loads(resp.read())
-    except urllib.error.HTTPError as e:
-        try:
-            said = json.loads(e.read() or b"{}")
-            said = said.get("message") or said.get("error") or ""
-        except (ValueError, AttributeError, OSError):
-            said = ""
-        if e.code == 404:
-            raise sc.SapbertError("The matching service can't read PDFs yet (it needs redeploying with Docling).",
-                                  404) from None
-        raise sc.SapbertError(f"Couldn't read {name}: {said or f'error {e.code}'}.", e.code) from None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise sc.SapbertError(f"Couldn't reach the matching service ({getattr(e, 'reason', e)}). "
-                              "Reading PDFs needs an internet connection.") from None
-    except ValueError:
-        raise sc.SapbertError("The matching service sent back something that isn't JSON.") from None
-    if not isinstance(out, dict) or not isinstance(out.get("items"), list):
-        raise sc.SapbertError("The matching service sent back an answer that doesn't fit the request.")
-    return out
-
-
 def cache_dir() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_files", "scope_cache")
 
 
-def read_pdf(path: str, service: Callable[[], tuple[str, str]] | None, folder: str | None = None) -> dict:
-    """The parsed PDF {"name", "path", "pages", "items", "chunks", "labels": [(page, why)]}: from the cache when this exact file
-    was read before, else from the service (then cached). Safe off the main thread."""
-    from . import sapbert_client as sc
+def read_pdf(path: str, progress: Callable[[str], None] | None = None, folder: str | None = None,
+             reader: Callable[..., list[dict]] | None = None) -> dict:
+    """The parsed PDF {"name", "path", "pages", "items", "chunks", "labels": [(page, why)]}: from the cache when this
+    exact file was read before, else read on this computer (anking_pdf.read_pdf; then cached). Call it off the main
+    thread. Raises anking_pdf.PdfReadError with a message to show."""
+    from . import anking_pdf
 
+    if os.path.getsize(path) > MAX_PDF_BYTES:
+        raise anking_pdf.PdfReadError(f"{os.path.basename(path)} is over {MAX_PDF_BYTES // (1024 * 1024)} MB; "
+                                      "add only the pages you need.")
     with open(path, "rb") as f:
         data = f.read()
     digest = hashlib.sha256(data).hexdigest()
@@ -504,13 +467,10 @@ def read_pdf(path: str, service: Callable[[], tuple[str, str]] | None, folder: s
     except (OSError, ValueError, AttributeError):
         parsed = None
     if parsed is None:
-        if service is None:
-            raise sc.SapbertError("Reading PDFs needs the matching service, and it isn't set up "
-                                  "(the add-on's sapbert_url is empty).")
-        base, key = service()
-        resp = post_pdf(base, key, data, os.path.basename(path))
-        parsed = {"version": PARSER_VERSION, "pages": int(resp.get("pages") or 0), "items": resp["items"],
-                  "parser": str(resp.get("model") or "")}
+        items = (reader or anking_pdf.read_pdf)(data, progress=progress)
+        parsed = {"version": PARSER_VERSION, "pages": max([int(it.get("page") or 0) for it in items] + [0]),
+                  "items": items, "parser": f"PDF.js {anking_pdf.PDFJS_VERSION} + Tesseract "
+                                            f"(tesseract.js {anking_pdf.TESSERACT_JS_VERSION}), on this computer"}
         try:
             os.makedirs(folder, exist_ok=True)
             with open(cached, "w", encoding="utf-8") as f:
@@ -579,7 +539,7 @@ def show_window() -> None:
                         QToolButton, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning
 
-    from . import sapbert_client as sc
+    from . import anking_pdf, sapbert_client as sc
 
     if mw.col is None:
         showWarning("Open a profile first.")
@@ -598,9 +558,10 @@ def show_window() -> None:
     intro.setWordWrap(True)
     layout.addWidget(intro)
     service = af._sapbert_service()
-    mode = QLabel("<b>Online.</b> The PDFs and the subdeck's card text go to the matching service, which keeps "
-                  "nothing." if service else
-                  "<b>Not set up.</b> Reading PDFs needs the matching service (the add-on's sapbert_url).")
+    mode = QLabel("<b>Online.</b> The PDFs are read on this computer (pictures too); only text (the passages and the "
+                  "subdeck's card text) goes to the matching service, which keeps nothing." if service else
+                  "<b>Offline.</b> The PDFs are read on this computer; without the matching service (the add-on's "
+                  "sapbert_url) the cards are checked with BM25 and the answer check only.")
     mode.setWordWrap(True)
     mode.setStyleSheet("background: %s; color: %s; border-radius: 4px; padding: 6px 8px;"
                        % (("#e3f4e6", "#1b5e20") if service else ("#fff3e0", "#8a4b00")))
@@ -772,13 +733,16 @@ def show_window() -> None:
         def work() -> None:
             done, errors = [], []
             for i, path in enumerate(paths):
-                mw.taskman.run_on_main(lambda i=i, path=path: pdf_status.setText(
-                    f"Reading {os.path.basename(path)} with Docling ({i + 1}/{len(paths)})..."))
+                label = f"Reading {os.path.basename(path)} on this computer ({i + 1}/{len(paths)})"
+                mw.taskman.run_on_main(lambda label=label: pdf_status.setText(label + "..."))
+
+                def progress(text: str, label=label) -> None:
+                    mw.taskman.run_on_main(lambda: pdf_status.setText(f"{label}: {text}..."))
                 try:
-                    parsed = read_pdf(path, service)
+                    parsed = read_pdf(path, progress)
                     parsed["na_pages"] = set()
                     done.append(parsed)
-                except (sc.SapbertError, OSError) as e:
+                except (anking_pdf.PdfReadError, OSError) as e:
                     errors.append(str(e))
 
             def finish() -> None:
