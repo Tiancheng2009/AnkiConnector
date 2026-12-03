@@ -21,6 +21,7 @@ def run(files, ran):
     with tempfile.TemporaryDirectory() as d:
         for f in files:
             name, _, body = f.partition("=")   # "anking_finder.py=NEW_CUTOFF ..." writes that text into the file
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)   # e.g. sapbert_server/app.py
             with open(os.path.join(d, name), "w") as fh:
                 fh.write(body)
         script = f'status=0\nran=" {ran}"\n{loop}\necho status=$status'
@@ -52,5 +53,40 @@ check("finder with suspend / unsuspend: its suite must run", "status=1" in out a
 out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
           ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
 check("... and when it ran: ok", "status=0" in out)
+# The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
+out = run(["sapbert_server/app.py=def match(): pass"], "")
+check("SapBERT service without the container split: its suite isn't demanded",
+      "status=0" in out and "test_sapbert_split" not in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "")
+check("SapBERT service with the split: test_sapbert_split must run", "status=1" in out and "test_sapbert_split" in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "test_sapbert_split")
+check("... and when it ran: ok", "status=0" in out)
+# The "cloud is busy" check: demanded where the service has BUSY_SHARE or the add-on has SapbertBusy.
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1", "sapbert_client.py=class SapbertError: pass"],
+          "test_sapbert_split")
+check("SapBERT service and client without the busy check: test_sapbert_busy isn't demanded",
+      "status=0" in out and "test_sapbert_busy" not in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1\nBUSY_SHARE = 0.8"], "test_sapbert_split")
+check("service with the busy check (BUSY_SHARE): test_sapbert_busy must run",
+      "status=1" in out and "test_sapbert_busy.py did not run" in out)
+out = run(["sapbert_client.py=class SapbertBusy(SapbertError): pass"], "")
+check("add-on with SapbertBusy: test_sapbert_busy must run", "status=1" in out and "test_sapbert_busy.py did not run" in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1\nBUSY_SHARE = 0.8",
+           "sapbert_client.py=class SapbertBusy(SapbertError): pass"], "test_sapbert_split test_sapbert_busy")
+check("... and when it ran: ok", "status=0" in out)
+# The lecture-PDF reader (read on the user's computer): both its suites, demanded where anking_pdf.py exists.
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py"], ALL + " test_anking_scope")
+check("branch without anking_pdf.py: the PDF reader's suites aren't demanded",
+      "status=0" in out and "test_anking_pdf" not in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"], ALL + " test_anking_scope")
+check("branch with anking_pdf.py: test_anking_pdf and test_anking_pdf_e2e must run",
+      "status=1" in out and "test_anking_pdf.py did not run" in out and "test_anking_pdf_e2e.py did not run" in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
+          ALL + " test_anking_scope test_anking_pdf")
+check("... the end-to-end one can't be skipped on its own", "status=1" in out and "test_anking_pdf_e2e.py did not run" in out
+      and "test_anking_pdf.py did not run" not in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
+          ALL + " test_anking_scope test_anking_pdf test_anking_pdf_e2e")
+check("... and when both ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

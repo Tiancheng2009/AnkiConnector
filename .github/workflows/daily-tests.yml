@@ -1,6 +1,7 @@
-# Runs every test suite in tests/ on the daily and on-demand runs (safety, grammar, restrict, edge cases, connection, dialog, AI sidebar, AnKing finder + its
-# isolation checks, diagnostics, confirm, remote access + relay) every day at 04:00 US Central time
-# (America/Chicago), and on demand from the Actions tab.
+# Runs every test suite in tests/ on the daily and on-demand runs (safety, grammar, restrict, edge cases, connection,
+# dialog, AI sidebar, AnKing finder + its isolation checks, the lecture-PDF reader (anking_pdf.py, end to end in Anki's
+# Qt WebEngine, offline), the SapBERT service and its busy check, diagnostics, confirm, remote access + relay) every day
+# at 04:00 US Central time (America/Chicago), and on demand from the Actions tab.
 #
 # GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
 # standard time (CST). Both are scheduled; the "when" job lets only the one that is 04:00 in Chicago that day go
@@ -107,7 +108,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the Anki library and Anki's GUI (for the dialog, AnKing finder and install-screenshot tests)
+      - name: Install the Anki library and Anki's GUI (for the dialog, AnKing finder, PDF reader and install-screenshot tests)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
           pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow reportlab playwright==1.64.0
@@ -147,7 +148,10 @@ jobs:
                       test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:best_score \
                       test_anking_in_target:anking_finder:notes_in_target \
                       test_anking_feedback:anking_finder:anking_feedback \
-                      test_anking_scope:anking_scope; do
+                      test_anking_scope:anking_scope \
+                      test_anking_pdf:anking_pdf test_anking_pdf_e2e:anking_pdf \
+                      test_sapbert_split:sapbert_server/app:usable_cpus \
+                      test_sapbert_busy:sapbert_server/app:BUSY_SHARE test_sapbert_busy:sapbert_client:SapbertBusy; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue
             [ -z "$symbol" ] || grep -qw -- "$symbol" "$module.py" || continue

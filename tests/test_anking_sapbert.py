@@ -8,6 +8,8 @@ collection, against a SapBERT service on this computer that holds an AnKing inde
   another subdeck are shown too, and start ticked to move from 0.50. Changing them updates the results without asking SapBERT again, and each
   window opening starts at the defaults again.
 - The tag search: an AnKing note the service's index doesn't hold is still found under its matches' AnKing tag.
+- The cloud busy (80% of its capacity, sapbert_server/app.py Load): the busy banner, no matching request and no
+  offline fallback; Find matches works again once the others are done. Every request of a run carries one job id.
 - Service down: says so and matches offline instead.
 - No sapbert_url: offline as before.
 - The collection isn't changed by finding matches.
@@ -92,7 +94,12 @@ def cross(pairs):  # stand-in for the MedCPT cross-encoder: shared words, on Med
 ids = list(anking_text)
 index = service.AnkingIndex(np.array(ids), embed([service.clean(anking_text[i]) for i in ids]), "test index")
 requests_seen = []
-Base = service.make_handler(embed, "k3y", index, cross)
+# The service's load (the "cloud is busy" check): memory never makes it busy here, and the jobs it counts are recorded.
+svc_load = service.Load(memory_limit_mb=1, memory=lambda: 0)
+jobs_started = []
+_start = svc_load.start
+svc_load.start = lambda job: (jobs_started.append(job), _start(job))[1]
+Base = service.make_handler(embed, "k3y", index, cross, load=svc_load)
 class Watching(Base):
     def do_POST(self):
         requests_seen.append(self.path); super().do_POST()
@@ -211,6 +218,8 @@ check("the headline says which cutoffs are in use, and the matches were checked 
       "Match chance 0.15+ (0.50+ if already in another subdeck)." in seen["headline"]
       and "Not checked with MedCPT" not in seen["headline"])
 check("Find matches asked the reranker too", requests_seen.count("/match") >= 2)
+check("every request of that Find matches carried one job id (the service counts runs, not requests)",
+      len(jobs_started) >= 2 and len(set(jobs_started)) == 1 and isinstance(jobs_started[0], str))
 rows = seen["rows"]
 check("digoxin card: its two AnKing cards, one per row, each with a match chance",
       {r[1] for r in rows[:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])} and all(float(r[2]) >= 0.15 for r in rows[:2]))
@@ -338,6 +347,42 @@ col.remove_notes([missed.id])
 for nid in (digoxin_true, digoxin_also):
     n = col.get_note(nid); n.tags = []; col.update_note(n)
 before = snapshot()
+
+print("== the cloud is busy (80% of its capacity): says so and stops, no offline fallback")
+busy_jobs = [f"job:someone-{i}" for i in range(svc_load.busy_at)]   # other people matching right now
+for j in busy_jobs:
+    svc_load.jobs[j] = svc_load.clock()
+def busy(p, seen):
+    seen["banner_before"] = p["banner"]()
+    n, started = len(requests_seen), len(jobs_started)
+    b = p["buttons"]["Find matches"]
+    b.click()
+    pump(lambda: b.isEnabled() and "busy" in p["banner"]().lower(), 30)
+    seen["banner"] = p["banner"]()
+    seen["headline"] = p["headline"]()
+    seen["requests"] = len(requests_seen) - n
+    seen["jobs"] = len(jobs_started) - started
+    seen["rows"] = p["table"].rowCount()
+    seen["enabled"] = b.isEnabled()
+    seen["move"] = p["buttons"]["Move to subdeck"].isEnabled()
+    for j in busy_jobs:                 # the others finish: the next Find matches works again
+        svc_load.jobs.pop(j, None)
+    find(p)
+    seen["banner_after"] = p["banner"]()
+    seen["rows_after"] = p["table"].rowCount()
+seen = open_window(busy)
+check("the busy banner: the cloud is busy, try again in a few minutes",
+      seen["banner"] == af.banner("busy")[0] and "busy" in seen["banner"] and "try again" in seen["banner"])
+check("the headline says to click Find matches again in a few minutes",
+      "The cloud is busy right now. Click Find matches again in a few minutes." in seen["headline"])
+check("only the 'are you busy?' question was sent: no matching request, no job counted",
+      seen["requests"] == 1 and seen["jobs"] == 0)
+check("no offline matches instead (it stops), Find matches is clickable again, nothing to move",
+      seen["rows"] == 0 and "cards offline" not in seen["headline"] and "Matching service unavailable" not in seen["headline"]
+      and "Couldn't reach" not in seen["banner"] and seen["enabled"] and not seen["move"])
+check("once the others are done, Find matches works again: Online, with results",
+      seen["banner_after"].startswith("<b>Online") and seen["rows_after"] >= len(cards))
+check("the busy check didn't change the collection", snapshot() == before)
 
 print("== service down: offline, and says why")
 srv.shutdown(); srv.server_close()

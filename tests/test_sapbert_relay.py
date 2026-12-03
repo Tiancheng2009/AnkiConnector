@@ -3,6 +3,10 @@ relay Worker run locally by `npx wrangler dev` (needs Node) and a SapBERT servic
 
 - only a registered add-on, with its own relay secret, gets through; the service's key stays on the relay
 - answers pass through unchanged (whole-AnKing search and shortlists); the relay's per-install daily limit holds
+- only text: the relay has no PDF route (/agent/sapbert/parse is 404 and never reaches the service; lecture PDFs
+  are read on the user's computer, anking_pdf.py)
+- the cloud busy (sapbert_server/app.py Load): the service's 503 "busy" passes through the relay, so the add-on
+  reads it as SapbertBusy; a run that had started carries on
 - a relay with SapBERT not switched on says so, in words the add-on shows; a service that refuses the relay's key
   is the operator's problem (502), not reported to the add-on as a sign-in problem
 Needs numpy and requests. Run from the repo root."""
@@ -38,14 +42,12 @@ def fake_embed(texts):
 SERVICE_KEY = "service-key-only-the-relay-knows"
 seen_auth = []
 index = app.AnkingIndex(np.array([11, 12]), fake_embed(["digoxin inhibits the pump", "lithium causes nephrogenic di"]))
-parsed = []
-def fake_parse(data, name):   # stand-in for Docling (POST /parse, "Filter AnKing subdeck by lectures")
-    parsed.append((len(data), name))
-    return {"model": "stand-in", "pages": 1, "items": [{"page": 1, "label": "text", "level": 0, "text": "Lithium"}]}
-Handler = app.make_handler(fake_embed, SERVICE_KEY, index, None, fake_parse)
+seen_paths = []
+svc_load = app.Load(memory_limit_mb=1, memory=lambda: 0)   # the "cloud is busy" check; memory never makes it busy
+Handler = app.make_handler(fake_embed, SERVICE_KEY, index, None, load=svc_load)
 class Watching(Handler):
     def do_POST(self):
-        seen_auth.append(self.headers.get("Authorization")); super().do_POST()
+        seen_auth.append(self.headers.get("Authorization")); seen_paths.append(self.path); super().do_POST()
 svc = ThreadingHTTPServer(("127.0.0.1", 0), Watching)
 threading.Thread(target=svc.serve_forever, daemon=True).start()
 SERVICE = f"http://127.0.0.1:{svc.server_address[1]}"
@@ -72,6 +74,13 @@ def relay(vars_):
         except requests.RequestException: time.sleep(1)
     raise SystemExit("the relay didn't start (is Node installed?)")
 
+relay_src = open(os.path.join(ROOT, "relay", "src", "index.js")).read()
+print("== the relay's code: only text")
+check("no /agent/sapbert/parse route and no PARSE_* limits in the relay",
+      "/agent/sapbert/parse" not in relay_src and "PARSE_" not in relay_src and "application/pdf" not in relay_src)
+check("sapbert() forwards only to the service's /match", 'target + "/match"' in relay_src
+      and "target + path" not in relay_src)
+
 try:
     on = relay({"SAPBERT_URL": SERVICE, "SAPBERT_KEY": SERVICE_KEY})
     me = http.post(on + "/api/register", timeout=20).json()
@@ -95,28 +104,20 @@ try:
                     headers={"Authorization": f"Bearer {me['secret']}", "content-type": "application/json"})
     check("oversized requests are refused at the relay", big.status_code == 413)
 
-    print("== lecture PDFs (/parse)")
-    pdf = b"%PDF-1.4 " + b"x" * 3_000_000   # bigger than a /match request may be
-    r = http.post(mine + "/parse", data=pdf, headers={"Authorization": f"Bearer {me['secret']}",
+    print("== no PDFs through the relay")
+    before = len(seen_paths)
+    r = http.post(mine + "/parse", data=b"%PDF-1.4 " + b"x" * 1000, headers={"Authorization": f"Bearer {me['secret']}",
                   "content-type": "application/pdf", "x-filename": "Renal 4.pdf"})
-    check("a PDF passes through to Docling with its name, and the items come back",
-          r.status_code == 200 and r.json()["items"][0]["text"] == "Lithium" and parsed[-1] == (len(pdf), "Renal 4.pdf"))
-    check("no secret: a PDF is refused too", http.post(mine + "/parse", data=b"%PDF-1.4 x").status_code == 401)  # small: the refusal doesn't depend on size, and a big body races the relay closing the connection
-    # The relay answers 413 and closes without reading the 40 MB body, so the client sometimes sees the 413 and
-    # sometimes the connection cut mid-upload (a race, not a bug): either way the PDF was refused.
-    try:
-        refused = http.post(mine + "/parse", data=b"%PDF" + b"x" * (40 * 1024 * 1024),
-                            headers={"Authorization": f"Bearer {me['secret']}",
-                                     "content-type": "application/pdf"}).status_code == 413
-    except (requests.exceptions.ChunkedEncodingError, requests.exceptions.ConnectionError):
-        refused = True
-    check("a PDF over 40 MB is refused at the relay", refused and len(parsed) == 1)
+    check("POST /agent/sapbert/parse with the add-on's secret: 404, nothing reaches the service",
+          r.status_code == 404 and len(seen_paths) == before)
+    check("no secret: refused (401) before anything else", http.post(mine + "/parse", data=b"%PDF-1.4 x").status_code == 401)
+    check("the service only ever got /match", set(seen_paths) == {"/match"})
 
     print("== limits")
     codes = [http.post(mine + "/match", json=body, headers={"Authorization": f"Bearer {me['secret']}"}).status_code
              for _ in range(400)]
-    check("the daily limit per install holds (400 a day; a PDF counts as 5)", codes[-1] == 429
-          and codes.count(200) == 400 - 5 - 3)
+    check("the daily limit per install holds (400 a day; the refused /parse didn't count)", codes[-1] == 429
+          and codes.count(200) == 400 - 3)
     try:
         sc.post(mine, me["secret"], body)
         check("the add-on shows the relay's words for the limit", False)
@@ -124,6 +125,29 @@ try:
         check("the add-on shows the relay's words for the limit", "Daily SapBERT limit" in str(e) and e.status == 429)
     theirs = f"{on}/u/{other['id']}/agent/sapbert"
     check("another install has its own limit", sc.post(theirs, other["secret"], body)["results"])
+
+    print("== the cloud is busy: the relay passes it on")
+    check("not busy: the add-on's question gets through the relay", sc.check_busy(theirs, other["secret"], "early") is None)
+    early = sc.with_job(lambda b: sc.post(theirs, other["secret"], b), "early")
+    early(body)                                          # a run that started before the others came
+    for i in range(svc_load.busy_at):
+        svc_load.jobs[f"job:someone-{i}"] = svc_load.clock()
+    try:
+        sc.check_busy(theirs, other["secret"], "late")
+        check("busy: check_busy through the relay raises SapbertBusy", False)
+    except sc.SapbertBusy:
+        check("busy: check_busy through the relay raises SapbertBusy", True)
+    r = http.post(theirs + "/match", json={**body, "job": "late"}, headers={"Authorization": f"Bearer {other['secret']}"})
+    check("busy: a new job gets the service's 503 {'error': 'busy'} through the relay unchanged",
+          r.status_code == 503 and r.json().get("error") == "busy" and r.json().get("message") == app.BUSY_MESSAGE)
+    try:
+        sc.post(theirs, other["secret"], {**body, "job": "late"})
+        check("... which the add-on reads as SapbertBusy", False)
+    except sc.SapbertBusy as e:
+        check("... which the add-on reads as SapbertBusy", e.status == 503)
+    check("busy: the run that had started carries on through the relay", early(body)["results"])
+    for i in range(svc_load.busy_at):
+        svc_load.jobs.pop(f"job:someone-{i}", None)
 
     print("== not switched on / misconfigured")
     off = relay({})
