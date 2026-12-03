@@ -234,8 +234,11 @@ needs an internet connection: while Anki can't reach the matching service the me
      then reads each card together with its top AnKing matches, and the Score column is the **match chance**: how
      likely (0 to 1) the AnKing card tests the same fact as yours (about a minute for a 2,400-card deck). If the
      service can't run MedCPT, the match chance comes from SapBERT alone and the window says so. Your deck's card
-     text is sent to that service, which keeps nothing. Every match with a match chance of **0.15** and up is kept
-     (no limit per card). AnKing cards already in another AnKing subdeck are shown too, with a box in the **Move to
+     text is sent to that service, which keeps nothing.
+     To tune the match chance, each try is also logged on your computer (the matches' scores, the card and AnKing
+     text, and which matches you left ticked when you clicked Move to subdeck). On Sundays the log is sent to your
+     relay, which holds it only until the weekly tuning job collects and deletes it.
+     Every match with a match chance of **0.15** and up is kept (no limit per card). AnKing cards already in another AnKing subdeck are shown too, with a box in the **Move to
      subdeck** column: ticked from **0.50**, unticked below. Move to subdeck moves the ticked ones too; change the
      ticks as you like.
    - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so these
@@ -336,15 +339,20 @@ toolbar (after Sync) that opens the sidebar. The AIConnector menu has one shortc
 3. The first time, sign in to the AI inside the panel. It remembers you after that.
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
-press Explain. Close it with its **×** or untick **Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you
-start reviewing, tick that box in the settings.
+press Explain. Close it with its **×**, by clicking the **AI** link in the top toolbar again, or by unticking
+**Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you start reviewing, tick that box in the
+settings.
+
+After Explain, your keyboard stays on the card: Space, 1–4 and Anki's other keys keep working. The next key or click
+on the review screen (showing the answer, answering, moving to the next card) closes the panel. Clicking in the panel
+to read or scroll doesn't take the keyboard away from the card; clicking in its chat box does, so you can type a
+follow-up question. To keep the panel open instead, tick **Keep the sidebar open after Explain** in the settings.
 
 **What Explain asks for** (you can change it in the settings):
 
-- For a **histology** image or diagram: the **3 main things to look for** to recognise it.
-- **Your lecture PDFs first:** the answer uses your lectures when they cover the card, and says which lecture.
-  Otherwise the AI searches the web and gives **at most 3 big main points**.
-- If the card's deck or tags mention histology, the AI is told so.
+- An explanation of the card in **at most 3 big main points**.
+- **Histology mode** (off by default; tick it in the settings): for a histology image or diagram, also the **3 main
+  things to look for** to recognise it, and if the card's deck or tags mention histology, the AI is told so.
 
 **Your lecture PDFs:** upload them once to a ChatGPT project, a Claude project or a Gemini Gem, then paste its
 address into **AI sidebar settings...** under that AI. Explain then opens your project, so every card is answered

@@ -24,8 +24,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
 ADDON_FILES = ["LICENSE", "LICENSE-AGPL", "README.md", "__init__.py", "appnap.py", "diagnostics.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
-               "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_scope.py", "anking_concept.py", "anking_embed.py",
-               "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
+               "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_scope.py", "anking_concept.py", "anking_embed.py", "anking_feedback.py",
+               "deck_actions.py", "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
                "sapbert_client.py", "head_gestures.py", "head_gestures.html",
                "head_gestures_bundle/vision_bundle.mjs", "head_gestures_bundle/vision_wasm_internal.js",
                "head_gestures_bundle/vision_wasm_internal.wasm", "head_gestures_bundle/face_landmarker.task",

@@ -41,9 +41,10 @@ hand.
 ## Features need tests in the daily run
 
 Whenever a feature is added or modified, run the `feature-test-writer` agent (`.claude/agents/feature-test-writer.md`)
-before committing or pushing. It writes or updates `tests/test_*.py` for the change, runs them, and makes sure the Daily
-tests workflow runs (and, where needed, demands) them. This agent lives on every feature branch that is not `main` and
-not named `claude/...`; it must not be added to `main`.
+before committing or pushing it. It writes or updates `tests/test_*.py` for the change, runs them, and makes sure the Daily
+tests workflow runs (and, where needed, demands) them. On `main` the agent does nothing: it checks the branch first and
+stops if it is `main`, so having its file (and this section) on `main` is harmless and PRs from feature branches don't need
+to leave it out.
 
 When you hit an issue during any development and would ask the user to test something out, test and solve it yourself
 instead: reproduce it, try fixes, and prove the fix with a test. Ask the user only for what can't be tested here (their

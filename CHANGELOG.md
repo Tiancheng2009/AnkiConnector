@@ -4,6 +4,21 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: Anki keeps the keyboard after Explain.** Once the card is sent, Space, 1–4 and the other review keys
+  work right away, and the next key or click on the review screen closes the sidebar. Clicking in the sidebar to read
+  doesn't take the keyboard (clicking its chat box does, for follow-up questions). A new setting, **Keep the sidebar
+  open after Explain**, leaves it open instead. The **AI** link in the top toolbar now closes the sidebar too when
+  it's open.
+- **AI sidebar: Explain no longer asks the AI to use lecture PDFs first.** It asks for at most 3 big main points.
+- **AI sidebar: new Histology mode** (off by default, in AI sidebar settings). Off, Explain uses general instructions
+  for any card. On, it also asks for the 3 main things to look for on a histology image and tells the AI when a
+  card's deck or tags mention histology. Instructions you wrote yourself are used either way.
+
+- **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
+  text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job
+  collects it, reports how many shown matches were wrong and what cutoff would fix it, refits the match chance, and
+  deletes the batches.
+
 ## 0.3.0
 
 - **The AI sidebar is now AGPL-3.0** (the rest stays MIT), to match Anki Terminator, which it's based on. Added

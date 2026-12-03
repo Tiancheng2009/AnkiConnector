@@ -176,7 +176,7 @@ def drive():
         from aqt.qt import QToolButton, QWidget
         adv, panel = d.findChild(QToolButton, "advanced"), d.findChild(QWidget, "advanced_panel")
         names = {b.text() for b in d.findChildren(QPushButton)}
-        seen["no_extras"] = not names & {"Show in Browser", "Copy results"} and not d.findChildren(QCheckBox)
+        seen["no_extras"] = not names & {"Show in Browser", "Copy results"} and not [c for c in d.findChildren(QCheckBox) if c.objectName() != "show_in_target"]
         seen["advanced_folded"] = panel.isHidden()
         adv.click(); app.processEvents()
         seen["advanced_open"] = not panel.isHidden()
@@ -221,7 +221,7 @@ _m = _re.search(r"matched (\d+) AnKing notes? · top: ([^\n]*)", seen["headline"
 check("headline names the best fitting systems, each AnKing note counted once",
       "3/4 notes matched" in seen["headline"] and _m and "Cardio (" in _m.group(2) and "Renal (" in _m.group(2)
       and sum(int(x) for x in _re.findall(r"\((\d+)\)", _m.group(2))) <= int(_m.group(1)))
-check("no Show in Browser, Copy results or second-deck checkbox", seen["no_extras"])
+check("no Show in Browser, Copy results or second-deck checkbox (only the show-in-target one)", seen["no_extras"])
 check("Advanced is folded by default and unfolds", seen["advanced_folded"] and seen["advanced_open"])
 check("the collection was not changed by matching", col.note_count() == 8)
 print("== moving matches to a subdeck")
