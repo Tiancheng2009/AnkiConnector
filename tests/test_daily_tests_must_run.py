@@ -21,6 +21,7 @@ def run(files, ran):
     with tempfile.TemporaryDirectory() as d:
         for f in files:
             name, _, body = f.partition("=")   # "anking_finder.py=NEW_CUTOFF ..." writes that text into the file
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)   # e.g. sapbert_server/app.py
             with open(os.path.join(d, name), "w") as fh:
                 fh.write(body)
         script = f'status=0\nran=" {ran}"\n{loop}\necho status=$status'
@@ -51,6 +52,14 @@ out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef pla
 check("finder with suspend / unsuspend: its suite must run", "status=1" in out and "test_anking_suspend" in out)
 out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
           ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
+check("... and when it ran: ok", "status=0" in out)
+# The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
+out = run(["sapbert_server/app.py=def match(): pass"], "")
+check("SapBERT service without the container split: its suite isn't demanded",
+      "status=0" in out and "test_sapbert_split" not in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "")
+check("SapBERT service with the split: test_sapbert_split must run", "status=1" in out and "test_sapbert_split" in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "test_sapbert_split")
 check("... and when it ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -401,9 +401,19 @@ check("the AIConnector menu has the item", "Filter AnKing subdeck by lectures...
       and "anking_scope.show_window()" in setup_src)
 pkg_src = open(os.path.join(ROOT, "scripts", "package.py")).read()
 check("the release includes anking_scope.py", '"anking_scope.py"' in pkg_src)
-docker = open(os.path.join(ROOT, "sapbert_server", "Dockerfile")).read()
-check("the service image has Docling, CPU-only PyTorch and its models, offline",
-      "docling==" in docker and "whl/cpu" in docker and "docling_parse.py" in docker and "HF_HUB_OFFLINE=1" in docker)
+# Docling has its own container image (Dockerfile.docling, DoclingContainer in wrangler.toml); the matching image
+# (Dockerfile) stays small: no Docling or torch in the stage that runs.
+docker = open(os.path.join(ROOT, "sapbert_server", "Dockerfile.docling")).read()
+check("the Docling image has Docling, CPU-only PyTorch and its models, offline",
+      "docling==" in docker and "whl/cpu" in docker and "docling_parse.py" in docker and "HF_HUB_OFFLINE=1" in docker
+      and "SAPBERT_ROLE=parse" in docker)
+match_runtime = open(os.path.join(ROOT, "sapbert_server", "Dockerfile")).read().split("\nFROM ")[-1]
+check("the matching image doesn't carry Docling or torch at runtime",
+      "docling" not in match_runtime.lower() and "torch" not in match_runtime and "SAPBERT_ROLE=match" in match_runtime)
+wrangler = open(os.path.join(ROOT, "sapbert_server", "wrangler.toml")).read()
+worker = open(os.path.join(ROOT, "sapbert_server", "worker", "index.js")).read()
+check("PDFs go to the Docling container", 'image = "./Dockerfile.docling"' in wrangler
+      and "env.DOCLING" in worker and '"/parse"' in worker)
 relay = open(os.path.join(ROOT, "relay", "src", "index.js")).read()
 check("the relay passes PDFs on to /parse", '"/agent/sapbert/parse"' in relay and "PARSE_MAX_BODY" in relay)
 
