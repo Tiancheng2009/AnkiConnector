@@ -786,9 +786,30 @@ def review_history(col, a):
       {"field": S("Field name to compare."), "query": S("Limit to notes matching this search (e.g. 'note:Basic').")},
       required=("field",))
 def find_duplicates(col, a):
-    # Anki stores field names in NFC; a decomposed "Größe" made Anki fail with a bare KeyError.
-    groups = col.find_dupes(unicodedata.normalize("NFC", str(a["field"])), a.get("query") or "")
-    return [{"value": v, "note_ids": list(nids)} for v, nids in groups]
+    # Anki stores field names in NFC; a decomposed "Größe" made Anki fail with a bare KeyError. Anki's search also
+    # matches "GRÖSSE" to a field "Größe" (full case folding), but col.find_dupes then looks the field up with
+    # lower() and fails with a bare KeyError: group here, finding the field the way the search did.
+    from anki.collection import SearchNode
+    from anki.utils import ids2str, split_fields, strip_html_media
+
+    name = unicodedata.normalize("NFC", str(a["field"]))
+    nids = col.find_notes(col.build_search_string(a.get("query") or "", SearchNode(field_name=name)))
+    ords: dict[int, int | None] = {}
+    vals: dict[str, list[int]] = {}
+    dupes = []
+    for nid, mid, flds in col.db.all(f"select id, mid, flds from notes where id in {ids2str(nids)}"):
+        if mid not in ords:
+            ords[mid] = next((i for i, f in enumerate(col.models.get(mid)["flds"])
+                              if f["name"].casefold() == name.casefold()), None)
+        if ords[mid] is None:
+            continue
+        val = strip_html_media(split_fields(flds)[ords[mid]])
+        if not val:   # empty does not count as a duplicate (as in Anki)
+            continue
+        vals.setdefault(val, []).append(nid)
+        if len(vals[val]) == 2:
+            dupes.append((val, vals[val]))
+    return [{"value": v, "note_ids": list(nids)} for v, nids in dupes]
 
 
 # ================================================================ notes

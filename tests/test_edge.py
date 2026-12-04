@@ -293,6 +293,11 @@ check("search_notes fields given in NFD ('Größe' decomposed) returns that fiel
 _grn2 = mk("big", nt="Units")
 import anki.lang; anki.lang.set_lang("en")  # real Anki always sets a language; find_dupes needs one
 check("find_duplicates with the field named in NFD finds the twins (Anki failed with a bare KeyError)", lambda: call("find_duplicates", {"field": unicodedata.normalize("NFD", "Größe"), "query": "note:Units"}) == [{"value": "big", "note_ids": sorted([_grn.id, _grn2.id])}] or 1/0)
+check("find_duplicates with the field as 'GRÖSSE' (Anki's search folds ß to SS) finds the twins, no bare KeyError", lambda: call("find_duplicates", {"field": "GRÖSSE", "query": "note:Units"}) == [{"value": "big", "note_ids": sorted([_grn.id, _grn2.id])}] or 1/0)
+check("... and across the whole collection too", lambda: {"value": "big", "note_ids": sorted([_grn.id, _grn2.id])} in call("find_duplicates", {"field": "grösse"}) or 1/0)
+_tw = [mk("<b>dupe twin</b>"), mk("dupe twin")]
+check("find_duplicates 'front' still groups Basic notes like Anki (HTML stripped)", lambda: [(d["value"], d["note_ids"]) for d in call("find_duplicates", {"field": "front", "query": "note:Basic"})] == [(v, list(n)) for v, n in col.find_dupes("Front", "note:Basic")] and ("dupe twin", sorted(x.id for x in _tw)) in [(d["value"], sorted(d["note_ids"])) for d in call("find_duplicates", {"field": "front"})] or 1/0)
+col.remove_notes([x.id for x in _tw])
 _gra = call("add_notes", {"notes": [{"note_type": "Units", "fields": {unicodedata.normalize("NFD", "Größe"): "nfd"}}]})["results"][0]
 check("add_notes with a field named in NFD fills that field (was refused: 'Größe' not in note type, has ['Größe'])", lambda: col.get_note(_gra["note_id"])["Größe"] == "nfd" or 1/0)
 check("update_notes with a field named in NFD edits that field", lambda: call("update_notes", {"updates": [{"note_id": _grn.id, "fields": {unicodedata.normalize("NFD", "Größe"): "huge"}}]}) and col.get_note(_grn.id)["Größe"] == "huge" or 1/0)
