@@ -197,10 +197,12 @@ check("typing in the dropdown filters it; Enter picks the match", seen["filtered
 check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing Step Deck</b>" in seen["target"])
 check("no Systems hint list", seen["no_systems"])
 check("shows how many notes the deck has, and how many cards (what Anki's deck list counts)", seen["count"])
-check("every column header explains itself in a tooltip", all(seen["tips"].values()) and len(seen["tips"]) == 8
-      and "Closer to 1" in seen["tips"]["Score"] and "stays where it is" in seen["tips"]["Move to subdeck"]
-      and "can't be unticked by mistake" in seen["tips"]["Lock"]
-      and "leaves this note of yours unsuspended" in seen["tips"]["Keep unsuspended"])
+check("every column header explains itself in a tooltip (5 columns, no checkbox columns)",
+      all(seen["tips"].values()) and list(seen["tips"]) == af.COLUMNS and len(af.COLUMNS) == 5
+      and set(af.COLUMN_TIPS) == set(af.COLUMNS) and "Closer to 1" in seen["tips"]["Score"]
+      and "Click it to select it for Move to subdeck" in seen["tips"]["Best AnKing match"]
+      and "purple" in seen["tips"]["Best AnKing match"]
+      and "Click it to keep it unsuspended" in seen["tips"]["Your card"])
 check("row numbers count your notes: an extra match of the note above gets no number",
       [x for x in seen["row_labels"] if x] == ["1", "2", "3", "4"]
       and all(not seen["row_labels"][r] for r, row in enumerate(seen["rows"]) if not row[0]))
@@ -230,7 +232,14 @@ def deck_of(nid):
     return sorted({col.decks.name(col.get_card(c).did) for c in col.get_note(nid).card_ids()})
 asked = []
 
-def drive_move(deck, answer):
+def select_rows(table, skip=()):
+    """Click every AnKing match (except the ones starting with a text in skip): nothing starts selected."""
+    for r in range(table.rowCount()):
+        text = table.item(r, 1).text()
+        if text and not text.startswith(("No close match", "No AnKing match", "AnKing note ") + tuple(skip)):
+            table.cellClicked.emit(r, 1); app.processEvents()
+
+def drive_move(deck, answer, skip=()):
     def go():
         d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
         try:
@@ -246,6 +255,7 @@ def drive_move(deck, answer):
             seen["find_headline"] = labels()
             seen["after_find"] = (not buttons["Move to subdeck"].isHidden(), buttons["Move to subdeck"].isEnabled())
             seen["columns"] = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
+            select_rows(table, skip)
             af.ask_move = lambda text: (asked.append(text), answer)[1]
             buttons["Move to subdeck"].click()
             seen["move_after"] = buttons["Move to subdeck"].isEnabled()
@@ -276,7 +286,7 @@ check("clicking Move to subdeck first saved where the moved cards were (for Reve
       snap is not None and set(map(int, snap["cards"])) == set(col.get_note(nephro_best).card_ids())
       and set(snap["cards"].values()) == {ak} and snap["created"] == ["AnKing Step Deck::Peds"])
 
-drive_move("My Step 1 deck", True)
+drive_move("My Step 1 deck", True, skip=("Minimal change disease",))
 check("overlapping deck: the card already in a subdeck stays where it is", deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
 check("overlapping deck: the new match moves, with all its cards",
       deck_of(lithium_best) == ["AnKing Step Deck::My Step 1 deck"] and len(col.get_note(lithium_best).card_ids()) == 2)
@@ -294,51 +304,54 @@ check("undo puts the cards back", deck_of(lithium_best) == ["AnKing Step Deck"]
       and deck_of(nephro_best) == ["AnKing Step Deck::Peds"])
 af.ask_move = None
 
-print("== per-row checkbox in the window")
-def drive_checkbox():
+print("== selecting matches by clicking in the window")
+def rgba(brush):
+    return None if brush.style() == Qt.BrushStyle.NoBrush else brush.color().getRgb()
+def drive_click():
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     try:
         box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
         buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
         pump(lambda: buttons["Find matches"].isEnabled())
         box.setCurrentText("My Step 1 deck")
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
-        c = len(af.COLUMNS)
-        seen["header"] = table.horizontalHeaderItem(c).text()
-        rows = {}
-        for r in range(table.rowCount()):
-            it = table.item(r, c)
-            rows[r] = (table.item(r, 1).text(), bool(it.flags() & Qt.ItemFlag.ItemIsUserCheckable), it.checkState())
-        seen["cb_rows"] = rows
-        r = next(r for r, v in rows.items() if v[1] and v[0].startswith("Minimal change disease"))
+        seen["click_cols"] = table.columnCount()
+        seen["click_start"] = {r: (table.item(r, 1).text(), rgba(table.item(r, 1).background()))
+                               for r in range(table.rowCount())}
+        seen["click_headline"] = labels()
+        r = next(r for r in range(table.rowCount()) if table.item(r, 1).text().startswith("Minimal change disease"))
         seen["cb_before"] = deck_of(nephro_best)
-        table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
-        seen["cb_ticked"] = deck_of(nephro_best)
-        table.item(r, c).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
-        seen["cb_unticked"] = deck_of(nephro_best)
-        table.item(r, c).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        table.cellClicked.emit(r, 1); app.processEvents()
+        seen["cb_ticked"] = (deck_of(nephro_best), rgba(table.item(r, 1).background()))
+        table.cellClicked.emit(r, 2); app.processEvents()
+        seen["cb_unticked"] = (deck_of(nephro_best), rgba(table.item(r, 1).background()))
+        table.cellClicked.emit(r, 4); app.processEvents()
+        seen["click_after"] = labels()
         af.ask_move = lambda text: True
-        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
         buttons["Move to subdeck"].click(); app.processEvents()
         af.ask_move = None
         seen["cb_moved"] = deck_of(nephro_best)
+        seen["cb_others"] = deck_of(lithium_best)
     finally:
         d.accept()
-QTimer.singleShot(50, drive_checkbox)
+QTimer.singleShot(50, drive_click)
 af.show_window()
-boxes = [v for v in seen["cb_rows"].values() if v[1] and v[0].startswith("Minimal change disease")]
-others_cb = [v for v in seen["cb_rows"].values() if v[0] and not v[0].startswith("Minimal change disease")
-             and not v[0].startswith(("No close match", "No AnKing match", "AnKing note "))]
-check("the checkbox column exists", seen["header"] == "Move to subdeck")
-check("the match already in a subdeck gets a checkbox, unchecked", len(boxes) == 1
-      and boxes[0][2] == Qt.CheckState.Unchecked)
-check("every other matched row (master deck) gets a checkbox too, ticked", bool(others_cb)
-      and all(v[1] and v[2] == Qt.CheckState.Checked for v in others_cb))
-check("ticking moves nothing by itself", seen["cb_before"] == seen["cb_ticked"] == ["AnKing Step Deck::Peds"])
-check("unticking moves nothing either", seen["cb_unticked"] == ["AnKing Step Deck::Peds"])
-check("Move to subdeck moves the ticked card from its old subdeck to the target",
+GREEN = tuple(af.PICK_GREEN) + (255,)
+starts = seen["click_start"]
+check("the table has just the 5 columns", seen["click_cols"] == len(af.COLUMNS) == 5)
+check("nothing starts selected: no match is coloured, the master-deck ones included",
+      all(bg in (None, tuple(af.FILLER_SHADE)) for _t, bg in starts.values()))
+check("the headline says none of the movable matches is selected", "Selected to move: 0 of " in seen["click_headline"])
+check("clicking a match selects it (green) and moves nothing by itself",
+      seen["cb_before"] == seen["cb_ticked"][0] == ["AnKing Step Deck::Peds"] and seen["cb_ticked"][1] == GREEN)
+check("clicking it again (another of its cells) unselects it, moving nothing either",
+      seen["cb_unticked"][0] == ["AnKing Step Deck::Peds"] and seen["cb_unticked"][1] in (None, tuple(af.FILLER_SHADE)))
+check("the headline counts the selection", "Selected to move: 1 of " in seen["click_after"])
+check("Move to subdeck moves the selected card from its old subdeck to the target",
       seen["cb_moved"] == ["AnKing Step Deck::My Step 1 deck"])
+check("... and leaves the unselected master-deck match where it is", seen["cb_others"] == ["AnKing Step Deck"])
 
 print("== no AnKing deck downloaded")
 col.decks.remove([col.decks.id_for_name("AnKing Step Deck")])

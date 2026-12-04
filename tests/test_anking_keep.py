@@ -1,7 +1,8 @@
-"""Find matching AnKing cards: the "Keep unsuspended" column. A box on the first row of each of your notes that has an
-AnKing match (none on its extra-match rows, none on a note with no match). Ticking it is saved at once (per collection,
-note ids only), is still ticked in the next window, and Move to subdeck then leaves that note's cards unsuspended (and
-unsuspends them if they are suspended) while your other matched notes are suspended. The real window (Anki's Qt, no
+"""Find matching AnKing cards: keeping a note of yours unsuspended. Clicking the Your card cell on the first row of
+each of your notes that has an AnKing match turns it green (nothing on its extra-match rows or on a note with no match).
+The click is saved at once (per collection, note ids only), is still green in the next window, and Move to subdeck
+then leaves that note's cards unsuspended (and unsuspends them if they are suspended) while your other matched notes
+are suspended. Clicking again turns it back. The real window (Anki's Qt, no
 screen) against a real collection, with the matcher stood in for. Needs `pip install anki aqt==<Anki version>` and, on
 Linux, libegl1. Run from the repo root."""
 import os
@@ -43,9 +44,9 @@ def add(model, deck, front):
 A = add(basic, top, "AnKing A")
 B = add(basic, top, "AnKing B")
 C = add(basic, top, "AnKing C")
-M0 = add(basic, mine_deck, "mine zero")       # matches A and B: two rows, a Keep box on the first only
-M1 = add(reverse, mine_deck, "mine one")      # matches C, two cards, suspended now: ticked Keep -> unsuspended
-M2 = add(basic, mine_deck, "mine two")        # no match: no Keep box, unsuspended by the move
+M0 = add(basic, mine_deck, "mine zero")       # matches A and B: two rows, clickable to keep on the first only
+M1 = add(reverse, mine_deck, "mine one")      # matches C, two cards, suspended now: kept (green) -> unsuspended
+M2 = add(basic, mine_deck, "mine two")        # no match: nothing to keep, unsuspended by the move
 cids = lambda n: list(col.get_note(n).card_ids())
 col.sched.suspend_cards(cids(M1) + cids(M2))
 queue = lambda c: col.get_card(c).queue
@@ -76,7 +77,9 @@ def _timer(delay, func, repeat, *a, **k):
     t = QTimer(app); t.setSingleShot(not repeat); t.timeout.connect(func); t.start(delay); return t
 mw.progress = types.SimpleNamespace(timer=_timer)
 
-KEEP = len(af.COLUMNS) + 2
+GREEN, TEXT = tuple(af.PICK_GREEN) + (255,), tuple(af.PICK_TEXT) + (255,)
+def rgba(brush):
+    return None if brush.style() == Qt.BrushStyle.NoBrush else brush.color().getRgb()
 saved = lambda: json.load(open(af.KEEP_FILE)) if os.path.exists(af.KEEP_FILE) else None
 
 def open_and_find():
@@ -90,13 +93,20 @@ def open_and_find():
     return d, table, buttons
 
 def keep_boxes(table):
-    """(your-note text or "", match text, has a Keep box, ticked) for every row."""
+    """(your-note text or "", match text, its Your card cell offers keeping, kept = green with dark text) per row."""
     out = []
     for r in range(table.rowCount()):
-        it = table.item(r, KEEP)
-        out.append((table.item(r, 0).text(), table.item(r, 1).text(),
-                    bool(it.flags() & Qt.ItemFlag.ItemIsUserCheckable), it.checkState() == Qt.CheckState.Checked))
+        it = table.item(r, 0)
+        out.append((it.text(), table.item(r, 1).text(), af.KEEP_TIP in it.toolTip(),
+                    rgba(it.background()) == GREEN and rgba(it.foreground()) == TEXT))
     return out
+
+def click(table, r, c=0):
+    table.cellClicked.emit(r, c); app.processEvents()
+
+def anking_colours(table):
+    """The backgrounds of every AnKing-side cell, to see that keeping selects no AnKing note."""
+    return [rgba(table.item(r, c).background()) for r in range(table.rowCount()) for c in range(1, len(af.COLUMNS))]
 
 def row_of(table, mine_text):
     return next(r for r in range(table.rowCount()) if table.item(r, 0).text().startswith(mine_text))
@@ -107,20 +117,29 @@ def window_one():
     d = None
     try:
         d, table, buttons = open_and_find()
-        seen["header"] = table.horizontalHeaderItem(KEEP).text()
-        seen["header_tip"] = table.horizontalHeaderItem(KEEP).toolTip()
+        seen["headers"] = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
+        seen["header_tip"] = table.horizontalHeaderItem(0).toolTip()
         seen["boxes"] = keep_boxes(table)
-        seen["tip"] = table.item(row_of(table, "mine one"), KEEP).toolTip()
+        seen["tip"] = table.item(row_of(table, "mine one"), 0).toolTip()
         seen["file_before"] = saved()
-        table.item(row_of(table, "mine one"), KEEP).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        before = anking_colours(table)
+        click(table, row_of(table, "mine one"))
         seen["file_tick"] = saved()
-        table.item(row_of(table, "mine zero"), KEEP).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        seen["boxes_tick"] = keep_boxes(table)
+        seen["anking_untouched"] = anking_colours(table) == before
+        seen["headline_tick"] = " ".join(l.text() for l in d.findChildren(QLabel))
+        click(table, row_of(table, "mine zero"))
         seen["file_two"] = saved()
-        table.item(row_of(table, "mine zero"), KEEP).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
+        click(table, row_of(table, "mine zero"))
         seen["file_untick"] = saved()
-        extra = row_of(table, "mine zero") + 1        # A/B's second row: no box, so ticking it saves nothing
-        table.item(extra, KEEP).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        seen["boxes_untick"] = keep_boxes(table)
+        extra = row_of(table, "mine zero") + 1        # A/B's second row (blank filler): clicking it saves nothing
+        filler_bg = rgba(table.item(extra, 0).background())
+        click(table, extra)
         seen["file_extra"] = saved()
+        seen["filler_bg"] = (filler_bg, rgba(table.item(extra, 0).background()))
+        click(table, row_of(table, "mine two"))       # no match: nothing to keep
+        seen["file_unmatched"] = saved()
         seen["queues_unmoved"] = [queue(c) for c in cids(M0) + cids(M1) + cids(M2)]
     finally:
         if d is not None:
@@ -131,6 +150,9 @@ def window_two():
     try:
         d, table, buttons = open_and_find()
         seen["boxes2"] = keep_boxes(table)
+        for r in range(table.rowCount()):             # select every AnKing match (nothing starts selected)
+            if table.item(r, 1).text().startswith("AnKing"):
+                click(table, r, 1)
         asked = []
         af.ask_move = lambda text: (asked.append(text), True)[1]
         buttons["Move to subdeck"].click(); app.processEvents()
@@ -141,47 +163,61 @@ def window_two():
         if d is not None:
             d.accept()
 
-print("== the first window: the column and ticking it")
+print("== the first window: clicking Your card to keep a note unsuspended")
 QTimer.singleShot(50, window_one)
 af.show_window()
 path_key = os.path.abspath(col.path)
-check("there is a Keep unsuspended column, with a tooltip", seen.get("header") == "Keep unsuspended"
-      and "unsuspended" in seen.get("header_tip", ""))
+check("no Keep unsuspended column: the Your card header says to click it to keep it unsuspended",
+      "Keep unsuspended" not in seen.get("headers", []) and len(seen.get("headers", [])) == len(af.COLUMNS)
+      and "keep it unsuspended" in seen.get("header_tip", ""))
 boxes = seen.get("boxes", [])
-check("a Keep box on the first row of each matched note of yours only (not its extra-match row, not an unmatched note)",
+check("keeping is offered on the first row of each matched note of yours only (not its extra-match row, not an "
+      "unmatched note)",
       sorted((m.split()[1] if m else "-", t, b) for m, t, b, _c in boxes) ==
       [("-", "AnKing B", False), ("one", "AnKing C", True), ("two", "No close match", False),
        ("zero", "AnKing A", True)]
       and [b for m, t, b, _c in boxes if t == "AnKing B"] == [False]
       and next(i for i, x in enumerate(boxes) if x[1] == "AnKing B") ==
       next(i for i, x in enumerate(boxes) if x[0].startswith("mine zero")) + 1)
-check("every box starts unticked (nothing saved yet)", not any(c for *_x, c in boxes)
+check("no note starts green (nothing saved yet)", bool(boxes) and not any(c for *_x, c in boxes)
       and seen.get("file_before") is None)
-check("the box has its tooltip", seen.get("tip") == af.KEEP_TIP)
-check("ticking it saves the note id at once, keyed by the collection", seen.get("file_tick") == {path_key: [M1]})
-check("ticking a second note adds it", seen.get("file_two") == {path_key: sorted([M0, M1])})
-check("unticking removes it again", seen.get("file_untick") == {path_key: [M1]})
-check("a row with no Keep box saves nothing when ticked", seen.get("file_extra") == {path_key: [M1]})
-check("ticking alone changes no card", seen.get("queues_unmoved") == [0, -1, -1, -1])
+check("the cell's tooltip is its text plus the keep tip", seen.get("tip", "").startswith("mine one")
+      and seen.get("tip", "").endswith(af.KEEP_TIP))
+check("clicking it turns it green (dark text)",
+      [c for m, *_x, c in seen.get("boxes_tick", []) if m.startswith("mine one")] == [True]
+      and sum(c for *_x, c in seen.get("boxes_tick", [])) == 1)
+check("... saves the note id at once, keyed by the collection", seen.get("file_tick") == {path_key: [M1]})
+check("... selects no AnKing note (no AnKing cell changes colour)", seen.get("anking_untouched") is True)
+check("... and the headline counts it", "Kept unsuspended: 1 note of yours." in seen.get("headline_tick", "")
+      and "Selected to move: 0 of 3 AnKing notes." in seen.get("headline_tick", ""))
+check("clicking a second note adds it", seen.get("file_two") == {path_key: sorted([M0, M1])})
+check("clicking it again removes it, and its colour goes back",
+      seen.get("file_untick") == {path_key: [M1]}
+      and [c for m, *_x, c in seen.get("boxes_untick", []) if m.startswith("mine zero")] == [False])
+check("clicking a blank filler row saves nothing and leaves its grey shade",
+      seen.get("file_extra") == {path_key: [M1]}
+      and seen.get("filler_bg", (0, 1))[0] == seen.get("filler_bg", (0, 1))[1] == tuple(af.FILLER_SHADE))
+check("clicking a note with no match saves nothing", seen.get("file_unmatched") == {path_key: [M1]})
+check("clicking alone changes no card", seen.get("queues_unmoved") == [0, -1, -1, -1])
 
 print("== the next window: the tick is remembered, and Move to subdeck keeps that note unsuspended")
 QTimer.singleShot(50, window_two)
 af.show_window()
 boxes2 = seen.get("boxes2", [])
-check("the saved tick shows on the note's box in the next window",
+check("the saved note is green again in the next window (load_keep on Find)",
       [(b, c) for m, _t, b, c in boxes2 if m.startswith("mine one")] == [(True, True)]
       and [(b, c) for m, _t, b, c in boxes2 if m.startswith("mine zero")] == [(True, False)])
 asked = seen.get("asked", "")
 check("the question says 2 matched cards stay unsuspended and counts only the real unmatched card",
       "Also suspend 1 matched card of yours, unsuspend 1 unmatched card of yours and keep 2 matched cards of yours "
-      "unsuspended (Keep unsuspended)." in asked)
+      f"unsuspended ({af.KEEP_NOTE})." in asked and af.KEEP_NOTE == "your green notes")
 check("the kept note's cards are unsuspended (they were suspended)", all(queue(c) >= 0 for c in cids(M1)))
 check("your other matched note is suspended", all(queue(c) == -1 for c in cids(M0)))
 check("your unmatched note is unsuspended", all(queue(c) >= 0 for c in cids(M2)))
-check("the AnKing cards moved into the subdeck", all(col.decks.name(col.get_card(c).did) == "AnKing Step Deck::Mine"
+check("the selected AnKing cards moved into the subdeck", all(col.decks.name(col.get_card(c).did) == "AnKing Step Deck::Mine"
                                                      for n in (A, B, C) for c in cids(n)))
 check("the done text says so", "kept 2 matched cards of yours unsuspended" in seen.get("done", "").lower())
-check("the tick is still saved for later moves", saved() == {path_key: [M1]})
+check("the kept note is still saved for later moves", saved() == {path_key: [M1]})
 
 col.close()
 print(f"\n{ok} passed, {fail} failed")
