@@ -505,6 +505,8 @@ COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
 }
 LOCK_TIP = "This AnKing note matches {n} of your notes. Tick to keep its Move to subdeck box ticked on every row."
 LOCKED_MOVE_TIP = "Locked: this AnKing note matches {n} of your notes. Untick Lock to untick it."
+LOCKED_SHADE = (110, 110, 110, 130)   # background of a locked row's AnKing cells: clearly greyed out
+LOCKED_TEXT = (140, 140, 140)         # ... and their text
 KEEP_TIP = "Tick to keep this note of yours unsuspended, even with a matching AnKing card."
 
 
@@ -1208,7 +1210,7 @@ def _deck_picker(names: list[str]):
 
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QCheckBox, QColor, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
+    from aqt.qt import (QAbstractItemView, QBrush, QCheckBox, QColor, QDialog, QDoubleSpinBox, QHBoxLayout, QHeaderView,
                         QFormLayout, QLabel, QProgressBar, QPushButton, Qt,
                         QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning
@@ -1362,6 +1364,35 @@ def show_window() -> None:
     show_done.toggled.connect(lambda _on: state.get("last_args") and not state["running"]
                               and show_results(*state["last_args"]))
 
+    def paint_locked(r: int, on: bool) -> None:
+        """A locked row's AnKing side (the match, its scores and system, and its Move to subdeck box) is greyed out
+        and disabled, so it plainly can't be picked or unpicked; unlocking brings it back. Your card, Lock and Keep
+        unsuspended stay as they are."""
+        note = state["row_notes"][r] if r < len(state["row_notes"]) else None
+        n = state.get("shared", {}).get(note, 0)
+        first = table.item(r, 0)
+        extra = r > 0 and first is not None and not first.text() and note is not None   # shaded filler row
+        for c in range(1, len(COLUMNS)):
+            item = table.item(r, c)
+            if item is None:
+                continue
+            if on:
+                item.setBackground(QColor(*LOCKED_SHADE))
+                item.setForeground(QColor(*LOCKED_TEXT))
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+                item.setToolTip(LOCKED_MOVE_TIP.format(n=n))
+            else:
+                item.setBackground(QColor(128, 128, 128, 40) if extra else QBrush())
+                item.setForeground(QBrush())
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEnabled)
+                item.setToolTip(item.text() if c < 2 else "")
+        box = table.item(r, len(COLUMNS))
+        if box is not None and box.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+            # Still checkable (so it counts as ticked), but disabled: Qt draws it greyed and ignores clicks.
+            box.setFlags(Qt.ItemFlag.ItemIsUserCheckable | (Qt.ItemFlag.NoItemFlags if on else Qt.ItemFlag.ItemIsEnabled))
+            box.setBackground(QColor(*LOCKED_SHADE) if on else QBrush())
+            box.setToolTip(LOCKED_MOVE_TIP.format(n=n) if on else "")
+
     def fill_table(rows: list[tuple[str, ...]]) -> None:
         table.blockSignals(True)
         table.setRowCount(len(rows))
@@ -1412,6 +1443,8 @@ def show_window() -> None:
             else:
                 keep.setFlags(Qt.ItemFlag.NoItemFlags if done else Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS) + 2, keep)
+            if locked:
+                paint_locked(r, True)
         # Row numbers count your notes, not matches: a note's extra matches get no number of their own.
         labels, n = [], 0
         for r, row in enumerate(rows):
@@ -1678,7 +1711,6 @@ def show_window() -> None:
         on = item.checkState() == Qt.CheckState.Checked
         locked = state.setdefault("locked", set())
         (locked.add if on else locked.discard)(note)
-        n = state.get("shared", {}).get(note, 0)
         table.blockSignals(True)
         for other, other_note in enumerate(state["row_notes"]):
             if other_note != note:
@@ -1690,7 +1722,7 @@ def show_window() -> None:
             if box is not None and box.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                 if on:
                     box.setCheckState(Qt.CheckState.Checked)
-                box.setToolTip(LOCKED_MOVE_TIP.format(n=n) if on else "")
+            paint_locked(other, on)
         table.blockSignals(False)
         update_headline()
 

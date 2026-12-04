@@ -1,6 +1,7 @@
 """Find matching AnKing cards: one AnKing note matched by several of your notes. It shows on a row under each of them,
 but it is one AnKing note: the headline counts it once, and its "Move to subdeck" boxes are one tick shown on every
-row (they start the same, set from its best match chance, and ticking or unticking one changes them all). The real
+row (they start the same, set from its best match chance, and ticking or unticking one changes them all). Ticking
+Lock greys out and disables every row of that note (match cells and Move box); unticking it restores them. The real
 window (Anki's Qt, no screen) against a real collection, with the matcher stood in for. Needs `pip install anki
 aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
 import os
@@ -10,8 +11,8 @@ import importlib.util, sys, tempfile, time, types
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
 from anki.collection import Collection
-from aqt.qt import (QApplication, QComboBox, QDialog, QLabel, QMainWindow, QObject, QPushButton, QTableWidget, QTimer,
-                    Qt, pyqtSignal)
+from aqt.qt import (QApplication, QComboBox, QDialog, QDoubleSpinBox, QLabel, QMainWindow, QObject, QPushButton,
+                    QTableWidget, QTimer, Qt, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
 ok = fail = 0
@@ -75,6 +76,23 @@ def ticks(table, note_text, col=MOVE):
     return [table.item(r, col).checkState() == Qt.CheckState.Checked for r in range(table.rowCount())
             if table.item(r, 1).text().startswith(note_text)]
 
+KEEP = len(af.COLUMNS) + 2
+ENABLED, CHECKABLE = Qt.ItemFlag.ItemIsEnabled, Qt.ItemFlag.ItemIsUserCheckable
+def rgba(brush):
+    """None for an empty (default) brush, else the brush's colour as (r, g, b, a)."""
+    return None if brush.style() == Qt.BrushStyle.NoBrush else brush.color().getRgb()
+def look(table, r):
+    """What a row looks like: per column, its enabled flag, checkable flag, check state, background, text colour, tooltip."""
+    out = {}
+    for c in range(table.columnCount()):
+        it = table.item(r, c)
+        out[c] = {"enabled": bool(it.flags() & ENABLED), "checkable": bool(it.flags() & CHECKABLE),
+                  "checked": it.checkState() == Qt.CheckState.Checked if it.flags() & CHECKABLE else None,
+                  "bg": rgba(it.background()), "fg": rgba(it.foreground()), "tip": it.toolTip(), "text": it.text()}
+    return out
+def looks(table):
+    return [look(table, r) for r in range(table.rowCount())]
+
 def drive():
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     try:
@@ -109,6 +127,22 @@ def drive():
         seen["lock_off"] = (ticks(table, "AnKing A", LOCK), ticks(table, "AnKing A"))
         table.item(rows_A[1], MOVE).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
         seen["unlocked_untick"] = ticks(table, "AnKing A")
+        # Lock B (3 of your notes; two of its rows are shaded filler rows): its rows are greyed out and disabled.
+        seen["before_lock_B"] = looks(table)
+        rows_B = rows_of("AnKing B")
+        seen["rows_B"], seen["rows_other"] = rows_B, [r for r in range(table.rowCount()) if r not in rows_B]
+        table.item(rows_B[0], LOCK).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        seen["locked_B"] = looks(table)
+        table.item(rows_B[-1], LOCK).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
+        seen["unlocked_B"] = looks(table)
+        # Lock it again, and redraw the table (a cutoff change): the locked rows are painted again.
+        table.item(rows_B[1], LOCK).setCheckState(Qt.CheckState.Checked); app.processEvents()
+        d.findChild(QDoubleSpinBox, "subdeck_cutoff").setValue(af.SUBDECK_CUTOFF + 0.01); app.processEvents()
+        pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
+        seen["redrawn_B"] = looks(table)
+        rows_A = rows_of("AnKing A")   # the redraw ticks A again from its score: untick it as before
+        table.item(rows_A[0], MOVE).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
+        seen["redrawn_untick_A"] = ticks(table, "AnKing A")
         asked = []
         af.ask_move = lambda text: (asked.append(text), True)[1]
         buttons["Move to subdeck"].click(); app.processEvents()
@@ -142,8 +176,57 @@ check("a locked Move box can't be unticked, and says why", seen.get("locked_unti
 check("unticking Lock unlocks every row and leaves the Move box ticked", seen.get("lock_off") == ([False, False], [True, True]))
 check("once unlocked, the Move box can be unticked again (on every row)", seen.get("unlocked_untick") == [False, False])
 
+print("== a locked row is greyed out")
+SHADE, TEXT, FILLER = tuple(af.LOCKED_SHADE), tuple(af.LOCKED_TEXT) + (255,), (128, 128, 128, 40)
+AFTER = range(1, len(af.COLUMNS))          # the match, Score, Concept match and System columns
+rows_B, rows_other = seen.get("rows_B", []), seen.get("rows_other", [])
+locked_B, before, unlocked_B = seen.get("locked_B", []), seen.get("before_lock_B", []), seen.get("unlocked_B", [])
+redrawn = seen.get("redrawn_B", [])
+filler = [r for r in rows_B if before and not before[r][0]["text"]]
+check("setup: B has 3 rows, 2 of them shaded filler rows (another match of the card above)",
+      len(rows_B) == 3 and len(filler) == 2 and all(before[r][1]["bg"] == FILLER for r in filler))
+def greyed(rows_look, r):
+    row = rows_look[r]
+    return (all(not row[c]["enabled"] and row[c]["bg"] == SHADE and row[c]["fg"] == TEXT
+                and "Untick Lock" in row[c]["tip"] and "3 of your notes" in row[c]["tip"] for c in AFTER))
+def move_locked(rows_look, r):
+    box = rows_look[r][MOVE]
+    return (box["checkable"] and not box["enabled"] and box["checked"] and box["bg"] == SHADE
+            and "Untick Lock" in box["tip"])
+for name, rows_look in (("after ticking Lock", locked_B), ("after a redraw (cutoff change)", redrawn)):
+    check(f"{name}: every row of the locked note has its match, Score, Concept and System cells disabled, greyed "
+          "(shade + grey text) and saying why", bool(rows_look) and all(greyed(rows_look, r) for r in rows_B))
+    check(f"{name}: its Move to subdeck box is disabled (drawn greyed) but still checkable and ticked, on the shade",
+          bool(rows_look) and all(move_locked(rows_look, r) for r in rows_B))
+    check(f"{name}: its Lock box stays enabled and ticked, so it can be unticked",
+          bool(rows_look) and all(rows_look[r][LOCK]["enabled"] and rows_look[r][LOCK]["checked"] for r in rows_B))
+    check(f"{name}: Your card and Keep unsuspended cells are left alone",
+          bool(rows_look) and all(rows_look[r][c]["enabled"] == before[r][c]["enabled"]
+                                  and rows_look[r][c]["bg"] == before[r][c]["bg"]
+                                  and rows_look[r][c]["fg"] == before[r][c]["fg"]
+                                  and rows_look[r][c]["tip"] == before[r][c]["tip"]
+                                  for r in rows_B for c in (0, KEEP)))
+check("the rows of other notes (A, C) are not greyed out or disabled by locking B",
+      bool(locked_B) and all(locked_B[r] == before[r] for r in rows_other)
+      and all(redrawn[r][c]["enabled"] and redrawn[r][c]["bg"] != SHADE for r in rows_other for c in AFTER)
+      and all(redrawn[r][MOVE]["enabled"] for r in rows_other))
+check("unticking Lock brings every row back: cells enabled, default text colour, tooltips back (match = its text)",
+      bool(unlocked_B) and all(unlocked_B[r][c]["enabled"] and unlocked_B[r][c]["fg"] is None
+                               and unlocked_B[r][c]["tip"] == (unlocked_B[r][c]["text"] if c == 1 else "")
+                               for r in rows_B for c in AFTER))
+check("unticking Lock restores the filler-row shade on extra-match rows and no background elsewhere",
+      bool(unlocked_B) and all(unlocked_B[r][c]["bg"] == (FILLER if r in filler else None) for r in rows_B for c in AFTER))
+check("unticking Lock re-enables the Move box (still ticked, no tooltip, no shade)",
+      bool(unlocked_B) and all(unlocked_B[r][MOVE]["enabled"] and unlocked_B[r][MOVE]["checkable"]
+                               and unlocked_B[r][MOVE]["checked"] and unlocked_B[r][MOVE]["tip"] == ""
+                               and unlocked_B[r][MOVE]["bg"] is None for r in rows_B))
+check("once unlocked, B's rows look exactly as before it was locked", bool(unlocked_B)
+      and all(unlocked_B[r] == before[r] for r in rows_B))
+check("after the redraw, A is unticked again (the setup for moving)", seen.get("redrawn_untick_A") == [False, False])
+
 print("== moving")
-check("Move to subdeck moves the ticked shared note once (plus C), and leaves the unticked one",
+check("Move to subdeck moves the ticked shared note once (plus C), and leaves the unticked one; "
+      "B's locked (disabled) Move box still counts as ticked",
       'Move 2 AnKing cards ' in seen.get("asked", "") and deck_of(B) == {"AnKing Step Deck::Mine"}
       and deck_of(A) == {"AnKing Step Deck"})
 check("your three notes, all matched by B, are suspended", "suspend 3 matched cards of yours" in seen["asked"].lower())
