@@ -155,7 +155,7 @@ af.add_ticked(col, plan_n, [boxes[a_side.id]])                     # ticking the
 check("ticking a match in another subdeck makes it count",
       af.matched_after_move(col, plan_n, anking, "Neuro", picks) == {m_move.id, m_there.id, m_side.id})
 
-print("== Keep unsuspended: a matched note of yours you ticked is treated like an unmatched one")
+print("== kept unsuspended (green): a matched note of yours you clicked is treated like an unmatched one")
 keep = {matched.id, matched_susp.id}
 kstart = queues()
 kp = af.plan_suspend(col, ["Pharm"], mine, hits, keep=keep)
@@ -174,30 +174,30 @@ check("keeping a matched note outside the picked deck changes nothing", af.plan_
 check("keep may be a list of ids", af.plan_suspend(col, ["Pharm"], mine, hits, keep=list(keep)) == kp)
 check("planning with keep changes nothing", queues() == kstart)
 
-print("== Keep unsuspended: the confirmation and the result say so")
+print("== kept unsuspended (green): the confirmation and the result say so")
 kfull = af.plan_move(col, "Pharm", ["AnKing Step Deck"], [ank.id]); kfull.update(kp)
 ktext = af.move_text(kfull)
 check("asks to keep the kept cards unsuspended, and doesn't count them as unmatched",
       "Also suspend 1 matched card of yours, unsuspend 2 unmatched cards of yours and keep 3 matched cards of yours "
-      "unsuspended (Keep unsuspended)." in ktext)
+      "unsuspended (your green notes)." in ktext)
 konly = {"move": {}, "already": [], "filtered": [], "existing": [], **kp}
 check("with nothing to move, the question starts with the suspensions",
       af.move_text(konly).startswith("Suspend 1 matched card of yours, unsuspend 2 unmatched cards of yours and keep 3"))
 check("only kept cards (nothing else changes): just the keep part, singular",
       af._suspend_note({"suspend": [], "unsuspend": [], "kept": [1]}) ==
-      ["Also keep 1 matched card of yours unsuspended (Keep unsuspended)."])
+      ["Also keep 1 matched card of yours unsuspended (your green notes)."])
 check("... asked on its own", af._suspend_note({"suspend": [], "unsuspend": [], "kept": [1, 2]}, ask=True) ==
-      ["Keep 2 matched cards of yours unsuspended (Keep unsuspended)?"])
+      ["Keep 2 matched cards of yours unsuspended (your green notes)?"])
 check("two parts still read 'X and Y'", af._suspend_note({"suspend": [5], "unsuspend": [6], "kept": []}) ==
       ["Also suspend 1 matched card of yours and unsuspend 1 unmatched card of yours."])
 check("a kept card being unsuspended counts only under keep",
       af._suspend_note({"suspend": [], "unsuspend": [7], "kept": [7]}, done=True) ==
-      ["Kept 1 matched card of yours unsuspended (Keep unsuspended)."])
+      ["Kept 1 matched card of yours unsuspended (your green notes)."])
 check("no kept key (an older plan) still works", af._suspend_note({"suspend": [1], "unsuspend": []}) ==
       ["Also suspend 1 matched card of yours."])
 check("nothing at all: no text", af._suspend_note({"suspend": [], "unsuspend": [], "kept": []}) == [])
 
-print("== Keep unsuspended: Move to subdeck leaves kept cards unsuspended, and it can be reverted")
+print("== kept unsuspended (green): Move to subdeck leaves kept cards unsuspended, and it can be reverted")
 before = queues()
 moved = af.move_and_remember(col, kfull)
 after = queues()
@@ -208,7 +208,7 @@ check("unmatched suspended cards are unsuspended", all(after[c] >= 0 for c in ci
 kdone = af.done_text(moved, kfull)
 check("done text says the kept cards were kept unsuspended",
       "Suspended 1 matched card of yours, unsuspended 2 unmatched cards of yours and kept 3 matched cards of yours "
-      "unsuspended (Keep unsuspended)." in kdone)
+      "unsuspended (your green notes)." in kdone)
 asked.clear(); shown.clear()
 af.ask_move = lambda text: (asked.append(text), True)[1]
 af.revert_last_move()
@@ -216,7 +216,7 @@ af.ask_move = None
 check("revert suspends the kept card again that the move unsuspended", queues() == before
       and all(queues()[c] == -1 for c in cids(matched_susp)))
 
-print("== Keep unsuspended ticks are saved per collection")
+print("== the green (kept) notes are saved per collection")
 af.KEEP_FILE = os.path.join(tempfile.mkdtemp(), "user_files", "anking_keep_unsuspended.json")
 check("nothing saved yet: nothing kept", af.load_keep(col) == set())
 af.save_keep(col, {matched.id, matched_susp.id})

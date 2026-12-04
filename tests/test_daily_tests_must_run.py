@@ -53,16 +53,29 @@ check("finder with suspend / unsuspend: its suite must run", "status=1" in out a
 out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
           ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
 check("... and when it ran: ok", "status=0" in out)
-# Keep unsuspended (a column of the finder): demanded only where anking_finder.py has KEEP_COLUMN.
+# Keeping your notes unsuspended (clicking Your card, green): demanded only where anking_finder.py has KEEP_NOTE.
 SUSP = "anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass"
 ALL_SUSP = ALL + " test_anking_revert test_anking_defaults test_anking_suspend"
 out = run([SUSP, "anking_concept.py"], ALL_SUSP)
-check("finder without Keep unsuspended: test_anking_keep isn't demanded", "status=0" in out and "test_anking_keep" not in out)
-out = run([SUSP + "\nKEEP_COLUMN = 'Keep unsuspended'", "anking_concept.py"], ALL_SUSP)
-check("finder with Keep unsuspended: test_anking_keep must run",
+check("finder without keeping notes unsuspended: test_anking_keep isn't demanded", "status=0" in out and "test_anking_keep" not in out)
+out = run([SUSP + "\nKEEP_NOTE = 'your green notes'", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_keep must run",
       "status=1" in out and "test_anking_keep.py did not run" in out)
-out = run([SUSP + "\nKEEP_COLUMN = 'Keep unsuspended'", "anking_concept.py"], ALL_SUSP + " test_anking_keep")
+out = run([SUSP + "\nKEEP_NOTE = 'your green notes'", "anking_concept.py"], ALL_SUSP + " test_anking_keep")
 check("... and when it ran: ok", "status=0" in out)
+out = run([SUSP + "\nKEEP_COLUMN = 'Keep unsuspended'", "anking_concept.py"], ALL_SUSP)
+check("the old Keep unsuspended column (KEEP_COLUMN, removed) no longer demands it", "status=0" in out)
+# Shared AnKing notes selected by clicking (purple on every row): demanded only where anking_finder.py has PICK_PURPLE.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without click selection: test_anking_shared isn't demanded", "test_anking_shared" not in out)
+out = run([SUSP + "\nPICK_PURPLE = (186, 104, 200)", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_shared must run", "status=1" in out and "test_anking_shared.py did not run" in out)
+out = run([SUSP + "\nPICK_PURPLE = (186, 104, 200)", "anking_concept.py"], ALL_SUSP + " test_anking_shared")
+check("... and when it ran: ok", "status=0" in out)
+out = run([SUSP + "\nbest_score = {}", "anking_concept.py"], ALL_SUSP)
+check("the old shared-tick code (best_score, removed) no longer demands it", "test_anking_shared" not in out)
+check("the must-run loop names no symbol the finder removed (Lock / Keep / Move columns, ticked_*, best_score)",
+      not re.search(r":(KEEP_COLUMN|LOCK_\w*|MOVE_COLUMN|LOCKED_\w*|ticked_by_default|ticked_selection|best_score)\b", loop))
 # The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
 out = run(["sapbert_server/app.py=def match(): pass"], "")
 check("SapBERT service without the container split: its suite isn't demanded",
