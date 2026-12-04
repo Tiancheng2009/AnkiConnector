@@ -41,6 +41,32 @@ hand.
 ## Features need tests in the daily run
 
 Whenever a feature is added or modified, run the `feature-test-writer` agent (`.claude/agents/feature-test-writer.md`)
-before committing or pushing. It writes or updates `tests/test_*.py` for the change, runs them, and makes sure the Daily
-tests workflow runs (and, where needed, demands) them. This agent lives on every feature branch that is not `main` and
-not named `claude/...`; it must not be added to `main`.
+before committing or pushing it. It writes or updates `tests/test_*.py` for the change, runs them, and makes sure the Daily
+tests workflow runs (and, where needed, demands) them. On `main` the agent does nothing: it checks the branch first and
+stops if it is `main`, so having its file (and this section) on `main` is harmless and PRs from feature branches don't need
+to leave it out.
+
+When you hit an issue during any development and would ask the user to test something out, test and solve it yourself
+instead: reproduce it, try fixes, and prove the fix with a test. Ask the user only for what can't be tested here (their
+real collection, accounts or computer), and then say what you tried and give one specific thing to check.
+
+## Pull requests into main run only the relevant tests
+
+Any branch with a pull request into `main` triggers only the tests relevant to what it changed, never every suite. The
+Daily tests workflow's push runs pick them with `scripts/select_tests.py` (a changed workflow or script runs the suites
+that test it; a changed file no suite tests runs nothing and is listed as "untested"). Don't add a rule that turns a
+push into "run everything" (no `.github/` or unknown-file catch-alls); if something isn't covered, write the suite that
+names it. Only scheduled and manual runs run everything.
+
+## Playwright ↔ GitHub Actions compatibility
+
+The **Playwright compatibility** workflow (`.github/workflows/playwright-compat.yml`, `scripts/playwright_compat.py`)
+checks every day that the pinned Playwright still installs and starts Chromium on GitHub's current runner.
+
+- When that workflow is red, a change touches Playwright (a `playwright==` pin in `.github/workflows/`,
+  `scripts/watch_sidebar_sites.py`, `tests/test_site_check.py`), or a workflow run warns that Playwright's Chromium
+  didn't install, run the `playwright-compat-checker` agent.
+- If its report ends with `HANDOFF: workflow-fixer "<Workflow>" — <reason>`, immediately run the `workflow-fixer`
+  agent with that workflow name and the reason/evidence from the report. After workflow-fixer pushes, run
+  `playwright-compat-checker` once more to confirm `VERDICT: COMPATIBLE`.
+- Keep every workflow on the same `playwright==` pin; the daily check fails when they differ.

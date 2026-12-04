@@ -345,8 +345,10 @@ check("the feature and its index are in the release", all(f in names for f in [
       "anking_finder.py", "anking_concept.py", "anking_embed.py", "anking_bundle/__init__.py",
       "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz",
       "anking_bundle/embed_pubmedbert.bin.gz", "anking_bundle/embed_sapbert.bin.gz", "anking_bundle/EMBEDDINGS_NOTICE.txt"]))
+# pdf_bundle/ is now the on-computer lecture-PDF reader (PDF.js + Tesseract, anking_pdf.py): only the old finder's
+# pypdf must stay out.
 check("the removed PDF finder isn't in the release (nor its pypdf), and no caches are",
-      not any(f.startswith(("pdf_finder", "pdf_bundle/")) for f in names)
+      not any(f.startswith("pdf_finder") or "pypdf" in f.lower() for f in names)
       and not any("__pycache__" in f or f.endswith(".pyc") for f in names))
 installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))

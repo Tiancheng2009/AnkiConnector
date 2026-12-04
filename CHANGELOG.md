@@ -4,6 +4,16 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: Anki keeps the keyboard after Explain.** Once the card is sent, Space, 1–4 and the other review keys
+  work right away, and the next key or click on the review screen closes the sidebar. Clicking in the sidebar to read
+  doesn't take the keyboard (clicking its chat box does, for follow-up questions). A new setting, **Keep the sidebar
+  open after Explain**, leaves it open instead. The **AI** link in the top toolbar now closes the sidebar too when
+  it's open.
+- **AI sidebar: Explain no longer asks the AI to use lecture PDFs first.** It asks for at most 3 big main points.
+- **AI sidebar: new Histology mode** (off by default, in AI sidebar settings). Off, Explain uses general instructions
+  for any card. On, it also asks for the 3 main things to look for on a histology image and tells the AI when a
+  card's deck or tags mention histology. Instructions you wrote yourself are used either way.
+
 - **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
   text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job
   collects it, reports how many shown matches were wrong and what cutoff would fix it, refits the match chance, and
@@ -19,9 +29,10 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 - **New: AIConnector > Filter AnKing subdeck by lectures...** Pick an AnKing subdeck and add your lecture PDFs: it
   finds the cards that test material beyond the PDFs, and the ones whose material the PDFs label as not assessed
-  ("not tested", "FYI", ...), and can suspend or tag them (one Edit > Undo step). The PDFs are read by Docling on the
-  add-on's service, which keeps nothing; each card is checked against the PDFs' passages with SapBERT and MedCPT and
-  must find its answer in them.
+  ("not tested", "FYI", ...), and can suspend or tag them (one Edit > Undo step). The PDFs are read on your
+  computer, text in pictures included (PDF.js and Tesseract OCR, shipped with the add-on, work offline and on older
+  laptops); no PDF or picture leaves the computer. Each card is checked against the PDFs' passages (only that text goes
+  to the add-on's service, which keeps nothing) with SapBERT and MedCPT and must find its answer in them.
 
 ## 0.2.5
 

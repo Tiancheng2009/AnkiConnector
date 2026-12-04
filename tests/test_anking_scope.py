@@ -1,16 +1,17 @@
-"""AIConnector > Filter AnKing subdeck by lectures (anking_scope.py) and the service's Docling endpoint
-(sapbert_server/docling_parse.py, POST /parse):
+"""AIConnector > Filter AnKing subdeck by lectures (anking_scope.py). Lecture PDFs are read on this computer
+(anking_pdf.py; its own tests: tests/test_anking_pdf.py, tests/test_anking_pdf_e2e.py); only text goes to the service:
 
 - "not assessed" labels: in a header they cover the section, alone on a slide the slide, in a sentence the sentence;
   footers repeated on most pages are dropped; chunks keep their heading
 - BM25, the light stemmer, the answer check, rank fusion, coverage and the three verdicts
-- the service: /parse answers with Docling's items (a stand-in parser here; Docling itself needs PyTorch), refuses
-  strangers, non-PDFs and oversize bodies, and says 409 when it has no Docling; Docling's document is turned into items
-  (pictures keep their text, tables come as Markdown)
-- the add-on: a PDF is read once and then taken from the cache; Check scope -> MedCPT -> verdicts, with a note when
-  MedCPT isn't on the service
+- the add-on: a PDF is read on this computer once (a stand-in reader here) and then taken from the cache; a cache from
+  the old cloud reader (version 1) is read again; reader errors and oversize PDFs say why; nothing PDF-shaped is ever
+  sent to the service (it has no /parse any more); Check scope -> MedCPT -> verdicts, with a note when MedCPT isn't on
+  the service
 - the real window (Anki's Qt, no screen) on a real collection: add PDFs, Check scope, the Show filter, editing the
-  not-assessed pages, Suspend and Tag (each one Edit > Undo step)
+  not-assessed pages, Suspend and Tag (each one Edit > Undo step); the cloud busy (80% of its capacity): the busy
+  banner, no verdicts and no BM25-only fallback, also when busy arrives at the first matching request; the banner
+  hides again on the next Check scope
 Needs `pip install anki aqt==<Anki version>` and numpy. Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -47,9 +48,9 @@ sc = sys.modules["claude_anki_mcp.sapbert_client"] if "claude_anki_mcp.sapbert_c
     load("claude_anki_mcp.sapbert_client", "sapbert_client.py")
 af = sys.modules["claude_anki_mcp.anking_finder"]
 srv_app = load("sapbert_app", "sapbert_server/app.py")
-dp = load("docling_parse", "sapbert_server/docling_parse.py")
+ap = load("claude_anki_mcp.anking_pdf", "anking_pdf.py")
 
-# A parsed lecture as the service returns it (the shape Docling gives for slides: every header level 1).
+# A parsed lecture as anking_pdf.items_from_pages gives it (the shape Docling gave for slides: every header level 1).
 FOOT = {"label": "text", "level": 0, "text": "Lecture 4 - Dr Smith"}
 ITEMS = [
     {"page": 1, "label": "section_header", "level": 1, "text": "Lithium"},
@@ -160,93 +161,98 @@ def fake_cross(pairs):   # word overlap as a MedCPT-like logit (-10 .. 15)
     return np.array(out, dtype=np.float32)
 
 
-parsed_pdfs = []
-def fake_parse(data, name):
-    parsed_pdfs.append(name)
+read_calls = []
+def fake_reader(data, progress=None):
+    """Stands in for anking_pdf.read_pdf (the real one, with Qt WebEngine, is tests/test_anking_pdf_e2e.py)."""
+    read_calls.append(data)
+    if progress:
+        progress("page 1 of 5")
     if b"BROKEN" in data:
-        raise RuntimeError("bad xref")
-    return {"model": "stand-in", "pages": 5, "items": ITEMS}
+        raise ap.PdfReadError("Couldn't read the PDF: bad xref")
+    return json.loads(json.dumps(ITEMS))
 
 
-def serve(key="", parse=fake_parse, cross=fake_cross):
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), srv_app.make_handler(fake_embed, key, None, cross, parse))
+served_paths = []
+def serve(key="", cross=fake_cross):
+    Base = srv_app.make_handler(fake_embed, key, None, cross)
+    class H(Base):
+        def do_POST(self):
+            served_paths.append(self.path); return super().do_POST()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
 
 import requests
 http = requests.Session(); http.trust_env = False
-print("== the service's /parse")
+print("== the service only gets text")
 srv, base = serve("k3y")
-pdf = b"%PDF-1.4 fake lecture"
-r = http.post(base + "/parse", data=pdf, headers={"Content-Type": "application/pdf", "Authorization": "Bearer k3y",
-                                                  "X-Filename": "Renal 4.pdf"})
-check("a PDF comes back as Docling's items", r.status_code == 200 and r.json()["items"] == ITEMS and parsed_pdfs[-1] == "Renal 4.pdf")
-check("strangers are refused", http.post(base + "/parse", data=pdf).status_code == 401)
-try:
-    dp.parse(b"<html>not a pdf")
-    check("docling_parse refuses a non-PDF before loading Docling", False)
-except ValueError:
-    check("docling_parse refuses a non-PDF before loading Docling", True)
-r = http.post(base + "/parse", data=b"%PDF BROKEN", headers={"Authorization": "Bearer k3y"})
-check("a PDF Docling can't read is a 422 that echoes nothing back", r.status_code == 422 and "xref" not in r.text)
-big = srv_app.MAX_PDF_BYTES + 1
-r = http.post(base + "/parse", data=b"%PDF" + b"0" * (big - 4), headers={"Authorization": "Bearer k3y"})
-check("an oversize PDF is refused", r.status_code == 413)
-check("/health says it can read PDFs", http.get(base + "/health").json()["parser"] is True)
+r = http.post(base + "/parse", data=b"%PDF-1.4 fake lecture", headers={"Content-Type": "application/pdf",
+                                                                      "Authorization": "Bearer k3y"})
+check("the service has no /parse any more (404): PDFs are read on this computer", r.status_code == 404)
+check("/health says nothing about a PDF parser", "parser" not in http.get(base + "/health").json())
 srv.shutdown()
-srv, base = serve("", parse=None)
-check("a service without Docling answers 409", http.post(base + "/parse", data=pdf).status_code == 409
-      and http.get(base + "/health").json()["parser"] is False)
-srv.shutdown()
-
-print("== Docling's document -> items")
-class L:
-    def __init__(self, v): self.value = v
-class Prov:
-    def __init__(self, p): self.page_no = p
-class Ref:
-    def __init__(self, item): self.item = item
-    def resolve(self, doc): return self.item
-class It:
-    def __init__(self, label, text="", page=1, level=0, children=()):
-        self.label, self.text, self.prov, self.level = L(label), text, [Prov(page)], level
-        self.children = [Ref(c) for c in children]
-    def export_to_markdown(self, doc=None): return "| Drug | Site |\n|---|---|\n| Mannitol | tubule |"
-class Doc:
-    pages = {1: None, 2: None}
-    def iterate_items(self):
-        return [(It("section_header", "Diuretics", 1, 1), 1), (It("text", "Loop   diuretics act", 1), 1),
-                (It("picture", "", 2, children=[It("text", "Na+"), It("text", "K+")]), 1), (It("table", "", 2), 1),
-                (It("picture", "", 2), 1)]
-items = dp.items_from_document(Doc())
-check("labels, pages, levels and text come through; odd glyph codes and extra spaces are cleaned",
-      items[:2] == [{"page": 1, "label": "section_header", "level": 1, "text": "Diuretics"},
-                    {"page": 1, "label": "text", "level": 0, "text": "Loop diuretics act"}])
-check("a picture keeps the text inside it; a table comes as Markdown; an empty picture is left out",
-      items[2]["text"] == "Na+ · K+" and items[3]["text"].startswith("| Drug | Site |") and len(items) == 4)
+check("anking_scope has no way to send a PDF (no post_pdf / parse_url)",
+      not hasattr(s, "post_pdf") and not hasattr(s, "parse_url"))
+scope_src = open(os.path.join(ROOT, "anking_scope.py")).read()
+check("anking_scope.py never mentions /parse or application/pdf", "/parse" not in scope_src
+      and "application/pdf" not in scope_src)
 
 print("== the add-on: reading PDFs and finding evidence")
+served_paths.clear()
 srv, base = serve()
-service = lambda: (base, "")
+pdf = b"%PDF-1.4 fake lecture"
 folder = tempfile.mkdtemp()
+cache = os.path.join(folder, "cache")
 lec = os.path.join(folder, "Renal 4.pdf"); open(lec, "wb").write(pdf)
-n0 = len(parsed_pdfs)
-got = s.read_pdf(lec, service, os.path.join(folder, "cache"))
-again = s.read_pdf(lec, None, os.path.join(folder, "cache"))
-check("a PDF is sent once; the same file is then read from the cache (even offline)",
-      len(parsed_pdfs) == n0 + 1 and again["chunks"] == got["chunks"] and got["labels"] == s.found_labels(ITEMS))
-other = os.path.join(folder, "nope.pdf"); open(other, "wb").write(b"%PDF other")
+progress_seen = []
+got = s.read_pdf(lec, progress_seen.append, cache, reader=fake_reader)
+check("a PDF is read on this computer: the reader gets the file's bytes, progress is passed on",
+      read_calls == [pdf] and progress_seen == ["page 1 of 5"])
+check("the result: name, pages (the last page with an item), items, chunks, labels",
+      got["name"] == "Renal 4.pdf" and got["pages"] == 5 and got["items"] == ITEMS
+      and got["chunks"] == s.chunks_from_items(ITEMS, "Renal 4.pdf") and got["labels"] == s.found_labels(ITEMS))
+def no_reader(data, progress=None):
+    raise AssertionError("read again")
+again = s.read_pdf(lec, None, cache, reader=no_reader)
+check("the same file is then taken from the cache, not read again", again["chunks"] == got["chunks"]
+      and len(read_calls) == 1)
+cached_files = os.listdir(cache)
+cached = json.load(open(os.path.join(cache, cached_files[0])))
+check("the cache is named by the file's SHA-256 and records version 2 and the local reader",
+      cached_files == [hashlib.sha256(pdf).hexdigest() + ".json"] and cached["version"] == s.PARSER_VERSION == 2
+      and "on this computer" in cached["parser"] and "PDF.js" in cached["parser"] and "Tesseract" in cached["parser"])
+cached["version"] = 1
+json.dump(cached, open(os.path.join(cache, cached_files[0]), "w"))
+s.read_pdf(lec, None, cache, reader=fake_reader)
+check("a PDF cached by the old cloud reader (version 1) is read again on this computer", len(read_calls) == 2)
+open(os.path.join(cache, cached_files[0]), "w").write("{not json")
+s.read_pdf(lec, None, cache, reader=fake_reader)
+check("a broken cache file is read again", len(read_calls) == 3)
+broken = os.path.join(folder, "broken.pdf"); open(broken, "wb").write(b"%PDF BROKEN")
 try:
-    s.read_pdf(other, None, os.path.join(folder, "cache"))
-    check("a new PDF with no service says why", False)
-except sc.SapbertError as e:
-    check("a new PDF with no service says why", "isn't set up" in str(e))
+    s.read_pdf(broken, None, cache, reader=fake_reader)
+    check("a PDF the reader can't read raises PdfReadError with the reason", False)
+except ap.PdfReadError as e:
+    check("a PDF the reader can't read raises PdfReadError with the reason", "bad xref" in str(e))
+check("... and nothing is cached for it", hashlib.sha256(b"%PDF BROKEN").hexdigest() + ".json" not in os.listdir(cache))
+check("PDFs up to 200 MB are read (no 40 MB service limit)", s.MAX_PDF_BYTES == 200 * 1024 * 1024)
+old_max = s.MAX_PDF_BYTES
+s.MAX_PDF_BYTES = len(pdf) - 1
 try:
-    s.post_pdf(base + "/missing", "", pdf, "x.pdf")
-    check("an old service without /parse says it needs redeploying", False)
-except sc.SapbertError as e:
-    check("an old service without /parse says it needs redeploying", "redeploying" in str(e))
+    n = len(read_calls)
+    s.read_pdf(lec, None, os.path.join(folder, "cache2"), reader=fake_reader)
+    check("an oversize PDF is refused before it's read, saying why", False)
+except ap.PdfReadError as e:
+    check("an oversize PDF is refused before it's read, saying why", "Renal 4.pdf is over" in str(e)
+          and len(read_calls) == n)
+finally:
+    s.MAX_PDF_BYTES = old_max
+try:
+    s.read_pdf(os.path.join(folder, "missing.pdf"), None, cache, reader=fake_reader)
+    check("a missing file raises OSError (the window shows it)", False)
+except OSError:
+    check("a missing file raises OSError (the window shows it)", True)
 cards = ["Lithium can cause {{c1::nephrogenic diabetes insipidus}}",
          "Lithium in pregnancy causes {{c1::Ebstein anomaly}}",
          "Acetazolamide is used for {{c1::altitude sickness}}",
@@ -260,6 +266,7 @@ def send(body):
 steps = []
 found = s.find_evidence(texts, answers, chunks, send, lambda d, t: steps.append((d, t)))
 verdicts = [s.verdict(e, chunks, {})["verdict"] for e in found["evidence"]]
+check("only /match was ever posted to the service (no PDF)", served_paths and set(served_paths) == {"/match"})
 check("SapBERT ranks BM25's shortlist, then MedCPT reads the top chunks", [("rerank" in b) for b in sent] == [False, True]
       and all("medcpt" in e for e in found["evidence"][0]) and found["note"] == "")
 check("only the chunks the cards need are sent", len(sent[0]["candidates"]) <= len(chunks))
@@ -299,6 +306,8 @@ af._sapbert_service = lambda: (lambda: (base, ""))
 s.cache_dir = lambda: os.path.join(tmp, "scope_cache")
 lec2 = os.path.join(tmp, "Renal 4.pdf"); open(lec2, "wb").write(b"%PDF window")
 s.choose_pdfs = lambda: [lec2]
+window_reads = []
+ap.read_pdf = lambda data, progress=None: (window_reads.append(data), fake_reader(data, progress))[1]
 confirms = []
 s.ask_confirm = lambda text: (confirms.append(text), True)[1]
 
@@ -314,6 +323,7 @@ def drive():
         buttons = {b.text(): b for b in d.findChildren(QPushButton)}
         box = next(b for b in d.findChildren(QComboBox) if b.objectName() != "show_box")
         seen["title"] = d.windowTitle()
+        seen["mode"] = " ".join(l.text() for l in d.findChildren(QLabel))
         seen["decks"] = [box.itemText(i) for i in range(box.count())]
         box.setCurrentIndex(box.findText("AnKing Step Deck::Renal::Pharm"))
         labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel))
@@ -369,6 +379,10 @@ check("only AnKing decks and their subdecks are offered", "My own deck" not in s
       and "AnKing Step Deck::Renal::Pharm" in seen.get("decks", []))
 check("the subdeck's note count is shown", seen.get("count"))
 check("Check scope with no PDF asks for one", seen.get("needs_pdf"))
+check("the window says PDFs are read on this computer and only text goes to the service",
+      "read on this computer" in seen.get("mode", "") and "only text" in seen.get("mode", "")
+      and "Docling" not in seen.get("mode", ""))
+check("Add PDFs reads the PDF on this computer (anking_pdf.read_pdf)", window_reads == [b"%PDF window"])
 check("the PDF list shows pages and the labels found", seen.get("pdf_row", [""])[0] == "Renal 4.pdf"
       and seen["pdf_row"][1] == "5" and "p.3 section" in seen["pdf_row"][2] and seen["pdf_row"][3] == "")
 check("the headline counts the verdicts", "out of scope" in seen.get("headline", ""))
@@ -395,17 +409,110 @@ check("a stricter cutoff puts more cards out of scope", "out of scope" in seen.g
 check("no errors inside the window", not slot_errors)
 srv.shutdown()
 
+print("== the window: the cloud is busy (80% of its capacity)")
+class MidRunBusy(srv_app.Load):
+    """Says it isn't busy when asked, then refuses the run's first request: busy arriving between the question and
+    the SapBERT stage (find_evidence must pass SapbertBusy up, not fall back to BM25)."""
+    def status(self):
+        return {"busy": False, "load": self.snapshot()}
+    def start(self, job):
+        return None
+scope_load = srv_app.Load(memory_limit_mb=1, memory=lambda: 0)
+def serve_load(load_):
+    Base = srv_app.make_handler(fake_embed, "", None, fake_cross, load=load_)
+    class H(Base):
+        def do_POST(self):
+            served_paths.append(self.path); return super().do_POST()
+    srv_ = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv_.serve_forever, daemon=True).start()
+    return srv_, f"http://127.0.0.1:{srv_.server_address[1]}"
+busy_srv, busy_base = serve_load(scope_load)
+mid_srv, mid_base = serve_load(MidRunBusy(memory_limit_mb=1, memory=lambda: 0))
+target = {"base": busy_base}
+af._sapbert_service = lambda: (lambda: (target["base"], ""))
+for i in range(scope_load.busy_at):                      # other people checking right now
+    scope_load.jobs[f"job:someone-{i}"] = scope_load.clock()
+bseen = {}
+def drive_busy():
+    d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+    try:
+        buttons = {b.text(): b for b in d.findChildren(QPushButton)}
+        box = next(b for b in d.findChildren(QComboBox) if b.objectName() != "show_box")
+        box.setCurrentIndex(box.findText("AnKing Step Deck::Renal::Pharm"))
+        labels = lambda: " ".join(l.text() for l in d.findChildren(QLabel) if l.isVisible())
+        banner = d.findChild(QLabel, "busy_banner")
+        table = d.findChild(QTableWidget, "results")
+        pdfs = d.findChild(QTableWidget, "pdf_table")
+        bseen["banner_text"] = banner.text() if banner else None
+        bseen["hidden_at_start"] = banner is not None and banner.isHidden()
+        buttons["Add PDFs..."].click()
+        pump(lambda: pdfs.rowCount() == 1 and buttons["Check scope"].isEnabled())
+        def check_scope(until):
+            n = len(served_paths)
+            buttons["Check scope"].click()
+            pump(lambda: buttons["Check scope"].isEnabled() and until())
+            return len(served_paths) - n
+        bseen["requests"] = check_scope(lambda: banner.isVisible())
+        bseen["shown"] = banner.isVisible()
+        bseen["headline"] = labels()
+        bseen["rows"] = table.rowCount()
+        bseen["suspend"] = buttons["Suspend ticked"].isEnabled()
+        target["base"] = mid_base                       # asked: not busy; the first matching request: busy
+        banner.hide()
+        bseen["mid_requests"] = check_scope(lambda: banner.isVisible())
+        bseen["mid_shown"] = banner.isVisible()
+        bseen["mid_headline"] = labels()
+        bseen["mid_rows"] = table.rowCount()
+        target["base"] = busy_base
+        for j in [j for j in scope_load.jobs if j.startswith("job:someone-")]:
+            scope_load.jobs.pop(j)                       # the others are done
+        check_scope(lambda: buttons["Suspend ticked"].isEnabled())
+        bseen["after_hidden"] = banner.isHidden()
+        bseen["after_rows"] = table.rowCount()
+        bseen["after_headline"] = labels()
+    finally:
+        d.accept()
+slot_errors.clear()
+QTimer.singleShot(50, drive_busy)
+s.show_window()
+check("the busy banner (objectName busy_banner) has the finder's busy text and starts hidden",
+      bseen.get("banner_text") == af.banner("busy")[0] and bseen.get("hidden_at_start"))
+check("busy: Check scope shows the busy banner", bseen.get("shown"))
+check("... the headline says to click Check scope again in a few minutes",
+      "The cloud is busy right now. Click Check scope again in a few minutes." in bseen.get("headline", ""))
+check("... only the 'are you busy?' question was sent, and no verdicts are shown (no BM25-only fallback)",
+      bseen.get("requests") == 1 and bseen.get("rows") == 0 and not bseen.get("suspend")
+      and "BM25 only" not in bseen.get("headline", ""))
+check("busy at the first matching request (after 'not busy'): the busy banner too, not a BM25-only result",
+      bseen.get("mid_shown") and bseen.get("mid_requests") == 2 and bseen.get("mid_rows") == 0
+      and "The cloud is busy right now." in bseen.get("mid_headline", "") and "BM25 only" not in bseen.get("mid_headline", ""))
+check("once the others are done: Check scope hides the banner and gives verdicts",
+      bseen.get("after_hidden") and bseen.get("after_rows", 0) > 0 and "out of scope" in bseen.get("after_headline", ""))
+check("no errors inside the window when busy", not slot_errors)
+busy_srv.shutdown(); mid_srv.shutdown()
+
 print("== the menu and the release")
 setup_src = open(os.path.join(ROOT, "setup.py")).read()
 check("the AIConnector menu has the item", "Filter AnKing subdeck by lectures..." in setup_src
       and "anking_scope.show_window()" in setup_src)
 pkg_src = open(os.path.join(ROOT, "scripts", "package.py")).read()
 check("the release includes anking_scope.py", '"anking_scope.py"' in pkg_src)
-docker = open(os.path.join(ROOT, "sapbert_server", "Dockerfile")).read()
-check("the service image has Docling, CPU-only PyTorch and its models, offline",
-      "docling==" in docker and "whl/cpu" in docker and "docling_parse.py" in docker and "HF_HUB_OFFLINE=1" in docker)
+check("the release includes the PDF reader: anking_pdf.py, pdf_read.html and every pdf_bundle/ file",
+      all(f'"{f}"' in pkg_src for f in ["anking_pdf.py", "pdf_read.html", "pdf_bundle/NOTICE.txt"]
+          + [f"pdf_bundle/{n}" for n in ap.BUNDLE]))
+match_runtime = open(os.path.join(ROOT, "sapbert_server", "Dockerfile")).read().split("\nFROM ")[-1]
+check("the matching image doesn't carry Docling or torch at runtime",
+      "docling" not in match_runtime.lower() and "torch" not in match_runtime)
+check("no Docling image or parser in sapbert_server any more",
+      not os.path.exists(os.path.join(ROOT, "sapbert_server", "Dockerfile.docling"))
+      and not os.path.exists(os.path.join(ROOT, "sapbert_server", "docling_parse.py")))
+wrangler = open(os.path.join(ROOT, "sapbert_server", "wrangler.toml")).read()
+worker = open(os.path.join(ROOT, "sapbert_server", "worker", "index.js")).read()
+check("no container reads PDFs: no Docling image, binding or /parse route",
+      "Dockerfile.docling" not in wrangler and "DOCLING" not in worker and "/parse" not in worker)
 relay = open(os.path.join(ROOT, "relay", "src", "index.js")).read()
-check("the relay passes PDFs on to /parse", '"/agent/sapbert/parse"' in relay and "PARSE_MAX_BODY" in relay)
+check("the relay has no PDF route (/agent/sapbert/parse, PARSE_*)", "/agent/sapbert/parse" not in relay
+      and "PARSE_" not in relay and "application/pdf" not in relay)
 
 col.close()
 print(f"\n{ok} passed, {fail} failed")

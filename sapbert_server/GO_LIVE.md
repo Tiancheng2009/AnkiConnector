@@ -19,10 +19,13 @@ Ask Claude: "merge the SapBERT branch into main" (it needs your OK to push to `m
    (Claude can start it too, with the GitHub tools.)
 2. It takes roughly 15 to 30 minutes the first time. It:
    - makes a new random key, stored only on Cloudflare (nothing to add in GitHub settings);
-   - builds the image (PyTorch + SapBERT + the AnKing index), deploys it and checks the live service: refuses
-     without the key, reports the index, and matches a known card above 0.85;
-   - stores the service address and key as the relay's secrets (`SAPBERT_URL`, `SAPBERT_KEY`; relay deploys keep
-     them), then registers a test install and matches a card through the relay.
+   - builds the image (PyTorch + SapBERT + the AnKing index) and deploys it;
+   - right away stores the service address and new key as the relay's secrets (`SAPBERT_URL`, `SAPBERT_KEY`; relay
+     deploys keep them), so add-ons are cut off for seconds only;
+   - waits until the container runs this commit's image (Cloudflare can take 15+ minutes to switch) and checks it:
+     refuses without the key, reports the index, the reranker and the CPUs;
+   - registers a test install, matches a known card above 0.85 through the relay (up to 10 minutes while the
+     relay's new key spreads) and asks the busy question.
 3. Green = SapBERT is live for any add-on with `"sapbert_url": "relay"`. Running it again later rotates the key.
 
 If it fails, open the red step:
@@ -61,8 +64,9 @@ matching with nothing to set up.
   > delete `SAPBERT_URL`. The add-on then says it isn't switched on; nothing else changes. Run Deploy SapBERT to
   switch it back on.
 - Stop all container cost: Cloudflare > Workers & Pages > `aiconnector-sapbert` > Settings > **Delete**.
-- The container sleeps after 10 idle minutes (`worker/index.js`, `sleepAfter`). The size is `standard-2`
-  (`wrangler.toml`, `instance_type`): `standard-3` is about twice as fast and costs more.
+- The container sleeps after 10 idle minutes (`worker/index.js`, `sleepAfter`). It runs on 1 vCPU / 3 GiB
+  (`wrangler.toml`, `instance_type`; README.md > "Cost and size"). Lecture PDFs are read on the user's computer. Matching on 2 vCPUs (`memory_mib = 6144` and `THREADS=2` in `Dockerfile`) is about twice
+  as fast and costs about what the old `standard-2` did.
 - Each install can make 400 requests a day (about 20,000 cards: each 100 cards take one search and one rerank
   request): `SAPBERT_PER_DAY` in `relay/src/index.js`.
 
@@ -73,4 +77,4 @@ answers rerank requests with 409; the add-on then uses a SapBERT-only match chan
 checked with MedCPT". To switch it on, run **Actions** > **Deploy SapBERT** > **Run workflow** again, from the branch
 that has the reranker (`main` once it's merged). The image build exports MedCPT too (a few minutes longer), and the
 check step now also confirms the reranker answers. Nothing changes in the add-on or the relay. Matching takes longer
-with it (~0.2 s per card on `standard-2`; `standard-3` halves that).
+with it (~0.2 s per card on 1 vCPU; 2 vCPUs halve that).

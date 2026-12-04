@@ -39,7 +39,12 @@ def tests_ran(run):
     """A run counts only if its test job ran (scheduled runs can skip it and still say success)."""
     jobs = get(f"/actions/runs/{run['id']}/jobs").get("jobs", [])
     test = [j for j in jobs if is_test_job(j)]
-    return any(j.get("conclusion") != "skipped" for j in test), jobs
+    if any(j.get("conclusion") != "skipped" for j in test):
+        return True, jobs
+    # A push whose changes need no suite: the select job ran and the test job was skipped on purpose. That push is
+    # done (nothing to test), unlike a scheduled run that skipped because it wasn't 04:00 in Chicago.
+    return run.get("event") == "push" and any(j["name"] == "select" and j.get("conclusion") == "success"
+                                              for j in jobs), jobs
 
 
 def is_test_job(job, ref=None):
