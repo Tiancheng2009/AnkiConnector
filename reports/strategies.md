@@ -168,6 +168,7 @@ the name each tool reports back and whether it found the same object Anki would.
   - 2026-11-27: Roll Call of Twins -> nothing.
   - 2026-11-29: Note Type Name Twins at the Delete Desk -> nothing ("GRÖSSE karte" finds/deletes "Größe Karte" like Anki; a trailing space is a clear "not found").
   - 2026-12-02: The Pen Pal With Bad Handwriting (with C26) -> nothing (twins plus a None/list/dict deck are refused whole).
+  - 2026-12-04: Café Card Look-Alike Contest -> found `find_duplicates` field "GRÖSSE"/"grösse" for "Größe" crashed with a bare KeyError (Anki's search folds ß, its `find_dupes` uses lower()), fix `4eafb38`.
 
 ### S10. One bad apple in a batch (was C7, new 2026-11-12)
 Give a batch or multi-part call one invalid item after valid ones (an unknown id, a missing template/field after a
@@ -375,6 +376,18 @@ demand a one-way full sync at the next AnkiWeb sync: the tool should have asked 
 ### S27. Grep the error text (was C29, moved 2026-12-02)
 See C29 below. Found: 2026-12-01: Negative Position Parade -> `cards_reposition`/`get_due_cards` bare "Value out of range", fix `df15a8a`.
 
+### S28. Raw-int ceiling (was C23, moved 2026-12-04)
+See C23 below. Found: 2026-12-04: The Thirty-One-Digit Shelf Label -> a deck or note type id beyond 64 bits (10**30,
+2**64, as a number or digit-only text) gave Anki's bare "Value out of range" in 9 deck/note type tools, fix `bf913a8`
+(now looked up as a name only). Apply it to *id and name* arguments too, not only limits.
+
+### S29. Refusals name only the tool's own arguments (was C32, new 2026-12-04, found on its first try)
+Call each tool with `{}`, then each argument empty (`[]`, `""`, `{}`), and read every refusal: an argument name in the
+message that the tool's schema doesn't have (shared helpers saying "or a query") sends the assistant on a retry that
+can't work.
+- How to apply: collect every property name across all tools; flag a message that names one missing from this tool's schema (ignore plain English words like "deck").
+- Found: 2026-12-04: Empty Wallet, Borrowed Badge -> `change_note_type` note_ids [] said "Pass note_ids or a non-empty query" (it has no query), fix `4fb3da0`. All other tools' empty-argument refusals name real arguments.
+
 ## Candidate strategies (being tried; not yet proven)
 
 Move a candidate to "Proven" when it finds a real bug. Record each day it was tried, even when it found nothing.
@@ -487,6 +500,7 @@ Give every integer argument a value beyond 64 bits (10**30, 2**63): it ends up i
 - How to apply: loop over all tools with `{param: 10**30}` (limits, days, offsets) and list every error that is not a ToolError.
 - Tried: 2026-11-26: Giant Calendar Window -> found `study_stats` days and `review_history` limit crashed raw; fixed by clamping. `get_due_cards`/`cards_flag`/`cards_reposition` still give Anki's "Value out of range" (left).
   - 2026-11-28: Odometer Between Writes -> nothing new (same leftovers: Anki's "Value out of range").
+  - 2026-12-04: The Thirty-One-Digit Shelf Label -> found ids beyond 64 bits in deck/note type arguments, fix `bf913a8`. Moved to Proven as S28. (`cards_edit` set due 10**30 still gives Anki's error: raw tool, "written as given"; left.)
 
 ### C24. Case folding that differs from lower() (new 2026-11-27) -> moved to Proven as S23 on its first try.
 - Tried: 2026-11-27: Straße and STRASSE at the Deck Desk -> found `list_decks` filter, fix `76cf303`.
@@ -526,6 +540,21 @@ field values, tags, deck names and `find_replace` replacements, then read the ra
 keep its field count, and Check Database must find nothing.
 - How to apply: write with each tool, `col.db.scalar("select flds from notes where id=?")`, count `\x1f`; run `col.fix_integrity()`.
 - Tried: 2026-12-02: The Separator Smuggler -> nothing (Anki strips U+001F from fields, tags and deck names itself).
+  - 2026-12-04: Control Characters in the Postbag (with S15) -> nothing (U+001F/NUL in fields, tags, deck names and `find_replace` replacements are stripped; every note keeps 2 fields; Check Database clean. Anki keeps U+001F in note type/field names: left).
+
+### C31. Schema versus handler (new 2026-12-04)
+Compare each tool's declared `properties` with the argument keys its handler actually reads (`a["x"]`, `a.get("x")`,
+helpers like `_card_ids`/`_page`): a declared argument nobody reads is a promise silently ignored; a read key that isn't
+declared is a feature no client can find.
+- How to apply: `inspect.getsource(t.fn)` for every tool, regex the `a[...]`/`a.get(...)` keys, diff with the schema.
+- Tried: 2026-12-04: (sweep for Empty Wallet, Borrowed Badge) -> nothing (all 60+ tools read exactly what they declare).
+
+### C32. Refusals name only the tool's own arguments (new 2026-12-04) -> moved to Proven as S29 on its first try.
+
+### 2026-12-04 log of the other picks
+- S22+C5 The Ledger That Watches the Neighbours: nothing (18 writes, one undo step each, only the named rows change). S1+S19 Stopwatch Between the Pen and the Eraser and S1+S2 Peeking Through Backslashed Keyholes: nothing (18 reads with fractional/huge knobs and `Hall_* "q"\b` names keep undo and rows).
+- C16+S23 Straße Family Reunion: nothing new (STRASSE reaches the Straße tree in due/options/preset/rename/list_decks; `rename_tag`/`list_tags` "STRASSE" don't fold ß: Anki's own, left). S24+C20 Empty Wallet, Borrowed Badge: see S29. S16 Refusals at the Repair Shop: nothing (10 refusals keep undo).
+- S25+S22 The Write That Fell Into the Gap: nothing (the relay resends only GET/HEAD; a POST in flight gets a quick 503, `tests/test_remote.py` covers it).
 
 ### 2026-12-01 log of the other picks
 - S21 Twin Swap Meet: nothing (Anki's own "+" suffix, see false alarms). C2 Haunted Card Séance and Cram the Leech: nothing (answering a suspended/buried card revives it: Anki's own). C5+S9 Cloze Siblings' Quarrel: nothing.
@@ -579,6 +608,8 @@ keep its field count, and Check Database must find nothing.
 - 2026-12-01: `filtered_deck_action` takes `deck`, not `name`; `get_cards` returns a plain list; `update_note_type` `templates: [{"name": 5}]` asks for the full-sync confirmation before checking the name (left). Daily tests "failed" because GitHub refused to start the job (billing), not code.
 
 - 2026-12-02: `cards_forget` on a suspended card makes it a plain new card (Anki's own `schedule_cards_as_new`). A raw `col.db.execute` in a test clears Anki's undo history: make a fresh probe write after it. Daily tests run 46834272607 "failed" only in `test (beta-dev)`; main's own job passed. Local `test_site_check` skips when Playwright isn't installed for python3.13.
+
+- 2026-12-04: `find_replace` takes `search`/`replacement`, `store_media` `data_base64`, `note_type_fields` `name`: a raw KeyError for a wrong key is a missing required argument (client error). `add_notes` refuses a second identical note in the same call as a duplicate (by design). A deck created by an earlier step with a digit-only name is then found by that name, also when given as a number.
 
 ## How to update this file (each daily run)
 
