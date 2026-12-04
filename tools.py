@@ -915,6 +915,8 @@ def find_replace(col, a):
       required=("note_ids", "new_note_type"), destructive=True)
 def change_note_type(col, a):
     _require_full_sync_ok(a, "changing the note type of notes")
+    if not a["note_ids"]:   # _note_ids would say "Pass note_ids or a non-empty query", but this tool has no query
+        raise ToolError("Pass at least one note id in note_ids. Nothing was changed.")
     nids = _note_ids(col, {"note_ids": a["note_ids"]})
     _require_one_note_type(col, nids)
     old = col.get_note(nids[0]).note_type()

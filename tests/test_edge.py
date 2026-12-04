@@ -156,6 +156,7 @@ check("delete_notes with an unknown note id refused", lambda: call("delete_notes
 check("known note not deleted by the refused call", lambda: (n_count() == total) or 1/0)
 check("add_tags with an unknown note id refused", lambda: call("add_tags", {"note_ids": [e1.id, _gh.id], "tags": ["x"]}), "Note not found")
 check("change_note_type with an unknown note id: clear error", lambda: call("change_note_type", {"note_ids": [_gh.id], "new_note_type": "Basic", "confirm_full_sync": True}), "Note not found")
+check("change_note_type with note_ids [] asks for a note id, not for a 'query' it doesn't take", lambda: call("change_note_type", {"note_ids": [], "new_note_type": "Basic", "confirm_full_sync": True}), "Pass at least one note id in note_ids")
 check("a card id given twice counts once", lambda: call("cards_flag", {"card_ids": [e1c, str(e1c)], "flag": 0})["cards"] == 1 or 1/0)
 
 print("== decks")
