@@ -400,6 +400,12 @@ def _note_ids(col, a: dict) -> list[int]:
     raise ToolError("Pass note_ids or a non-empty query.")
 
 
+def _fits_id(n: int) -> bool:
+    """Anki's ids are signed 64-bit: a longer number (a deck named "10000000000000000000000") fails inside Anki
+    with a bare "Value out of range", so it can't be an id."""
+    return -2**63 <= n < 2**63
+
+
 def _deck_id(col, deck: Any, create: bool = False) -> int:
     if deck is None or deck == "":
         raise ToolError("A deck name or id is required.")
@@ -414,7 +420,7 @@ def _deck_id(col, deck: Any, create: bool = False) -> int:
     # An id as text, maybe with stray spaces (" 1700000000000" would otherwise create a deck named after it). Only
     # ASCII digits: int("１") is 1, the Default deck.
     if isinstance(deck, int) or (isinstance(deck, str) and deck.strip().isascii() and deck.strip().isdigit()):
-        if col.decks.get(int(deck), default=False):
+        if _fits_id(int(deck)) and col.decks.get(int(deck), default=False):
             return int(deck)
     did = col.decks.id_for_name(str(deck))
     if did:
@@ -443,7 +449,7 @@ def _notetype(col, name: Any) -> dict:
         name = int(name)
     # An id as a number or text, maybe with stray spaces, as the deck tools take it (only ASCII digits).
     if isinstance(name, int) or (isinstance(name, str) and name.strip().isascii() and name.strip().isdigit()):
-        m = col.models.get(int(name))
+        m = col.models.get(int(name)) if _fits_id(int(name)) else None
     if m is None:
         m = col.models.by_name(unicodedata.normalize("NFC", str(name)))   # Anki stores names in NFC
     if m is None:
