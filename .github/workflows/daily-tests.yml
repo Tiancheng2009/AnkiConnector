@@ -196,6 +196,7 @@ jobs:
                       test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
                       test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:best_score \
                       test_anking_in_target:anking_finder:notes_in_target \
+                      test_anking_keep:anking_finder:KEEP_COLUMN \
                       test_anking_feedback:anking_finder:anking_feedback \
                       test_anking_scope:anking_scope \
                       test_anking_pdf:anking_pdf test_anking_pdf_e2e:anking_pdf \

@@ -65,7 +65,7 @@ check("cards outside the picked deck are left out", split_out not in plan["suspe
       and not set(cids(elsewhere)) & set(plan["suspend"] + plan["unsuspend"]))
 check("planning changes nothing", queues() == start)
 check("a card in the picked deck whose note wasn't matched at all is still unsuspended (the deck is reset first)",
-      af.plan_suspend(col, ["Pharm"], [], set()) == {"suspend": [], "unsuspend": sorted(cids(matched_susp) + cids(unmatched_susp))})
+      af.plan_suspend(col, ["Pharm"], [], set()) == {"suspend": [], "unsuspend": sorted(cids(matched_susp) + cids(unmatched_susp)), "kept": []})
 check("... and one only counts as matched if it was part of the match",
       af.plan_suspend(col, ["Pharm"], [], hits)["suspend"] == [])
 
@@ -154,6 +154,97 @@ check("your cards with nothing moving to the subdeck are unsuspended (stay unsus
 af.add_ticked(col, plan_n, [boxes[a_side.id]])                     # ticking the side match moves it after all
 check("ticking a match in another subdeck makes it count",
       af.matched_after_move(col, plan_n, anking, "Neuro", picks) == {m_move.id, m_there.id, m_side.id})
+
+print("== Keep unsuspended: a matched note of yours you ticked is treated like an unmatched one")
+keep = {matched.id, matched_susp.id}
+kstart = queues()
+kp = af.plan_suspend(col, ["Pharm"], mine, hits, keep=keep)
+check("a kept matched note is never suspended (only the other matched card is)",
+      sorted(kp["suspend"]) == [split.cards()[0].id])
+check("a kept matched note that is suspended now is unsuspended, with the unmatched ones",
+      sorted(kp["unsuspend"]) == sorted(cids(matched_susp) + cids(unmatched_susp)))
+check("every card of a kept matched note is listed under kept (changing or not)",
+      sorted(kp["kept"]) == sorted(cids(matched) + cids(matched_susp)))
+check("no keep: the plan is as before, with an empty kept list",
+      af.plan_suspend(col, ["Pharm"], mine, hits) == {**plan, "kept": []})
+check("keeping a note that has no match changes nothing (it is unsuspended anyway, not listed as kept)",
+      af.plan_suspend(col, ["Pharm"], mine, hits, keep=[unmatched_susp.id, unmatched_free.id]) == {**plan, "kept": []})
+check("keeping a matched note outside the picked deck changes nothing", af.plan_suspend(
+      col, ["Pharm"], mine, hits, keep=[elsewhere.id]) == {**plan, "kept": []})
+check("keep may be a list of ids", af.plan_suspend(col, ["Pharm"], mine, hits, keep=list(keep)) == kp)
+check("planning with keep changes nothing", queues() == kstart)
+
+print("== Keep unsuspended: the confirmation and the result say so")
+kfull = af.plan_move(col, "Pharm", ["AnKing Step Deck"], [ank.id]); kfull.update(kp)
+ktext = af.move_text(kfull)
+check("asks to keep the kept cards unsuspended, and doesn't count them as unmatched",
+      "Also suspend 1 matched card of yours, unsuspend 2 unmatched cards of yours and keep 3 matched cards of yours "
+      "unsuspended (Keep unsuspended)." in ktext)
+konly = {"move": {}, "already": [], "filtered": [], "existing": [], **kp}
+check("with nothing to move, the question starts with the suspensions",
+      af.move_text(konly).startswith("Suspend 1 matched card of yours, unsuspend 2 unmatched cards of yours and keep 3"))
+check("only kept cards (nothing else changes): just the keep part, singular",
+      af._suspend_note({"suspend": [], "unsuspend": [], "kept": [1]}) ==
+      ["Also keep 1 matched card of yours unsuspended (Keep unsuspended)."])
+check("... asked on its own", af._suspend_note({"suspend": [], "unsuspend": [], "kept": [1, 2]}, ask=True) ==
+      ["Keep 2 matched cards of yours unsuspended (Keep unsuspended)?"])
+check("two parts still read 'X and Y'", af._suspend_note({"suspend": [5], "unsuspend": [6], "kept": []}) ==
+      ["Also suspend 1 matched card of yours and unsuspend 1 unmatched card of yours."])
+check("a kept card being unsuspended counts only under keep",
+      af._suspend_note({"suspend": [], "unsuspend": [7], "kept": [7]}, done=True) ==
+      ["Kept 1 matched card of yours unsuspended (Keep unsuspended)."])
+check("no kept key (an older plan) still works", af._suspend_note({"suspend": [1], "unsuspend": []}) ==
+      ["Also suspend 1 matched card of yours."])
+check("nothing at all: no text", af._suspend_note({"suspend": [], "unsuspend": [], "kept": []}) == [])
+
+print("== Keep unsuspended: Move to subdeck leaves kept cards unsuspended, and it can be reverted")
+before = queues()
+moved = af.move_and_remember(col, kfull)
+after = queues()
+check("the kept notes' cards are all unsuspended (the suspended one too)",
+      all(after[c] >= 0 for c in cids(matched) + cids(matched_susp)))
+check("the other matched card is suspended", after[split.cards()[0].id] == -1)
+check("unmatched suspended cards are unsuspended", all(after[c] >= 0 for c in cids(unmatched_susp)))
+kdone = af.done_text(moved, kfull)
+check("done text says the kept cards were kept unsuspended",
+      "Suspended 1 matched card of yours, unsuspended 2 unmatched cards of yours and kept 3 matched cards of yours "
+      "unsuspended (Keep unsuspended)." in kdone)
+asked.clear(); shown.clear()
+af.ask_move = lambda text: (asked.append(text), True)[1]
+af.revert_last_move()
+af.ask_move = None
+check("revert suspends the kept card again that the move unsuspended", queues() == before
+      and all(queues()[c] == -1 for c in cids(matched_susp)))
+
+print("== Keep unsuspended ticks are saved per collection")
+af.KEEP_FILE = os.path.join(tempfile.mkdtemp(), "user_files", "anking_keep_unsuspended.json")
+check("nothing saved yet: nothing kept", af.load_keep(col) == set())
+af.save_keep(col, {matched.id, matched_susp.id})
+check("save_keep makes the folder and the file", os.path.isfile(af.KEEP_FILE))
+check("load_keep reads them back", af.load_keep(col) == {matched.id, matched_susp.id})
+import json
+saved = json.load(open(af.KEEP_FILE))
+check("keyed by the collection's full path, note ids only (sorted)",
+      saved == {os.path.abspath(col.path): sorted([matched.id, matched_susp.id])})
+other_col = types.SimpleNamespace(path=os.path.join(tempfile.mkdtemp(), "other.anki2"))
+check("another collection has no ticks", af.load_keep(other_col) == set())
+af.save_keep(other_col, [42])
+check("saving another collection's ticks keeps this one's", af.load_keep(col) == {matched.id, matched_susp.id}
+      and af.load_keep(other_col) == {42})
+af.save_keep(col, set())
+check("unticking all saves an empty list (and leaves the other collection)",
+      af.load_keep(col) == set() and af.load_keep(other_col) == {42})
+check("no temporary file is left behind", not os.path.exists(af.KEEP_FILE + ".tmp"))
+check("an explicit path is used instead of KEEP_FILE", (af.save_keep(col, [7], path=af.KEEP_FILE + ".x"),
+      af.load_keep(col, path=af.KEEP_FILE + ".x"))[1] == {7} and af.load_keep(col) == set())
+open(af.KEEP_FILE, "w").write("not json")
+check("an unreadable file counts as nothing kept", af.load_keep(col) == set())
+af.save_keep(col, [9])
+check("... and saving over it starts afresh", af.load_keep(col) == {9})
+open(af.KEEP_FILE, "w").write("[1, 2]")
+check("a file that isn't a mapping counts as nothing kept", af.load_keep(col) == set())
+af.save_keep(col, [3])
+check("... and saving over it replaces it", json.load(open(af.KEEP_FILE)) == {os.path.abspath(col.path): [3]})
 
 col.close()
 print(f"\n{ok} passed, {fail} failed")

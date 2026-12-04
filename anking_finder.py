@@ -41,6 +41,9 @@ it is unsuspended, then a card of yours with a matching AnKing card that ends up
 this click, after your ticks, or already there) is suspended, since AnKing covers it. Every other card (no match, all
 its matches unticked or unable to move, or not part of the match at all) ends up unsuspended, so you study it yourself. Only cards in the picked deck change, only cards whose state differs are
 touched, and unsuspending never releases a buried card.
+To keep studying one of your notes even though it has a match, tick its "Keep unsuspended" box (on the note's first
+row): Move to subdeck then leaves its cards unsuspended (and unsuspends them if they are suspended). The ticks are
+remembered per collection (note ids only, user_files/anking_keep_unsuspended.json) for later moves until unticked.
 Before moving it saves which deck each of those cards is in, and which of your cards it suspends or unsuspends (ids only, one small file in user_files that the next move
 replaces), so AIConnector > Revert last AnKing subdeck move can put the most recent move back even after other edits.
 
@@ -485,6 +488,7 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
 COLUMNS = ["Your card", "Best AnKing match", "Score", "Concept match", "System"]
 MOVE_COLUMN = "Move to subdeck"   # extra column: a checkbox on every row whose match has cards that can move
 LOCK_COLUMN = "Lock"              # extra column: an empty checkbox on the rows of an AnKing note shared by 2+ of yours
+KEEP_COLUMN = "Keep unsuspended"  # extra column: a checkbox on the first row of each of your notes that has a match
 COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
     "Your card": "One of your notes. A blank cell is another AnKing match for the note above.",
     "Best AnKing match": "The AnKing note that seems to test the same fact.",
@@ -496,9 +500,12 @@ COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
                  "Unticked: it stays where it is.",
     LOCK_COLUMN: "Only for an AnKing note that matches 2 or more of your notes. Ticked: its Move to subdeck box is "
                  "ticked and stays ticked on every row, so it can't be unticked by mistake. Untick Lock to change it.",
+    KEEP_COLUMN: "Ticked: Move to subdeck leaves this note of yours unsuspended even though it has a matching AnKing "
+                 "card, so you keep studying it. Remembered for later moves until you untick it.",
 }
 LOCK_TIP = "This AnKing note matches {n} of your notes. Tick to keep its Move to subdeck box ticked on every row."
 LOCKED_MOVE_TIP = "Locked: this AnKing note matches {n} of your notes. Untick Lock to untick it."
+KEEP_TIP = "Tick to keep this note of yours unsuspended, even with a matching AnKing card."
 
 
 def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
@@ -682,16 +689,20 @@ def matched_after_move(col: Any, plan: dict, anking: list[str], source_deck: str
     return {int(mine) for mine, ns in picks.items() if any(int(n) in landed for n in ns)}
 
 
-def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[int] | list[int]) -> dict:
+def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[int] | list[int],
+                 keep: set[int] | list[int] = ()) -> dict:
     """For your own deck(s): which cards Move to subdeck suspends and which it unsuspends, without changing anything.
     It resets the deck from the match: first every card in the given decks (and their subdecks) is unsuspended, then
     the cards of your matched notes (in note_ids and in matched) are suspended. Only the net change is listed:
     {"suspend": [matched card ids not suspended yet], "unsuspend": [every other card id suspended now]}. A card of a
-    note that wasn't matched at all (say, added after Find matches) is unsuspended too."""
+    note that wasn't matched at all (say, added after Find matches) is unsuspended too. A matched note in keep (ticked
+    in the Keep unsuspended column) is treated like an unmatched one: never suspended, unsuspended if it is now; its
+    card ids are also listed under "kept" (whether or not they change)."""
     from anki.collection import SearchNode
 
-    out: dict[str, list[int]] = {"suspend": [], "unsuspend": []}
+    out: dict[str, list[int]] = {"suspend": [], "unsuspend": [], "kept": []}
     wanted = {int(n) for n in note_ids}
+    keep = {int(n) for n in keep}
     matched = {int(n) for n in matched}
     cids: set[int] = set()
     for deck in dict.fromkeys(d for d in decks if d):
@@ -700,12 +711,51 @@ def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[i
     for start in range(0, len(ordered), 500):
         chunk = ",".join(map(str, ordered[start:start + 500]))
         for cid, nid, queue in col.db.all(f"select id, nid, queue from cards where id in ({chunk}) order by id"):
-            if int(nid) in wanted and int(nid) in matched:
+            if int(nid) in wanted and int(nid) in matched and int(nid) in keep:
+                out["kept"].append(int(cid))
+                if queue == -1:
+                    out["unsuspend"].append(int(cid))
+            elif int(nid) in wanted and int(nid) in matched:
                 if queue != -1:
                     out["suspend"].append(int(cid))
             elif queue == -1:
                 out["unsuspend"].append(int(cid))
     return out
+
+
+KEEP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_files", "anking_keep_unsuspended.json")
+
+
+def load_keep(col: Any, path: str | None = None) -> set[int]:
+    """Your notes ticked in the Keep unsuspended column for this collection (saved between windows), or none."""
+    import json
+
+    try:
+        with open(path or KEEP_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+        return {int(n) for n in saved.get(os.path.abspath(col.path), [])}
+    except Exception:  # noqa: BLE001 - missing or unreadable: nothing kept
+        return set()
+
+
+def save_keep(col: Any, keep: set[int] | list[int], path: str | None = None) -> None:
+    """Remember the Keep unsuspended ticks for this collection (other collections' ticks are kept as they are)."""
+    import json
+
+    path = path or KEEP_FILE
+    try:
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)
+        if not isinstance(saved, dict):
+            saved = {}
+    except Exception:  # noqa: BLE001
+        saved = {}
+    saved[os.path.abspath(col.path)] = sorted(int(n) for n in keep)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(saved, f, separators=(",", ":"))
+    os.replace(tmp, path)
 
 
 def set_suspended(col: Any, suspend: list[int], unsuspend: list[int]) -> None:
@@ -767,15 +817,21 @@ def _deck_note(plan: dict) -> list[str]:
 
 def _suspend_note(plan: dict, ask: bool = False, done: bool = False) -> list[str]:
     """What happens to your own cards: suspended (they have a matching AnKing card) / unsuspended (they don't)."""
-    s, u = len(plan.get("suspend", [])), len(plan.get("unsuspend", []))
+    kept = set(plan.get("kept", []))
+    s = len(plan.get("suspend", []))
+    u = len([c for c in plan.get("unsuspend", []) if c not in kept])
+    k = len(kept)
     parts = []
     if s:
         parts.append(f"{'suspended' if done else 'suspend'} {s} matched card{'s' if s != 1 else ''} of yours")
     if u:
         parts.append(f"{'unsuspended' if done else 'unsuspend'} {u} unmatched card{'s' if u != 1 else ''} of yours")
+    if k:   # matched, but ticked in the Keep unsuspended column
+        parts.append(f"{'kept' if done else 'keep'} {k} matched card{'s' if k != 1 else ''} of yours unsuspended "
+                     f"({KEEP_COLUMN})")
     if not parts:
         return []
-    text = " and ".join(parts)
+    text = ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
     if done:
         return [text[0].upper() + text[1:] + "."]
     return [(text[0].upper() + text[1:] + "?") if ask else ("Also " + text + ".")]
@@ -1206,9 +1262,9 @@ def show_window() -> None:
     headline.setWordWrap(True)
     headline.setStyleSheet("font-weight: bold")
     results_layout.addWidget(headline)
-    table = QTableWidget(0, len(COLUMNS) + 2)
-    table.setHorizontalHeaderLabels(COLUMNS + [MOVE_COLUMN, LOCK_COLUMN])
-    for i, name in enumerate(COLUMNS + [MOVE_COLUMN, LOCK_COLUMN]):
+    table = QTableWidget(0, len(COLUMNS) + 3)
+    table.setHorizontalHeaderLabels(COLUMNS + [MOVE_COLUMN, LOCK_COLUMN, KEEP_COLUMN])
+    for i, name in enumerate(COLUMNS + [MOVE_COLUMN, LOCK_COLUMN, KEEP_COLUMN]):
         table.horizontalHeaderItem(i).setToolTip(COLUMN_TIPS[name])
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setWordWrap(True)
@@ -1220,6 +1276,7 @@ def show_window() -> None:
     header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
     layout.addWidget(results_panel, 1)
 
@@ -1294,7 +1351,7 @@ def show_window() -> None:
     advanced.toggled.connect(toggle_advanced)
 
     state: dict[str, Any] = {"running": False, "row_moves": [], "row_notes": [], "row_ticked": [],
-                             "present": [], "deck": "", "last_sapbert": None}
+                             "row_mine": [], "keep": set(), "present": [], "deck": "", "last_sapbert": None}
 
     def cutoff_changed(_value: float) -> None:
         last = state.get("last_sapbert")
@@ -1345,6 +1402,16 @@ def show_window() -> None:
                 lock.setFlags(Qt.ItemFlag.NoItemFlags if done else Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, len(COLUMNS), box)
             table.setItem(r, len(COLUMNS) + 1, lock)
+            keep = QTableWidgetItem("")
+            mine_nid = state["row_mine"][r] if r < len(state.get("row_mine", [])) else None
+            if mine_nid is not None:                 # first row of a note of yours with a match: Keep unsuspended
+                keep.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                keep.setCheckState(Qt.CheckState.Checked if mine_nid in state.get("keep", set())
+                                   else Qt.CheckState.Unchecked)
+                keep.setToolTip(KEEP_TIP)
+            else:
+                keep.setFlags(Qt.ItemFlag.NoItemFlags if done else Qt.ItemFlag.ItemIsEnabled)
+            table.setItem(r, len(COLUMNS) + 2, keep)
         # Row numbers count your notes, not matches: a note's extra matches get no number of their own.
         labels, n = [], 0
         for r, row in enumerate(rows):
@@ -1390,6 +1457,7 @@ def show_window() -> None:
         # first; the rest are blank filler), so a row always stands for exactly one note and its checkbox.
         rows: list[tuple[str, ...]] = []
         row_notes: list[int | None] = []
+        row_mine: list[int | None] = []      # your note id on the first row of each of your matched notes
         state["present"] = [n for n in selection["note_ids"] if n in lookup]
         try:
             by_note = plan_subdeck_moves(mw.col, state["deck"], anking, state["present"])
@@ -1426,6 +1494,7 @@ def show_window() -> None:
                     rows.append((mine if k == 0 else "", match_text, f"{score:.2f}", concept_cell(sc),
                                  m.get("system") or ""))
                     row_notes.append(n)
+                    row_mine.append(nids[i] if k == 0 and i < len(nids) else None)
                     row_moves.append([by_note[n]] if n in by_note else [])
                     row_ticked.append(n in by_note and (not by_note[n]["cards"]
                                                         or ticked_by_default(found, best_score.get(n, score))))
@@ -1433,6 +1502,7 @@ def show_window() -> None:
                 rows.append((mine, "No AnKing match for the same concept" if i in concept_unmatched
                              else "No close match", "", "", ""))
                 row_notes.append(None)
+                row_mine.append(None)
                 row_moves.append([])
                 row_ticked.append(False)
         # Your notes and their AnKing matches (ones in your AnKing deck). Move to subdeck suspends the cards of a note
@@ -1444,6 +1514,7 @@ def show_window() -> None:
         state["row_ticked"] = row_ticked
         state["shared"] = shared_notes(selection["per_card"])
         state["row_notes"] = row_notes
+        state["row_mine"] = row_mine
         fill_table(rows)
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
         # The two cut-offs (Advanced) only steer online matching: offline, grey them out and say so, rather than show a
@@ -1518,6 +1589,7 @@ def show_window() -> None:
         state["shown"] = None
         state["locked"] = set()                 # new matches: nothing locked yet
         state["nids"], state["mine_picks"] = [], {}
+        state["keep"] = load_keep(mw.col)       # Keep unsuspended ticks are remembered between windows
         move.show()
         move.setEnabled(False)
         if not texts:
@@ -1622,10 +1694,27 @@ def show_window() -> None:
         table.blockSignals(False)
         update_headline()
 
+    def keep_row(item: Any) -> None:
+        """Ticking Keep unsuspended on a note of yours keeps its cards unsuspended at the next Move to subdeck (and the
+        ones after it, until unticked): the tick is saved at once."""
+        r = item.row()
+        mine_nid = state["row_mine"][r] if r < len(state.get("row_mine", [])) else None
+        if mine_nid is None or not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable) or mw.col is None:
+            return
+        keep = state.setdefault("keep", set())
+        (keep.add if item.checkState() == Qt.CheckState.Checked else keep.discard)(mine_nid)
+        try:
+            save_keep(mw.col, keep)
+        except Exception:  # noqa: BLE001 - still used for this window's move
+            pass
+        move.setEnabled(bool(state["present"]) or bool(state.get("nids")))
+
     def move_row(item: Any) -> None:
         """Ticking a row's box only selects it (nothing moves until Move to subdeck is clicked); keep the box of the
         same AnKing note on its other rows in step. A locked note's box can't be unticked."""
         r = item.row()
+        if item.column() == len(COLUMNS) + 2 and not state["running"]:
+            return keep_row(item)
         if item.column() == len(COLUMNS) + 1 and not state["running"]:
             return lock_row(item)
         if item.column() != len(COLUMNS) or state["running"] or r >= len(state["row_moves"]):
@@ -1667,9 +1756,10 @@ def show_window() -> None:
         drop_unticked(plan, checked_entries(Qt.CheckState.Unchecked))
         try:
             matched_mine = matched_after_move(mw.col, plan, anking, state["deck"], state.get("mine_picks", {}))
-            plan.update(plan_suspend(mw.col, [state["deck"]], state.get("nids", []), matched_mine))
+            plan.update(plan_suspend(mw.col, [state["deck"]], state.get("nids", []), matched_mine,
+                                     keep=state.get("keep", set())))
         except Exception:  # noqa: BLE001 - still move the AnKing cards
-            plan.update({"suspend": [], "unsuspend": []})
+            plan.update({"suspend": [], "unsuspend": [], "kept": []})
         if not has_changes(plan):
             headline.setText("\n".join(["Nothing to move."] + _left_alone(plan)))
             move.setEnabled(False)

@@ -53,6 +53,16 @@ check("finder with suspend / unsuspend: its suite must run", "status=1" in out a
 out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
           ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
 check("... and when it ran: ok", "status=0" in out)
+# Keep unsuspended (a column of the finder): demanded only where anking_finder.py has KEEP_COLUMN.
+SUSP = "anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass"
+ALL_SUSP = ALL + " test_anking_revert test_anking_defaults test_anking_suspend"
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without Keep unsuspended: test_anking_keep isn't demanded", "status=0" in out and "test_anking_keep" not in out)
+out = run([SUSP + "\nKEEP_COLUMN = 'Keep unsuspended'", "anking_concept.py"], ALL_SUSP)
+check("finder with Keep unsuspended: test_anking_keep must run",
+      "status=1" in out and "test_anking_keep.py did not run" in out)
+out = run([SUSP + "\nKEEP_COLUMN = 'Keep unsuspended'", "anking_concept.py"], ALL_SUSP + " test_anking_keep")
+check("... and when it ran: ok", "status=0" in out)
 # The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
 out = run(["sapbert_server/app.py=def match(): pass"], "")
 check("SapBERT service without the container split: its suite isn't demanded",
