@@ -50,7 +50,7 @@ MIN_CHUNK_WORDS = 3
 COVERAGE_CUTOFF = 0.5
 CUTOFF_RANGE = (0.05, 0.95)
 MAX_PDF_BYTES = 200 * 1024 * 1024   # read on this computer; bigger is almost surely not a lecture
-PARSER_VERSION = 2      # bump to re-read cached PDFs after a change to how they are read (2: on this computer)
+PARSER_VERSION = 2      # how PDFs are read (2: on this computer); recorded with each reading
 UNDO_SUSPEND = "Suspend out-of-scope AnKing cards"
 UNDO_TAG = "Tag out-of-scope AnKing cards"
 TAGS = {"beyond": "OutOfScope::beyond_lectures", "not_assessed": "OutOfScope::not_assessed"}
@@ -439,15 +439,54 @@ def find_evidence(cards: list[str], answers: list[list[list[str]]], chunks: list
     return {"evidence": evidence, "note": note}
 
 
+# What each PDF read says is saved on this computer while Anki is open (one small JSON file per PDF, named by the
+# file's sha256), so adding the same PDF again (or checking another subdeck) doesn't read it again, without holding
+# readings in memory. At most CACHE_PDFS files (the oldest is deleted), and the whole folder is deleted when Anki
+# closes (or the profile is switched) and again at startup, so nothing is left behind.
+CACHE_PDFS = 10          # most PDF readings kept at once (a 150-page lecture is ~0.5 MB)
+_cache_lock = threading.Lock()
+
+
 def cache_dir() -> str:
+    """The folder readings are saved in during a session (user_files/scope_cache, also used by versions up to 0.3.0,
+    whose leftovers clear_cache() deletes too)."""
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_files", "scope_cache")
 
 
-def read_pdf(path: str, progress: Callable[[str], None] | None = None, folder: str | None = None,
-             reader: Callable[..., list[dict]] | None = None) -> dict:
-    """The parsed PDF {"name", "path", "pages", "items", "chunks", "labels": [(page, why)]}: from the cache when this
-    exact file was read before, else read on this computer (anking_pdf.read_pdf; then cached). Call it off the main
-    thread. Raises anking_pdf.PdfReadError with a message to show."""
+def clear_cache(folder: str | None = None) -> None:
+    """Delete every saved PDF reading (the whole folder). Runs when the profile closes (Anki closing or switching
+    profile) and at startup (in case Anki crashed or an older version left files)."""
+    import shutil
+
+    with _cache_lock:
+        shutil.rmtree(folder or cache_dir(), ignore_errors=True)
+
+
+def init() -> None:
+    """At startup: delete leftovers, and clear the cache whenever the profile closes."""
+    from aqt import gui_hooks
+
+    clear_cache()
+    if clear_cache not in gui_hooks.profile_will_close._hooks:
+        gui_hooks.profile_will_close.append(clear_cache)
+
+
+def _prune(folder: str, keep: int) -> None:
+    """Delete the oldest readings beyond keep (oldest by last use)."""
+    try:
+        files = [os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".json")]
+        files.sort(key=lambda f: os.path.getmtime(f))
+        for f in files[:max(0, len(files) - keep)]:
+            os.remove(f)
+    except OSError:
+        pass
+
+
+def read_pdf(path: str, progress: Callable[[str], None] | None = None,
+             reader: Callable[..., list[dict]] | None = None, folder: str | None = None) -> dict:
+    """The parsed PDF {"name", "path", "pages", "items", "chunks", "labels": [(page, why)]}: from the saved reading
+    when this exact file was read earlier while Anki has been open, else read on this computer (anking_pdf.read_pdf)
+    and saved (see CACHE_PDFS). Call it off the main thread. Raises anking_pdf.PdfReadError with a message to show."""
     from . import anking_pdf
 
     if os.path.getsize(path) > MAX_PDF_BYTES:
@@ -457,26 +496,32 @@ def read_pdf(path: str, progress: Callable[[str], None] | None = None, folder: s
         data = f.read()
     digest = hashlib.sha256(data).hexdigest()
     folder = folder or cache_dir()
-    cached = os.path.join(folder, f"{digest}.json")
+    saved = os.path.join(folder, f"{digest}.json")
     parsed = None
-    try:
-        with open(cached, encoding="utf-8") as f:
-            parsed = json.load(f)
-        if parsed.get("version") != PARSER_VERSION:
+    with _cache_lock:
+        try:
+            with open(saved, encoding="utf-8") as f:
+                parsed = json.load(f)
+            if parsed.get("version") != PARSER_VERSION:
+                parsed = None
+            else:
+                os.utime(saved)          # just used: the last to be deleted when over CACHE_PDFS
+        except (OSError, ValueError, AttributeError):
             parsed = None
-    except (OSError, ValueError, AttributeError):
-        parsed = None
     if parsed is None:
         items = (reader or anking_pdf.read_pdf)(data, progress=progress)
         parsed = {"version": PARSER_VERSION, "pages": max([int(it.get("page") or 0) for it in items] + [0]),
                   "items": items, "parser": f"PDF.js {anking_pdf.PDFJS_VERSION} + Tesseract "
                                             f"(tesseract.js {anking_pdf.TESSERACT_JS_VERSION}), on this computer"}
-        try:
-            os.makedirs(folder, exist_ok=True)
-            with open(cached, "w", encoding="utf-8") as f:
-                json.dump(parsed, f)
-        except OSError:
-            pass
+        with _cache_lock:
+            try:
+                os.makedirs(folder, exist_ok=True)
+                with open(saved, "w", encoding="utf-8") as f:
+                    json.dump(parsed, f)
+                _prune(folder, CACHE_PDFS)
+            except OSError:
+                pass
+    del data
     name = os.path.basename(path)
     return {"name": name, "path": path, "pages": parsed["pages"], "items": parsed["items"],
             "chunks": chunks_from_items(parsed["items"], name), "labels": found_labels(parsed["items"])}

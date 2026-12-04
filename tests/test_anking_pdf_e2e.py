@@ -9,7 +9,8 @@ pdf_read.html, pdf_bundle/), offline:
   only connect to 127.0.0.1, and the stand-in for Anki's web server only hands out what the add-on exports
   (the reader's pattern combined with head gestures', as register_web_exports() leaves it);
 - anking_scope.read_pdf() then reads the same PDF through it into chunks and the "Not tested" label on page 4, and
-  caches the result;
+  saves the reading as one <sha256>.json in its cache folder (a temp folder here), so a second read loads it from
+  there without loading the page;
 - Tesseract's plain (non-SIMD) core, for old processors, reads the pictures too; ocr=False skips pictures; a file that
   isn't a PDF, a page that stops answering, a missing bundle and a message from another address are handled.
 
@@ -305,9 +306,11 @@ check("web exports: the reader's files were added next to head gestures' (not re
 
 print("== anking_scope.read_pdf reads it through the same reader")
 s = load(f"{ADDON}.anking_scope", "anking_scope.py")
-cache = tempfile.mkdtemp()
+real_cache_existed = os.path.exists(s.cache_dir())
+scope_cache = os.path.join(tempfile.mkdtemp(), "user_files", "scope_cache")
+s.cache_dir = lambda: scope_cache          # never the checkout's user_files/scope_cache
 scope_progress = []
-parsed, err, secs = in_worker(lambda: s.read_pdf(FIXTURE, scope_progress.append, cache))
+parsed, err, secs = in_worker(lambda: s.read_pdf(FIXTURE, scope_progress.append))
 print(f"     read in {secs:.1f} s")
 check("anking_scope.read_pdf reads the PDF on this computer", err is None and parsed, repr(err))
 parsed = parsed or {"chunks": [], "labels": [], "items": [], "pages": 0}
@@ -322,13 +325,23 @@ check("page 4's chunk is marked not assessed; slides 2 and 3 aren't",
       all(c["na"] for c in parsed["chunks"] if c["page"] == 4) and any(c["page"] == 4 for c in parsed["chunks"])
       and not any(c["na"] for c in parsed["chunks"] if c["page"] in (2, 3)), parsed["chunks"])
 check("progress reached the window's callback", any("page" in p for p in scope_progress), scope_progress)
-cached = os.path.join(cache, hashlib.sha256(data).hexdigest() + ".json")
-check("the result is cached on this computer (by the file's SHA-256, version 2)",
-      os.path.exists(cached) and json.load(open(cached))["version"] == 2)
+saved_name = hashlib.sha256(data).hexdigest() + ".json"
+saved_files = sorted(os.listdir(scope_cache)) if os.path.isdir(scope_cache) else []
+try:
+    kept = json.load(open(os.path.join(scope_cache, saved_name), encoding="utf-8"))
+except Exception:  # noqa: BLE001
+    kept = {}
+check("the reading is saved as one <sha256>.json (version 2, its items) in the cache folder",
+      saved_files == [saved_name] and kept.get("version") == 2 and len(kept.get("items") or []) == len(parsed["items"]),
+      saved_files)
+check("... and the checkout's own user_files/scope_cache isn't touched",
+      os.path.exists(os.path.join(ROOT, "user_files", "scope_cache")) == real_cache_existed)
 n = len(served)
-again, err, _ = in_worker(lambda: s.read_pdf(FIXTURE, None, cache))
-check("read again: from the cache, the page isn't even loaded", err is None and again["chunks"] == parsed["chunks"]
-      and len(served) == n, (err, served[n:]))
+again, err, _ = in_worker(lambda: s.read_pdf(FIXTURE, None))
+check("read again: loaded from the saved file, the page isn't even loaded",
+      err is None and again["chunks"] == parsed["chunks"] and len(served) == n, (err, served[n:]))
+s.clear_cache()
+check("clear_cache() deletes the saved reading", not os.path.exists(scope_cache))
 
 print("== old processors: Tesseract's plain (non-SIMD) core")
 _orig_init = ap._Page.__init__

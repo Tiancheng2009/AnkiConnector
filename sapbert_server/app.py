@@ -472,18 +472,21 @@ def make_handler(embed: Callable[[list[str]], np.ndarray], key: str, index: "Ank
             if job is None:
                 return self._reply(503, {"error": "busy", "message": BUSY_MESSAGE, "retry_after": 120,
                                          "load": load.snapshot()})
+            # The job's request is marked finished BEFORE the answer goes out, so a client that reads the answer and
+            # at once asks the status (or sends its next request) never sees this one still running.
             try:
-                self._reply(200, match(body, embed, index, cross))
+                status, answer = 200, match(body, embed, index, cross)
             except NoIndex:
-                self._reply(409, {"error": "this server has no AnKing index; send a shortlist"})
+                status, answer = 409, {"error": "this server has no AnKing index; send a shortlist"}
             except NoReranker:
-                self._reply(409, {"error": "this server has no reranker; rank with SapBERT alone"})
+                status, answer = 409, {"error": "this server has no reranker; rank with SapBERT alone"}
             except (BadRequest, ValueError) as e:
-                self._reply(400, {"error": str(e)})
+                status, answer = 400, {"error": str(e)}
             except Exception:  # noqa: BLE001 - never echo internals (or card text) back
-                self._reply(500, {"error": "internal error"})
+                status, answer = 500, {"error": "internal error"}
             finally:
                 load.finish(job)
+            self._reply(status, answer)
 
     return Handler
 

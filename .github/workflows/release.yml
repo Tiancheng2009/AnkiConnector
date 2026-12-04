@@ -102,6 +102,7 @@ jobs:
           python tests/test_anking_scope.py
           python tests/test_anking_suspend.py
           python tests/test_anking_shared.py
+          python tests/test_anking_keep.py
           python tests/test_anking_in_target.py
           python tests/test_anking_feedback.py
           # The lecture-PDF reader (on the user's computer: PDF.js + Tesseract in Qt WebEngine, offline)
