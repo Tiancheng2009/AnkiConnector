@@ -7,8 +7,8 @@ feature end to end, and checks that nothing else moved:
 - startup: nothing is imported or loaded until the menu item is used
 - collection access only on the main thread; no network; no files written; no threads left running
 - the add-on's MCP tools: same list and same answers before and after
-- Move to subdeck works offline right after Find matches (no network) and changes only the moved cards' deck, and
-  suspends the picked deck's cards that have a matching AnKing card (nothing else in your deck changes: the unmatched
+- Move to subdeck works offline right after Find matches and clicking the matches (no network) and changes only the
+  moved cards' deck, and suspends the picked deck's cards that have a matching AnKing card (nothing else in your deck changes: the unmatched
   ones aren't suspended, so there is nothing to unsuspend)
 - the release .ankiaddon: still has every earlier file, and the feature works from the installed copy
 
@@ -274,6 +274,8 @@ def drive_move():
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
         seen["move_right_away"] = buttons["Move to subdeck"].isEnabled()
+        for r in range(table.rowCount()):   # nothing starts selected: click every match (unmovable ones ignore it)
+            table.cellClicked.emit(r, 1); app.processEvents()
         buttons["Move to subdeck"].click()
     finally:
         d.accept()

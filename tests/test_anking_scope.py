@@ -4,8 +4,13 @@
 - "not assessed" labels: in a header they cover the section, alone on a slide the slide, in a sentence the sentence;
   footers repeated on most pages are dropped; chunks keep their heading
 - BM25, the light stemmer, the answer check, rank fusion, coverage and the three verdicts
-- the add-on: a PDF is read on this computer once (a stand-in reader here) and then taken from the cache; a cache from
-  the old cloud reader (version 1) is read again; reader errors and oversize PDFs say why; nothing PDF-shaped is ever
+- the add-on: a PDF is read on this computer once (a stand-in reader here) and its reading saved as one
+  <sha256>.json in cache_dir() (user_files/scope_cache; a temp folder here), then loaded from that file (a changed
+  file is read again; a corrupt or old-version file is read again; at most CACHE_PDFS = 10 kept, the least recently
+  used deleted); nothing else is written; disk errors on saving are ignored; clear_cache() deletes the folder;
+  init() does that at startup and hooks it to profile_will_close once; __init__._start() survives
+  anking_scope.init() raising;
+  reader errors and oversize PDFs say why; nothing PDF-shaped is ever
   sent to the service (it has no /parse any more); Check scope -> MedCPT -> verdicts, with a note when MedCPT isn't on
   the service
 - the real window (Anki's Qt, no screen) on a real collection: add PDFs, Check scope, the Show filter, editing the
@@ -44,6 +49,10 @@ def load(name, path):
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, path))
     m = importlib.util.module_from_spec(spec); sys.modules[name] = m; spec.loader.exec_module(m); return m
 s = load("claude_anki_mcp.anking_scope", "anking_scope.py")
+# Saved PDF readings go to a temp folder in this test, never the checkout's user_files/scope_cache.
+real_cache_dir = s.cache_dir
+CACHE = os.path.join(tempfile.mkdtemp(), "user_files", "scope_cache")
+s.cache_dir = lambda: CACHE
 sc = sys.modules["claude_anki_mcp.sapbert_client"] if "claude_anki_mcp.sapbert_client" in sys.modules else \
     load("claude_anki_mcp.sapbert_client", "sapbert_client.py")
 af = sys.modules["claude_anki_mcp.anking_finder"]
@@ -203,45 +212,86 @@ served_paths.clear()
 srv, base = serve()
 pdf = b"%PDF-1.4 fake lecture"
 folder = tempfile.mkdtemp()
-cache = os.path.join(folder, "cache")
 lec = os.path.join(folder, "Renal 4.pdf"); open(lec, "wb").write(pdf)
+
+
+def files_under(*tops):
+    """Every file and folder below these folders (to see what reading a PDF writes)."""
+    out = set()
+    for top in tops:
+        for d, dirs, names in os.walk(top):
+            dirs[:] = [x for x in dirs if x not in (".git", "__pycache__")]
+            out |= {os.path.join(d, x) for x in dirs + names}
+    return out
+
+
+def saved_in(where):
+    """The readings saved in a cache folder (file names), [] when it doesn't exist."""
+    return sorted(os.listdir(where)) if os.path.isdir(where) else []
+
+
+check("the cache folder is user_files/scope_cache in the add-on's folder",
+      real_cache_dir() == os.path.join(ROOT, "user_files", "scope_cache"))
+check("at most 10 PDF readings are kept; readings are on disk, not in memory",
+      s.CACHE_PDFS == 10 and not hasattr(s, "_CACHE") and not hasattr(s, "old_cache_dir")
+      and "folder" in __import__("inspect").signature(s.read_pdf).parameters)
+check("(the test's cache folder is a temp folder, never the checkout's)", s.cache_dir() == CACHE
+      and not CACHE.startswith(os.path.join(ROOT, "")))
+watched = (ROOT, folder, os.path.dirname(CACHE))
+real_existed = os.path.exists(real_cache_dir())
+s.clear_cache()
+before = files_under(*watched)
 progress_seen = []
-got = s.read_pdf(lec, progress_seen.append, cache, reader=fake_reader)
+got = s.read_pdf(lec, progress_seen.append, reader=fake_reader)
 check("a PDF is read on this computer: the reader gets the file's bytes, progress is passed on",
       read_calls == [pdf] and progress_seen == ["page 1 of 5"])
 check("the result: name, pages (the last page with an item), items, chunks, labels",
       got["name"] == "Renal 4.pdf" and got["pages"] == 5 and got["items"] == ITEMS
       and got["chunks"] == s.chunks_from_items(ITEMS, "Renal 4.pdf") and got["labels"] == s.found_labels(ITEMS))
+digest = hashlib.sha256(pdf).hexdigest()
+check("one <sha256>.json file is saved for it in the cache folder (with no folder given: cache_dir())",
+      saved_in(CACHE) == [f"{digest}.json"])
+try:
+    on_disk = json.load(open(os.path.join(CACHE, f"{digest}.json"), encoding="utf-8"))
+except Exception:  # noqa: BLE001
+    on_disk = {}
+check("the file records version 2, the local reader, the pages and the items",
+      on_disk.get("version") == s.PARSER_VERSION == 2 and on_disk.get("pages") == 5 and on_disk.get("items") == ITEMS
+      and "on this computer" in on_disk.get("parser", "") and "PDF.js" in on_disk["parser"]
+      and "Tesseract" in on_disk["parser"])
 def no_reader(data, progress=None):
     raise AssertionError("read again")
-again = s.read_pdf(lec, None, cache, reader=no_reader)
-check("the same file is then taken from the cache, not read again", again["chunks"] == got["chunks"]
-      and len(read_calls) == 1)
-cached_files = os.listdir(cache)
-cached = json.load(open(os.path.join(cache, cached_files[0])))
-check("the cache is named by the file's SHA-256 and records version 2 and the local reader",
-      cached_files == [hashlib.sha256(pdf).hexdigest() + ".json"] and cached["version"] == s.PARSER_VERSION == 2
-      and "on this computer" in cached["parser"] and "PDF.js" in cached["parser"] and "Tesseract" in cached["parser"])
-cached["version"] = 1
-json.dump(cached, open(os.path.join(cache, cached_files[0]), "w"))
-s.read_pdf(lec, None, cache, reader=fake_reader)
-check("a PDF cached by the old cloud reader (version 1) is read again on this computer", len(read_calls) == 2)
-open(os.path.join(cache, cached_files[0]), "w").write("{not json")
-s.read_pdf(lec, None, cache, reader=fake_reader)
-check("a broken cache file is read again", len(read_calls) == 3)
+saved_file = os.path.join(CACHE, f"{digest}.json")
+os.utime(saved_file, (1_000_000, 1_000_000))
+again = s.read_pdf(lec, None, reader=no_reader)
+check("the same file is then loaded from the saved reading, not read again", again["chunks"] == got["chunks"]
+      and again["labels"] == got["labels"] and len(read_calls) == 1)
+check("... and loading it marks it as just used (its time is updated)", os.path.getmtime(saved_file) > 2_000_000)
+copy = os.path.join(folder, "Renal 4 (copy).pdf"); open(copy, "wb").write(pdf)
+dup = s.read_pdf(copy, None, reader=no_reader)
+check("the same bytes under another name come from the saved reading too, with their own name",
+      dup["name"] == "Renal 4 (copy).pdf" and dup["path"] == copy and len(read_calls) == 1
+      and len(saved_in(CACHE)) == 1)
+open(lec, "wb").write(pdf + b" edited")
+s.read_pdf(lec, None, reader=fake_reader)
+check("a changed file is read again (its SHA-256 differs) and saved next to the first", len(read_calls) == 2
+      and read_calls[-1] == pdf + b" edited" and len(saved_in(CACHE)) == 2
+      and f"{hashlib.sha256(pdf + b' edited').hexdigest()}.json" in saved_in(CACHE))
+open(lec, "wb").write(pdf)
 broken = os.path.join(folder, "broken.pdf"); open(broken, "wb").write(b"%PDF BROKEN")
 try:
-    s.read_pdf(broken, None, cache, reader=fake_reader)
+    s.read_pdf(broken, None, reader=fake_reader)
     check("a PDF the reader can't read raises PdfReadError with the reason", False)
 except ap.PdfReadError as e:
     check("a PDF the reader can't read raises PdfReadError with the reason", "bad xref" in str(e))
-check("... and nothing is cached for it", hashlib.sha256(b"%PDF BROKEN").hexdigest() + ".json" not in os.listdir(cache))
+check("... and nothing is saved for it", f"{hashlib.sha256(b'%PDF BROKEN').hexdigest()}.json" not in saved_in(CACHE)
+      and len(saved_in(CACHE)) == 2)
 check("PDFs up to 200 MB are read (no 40 MB service limit)", s.MAX_PDF_BYTES == 200 * 1024 * 1024)
 old_max = s.MAX_PDF_BYTES
 s.MAX_PDF_BYTES = len(pdf) - 1
 try:
     n = len(read_calls)
-    s.read_pdf(lec, None, os.path.join(folder, "cache2"), reader=fake_reader)
+    s.read_pdf(lec, None, reader=fake_reader)
     check("an oversize PDF is refused before it's read, saying why", False)
 except ap.PdfReadError as e:
     check("an oversize PDF is refused before it's read, saying why", "Renal 4.pdf is over" in str(e)
@@ -249,10 +299,189 @@ except ap.PdfReadError as e:
 finally:
     s.MAX_PDF_BYTES = old_max
 try:
-    s.read_pdf(os.path.join(folder, "missing.pdf"), None, cache, reader=fake_reader)
+    s.read_pdf(os.path.join(folder, "missing.pdf"), None, reader=fake_reader)
     check("a missing file raises OSError (the window shows it)", False)
 except OSError:
     check("a missing file raises OSError (the window shows it)", True)
+after = files_under(*watched)
+made = sorted(p for p in after - before
+              if not p.startswith(os.path.join(folder, "")) and p != CACHE and not p.startswith(os.path.join(CACHE, "")))
+check("reading PDFs writes nothing outside the cache folder (the add-on's folder, user_files, the PDFs' folder)",
+      not made)
+if made:
+    print("     new files:", made[:10])
+check("... the checkout's own user_files/scope_cache isn't touched", os.path.exists(real_cache_dir()) == real_existed)
+check("... only the test's own PDFs are in its folder",
+      sorted(os.listdir(folder)) == ["Renal 4 (copy).pdf", "Renal 4.pdf", "broken.pdf"])
+
+print("== saved readings that can't be used are read again")
+for bad in ("{not json", json.dumps({"version": 1, "pages": 1, "items": []}), json.dumps(["a list"]), ""):
+    open(saved_file, "w", encoding="utf-8").write(bad)
+    n = len(read_calls)
+    got_bad = s.read_pdf(lec, None, reader=fake_reader)
+    try:
+        fixed = json.load(open(saved_file, encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        fixed = {}
+    check(f"a saved reading {bad[:20]!r} is read again and saved anew", len(read_calls) == n + 1
+          and got_bad["items"] == ITEMS and fixed.get("version") == 2 and fixed.get("items") == ITEMS)
+alt = os.path.join(tempfile.mkdtemp(), "elsewhere")
+s.read_pdf(lec, None, reader=fake_reader, folder=alt)
+check("read_pdf(folder=...) saves in that folder (created when missing), not in cache_dir()",
+      saved_in(alt) == [f"{digest}.json"])
+blocker = os.path.join(tempfile.mkdtemp(), "a file")
+open(blocker, "w").write("not a folder")
+n = len(read_calls)
+try:
+    res = s.read_pdf(lec, None, reader=fake_reader, folder=blocker)
+    check("a folder it can't save in doesn't stop the reading (the error is ignored)",
+          res["items"] == ITEMS and len(read_calls) == n + 1 and open(blocker).read() == "not a folder")
+except Exception as e:  # noqa: BLE001
+    check(f"a folder it can't save in doesn't stop the reading ({type(e).__name__}: {e})", False)
+real_open = open
+def failing_write(path, mode="r", *a, **k):
+    if "w" in mode and str(path).endswith(".json"):
+        raise PermissionError("disk full")
+    return real_open(path, mode, *a, **k)
+s_open_had = s.__dict__.get("open")
+s.open = failing_write
+try:
+    res = s.read_pdf(lec, None, reader=fake_reader, folder=tempfile.mkdtemp())
+    check("a reading that can't be written (disk full) is still returned", res["items"] == ITEMS)
+except Exception as e:  # noqa: BLE001
+    check(f"a reading that can't be written (disk full) is still returned ({type(e).__name__}: {e})", False)
+finally:
+    del s.open
+
+print("== the cap: at most CACHE_PDFS readings, the least recently used deleted")
+cap_cache = os.path.join(tempfile.mkdtemp(), "scope_cache")
+cap_dir = tempfile.mkdtemp()
+cap_files, keys = [], []
+for i in range(12):
+    p = os.path.join(cap_dir, f"L{i}.pdf"); open(p, "wb").write(b"%%PDF cap %d" % i); cap_files.append(p)
+    keys.append(hashlib.sha256(b"%%PDF cap %d" % i).hexdigest() + ".json")
+def stamp(i, t):
+    os.utime(os.path.join(cap_cache, keys[i]), (t, t))
+for i in range(10):
+    s.read_pdf(cap_files[i], None, reader=fake_reader, folder=cap_cache)
+    stamp(i, 1_000_000 + i * 100)        # explicit times: no same-second ties
+check("10 PDFs: all 10 readings kept", saved_in(cap_cache) == sorted(keys[:10]))
+s.read_pdf(cap_files[10], None, reader=fake_reader, folder=cap_cache)
+check("an 11th: the oldest (L0) is deleted, 10 kept", saved_in(cap_cache) == sorted(keys[1:11]))
+n = len(read_calls)
+s.read_pdf(cap_files[1], None, reader=no_reader, folder=cap_cache)   # L1 is the oldest now; using it protects it
+check("re-reading the oldest kept one (L1) comes from disk", len(read_calls) == n)
+s.read_pdf(cap_files[11], None, reader=fake_reader, folder=cap_cache)
+check("... so the next new PDF deletes L2 (the least recently used), not L1",
+      saved_in(cap_cache) == sorted([keys[1]] + keys[3:12]))
+s.read_pdf(cap_files[0], None, reader=fake_reader, folder=cap_cache)
+check("a deleted one (L0) is read again and saved, deleting the next least recently used (L3)",
+      len(read_calls) == n + 2 and saved_in(cap_cache) == sorted([keys[0], keys[1]] + keys[4:12]))
+open(os.path.join(cap_cache, "notes.txt"), "w").write("x")
+s._prune(cap_cache, 2)
+check("_prune keeps the newest readings and leaves other files alone",
+      len([f for f in saved_in(cap_cache) if f.endswith(".json")]) == 2 and "notes.txt" in saved_in(cap_cache)
+      and keys[0] in saved_in(cap_cache))
+try:
+    s._prune(os.path.join(cap_cache, "missing"), 3)
+    check("_prune of a missing folder does nothing", True)
+except Exception as e:  # noqa: BLE001
+    check(f"_prune of a missing folder does nothing ({e})", False)
+
+print("== clearing")
+leftover = os.path.join(tempfile.mkdtemp(), "user_files", "scope_cache")
+os.makedirs(os.path.join(leftover, "sub"))
+for name in ("a.json", "sub/b.json"):
+    open(os.path.join(leftover, name), "w").write("{}")
+s.clear_cache(leftover)
+check("clear_cache(folder) deletes the folder with the files in it", not os.path.exists(leftover)
+      and os.path.isdir(os.path.dirname(leftover)))
+try:
+    s.clear_cache(leftover)
+    s.clear_cache(os.path.join(folder, "never-existed"))
+    check("clearing when the folder is missing doesn't fail", True)
+except Exception as e:  # noqa: BLE001
+    check(f"clearing when the folder is missing doesn't fail ({e})", False)
+s.read_pdf(lec, None, reader=fake_reader)
+check("(readings are saved in cache_dir())", f"{digest}.json" in saved_in(CACHE))
+s.clear_cache()
+check("with no folder given, clear_cache() deletes cache_dir()", not os.path.exists(CACHE))
+n = len(read_calls)
+s.read_pdf(lec, None, reader=fake_reader)
+check("... so the next read reads the PDF again", len(read_calls) == n + 1 and len(saved_in(CACHE)) == 1)
+lock_held = []
+class SpyLock:
+    def __enter__(self): lock_held.append(True)
+    def __exit__(self, *a): return False
+real_lock, s._cache_lock = s._cache_lock, SpyLock()
+s.clear_cache()
+s._cache_lock = real_lock
+check("clear_cache() holds the cache lock (no read saves in the middle of it)", lock_held == [True])
+
+print("== init(): at startup and when the profile closes")
+from aqt import gui_hooks
+hooks = gui_hooks.profile_will_close._hooks
+hooks_before = list(hooks)
+os.makedirs(CACHE); open(os.path.join(CACHE, "x.json"), "w").write("{}")
+s.read_pdf(lec, None, reader=fake_reader)
+s.init()
+check("init() deletes readings left by an older version (or a crash)", not os.path.exists(CACHE))
+check("init() registers clear_cache on profile_will_close", hooks.count(s.clear_cache) == 1)
+s.init(); s.init()
+check("... once, however often init() runs", hooks.count(s.clear_cache) == 1
+      and len(hooks) == len(hooks_before) + 1)
+s.read_pdf(lec, None, reader=fake_reader)
+open(os.path.join(CACHE, "y.json"), "w").write("{}")
+check("(readings are saved before the profile closes)", len(saved_in(CACHE)) == 2)
+gui_hooks.profile_will_close()
+check("closing the profile (Anki closing or switching profile) deletes the folder with every reading",
+      not os.path.exists(CACHE))
+n = len(read_calls)
+s.read_pdf(lec, None, reader=fake_reader)
+check("... so the next read reads the PDF again", len(read_calls) == n + 1)
+hooks.remove(s.clear_cache)
+s.clear_cache()
+check("the checkout's own user_files/scope_cache was never touched", os.path.exists(real_cache_dir()) == real_existed)
+
+print("== Anki's startup survives anking_scope.init() failing")
+start_pkg = types.ModuleType("aic_start"); start_pkg.__path__ = [ROOT]; sys.modules["aic_start"] = start_pkg
+calls = []
+def stub(name, **funcs):
+    m = types.ModuleType(f"aic_start.{name}")
+    for k, f in funcs.items():
+        setattr(m, k, f)
+    sys.modules[m.__name__] = m; setattr(start_pkg, name, m)
+# The modules __init__.py imports, read from its own import line (named here, the push-time suite selector would tie this
+# suite to every one of them).
+init_src = open(os.path.join(ROOT, "__init__.py"), encoding="utf-8").read()
+for name in re.search(r"(?m)^from \. import (.+)$", init_src).group(1).replace(" ", "").split(","):
+    stub(name, start=lambda *a, n=name: calls.append(n), init=lambda *a, n=name: calls.append(n),
+         init_toolbar=lambda: None, apply=lambda *a, n=name: calls.append(n + ".apply"))
+def broken_init():
+    calls.append("anking_scope"); raise RuntimeError("disk on fire")
+stub("anking_scope", init=broken_init)
+start_mw = types.SimpleNamespace(addonManager=types.SimpleNamespace(
+    getConfig=lambda n: {}, setConfigUpdatedAction=lambda n, f: calls.append("config_action")),
+    form=types.SimpleNamespace(menuAIConnector=None))
+had_mw, aqt.mw = getattr(aqt, "mw", None), start_mw
+did_init_before = list(gui_hooks.main_window_did_init._hooks)
+try:
+    init_mod = load("aic_start.__init__", "__init__.py")
+    init_mod._start()
+    check("_start() goes on after anking_scope.init() raises: head gestures and the config action still set up",
+          calls[calls.index("anking_scope") + 1:][1:] == [calls[-2], "config_action"] and calls[-2].endswith(".apply")
+          and len(calls[calls.index("anking_scope") + 1:]) == 3)
+    stub("anking_scope", init=lambda: calls.append("scope ok"))
+    calls.clear(); init_mod._start()
+    check("... and _start() calls anking_scope.init() once, after the server starts and before power saving",
+          calls.count("scope ok") == 1 and 0 < calls.index("scope ok") < [c.endswith(".apply") for c in calls].index(True))
+except Exception as e:  # noqa: BLE001
+    check(f"_start() goes on after anking_scope.init() raises ({type(e).__name__}: {e})", False)
+finally:
+    gui_hooks.main_window_did_init._hooks[:] = did_init_before
+    aqt.mw = had_mw
+    for k in [k for k in sys.modules if k == "aic_start" or k.startswith("aic_start.")]:
+        del sys.modules[k]
 cards = ["Lithium can cause {{c1::nephrogenic diabetes insipidus}}",
          "Lithium in pregnancy causes {{c1::Ebstein anomaly}}",
          "Acetazolamide is used for {{c1::altitude sickness}}",
@@ -303,7 +532,6 @@ mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f))
 aqt.mw = mw
 srv, base = serve()
 af._sapbert_service = lambda: (lambda: (base, ""))
-s.cache_dir = lambda: os.path.join(tmp, "scope_cache")
 lec2 = os.path.join(tmp, "Renal 4.pdf"); open(lec2, "wb").write(b"%PDF window")
 s.choose_pdfs = lambda: [lec2]
 window_reads = []
@@ -515,5 +743,6 @@ check("the relay has no PDF route (/agent/sapbert/parse, PARSE_*)", "/agent/sapb
       and "PARSE_" not in relay and "application/pdf" not in relay)
 
 col.close()
+s.clear_cache()
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)
