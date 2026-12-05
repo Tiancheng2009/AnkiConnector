@@ -388,6 +388,12 @@ can't work.
 - How to apply: collect every property name across all tools; flag a message that names one missing from this tool's schema (ignore plain English words like "deck").
 - Found: 2026-12-04: Empty Wallet, Borrowed Badge -> `change_note_type` note_ids [] said "Pass note_ids or a non-empty query" (it has no query), fix `4fb3da0`. All other tools' empty-argument refusals name real arguments.
 
+### S30. Enum and range promises in the schema (new 2026-12-05, found on its first try)
+Break every rule a tool's JSON schema declares (`enum`, `minimum`, `maximum`, `required`): the server doesn't validate the
+schema, so the handler must. Try other case, spaces, "", null, a number and a made-up word, then check what the tool did.
+- How to apply: walk `tools.specs()` for `enum`/`minimum`/`maximum`, call with a violation, and check the state afterwards (not only the reply).
+- Found: 2026-12-05: The Fine-Print Enforcer (with C31) -> `filtered_deck_action` treated every action that wasn't exactly "rebuild" ("Rebuild", "delete", "", null) as "empty" and emptied the deck while reporting success; `gui_show` with an unknown screen raised a raw AttributeError after selecting the deck. Both refuse clearly now (" Rebuild " is read as rebuild), fix in this run's commit. (Only two properties declare an enum; none declare minimum/maximum.)
+
 ## Candidate strategies (being tried; not yet proven)
 
 Move a candidate to "Proven" when it finds a real bug. Record each day it was tried, even when it found nothing.
@@ -548,6 +554,7 @@ helpers like `_card_ids`/`_page`): a declared argument nobody reads is a promise
 declared is a feature no client can find.
 - How to apply: `inspect.getsource(t.fn)` for every tool, regex the `a[...]`/`a.get(...)` keys, diff with the schema.
 - Tried: 2026-12-04: (sweep for Empty Wallet, Borrowed Badge) -> nothing (all 60+ tools read exactly what they declare).
+  - 2026-12-05: The Fine-Print Enforcer -> led to S30 (enum values not enforced by handlers).
 
 ### C32. Refusals name only the tool's own arguments (new 2026-12-04) -> moved to Proven as S29 on its first try.
 
@@ -559,6 +566,14 @@ declared is a feature no client can find.
 ### 2026-12-01 log of the other picks
 - S21 Twin Swap Meet: nothing (Anki's own "+" suffix, see false alarms). C2 Haunted Card Séance and Cram the Leech: nothing (answering a suspended/buried card revives it: Anki's own). C5+S9 Cloze Siblings' Quarrel: nothing.
 - S1 Write-Then-Peek Origami: nothing. S3 Manual Reader's Dare: nothing. S12 One Deck, Three Spellings: nothing. S15+S1 Note Type Wrong-Footed and S10+C26 Rotten Batch: nothing new (raw TypeError/KeyError for a malformed `templates`/`updates` entry, nothing changed; left, as on 2026-11-29).
+
+### 2026-12-05 log of the other picks
+- S6+S9 The Café Passport Office: nothing (NFD twin note type is stored as "Café+" and reported; change_note_type there and back and deleting the twin keep notes). S6 The Second Funeral: nothing (deleting notes/decks twice is refused plainly; `delete_note_type` in use is one undo step that restores all notes).
+- C20+S14 Wrong Passport at the Review Desk: nothing (a note id given to 11 card tools and a card id to 7 note tools are all "not found" and keep undo; `answer_card`/`get_notes` just lack the words "Nothing was changed").
+- S11+S13 Photocopier With Cloze and Media: nothing (`get_notes` -> `add_notes` doubles cloze/HTML/tag notes exactly after a reopen; `get_cards` echo into `cards_edit` fails because `get_cards` shows "new"/"review" words, `cards_edit` is raw: left).
+- C16 Tag Tree in the Wrong Soil: nothing (renaming a tag onto its parent/child/self-child moves the whole branch like Anki; "med::" gets "blank").
+- S13+S10 The Batch That Read Its Own Diary: nothing (a bad field key in the middle refuses the whole `update_notes`; `add_notes` reports each note). S26+C27 Sync Seismograph With Truthy Impostors: nothing (`confirm_full_sync` must be exactly true; 9 look-alikes x 9 calls refused, scm never moved).
+- S1+S25 Backup Between the Blips: nothing (`create_backup`, reads and a refused call keep the undo step and note mod; `check_media` clears undo: declared). S3 The Manual for the Back Rooms: nothing (the remaining examples work).
 
 ## Ruling out false alarms (check before calling anything a bug)
 
@@ -610,6 +625,8 @@ declared is a feature no client can find.
 - 2026-12-02: `cards_forget` on a suspended card makes it a plain new card (Anki's own `schedule_cards_as_new`). A raw `col.db.execute` in a test clears Anki's undo history: make a fresh probe write after it. Daily tests run 46834272607 "failed" only in `test (beta-dev)`; main's own job passed. Local `test_site_check` skips when Playwright isn't installed for python3.13.
 
 - 2026-12-04: `find_replace` takes `search`/`replacement`, `store_media` `data_base64`, `note_type_fields` `name`: a raw KeyError for a wrong key is a missing required argument (client error). `add_notes` refuses a second identical note in the same call as a duplicate (by design). A deck created by an earlier step with a digit-only name is then found by that name, also when given as a number.
+
+- 2026-12-05: a note id equals its card id when both were made in one millisecond (bump `cards.id` by SQL before wrong-kind id tests). A missing required argument gives a raw KeyError (client error). `store_media` path inside the harness's temp folder is refused as Anki's own folder: harness artifact. `collection_info` needs `aqt.appVersion`, `gui_*` need a real window.
 
 ## How to update this file (each daily run)
 
