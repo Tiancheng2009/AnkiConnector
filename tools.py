@@ -1413,11 +1413,14 @@ def filtered_deck(col, a):
       {"deck": S("Filtered deck name or id."), "action": S("'rebuild' or 'empty'.", enum=["rebuild", "empty"])},
       required=("deck", "action"), writes=True)
 def filtered_deck_action(col, a):
+    action = a["action"].strip().lower() if isinstance(a["action"], str) else a["action"]
+    if action not in ("rebuild", "empty"):  # anything else used to empty the deck
+        raise ToolError(f"action must be 'rebuild' or 'empty', not {a['action']!r}. Nothing was changed.")
     did = _deck_id(col, a["deck"])
     if not col.decks.is_filtered(did):  # Anki refuses too, but its refusal discards the whole undo history
         raise ToolError(f"\"{col.decks.name(did)}\" is a normal deck, not a filtered deck. Nothing was changed.")
-    (col.sched.rebuild_filtered_deck if a["action"] == "rebuild" else col.sched.empty_filtered_deck)(did)
-    return {"deck_id": did, "action": a["action"]}
+    (col.sched.rebuild_filtered_deck if action == "rebuild" else col.sched.empty_filtered_deck)(did)
+    return {"deck_id": did, "action": action}
 
 
 # ================================================================ note types
@@ -1977,6 +1980,8 @@ def gui_add_cards(col, a):
       required=("screen",))
 def gui_show(col, a):
     _require_gui()
+    if a["screen"] not in ("decks", "overview", "review"):  # Anki would raise a raw AttributeError for another state
+        raise ToolError(f"screen must be 'decks', 'overview' or 'review', not {a['screen']!r}.")
     if a.get("deck"):
         col.decks.select(_deck_id(col, a["deck"]))
     mw.moveToState({"decks": "deckBrowser"}.get(a["screen"], a["screen"]))
