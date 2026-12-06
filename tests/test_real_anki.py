@@ -108,8 +108,8 @@ check("Explain is in the bottom bar, right after Edit",
       {k: v for k, v in ((steps.get("button in the bottom bar") or {}).get("result") or {}).items() if k != "rect"}
       == {"text": "Explain", "nextToEdit": True})
 _rect = ((steps.get("button in the bottom bar") or {}).get("result") or {}).get("rect") or {}
-check("and it lines up with Edit: same height, just to its right, not cut off by the window",
-      _rect.get("dTop") == 0 and 0 <= (_rect.get("gap") or -1) <= 12 and _rect.get("inside") is True, _rect)
+check("and it lines up with Edit: same height, just to its right (Anki's own button spacing), not cut off by the window",
+      _rect.get("dTop") == 0 and 4 <= (_rect.get("gap") or -1) <= 24 and _rect.get("inside") is True, _rect)
 check("plain card sent", sent("1 plain card: button").get("text") == PROMPT + "What does the mitral valve prevent?")
 check("answer showing: only the front is sent (Basic)",
       sent("1b plain card: answer showing").get("text") == PROMPT + "What does the mitral valve prevent?")
@@ -178,6 +178,60 @@ for name in ("no other add-on button", "AnkiHub button added later", "AnkiHub bu
             check(f"even spacing Edit / View on AnkiHub / Explain ({g1}px vs {g2}px): {name}", abs(g1 - g2) <= 2, res)
         else:
             check(f"Edit, View on AnkiHub and Explain all in the bar: {name}", False, res)
+
+print("\nspacing beside Explain as the window narrows (question and answer side; no other add-on button, one flush"
+      " against Edit, one with a wide margin like AnkiHub's), in real Anki")
+steps_s, raw_s, log_s = run_anki("spacing")
+check("the spacing run covered every width", len([r for r in raw_s if "result" in r]) == 42, (len(raw_s), log_s[-800:]))
+def _row(res):
+    """The visible buttons in Edit's row, left to right ("Explain" is ours, under either label)."""
+    bs = res.get("buttons", [])
+    edit = next((b for b in bs if b["t"] == "Edit"), None)
+    if not edit:
+        return None, []
+    return edit, sorted([b for b in bs if b["id"] != "aic-search-card-small" and abs(b["top"] - edit["top"]) < 10],
+                        key=lambda b: b["l"])
+answer_gap = None
+for r in raw_s:
+    if " answer at " in r["step"]:
+        _, row = _row(r["result"])
+        eases = [b for b in row if b["t"].startswith(("Again", "Hard"))]
+        if len(eases) == 2:
+            answer_gap = eases[1]["l"] - eases[0]["r"]
+            break
+check("Anki's own spacing between answer buttons was measured", answer_gap, raw_s[:1])
+covered, uneven, missing, wrong_side = [], [], [], []
+for r in raw_s:
+    if "result" not in r:
+        continue
+    name, res = r["step"], r["result"]
+    width = int(name.rsplit(" ", 1)[1])
+    edit, row = _row(res)
+    ours = next((b for b in row if b["id"] == "aic-search-card"), None)
+    if not ours:
+        if width >= 1000:
+            missing.append(name)
+        continue
+    if width >= 1000 and ours["t"] != "Explain":
+        missing.append(name)
+    i = row.index(ours)
+    if i + 1 < len(row) and row[i + 1]["l"] - ours["r"] < 4:
+        covered.append((name, row[i + 1]["t"][:12], ours["r"], row[i + 1]["l"]))
+    if i == 0 or row[i - 1]["t"] not in ("Edit", "View on AnkiHub"):
+        wrong_side.append((name, row[i - 1]["t"][:12] if i else None))
+        continue
+    gap = ours["l"] - row[i - 1]["r"]
+    want = (row[i - 1]["l"] - row[i - 2]["r"]) if row[i - 1]["t"] == "View on AnkiHub" else answer_gap
+    if abs(gap - want) > 2:
+        uneven.append((name, gap, want))
+check("Explain never covers or touches the next button (Again, Show Answer, More) at any width", not covered, covered)
+check("Explain stays right after Edit (or the other add-on's button), never past the answer buttons", not wrong_side,
+      wrong_side)
+check("even spacing: Anki's own gap after Edit, and past another add-on's button the gap that button keeps", not uneven,
+      uneven)
+check("the full Explain button shows in windows 1000px and wider", not missing, missing)
+check("when room runs short it shortens to AI before hiding", any(
+    b["t"] == "AI" for r in raw_s if "result" in r for b in r["result"].get("buttons", [])), "never shortened")
 
 shutil.rmtree(work, ignore_errors=True)
 print(f"\n{ok} passed, {fail} failed")

@@ -250,6 +250,9 @@ def bottom_layout(html):
 check("Explain doesn't move Edit, the answer buttons or More",
       bottom_layout(bottom_html) == bottom_layout(content.body), (bottom_layout(bottom_html), bottom_layout(content.body)))
 bottom = QWebEngineView()
+bottom.resize(900, 200)  # a normal-width bar (shown, so it is laid out): in a tiny one the button rightly shortens to "AI" or hides
+bottom.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)  # laid out, but takes no focus from the tests below
+bottom.show()
 bottom.setHtml("<html><body><script>window.calls=[];function pycmd(c){calls.push(c)}</script>" + content.body
                + "</body></html>")
 loaded = []
@@ -258,12 +261,61 @@ wait_until(lambda: loaded)
 result = {}
 bottom.page().runJavaScript(
     "var b=document.getElementById('aic-search-card'); var e=b&&b.parentNode.previousElementSibling; b&&b.click();"
-    "JSON.stringify({text:b&&b.textContent, afterEdit:!!e&&e.getAttribute('onclick').indexOf('edit')>=0,"
+    "JSON.stringify({fit:b&&b.dataset.fit, iw:innerWidth, text:b&&b.textContent, afterEdit:!!e&&e.getAttribute('onclick').indexOf('edit')>=0,"
     " calls:window.calls})", lambda r: result.update(json.loads(r)))
 wait_until(lambda: result)
 check("button says Explain, right after Edit", result.get("text") == "Explain" and result.get("afterEdit"),
       result)
 check("clicking it asks the add-on to search the card", result.get("calls") == [sidebar.PYCMD], result)
+# Narrowing the window re-places it: it shortens to "AI", then hides, and never lies over Show Answer or More.
+_FIT_JS = ("var b=document.getElementById('aic-search-card'), r=b.getBoundingClientRect();"
+           "JSON.stringify({w:innerWidth, text:b.textContent, shown:getComputedStyle(b).visibility!=='hidden',"
+           " l:r.left, r:r.right, others:[...document.querySelectorAll('button')].filter(e=>!e.id.startsWith('aic-')"
+           " && e.offsetWidth>0 && !/edit/i.test(e.getAttribute('onclick')||'')).map(e=>{var q=e.getBoundingClientRect();"
+           " return [q.left,q.right,q.top,q.bottom]}), top:r.top, bottom:r.bottom})")
+def _fit_at(width):
+    bottom.resize(width, 200)
+    out = {}
+    def poll():
+        if out.get("w") == width:
+            return True
+        bottom.page().runJavaScript(_FIT_JS, lambda r: out.update(json.loads(r)))
+        wait_until(lambda: "w" in out, 2)
+        return out.get("w") == width
+    wait_until(poll, 10)
+    wait_until(lambda: False, 0.3)  # the resize handler has run
+    out.clear()
+    bottom.page().runJavaScript(_FIT_JS, lambda r: out.update(json.loads(r)))
+    wait_until(lambda: out)
+    return out
+fits = {w: _fit_at(w) for w in (900, 600, 420, 340, 280, 220, 160)}
+labels = {w: (f["text"] if f["shown"] else None) for w, f in fits.items()}
+check("full Explain label in a normal-width bar", labels[900] == "Explain" and labels[600] == "Explain", labels)
+check("shortens to AI when room runs short, then hides, as the bar narrows",
+      "AI" in labels.values() and None in labels.values()
+      and [v for v in labels.values()] == sorted(labels.values(), key=lambda v: {"Explain": 0, "AI": 1, None: 2}[v]),
+      labels)
+_over = [(w, o) for w, f in fits.items() if f["shown"] for o in f["others"]
+         if o[0] < f["r"] and o[1] > f["l"] and o[2] < f["bottom"] and o[3] > f["top"]]
+check("shown or shortened, it never overlaps Show Answer or More", not _over, _over)
+bottom.close()
+# Explain is in the reviewer's More menu too, for when a narrow window leaves the bar no room for the button.
+from aqt.qt import QMenu
+more = QMenu()
+sidebar._more_menu_item(None, more)
+more_items = [a.text() for a in more.actions()]
+check("the More-menu entry is hooked in once (init ran twice)",
+      gui_hooks.reviewer_will_show_context_menu._hooks.count(sidebar._more_menu_item) == 1)
+check("the More menu has Explain in AI sidebar, with the shortcut shown",
+      more_items == [f"Explain in AI sidebar\t{sidebar._shortcut()}"], more_items)
+_sent_from_more = []
+_orig_send = sidebar.send_card
+sidebar.send_card = lambda: _sent_from_more.append(1)
+try:
+    more = QMenu(); sidebar._more_menu_item(None, more); more.actions()[0].trigger()
+finally:
+    sidebar.send_card = _orig_send
+check("choosing it explains the card", _sent_from_more == [1])
 handled = sidebar._on_js_message((False, None), "something else", None)
 check("other bottom-bar commands are left to Anki", handled == (False, None))
 
