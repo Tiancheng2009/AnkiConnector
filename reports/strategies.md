@@ -93,6 +93,7 @@ as a query; empty `fields`/`tags`/`card_ids` lists.
   - 2026-11-21: The Last Row Always Leaves, Peek at the Shelf With a Negative Ruler -> found `sql_query`/`list_media` limit -1 dropped the last row/file, fixes `5cbccea`, `0397ea1`. The Infinite Cram Session -> found `filtered_deck` limit 10**10 gave a bare "Value out of range" (Anki's window allows 1-99999), fix `8d31536`.
   - 2026-11-27: Deepest Grandchild Limits -> nothing (perDay -1/10**6 refused clearly; filtered limit 1/99999 work, 100000 refused).
   - 2026-11-30: Receipt for the Zero Day, Edge-of-the-Map Deck With a Wobbly Slash -> nothing (set_due "0"/"0!", reposition start 0 step 0, perDay 0, filtered limit 0, 1- and 300-letter deck names all behave).
+  - 2026-12-06: The Honest Till for Doubled Ids -> nothing on counts; the single-space query came out of C33 (found `delete_notes` query " " deleted all notes, fix `0aee7bc`).
 
 ### S6. Repeat and reverse
 Call a write twice in a row (idempotence: the second call should change nothing or say so), and call its opposite
@@ -267,6 +268,7 @@ In the untyped note/update specs (`fields`, `tags`, `deck`) send a number, `None
   - 2026-11-23: Typed Bowl of Tag Soup -> found `update_note_type`/`create_note_type` css 5 or ["a"] erased the note type's CSS (Anki stores ""), fix `db37e59`. (Malformed specs — `update_notes` without note_id, `fields` as a list, a template without "back" — still give raw KeyError/AttributeError: left, minor.)
   - 2026-11-30: Typed Postcards to Every Free-Form Box -> found `note_type_fields` reposition {"Back": 0.9} moved the field to 0 (true to 1, null a raw TypeError), fix `42af059`; and `add_notes`/`update_notes` wrote a field given as true as the text "True", fix `d04ff95`.
   - 2026-11-25: Typed Chaos Casino -> found `update_notes`/`add_notes` with `fields` as a string/list gave a raw "'str' object has no attribute 'items'"; clear error now, fix `b67498e`. (S9 part: nothing.)
+  - 2026-12-06: Wrong-Typed Postcards to the Search Boxes -> found `find_replace` with `search` null or "" put the replacement between every character of every field of the target notes (reported success), now refused, fix `a69a688`. (Other typed-string arguments given numbers/lists still raise raw TypeErrors: client error, left.)
 
 ### S16. Refused calls and undo (was C12, new 2026-11-18)
 Make a real write, then a write that is refused (bad id) or changes nothing, then `undo`: the undo must undo the real write, not an empty entry the refused call left behind.
@@ -558,6 +560,17 @@ declared is a feature no client can find.
 
 ### C32. Refusals name only the tool's own arguments (new 2026-12-04) -> moved to Proven as S29 on its first try.
 
+### C33. Empty needle (new 2026-12-06, found on its first try)
+Give every text argument that means "what to look for" (`search`, `query`, `pattern`, `filter`, `old`) an empty, whitespace-only and null value, on the
+destructive tools first. Anki reads "" and " " as "everything" or "between every character", so a guard that only tests `if a.get("query")` lets " " through.
+- How to apply: loop over `delete_notes`, `cards_*`, `add_tags`, `find_replace`, `rename_tag` with "", " ", "\t\n ", None; count the notes afterwards.
+- Tried: 2026-12-06: (sweep after Wrong-Typed Postcards) -> found `delete_notes` query " " deleted every note (and `cards_*`, `add_tags`, `find_replace` would have touched all): `_note_ids`/`_card_ids` only refused ""; now refuse blank text, fix `0aee7bc`. Also `find_replace` search ""/null, fix `a69a688`. Read tools (`list_media`, `list_decks`, `list_tags`) treat "" as all, as documented.
+
+### 2026-12-06 log of the other picks
+- S11+S21 The Mirror Pond Rename Relay: nothing (renames onto sibling twins get Anki's "+" suffix and the tool reports it; presets "P2"/"p2 " stored as given: Anki's own; after `rename_tag` Final->exam a note keeps "exam" while the registry says "Exam": Anki's own). C5 The Bystander Ledger for Schemas: nothing (21 writes touch only named rows; field add/reposition rewrite notes by design). `update_notes` add_tags of an already-present tag bumps the note's mod (Anki strips the duplicate on save: left, cosmetic).
+- S4 Numbers in Quotation Marks Night: nothing (strings and floats accepted or clear errors; `cards_flag` flag true -> 1, 2.5 -> 2: left, minor). S21 Sibling Name Swap Meet: nothing.
+- S30+S23 Straße Enforcer: nothing (enum values refused clearly; " Empty "/"REBUILD" read after trimming/case). C27+C26 Truthy Impostors in the Batch: nothing new (bool ids refused as "not found"; raw AssertionError for `fields: [true]` as before). S5+S8 The Honest Till for Doubled Ids: nothing (counts equal distinct cards). S30+S26 Seismograph at the Enum Gate: nothing (scm never moved). S22 One Undo Step Per Drawer: nothing (28 writes are one undo step each).
+
 ### 2026-12-04 log of the other picks
 - S22+C5 The Ledger That Watches the Neighbours: nothing (18 writes, one undo step each, only the named rows change). S1+S19 Stopwatch Between the Pen and the Eraser and S1+S2 Peeking Through Backslashed Keyholes: nothing (18 reads with fractional/huge knobs and `Hall_* "q"\b` names keep undo and rows).
 - C16+S23 Straße Family Reunion: nothing new (STRASSE reaches the Straße tree in due/options/preset/rename/list_decks; `rename_tag`/`list_tags` "STRASSE" don't fold ß: Anki's own, left). S24+C20 Empty Wallet, Borrowed Badge: see S29. S16 Refusals at the Repair Shop: nothing (10 refusals keep undo).
@@ -627,6 +640,8 @@ declared is a feature no client can find.
 - 2026-12-04: `find_replace` takes `search`/`replacement`, `store_media` `data_base64`, `note_type_fields` `name`: a raw KeyError for a wrong key is a missing required argument (client error). `add_notes` refuses a second identical note in the same call as a duplicate (by design). A deck created by an earlier step with a digit-only name is then found by that name, also when given as a number.
 
 - 2026-12-05: a note id equals its card id when both were made in one millisecond (bump `cards.id` by SQL before wrong-kind id tests). A missing required argument gives a raw KeyError (client error). `store_media` path inside the harness's temp folder is refused as Anki's own folder: harness artifact. `collection_info` needs `aqt.appVersion`, `gui_*` need a real window.
+
+- 2026-12-06: `update_notes` add_tags with a tag the note already has bumps the note's mod (Anki's `add_tag` appends and strips the duplicate on save); `rename_tag` onto a case twin leaves the other note's own spelling. Anki's own; left. `create_backup` in the harness fails with BackendIOError (no backup folder).
 
 ## How to update this file (each daily run)
 
