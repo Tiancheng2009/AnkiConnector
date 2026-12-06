@@ -288,7 +288,7 @@ def _fit_at(width):
     bottom.page().runJavaScript(_FIT_JS, lambda r: out.update(json.loads(r)))
     wait_until(lambda: out)
     return out
-fits = {w: _fit_at(w) for w in (900, 600, 420, 340, 280, 220, 160)}
+fits = {w: _fit_at(w) for w in (900, 600, 340, 220, 180, 160, 140, 120, 100, 80)}
 labels = {w: (f["text"] if f["shown"] else None) for w, f in fits.items()}
 check("full Explain label in a normal-width bar", labels[900] == "Explain" and labels[600] == "Explain", labels)
 check("shortens to AI when room runs short, then hides, as the bar narrows",
