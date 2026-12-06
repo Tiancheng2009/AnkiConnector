@@ -171,6 +171,13 @@ for name in ("no other add-on button", "AnkiHub button added later", "AnkiHub bu
     if "AnkiHub" in name:
         check(f"Explain sits right of View on AnkiHub: {name}", "View on AnkiHub" in texts and "Explain" in texts
               and texts.index("Explain") > texts.index("View on AnkiHub"), res)
+        bs = {b["t"]: b for b in res.get("buttons", [])}
+        if {"Edit", "View on AnkiHub", "Explain"} <= set(bs):
+            g1 = bs["View on AnkiHub"]["l"] - bs["Edit"]["r"]
+            g2 = bs["Explain"]["l"] - bs["View on AnkiHub"]["r"]
+            check(f"even spacing Edit / View on AnkiHub / Explain ({g1}px vs {g2}px): {name}", abs(g1 - g2) <= 2, res)
+        else:
+            check(f"Edit, View on AnkiHub and Explain all in the bar: {name}", False, res)
 
 shutil.rmtree(work, ignore_errors=True)
 print(f"\n{ok} passed, {fail} failed")

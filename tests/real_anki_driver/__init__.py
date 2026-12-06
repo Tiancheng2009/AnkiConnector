@@ -301,7 +301,7 @@ def overlap_check():
     # Late, the way an add-on that adds its button after the bar has loaded does.
     mw.reviewer.bottom.web.eval(
         "(() => { const edit = document.querySelector(\"button[onclick*='edit']\"); const e = document.createElement('button');"
-        " e.textContent = 'View on AnkiHub'; e.setAttribute('onclick', \"pycmd('ankihub')\"); "
+        " e.textContent = 'View on AnkiHub'; e.style.marginLeft = '24px'; e.setAttribute('onclick', \"pycmd('ankihub')\"); "
         "edit.parentNode.insertBefore(e, edit.nextSibling); })()")
     yield ("sleep", 1)
     after = yield ("js", mw.reviewer.bottom.web, probe)
@@ -312,7 +312,7 @@ def overlap_check():
         from aqt.reviewer import ReviewerBottomBar
         if isinstance(context, ReviewerBottomBar):
             web_content.body += ("<script>(function(){var ed=document.querySelector(\"button[onclick*='edit']\");"
-                                 "if(!ed)return;var e=document.createElement('button');e.textContent='View on AnkiHub';"
+                                 "if(!ed)return;var e=document.createElement('button');e.textContent='View on AnkiHub';e.style.marginLeft='24px';"
                                  "ed.parentNode.insertBefore(e,ed.nextSibling);})();</script>")
     gui_hooks.webview_will_set_content.append(add_early)
     mw.moveToState("overview"); yield ("sleep", 1); mw.moveToState("review")

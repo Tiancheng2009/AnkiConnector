@@ -1312,7 +1312,9 @@ BUTTON_JS = """
         return el !== b && el !== small && el !== edit && !/ease|answer|flip|more/i.test(oc + el.id) &&
                el.offsetWidth > 0 && Math.abs(el.getBoundingClientRect().top - er.top) < er.height;
       });
-      var x = er.right + 4;
+      // Keep the spacing even: past another button, leave the same gap that button leaves after the one before it
+      // (AnkiHub puts a wide margin before its button; a fixed 4px after it made Explain look stuck to it).
+      var x = er.right + 4, prev = er.right;
       for (var n = 0; n < 8; n++) {
         var hit = null;
         for (var i = 0; i < others.length; i++) {
@@ -1320,7 +1322,8 @@ BUTTON_JS = """
           if (r.right > x && r.left < x + b.offsetWidth && r.right + 4 > x) { hit = r; break; }
         }
         if (!hit) break;
-        x = hit.right + 4;
+        x = hit.right + Math.min(40, Math.max(4, Math.round(hit.left - prev)));
+        prev = hit.right;
       }
       b.style.left = (x - cr.left) + "px";
       b.style.top = (er.top - cr.top) + "px";
