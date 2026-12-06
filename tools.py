@@ -894,6 +894,10 @@ def delete_notes(col, a):
        "match_case": B("Case sensitive.")}, required=("search", "replacement"), writes=True)
 def find_replace(col, a):
     nids = _note_ids(col, a)
+    if not isinstance(a.get("search"), str) or a["search"] == "":
+        # Anki reads an empty search as "match between every character": the replacement would be put
+        # between all the letters of every field of every target note.
+        raise ToolError("search must be some text to find (not empty). Nothing was changed.")
     if a.get("regex"):
         # Anki discards the whole undo history when its own regex parser refuses the pattern mid-operation:
         # try the pattern on an empty string first (the same engine, but outside the operation).
