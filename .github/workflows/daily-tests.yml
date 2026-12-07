@@ -193,6 +193,7 @@ jobs:
           # suite:module, or suite:module:symbol when the suite tests one feature inside the module (demanded only
           # where the module has that symbol).
           # The release must never ship tests: test_release_no_tests is demanded wherever package.py has the guard.
+          # The path-filtered workflows' branch-push gate: test_changed_vs_main is demanded wherever its script exists.
           for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept \
                       test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
                       test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:PICK_PURPLE \
@@ -204,6 +205,7 @@ jobs:
                       test_sapbert_split:sapbert_server/app:usable_cpus \
                       test_sapbert_busy:sapbert_server/app:BUSY_SHARE test_sapbert_busy:sapbert_client:SapbertBusy \
                                             test_sapbert_local_check:scripts/sapbert_local_check \
+                      test_changed_vs_main:scripts/changed_vs_main \
                       test_release_no_tests:scripts/package:dev_only_files; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue

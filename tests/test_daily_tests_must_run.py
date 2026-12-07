@@ -122,6 +122,17 @@ check("branch with the local check script: test_sapbert_local_check must run",
       "status=1" in out and "test_sapbert_local_check.py did not run" in out)
 out = run([LOCAL_CHECK + "=def judge_health(): pass"], "test_sapbert_local_check")
 check("... and when it ran: ok", "status=0" in out)
+# The path-filtered workflows' gate (skip a workflow when a branch push only merged main in): demanded where its
+# script exists. (Name built in pieces, as above.)
+GATE = "scripts/changed_" + "vs_main.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the workflow gate script: test_changed_vs_main isn't demanded",
+      "status=0" in out and "test_changed_vs_main" not in out)
+out = run([GATE + "=def decide(): pass"], "")
+check("branch with the workflow gate script: test_changed_vs_main must run",
+      "status=1" in out and "test_changed_vs_main.py did not run" in out)
+out = run([GATE + "=def decide(): pass"], "test_changed_vs_main")
+check("... and when it ran: ok", "status=0" in out)
 out = run(["scripts/package.py=def build(): pass"], "")
 check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
 out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
