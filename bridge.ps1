@@ -58,7 +58,7 @@ function Get-OfflineReply($msg, [string]$reason) {
         'initialize' {
             $ver = if ($msg.params.protocolVersion) { $msg.params.protocolVersion } else { '2025-06-18' }
             $note = ConvertTo-JsonString "Anki is not running right now ($reason). Ask the user to open Anki, then retry."
-            return "{`"jsonrpc`":`"2.0`",`"id`":$id,`"result`":{`"protocolVersion`":$(ConvertTo-JsonString $ver),`"capabilities`":{`"tools`":{}},`"serverInfo`":{`"name`":`"anki-plus`",`"version`":`"0.2.0`"},`"instructions`":$note}}"
+            return "{`"jsonrpc`":`"2.0`",`"id`":$id,`"result`":{`"protocolVersion`":$(ConvertTo-JsonString $ver),`"capabilities`":{`"tools`":{}},`"serverInfo`":{`"name`":`"anki-plus`",`"version`":`"0.3.0`"},`"instructions`":$note}}"
         }
         'ping' { return "{`"jsonrpc`":`"2.0`",`"id`":$id,`"result`":{}}" }
         'tools/list' {

@@ -8,13 +8,29 @@
         "grammar_fix_words"
     ],
     "remote_access": false,
-    "relay_url": "https://aiconnector-relay.tiancheng2009.workers.dev",
+    "relay_url": "https://aiconnector-relay.ankiconnector.workers.dev",
     "sidebar_ai": "chatgpt",
     "sidebar_prompt": "",
     "sidebar_show_when_reviewing": false,
+    "sidebar_keep_open": false,
+    "sidebar_histology_mode": false,
     "sidebar_shortcut": "Ctrl+Shift+K",
     "sidebar_stay_signed_in": true,
     "sidebar_projects": {},
     "sapbert_url": "relay",
-    "sapbert_key": ""
+    "sapbert_key": "",
+    "head_gestures": false,
+    "head_gestures_question": {
+        "up": "show_answer",
+        "down": "show_answer",
+        "left": "show_answer",
+        "right": "show_answer"
+    },
+    "head_gestures_answer": {
+        "up": "hard",
+        "down": "good",
+        "left": "again",
+        "right": "easy"
+    },
+    "head_gestures_sensitivity": "regular"
 }

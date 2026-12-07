@@ -1,13 +1,18 @@
-# Publishes a GitHub Release with the .ankiaddon and .mcpb whenever a new version lands on main.
+# Publishes a GitHub Release with the .ankiaddon, .mcpb and an instructions PDF whenever a new version lands on main.
 #
 #   python scripts/package.py --set-version 0.2.0
 #   git commit -am "Version 0.2.0"
 #   git push origin main
 #
 # The workflow reads the version from the files, and if there is no release for it yet, runs the tests, builds
-# both files and creates the vX.Y.Z tag and release, with notes from CHANGELOG.md. Pushing a vX.Y.Z tag
+# the files (add-on, extension, instructions PDF) and creates the vX.Y.Z tag and release, with notes from CHANGELOG.md. Pushing a vX.Y.Z tag
 # yourself works too (it must match the files). Nothing is published if a test fails. Editing CHANGELOG.md
 # refreshes the notes of the current version's release.
+#
+# A new version is only published once its downloadable instructions were updated for it: the
+# release-instructions-updater agent writes the version to .claude/release-instructions-version, and
+# scripts/check_release_instructions.py stops the release until that file matches manifest.json. Merging the agent's
+# update into main then publishes it (that file is one of the paths below).
 #
 # A published version is never replaced by a push. To rebuild it from the current main (tests, files, notes and
 # tag), run this workflow by hand with "replace" ticked (Actions > Release > Run workflow).
@@ -16,7 +21,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ["manifest.json", "CHANGELOG.md", ".github/workflows/release.yml"]
+    paths: ["manifest.json", "CHANGELOG.md", ".claude/release-instructions-version", ".github/workflows/release.yml"]
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
@@ -59,6 +64,10 @@ jobs:
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check the downloadable instructions were updated for this version
+        if: steps.version.outputs.new == 'true'
+        run: python3 scripts/check_release_instructions.py
+
       - name: Refresh the notes of the existing release
         if: steps.version.outputs.new == 'false'
         run: |
@@ -70,11 +79,11 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the Anki library and Anki's GUI (for the tests)
+      - name: Install the Anki library and Anki's GUI (for the tests; libnss3 and libxkbfile1 for the PDF reader's Qt WebEngine)
         if: steps.version.outputs.new == 'true'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
-          pip install anki==26.9.3 aqt==26.9.3 requests
+          sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
+          pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow reportlab
 
       - name: Run tests
         if: steps.version.outputs.new == 'true'
@@ -87,13 +96,35 @@ jobs:
           python tests/test_dialog.py
           python tests/test_anking.py
           python tests/test_anking_isolation.py
+          python tests/test_anking_concept.py
+          python tests/test_anking_revert.py
+          python tests/test_anking_defaults.py
+          python tests/test_anking_scope.py
+          python tests/test_anking_suspend.py
+          python tests/test_anking_shared.py
+          python tests/test_anking_keep.py
+          python tests/test_anking_in_target.py
+          python tests/test_anking_feedback.py
+          # The lecture-PDF reader (on the user's computer: PDF.js + Tesseract in Qt WebEngine, offline)
+          python tests/test_anking_pdf.py
+          python tests/test_anking_pdf_e2e.py
+          # SapBERT matching: client, service (stand-in model), the 1-vCPU container and busy check, relay (local)
+          python tests/test_sapbert.py
+          python tests/test_anking_sapbert.py
+          python tests/test_sapbert_split.py
+          python tests/test_sapbert_busy.py
+          python tests/test_sapbert_relay.py
           python tests/test_diagnostics.py
           python tests/test_confirm.py
+          python tests/test_stable_address.py
           python tests/test_remote.py
+          python tests/test_release_pdf.py
 
-      - name: Build .ankiaddon and .mcpb
+      - name: Build .ankiaddon, .mcpb and the instructions PDF
         if: steps.version.outputs.new == 'true'
-        run: python scripts/package.py --expect "${{ steps.version.outputs.tag }}" --release-notes notes.md
+        run: |
+          pip install reportlab
+          python scripts/package.py --expect "${{ steps.version.outputs.tag }}" --release-notes notes.md --pdf
 
       - name: Publish the release
         if: steps.version.outputs.new == 'true'
@@ -104,5 +135,5 @@ jobs:
           fi
           prerelease=""
           case "$tag" in v0.*) prerelease="--prerelease" ;; esac
-          gh release create "$tag" dist/ai_assistant_connector.ankiaddon dist/anki-plus.mcpb \
+          gh release create "$tag" dist/ai_assistant_connector.ankiaddon dist/anki-plus.mcpb dist/AI-Assistant-Connector-instructions.pdf \
             --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md $prerelease

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """Checks that the AI sidebar still works on the real ChatGPT, Claude and Gemini pages, and finds a fix when it doesn't.
 
 For each site it opens the page in Chromium (headed; under xvfb on Linux servers), runs the add-on's own
@@ -31,6 +34,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import struct
 import sys
 import time
@@ -301,11 +305,86 @@ def chromium(p, persistent_folder: str | None = None, **options):
             print(f"Playwright's Chromium didn't start ({type(e).__name__}); trying Google Chrome.", flush=True)
 
 
+def _addr(url: str) -> str:
+    """An address without its query or fragment (they can hold one-time tokens)."""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return "?"
+    return f"{u.scheme}://{u.netloc}{u.path}" if u.netloc else f"{u.scheme}:{u.path}"[:80]
+
+
+def trace_sign_in(context, out_dir: str, url: str = "https://claude.ai/login") -> list:
+    """Signed out, nothing typed: press each "Continue with ..." button on the login page and record where the page
+    and any pop-up go (addresses without queries), and whether the pop-up closes itself. Lets the add-on's sign-in
+    rules (sidebar_sites.SIGN_IN_HOSTS) be checked against what the site really does."""
+    results = []
+    context.set_default_timeout(15_000)
+    context.on("dialog", lambda d: d.dismiss())
+    print("Tracing sign-in at", url, flush=True)
+    page = context.new_page()
+    page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+    time.sleep(6)
+    labels = page.evaluate("""() => [...document.querySelectorAll('button, a, [role=button]')]
+        .map(b => (b.innerText || b.getAttribute('aria-label') || '').trim()).filter(t => t && t.length < 60)""")
+    frames = [_addr(f.url) for f in page.frames]
+    print("Login page buttons:", labels, "frames:", frames, flush=True)
+    results.append({"page": _addr(page.url), "title": page.title(), "buttons": labels, "frames": frames})
+    print("Buttons to press:", flush=True)
+    wanted = [t for t in dict.fromkeys(labels) if re.search(r"continue with|sign in with|log in with|sso", t, re.I)
+              and not re.search(r"email", t, re.I)]
+    print("   ", wanted, flush=True)
+    page.close()
+    for label in wanted:
+        page = context.new_page()
+        events: list = []
+        page.on("framenavigated", lambda f, p=page: f == p.main_frame and events.append(["page", _addr(f.url)]))
+
+        def popup(pp):
+            events.append(["popup opened", _addr(pp.url)])
+            pp.on("framenavigated", lambda f: f == pp.main_frame and events.append(["popup", _addr(f.url)]))
+            pp.on("close", lambda: events.append(["popup closed itself", ""]))
+            pp.on("console", lambda m: m.type in ("error", "warning") and events.append(["popup console", m.text[:200]]))
+        context.on("page", popup)
+        print(f"Pressing {label!r}...", flush=True)
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            time.sleep(5)
+            events.clear()
+            # the button may sit inside Google's own frame (its "Sign in with Google" button)
+            target = page.get_by_text(label, exact=True).first
+            if not target.count():
+                for f in page.frames:
+                    if f.get_by_text(label).count():
+                        target = f.get_by_text(label).first
+                        break
+            target.click(timeout=10_000)
+            time.sleep(12)
+            for pp in context.pages:
+                if pp is not page and not pp.is_closed():
+                    events.append(["popup still open at", _addr(pp.url)])
+                    pp.close(run_before_unload=False)
+        except Exception as e:  # noqa: BLE001 - record and go on
+            events.append(["error", f"{type(e).__name__}: {str(e)[:200]}"])
+        context.remove_listener("page", popup)
+        print(f"Sign-in button {label!r}:", flush=True)
+        for e in events:
+            print("   ", *e, flush=True)
+        results.append({"button": label, "events": events})
+        page.close(run_before_unload=False)
+    with open(os.path.join(out_dir, "sign_in_trace.json"), "w", encoding="utf-8") as f:
+        json.dump(results, f, indent=2)
+    return results
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="report")
     ap.add_argument("--sites", default=",".join(sidebar_sites.SITES))
     ap.add_argument("--write-fixes", action="store_true")
+    ap.add_argument("--trace-sign-in", action="store_true",
+                    help="signed out, record where Claude's sign-in buttons go (nothing is typed)")
     ap.add_argument("--profile", help="your own browser profile folder, for checking signed in (your computer only)")
     args = ap.parse_args()
     if args.profile and (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
@@ -324,6 +403,8 @@ def main() -> int:
         else:
             browser, _ = chromium(p, **launch)
             context = browser.new_context(viewport=VIEWPORT, locale="en-US")
+        if args.trace_sign_in:
+            trace_sign_in(context, args.out)
         for key in [k.strip() for k in args.sites.split(",") if k.strip()]:
             print(f"Checking {key}...", flush=True)
             results.append(check_site(context, key, sites[key], args.out, signed_in=bool(args.profile)))

@@ -106,6 +106,9 @@ def _request(method, url, **kw):
         if not _offline(r): break
     return r
 http.request = _request
+# The add-on's own requests (a paused Anki asking whether another copy still answers) must not go through the resend
+# above: "offline" is exactly the answer it's waiting for, and resending would hold it up until the test times out.
+addon_http = requests.Session(); addon_http.trust_env = False
 
 ok = fail = 0
 def check(label, cond):
@@ -134,7 +137,7 @@ try:
           headers={"Authorization": f"Bearer {state['secret']}"}).status_code == 426)
     check("the old long-poll endpoint is gone", http.get(f"{RELAY}/u/{state['id']}/agent/next",
           headers={"Authorization": f"Bearer {state['secret']}"}).status_code == 404)
-    client = remote.RelayClient(http); client.start()
+    client = remote.RelayClient(addon_http); client.start()
     for _ in range(50):
         if client.status == "online": break
         time.sleep(0.1)
@@ -205,7 +208,12 @@ try:
                                              headers={"Authorization": "Bearer made-up"}).status_code == 401)
     r2 = tok({"grant_type": "refresh_token", "refresh_token": refresh, "client_id": cid})
     check("refresh gives new tokens", r2.status_code == 200 and r2.json()["access_token"] != access)
-    check("a refresh token works only once", tok({"grant_type": "refresh_token", "refresh_token": refresh}).status_code == 400)
+    check("a used refresh token still works for a moment (its answer may have been lost when the connection broke)",
+          tok({"grant_type": "refresh_token", "refresh_token": refresh}).status_code == 200)
+    real_now = remote._now
+    remote._now = lambda: real_now() + remote.REFRESH_GRACE + 5
+    check("but not after that", tok({"grant_type": "refresh_token", "refresh_token": refresh}).status_code == 400)
+    remote._now = real_now
     access2 = r2.json()["access_token"]
 
     print("== removing an app")
@@ -261,16 +269,89 @@ try:
     ts = [threading.Thread(target=one, args=(i,)) for i in range(8)]
     [t.start() for t in ts]; [t.join() for t in ts]
     check("several requests at once all answered", many == [200] * 8)
-    second = remote.RelayClient(http); second.start()
+
+    print("== a connection that goes silent (laptop sleep, Wi-Fi change)")
+    # Anki's old connection stops answering without closing. Requests already sent down it must not hang for
+    # minutes: once Anki reconnects, the relay sends a safe (GET) request again on the new connection and tells the
+    # app at once about one it can't safely resend.
+    client.stop()
+    silent = remote.WebSocket(remote._ws_url(state), {"Authorization": f"Bearer {state['secret']}"})
+    silent.send_text("ping"); silent.recv(5)                # the relay sees it as Anki's live connection
+    got = {}
+    def timed(key, method, url, **kw):
+        t0 = time.time()
+        try:
+            r = _send(method, url, timeout=60, **kw); got[key] = (r, time.time() - t0)
+        except requests.RequestException as e:
+            got[key] = (e, time.time() - t0)
+    tg = threading.Thread(target=timed, args=("get", "GET", as_url)); tg.start()
+    tp = threading.Thread(target=timed, args=("post", "POST", addr),
+                          kwargs={"json": {"jsonrpc": "2.0", "id": 13, "method": "tools/list"}, "headers": H2}); tp.start()
+    time.sleep(1.5)
+    client = remote.RelayClient(addon_http); client.start()       # Anki notices and reconnects
+    tg.join(30); tp.join(30)
+    r, took = got.get("get", (None, 99))
+    check("an in-flight sign-in lookup is answered by the reconnected Anki within seconds",
+          isinstance(r, requests.Response) and r.status_code == 200 and r.json().get("issuer") == issuer and took < 15)
+    r, took = got.get("post", (None, 99))
+    check("an in-flight call that can't be resent safely gets a quick 'try again', not minutes of waiting",
+          isinstance(r, requests.Response) and r.status_code == 503 and took < 15)
+    silent.sock.close()
+    for _ in range(50):
+        if client.status == "online": break
+        time.sleep(0.1)
+    check("and the next call works", http.post(addr, json={"jsonrpc": "2.0", "id": 14, "method": "tools/list"},
+                                               headers=H2).status_code == 200)
+
+    print("== waking from sleep")
+    jump = [0.0]
+    real_time = remote.time
+    remote.time = types.SimpleNamespace(time=lambda: real_time.time() + jump[0], sleep=real_time.sleep)
+    before = client.ws
+    jump[0] = 600                                            # the clock jumps 10 minutes: the computer slept
+    for _ in range(100):
+        time.sleep(0.1)
+        if client.status == "online" and client.ws is not None and client.ws is not before:
+            break
+    remote.time = real_time
+    check("after the computer sleeps, Anki reconnects within seconds instead of waiting for a missing pong",
+          client.ws is not before and client.status == "online")
+    check("and calls work right away", http.post(addr, json={"jsonrpc": "2.0", "id": 15, "method": "tools/list"},
+                                                 headers=H2).status_code == 200)
+    remote.RETRY_SLOW = 1                       # a paused Anki checks every second in this test (normally every few minutes)
+    remote.TAKEOVER_GRACE = 6                   # and asks again 6 s after finding the address offline (normally 20 s)
+    second = remote.RelayClient(addon_http); second.start()
     for _ in range(100):
         time.sleep(0.1)
         if client.status == "error" and second.status == "online":
             break
-    check("a second Anki on the same address takes over; the first stops instead of fighting",
+    check("a second Anki on the same address takes over; the first pauses instead of fighting",
           client.status == "error" and "Another copy of Anki" in client.error and second.status == "online")
     check("and requests reach the new one", http.post(addr, json={"jsonrpc": "2.0", "id": 12, "method": "tools/list"},
                                                       headers=H2).status_code == 200)
-    client = second
+    time.sleep(2.5)
+    check("while the second one is open, the first stays paused", client.status == "error" and second.status == "online")
+    # A relay restart (Cloudflare does one after every deploy) drops the copy in use; it is back a few seconds later.
+    # The paused copy mustn't take the address in that gap. (This is what failed the Deploy relay run of 2026-11-30.)
+    reconnect, dropped = second.connect, second.ws
+    second.connect = lambda *a, **k: (time.sleep(2), reconnect(*a, **k))[1]
+    dropped.sock.close()
+    for _ in range(100):
+        time.sleep(0.1)
+        if second.status == "online" and second.ws not in (None, dropped):
+            break
+    second.connect = reconnect
+    time.sleep(6)
+    check("a relay restart that drops the copy in use doesn't hand the address to the paused one",
+          client.status == "error" and second.status == "online")
+    second.stop()
+    for _ in range(200):
+        time.sleep(0.1)
+        if client.status == "online":
+            break
+    remote.RETRY_SLOW, remote.TAKEOVER_GRACE = 300, 20
+    check("once the second one closes, the first takes the same address back by itself", client.status == "online"
+          and http.post(addr, json={"jsonrpc": "2.0", "id": 16, "method": "tools/list"}, headers=H2).status_code == 200)
 
     print("== Connection Status, for real")
     diag = load("diagnostics")

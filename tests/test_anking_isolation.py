@@ -7,8 +7,9 @@ feature end to end, and checks that nothing else moved:
 - startup: nothing is imported or loaded until the menu item is used
 - collection access only on the main thread; no network; no files written; no threads left running
 - the add-on's MCP tools: same list and same answers before and after
-- Move to subdeck works offline right after Find matches (no AI asked, no network) and changes only the moved
-  cards' deck; the optional AI check's tools (anking_matches, anking_matches_prune) change only the match cache
+- Move to subdeck works offline right after Find matches and clicking the matches (no network) and changes only the
+  moved cards' deck, and suspends the picked deck's cards that have a matching AnKing card (nothing else in your deck changes: the unmatched
+  ones aren't suspended, so there is nothing to unsuspend)
 - the release .ankiaddon: still has every earlier file, and the feature works from the installed copy
 
 Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
@@ -158,12 +159,6 @@ def call_tool(name, args):
     pump(lambda: not t.is_alive(), 30)
     return box["r"]["result"]
 
-# The match cache goes in its own folder here (in Anki: the add-on's user_files), outside the folders watched below.
-cache_mod = importlib.import_module("claude_anki_mcp.anking_cache")
-cache_mod.PATH = os.path.join(tempfile.mkdtemp(), "anking_matches.json")
-no_cache = call_tool("anking_matches", {})
-check("before Find matches, the AI is told there's nothing to check yet", no_cache["isError"]
-      and "click Find matches first" in no_cache["content"][0]["text"])
 tool_list_before = json.dumps(mcp("tools/list")["result"], sort_keys=True)
 tool_answers_before = [call_tool("count", {"query": "deck:Pharm"}), call_tool("search_notes", {"query": "tag:mine"})]
 check("MCP tools answer before using the feature", all(not r["isError"] for r in tool_answers_before))
@@ -200,16 +195,12 @@ seen = {}
 def drive():
     d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
     try:
-        box, hints, table = d.findChild(QComboBox), d.findChild(QListWidget), d.findChild(QTableWidget)
+        box, table = d.findChild(QComboBox), d.findChild(QTableWidget)
         buttons = {b.text(): b for b in d.findChildren(QPushButton)}
         seen["decks"] = [box.itemText(i) for i in range(box.count())]
         pump(lambda: buttons["Find matches"].isEnabled())
-        for deck, tick in (("Pharm", []), ("Pharm::Cardio", ["Cardio", "Renal"]), ("Default", [])):
+        for deck in ("Pharm", "Pharm::Cardio", "Default"):
             box.setCurrentText(deck)
-            for i in range(hints.count()):
-                item = hints.item(i)
-                want = item.data(Qt.ItemDataRole.UserRole) in tick
-                item.setCheckState(Qt.CheckState.Checked if want else Qt.CheckState.Unchecked)
             buttons["Find matches"].click()
             seen[deck] = pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
         box.setCurrentText("Pharm")
@@ -248,13 +239,15 @@ check("no errors in any window", not slot_errors)
 
 print("== Move to subdeck changes only the moved cards")
 af = sys.modules["claude_anki_mcp.anking_finder"]
+af.SNAPSHOT_FILE = os.path.join(tempfile.mkdtemp(), "anking_last_move.json")  # not into the repo
 # An AnKing note (two cards) directly in the AnKing deck that matches "Pharm::Cardio"'s lithium card.
-lith = af.find_matches([af.note_text(list(mine[1].items()))], None)["results"][0]["matches"][0]["note_id"]
+lith = af.find_matches([af.note_text(list(mine[1].items()))])["results"][0]["matches"][0]["note_id"]
 n = col.new_note(cloze); n["Text"] = "{{c1::Lithium}} causes {{c2::nephrogenic diabetes insipidus}}"
 col.add_note(n, col.decks.id("AnKing Step Deck"))
 col.db.execute("update notes set id=? where id=?", lith, n.id)
 col.db.execute("update cards set nid=? where nid=?", lith, n.id)
 moved_ids = set(col.db.list("select id from cards where nid=?", lith))
+suspended_ids = set(mine[1].card_ids())   # your lithium card: it has a matching AnKing card now
 
 # Column names are read once, before moving: Anki treats a non-SELECT statement (even a pragma) as a possible
 # write and clears the undo history, which would hide the move's undo step.
@@ -267,10 +260,7 @@ before_full = snapshot()
 hooks_before, path_before, writes_before = hook_sizes(), list(sys.path), len(config_writes)
 asked = []
 af.ask_move = lambda text: (asked.append(text), True)[1]
-# Offline: Find matches, then Move. The AI must never be asked, and nothing may touch the network.
-ai_requests = []
-af._ask_ai = lambda text, on_done: (ai_requests.append(text), True)[1]
-af._ai_name = lambda: "Claude"
+# Offline: Find matches, then Move. Nothing may touch the network.
 offline = []
 socket.socket.connect = lambda self, addr, *a: (offline.append(addr), real_connect(self, addr, *a))[1]
 socket.create_connection = lambda addr, *a, **k: (offline.append(addr), real_create(addr, *a, **k))[1]
@@ -284,6 +274,8 @@ def drive_move():
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
         seen["move_right_away"] = buttons["Move to subdeck"].isEnabled()
+        for r in range(table.rowCount()):   # nothing starts selected: click every match (unmovable ones ignore it)
+            table.cellClicked.emit(r, 1); app.processEvents()
         buttons["Move to subdeck"].click()
     finally:
         d.accept()
@@ -294,8 +286,8 @@ af.ask_move = None
 socket.socket.connect, socket.create_connection = real_connect, real_create
 
 target = "AnKing Step Deck::Pharm::Cardio"
-check("offline: Move works right after Find matches, without asking the AI or using the network",
-      seen["move_right_away"] and ai_requests == [] and offline == [])
+check("offline: Move works right after Find matches, without using the network",
+      seen["move_right_away"] and offline == [])
 check("asked before moving", len(asked) == 1 and target in asked[0])
 check("the matched AnKing cards moved to the new subdeck",
       {col.decks.name(col.get_card(c).did) for c in moved_ids} == {target})
@@ -305,8 +297,15 @@ allowed = {cols.index(c) for c in ("did", "mod", "usn")}
 check("moved cards: only their deck changed (scheduling, history, flags untouched)", all(
       [v for i, v in enumerate(after_cards[c]) if i not in allowed] == [v for i, v in enumerate(before_cards[c]) if i not in allowed]
       for c in moved_ids))
-check("every other card is exactly as before", {k: v for k, v in after_cards.items() if k not in moved_ids}
-      == {k: v for k, v in before_cards.items() if k not in moved_ids})
+check("asked about suspending your matched card too", "suspend 1 matched card of yours" in asked[0])
+check("your card with a matching AnKing card is suspended", all(col.get_card(c).queue == -1 for c in suspended_ids))
+allowed_s = {cols.index(c) for c in ("queue", "mod", "usn")}
+check("suspended cards: only their queue changed", all(
+      [v for i, v in enumerate(after_cards[c]) if i not in allowed_s] == [v for i, v in enumerate(before_cards[c]) if i not in allowed_s]
+      for c in suspended_ids))
+changed = moved_ids | suspended_ids
+check("every other card is exactly as before (your unmatched cards stay unsuspended; other decks untouched)",
+      {k: v for k, v in after_cards.items() if k not in changed} == {k: v for k, v in before_cards.items() if k not in changed})
 _, before_decks = before_tables["decks"]
 _, after_decks = rows("decks")
 new_decks = [after_decks[k] for k in set(after_decks) - set(before_decks)]
@@ -323,28 +322,10 @@ col.undo()
 check("undo puts every table back exactly", snapshot()[0] == before_full[0])
 check("no errors in the move", not slot_errors)
 
-print("== the optional AI check: the add-on's MCP tools")
-state_before_tools = snapshot()
-ai_read = call_tool("anking_matches", {})
-ai_read = json.loads(ai_read["content"][0]["text"]) if not ai_read["isError"] else {}
-check("the AI reads the pairs from the cache, your note and the AnKing note labelled", ai_read.get("your_deck") == "Pharm::Cardio"
-      and ai_read["items"][0]["your_note"].startswith("Lithium can cause")
-      and ai_read["items"][0]["anking_notes"][0]["anking_note"].startswith("Lithium causes"))
-pair = ai_read["items"][0]["anking_notes"][0]["pair"]
-pruned = call_tool("anking_matches_prune", {"remove_pairs": [pair], "done": True})
-check("the AI's prune call works", not pruned["isError"] and cache_mod.load(col.path)["checked"]
-      and pair not in [p["pair"] for p in cache_mod.load(col.path)["pairs"]])
-check("reading and pruning change only the cache, never the collection", snapshot() == state_before_tools)
-
 print("== the rest of the add-on and Anki still work")
 check("MCP tool list unchanged", json.dumps(mcp("tools/list")["result"], sort_keys=True) == tool_list_before)
 check("MCP tools give the same answers", [call_tool("count", {"query": "deck:Pharm"}),
                                           call_tool("search_notes", {"query": "tag:mine"})] == tool_answers_before)
-listed = {t["name"]: t for t in mcp("tools/list")["result"]["tools"]}
-check("ChatGPT/Claude get exactly the two AnKing match tools", sorted(n for n in listed if "anking" in n)
-      == ["anking_matches", "anking_matches_prune"])
-check("reading the matches is read-only; pruning is marked as a change",
-      listed["anking_matches"]["annotations"]["readOnlyHint"] and not listed["anking_matches_prune"]["annotations"]["readOnlyHint"])
 n = add(basic, "Pharm", Front="new", Back="note")
 check("adding a note still works", col.find_notes("Front:new") == [n.id])
 review(mine[1].cards()[0].id)
@@ -363,14 +344,21 @@ earlier = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.py",
            "config.json", "config.md", "manifest.json", "remote.py", "server.py", "setup.py", "tools.py"]
 check("every earlier file is still in the release", all(f in names for f in earlier))
 check("the feature and its index are in the release", all(f in names for f in [
-      "anking_finder.py", "anking_cache.py", "anking_bundle/__init__.py", "anking_bundle/anking_match.py",
-      "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz"]))
+      "anking_finder.py", "anking_concept.py", "anking_embed.py", "anking_bundle/__init__.py",
+      "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz",
+      "anking_bundle/embed_pubmedbert.bin.gz", "anking_bundle/embed_sapbert.bin.gz", "anking_bundle/EMBEDDINGS_NOTICE.txt"]))
+# pdf_bundle/ is now the on-computer lecture-PDF reader (PDF.js + Tesseract, anking_pdf.py): only the old finder's
+# pypdf must stay out.
+check("the removed PDF finder isn't in the release (nor its pypdf), and no caches are",
+      not any(f.startswith("pdf_finder") or "pypdf" in f.lower() for f in names)
+      and not any("__pycache__" in f or f.endswith(".pyc") for f in names))
 installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))
 code = ("import sys, types, importlib; pkg = types.ModuleType('addon_1234'); pkg.__path__ = [sys.argv[1]]; "
         "sys.modules['addon_1234'] = pkg; af = importlib.import_module('addon_1234.anking_finder'); "
-        "r = af.find_matches(['{{c1::Lithium}} can cause nephrogenic diabetes insipidus'], None); "
-        "print(len(r['selection']['note_ids']) > 0, 'cardbreakdown' in sys.modules)")
+        "r = af.find_matches(['{{c1::Lithium}} can cause nephrogenic diabetes insipidus']); "
+        "a = af.concept_matcher().score('{{c1::Lithium}} causes nephrogenic DI', 'Lithium causes nephrogenic DI', 0.5); "
+        "print(len(r['selection']['note_ids']) > 0 and a['score'] > 0.9, 'cardbreakdown' in sys.modules)")
 out = subprocess.run([sys.executable, "-c", code, os.path.join(installed, "addon_1234")], capture_output=True, text=True)
 check("the installed copy works under Anki's numeric add-on folder name", out.stdout.split() == ["True", "False"])
 if out.returncode:

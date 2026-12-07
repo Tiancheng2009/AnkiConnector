@@ -25,13 +25,60 @@ Development happens off `main`, but a feature's tests move with it:
 - Scheduled runs that check `main` must only run the tests that are on `main`, so they never test a feature `main`
   doesn't have yet.
 
+## Version changes update the downloadable instructions
+
+Whenever the version changes (`python scripts/package.py --set-version X.Y.Z`, or any edit to `human_version` in
+`manifest.json`), run the `release-instructions-updater` agent before committing or pushing the bump. It brings the
+release's Download text (`RELEASE_NOTES` in `scripts/package.py`), the README's Install section, the `.mcpb` README
+and the CHANGELOG section in line with the new version, written step by step for beginners with an annotated
+screenshot for each step (retaken in `docs/install/` by `scripts/make_install_screenshots.py`), then records the version in
+`.claude/release-instructions-version`. This runs by itself: a Stop hook (`.claude/settings.json`) has Claude run the
+agent before a session ends whenever `manifest.json`'s version and that file disagree, and a daily scheduled Claude
+session does the same for bumps made outside Claude. The Release workflow enforces it too: it won't publish a new
+version until that file matches `manifest.json` (`scripts/check_release_instructions.py`). Don't edit that file by
+hand.
+
 ## Features need tests in the daily run
 
 Whenever a feature is added or modified, run the `feature-test-writer` agent (`.claude/agents/feature-test-writer.md`)
 before committing or pushing it. It writes or updates `tests/test_*.py` for the change, runs them, and makes sure the Daily
-tests workflow runs (and, where needed, demands) them. This agent lives on every feature branch that is not `main` and
-not named `claude/...`; it must not be added to `main`.
+tests workflow runs (and, where needed, demands) them. On `main` the agent does nothing: it checks the branch first and
+stops if it is `main`, so having its file (and this section) on `main` is harmless and PRs from feature branches don't need
+to leave it out.
 
 When you hit an issue during any development and would ask the user to test something out, test and solve it yourself
 instead: reproduce it, try fixes, and prove the fix with a test. Ask the user only for what can't be tested here (their
 real collection, accounts or computer), and then say what you tried and give one specific thing to check.
+
+## Pull requests into main run only the relevant tests
+
+Any branch with a pull request into `main` triggers only the tests relevant to what it changed, never every suite. The
+Daily tests workflow's push runs pick them with `scripts/select_tests.py` (a changed workflow or script runs the suites
+that test it; a changed file no suite tests runs nothing and is listed as "untested"). Don't add a rule that turns a
+push into "run everything" (no `.github/` or unknown-file catch-alls); if something isn't covered, write the suite that
+names it. Only scheduled and manual runs run everything.
+
+## Cloudflare: test locally, deploy only what passed
+
+Cloudflare bills a preview or staging deployment the same as production (and the relay and the SapBERT service use
+Durable Objects, which get no preview URLs), so there is no cheap "test environment" there. Test locally by default:
+
+- SapBERT service (`sapbert_server/`): `python scripts/sapbert_local_check.py` builds the image and checks it in Docker
+  at `wrangler.toml`'s size. The **SapBERT image check** workflow runs it on pushes; **Deploy SapBERT** runs it first.
+- Relay (`relay/`): `tests/test_remote.py` and `tests/test_sapbert_relay.py` run it with `wrangler dev`; **Deploy
+  relay** runs them before deploying.
+- Never deploy to Cloudflare to try something out, and don't add `[env.*]` staging Workers or preview deploys. Deploy
+  only when the user asks, after the local checks pass.
+
+## Playwright ↔ GitHub Actions compatibility
+
+The **Playwright compatibility** workflow (`.github/workflows/playwright-compat.yml`, `scripts/playwright_compat.py`)
+checks every day that the pinned Playwright still installs and starts Chromium on GitHub's current runner.
+
+- When that workflow is red, a change touches Playwright (a `playwright==` pin in `.github/workflows/`,
+  `scripts/watch_sidebar_sites.py`, `tests/test_site_check.py`), or a workflow run warns that Playwright's Chromium
+  didn't install, run the `playwright-compat-checker` agent.
+- If its report ends with `HANDOFF: workflow-fixer "<Workflow>" — <reason>`, immediately run the `workflow-fixer`
+  agent with that workflow name and the reason/evidence from the report. After workflow-fixer pushes, run
+  `playwright-compat-checker` once more to confirm `VERDICT: COMPATIBLE`.
+- Keep every workflow on the same `playwright==` pin; the daily check fails when they differ.

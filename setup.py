@@ -8,20 +8,23 @@ anki-plus.mcpb extension instead, which works without the internet.
 
 "Find matching AnKing cards...": pick one of your own decks and find the AnKing Step 1 cards that fit it
 (anking_finder.py).
+"Filter AnKing subdeck by lectures...": pick an AnKing subdeck and your lecture PDFs and find its out-of-scope cards
+(anking_scope.py).
 
-"AI sidebar", "Explain in AI sidebar" and "AI sidebar settings...": ChatGPT, Claude or Gemini beside the
-reviewer (sidebar.py). The AI is chosen in the settings window, so the sidebar itself is only the chat.
+The AI sidebar (sidebar.py) is not in this menu: like AnkiTerminator, it has its own submenu under Tools
+(Tools > 🤖 AI sidebar) and an "AI" link in Anki's top toolbar.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 
 from aqt import mw
 from aqt.qt import QAction, QMenu
 
-from . import diagnostics, remote, sidebar
+from . import diagnostics, remote
 
 MENU_TITLE = "AIConnector"
 ADDON_KEY = __name__.split(".")[0]
@@ -78,7 +81,7 @@ def stop_remote() -> None:
 def status() -> tuple[str, str]:
     """(status, message) for the window."""
     if not remote_on():
-        return "off", "Off"
+        return "off", OFF_MESSAGE
     if _client is None or _client.status == "off":
         return "connecting", "Starting..."
     if _client.status == "online":
@@ -87,6 +90,32 @@ def status() -> tuple[str, str]:
     if _client.status == "error":
         return "error", _client.error
     return "connecting", _client.error or "Connecting..."
+
+
+OFF_MESSAGE = ("Off. Tick the box above to get your private address, then paste it into Claude or ChatGPT "
+               "(the steps appear here).")
+
+
+def countdown_text(seconds_left: float) -> str:
+    """The line under an Allow/Deny prompt saying when it answers Deny by itself."""
+    s = max(0, int(seconds_left + 0.999))
+    return f"No answer means Deny, automatically in {s // 60}:{s % 60:02d}."
+
+
+def _start_countdown(box: Any, seconds: float) -> None:
+    """Show (and tick down, once a second) how long until the prompt answers Deny by itself."""
+    from aqt.qt import QTimer
+
+    end = time.monotonic() + seconds
+    timer = QTimer(box)
+    timer.setInterval(1000)
+
+    def tick() -> None:
+        box.setInformativeText(countdown_text(end - time.monotonic()))
+
+    timer.timeout.connect(tick)
+    tick()
+    timer.start()
 
 
 def init() -> None:
@@ -125,28 +154,52 @@ def approval_text(name: str, host: str, known: bool) -> tuple[str, str]:
             f"This is NOT ChatGPT or Claude. Don't allow it unless you set it up yourself and trust it.")
 
 
-def ask_approval(name: str, host: str, known: bool) -> bool:
-    """Ask the person at the computer; called from a background thread. No answer in time means Deny."""
-    from aqt.qt import QMessageBox
+_open_prompt: dict = {}   # the Allow/Deny prompt on screen now, if any (main thread only)
 
-    done, answer, box_ref = threading.Event(), {"allowed": False}, {}
+
+def ask_approval(name: str, host: str, known: bool) -> bool:
+    """Ask the person at the computer; called from a background thread. No answer in time means Deny.
+
+    The prompt is kept on top of other windows, because the person is usually looking at their browser when it
+    appears. A newer sign-in attempt replaces a prompt that is still open: that older attempt was abandoned (the
+    person clicked Connect again), so answering it would only fail the attempt they're actually waiting on."""
+    from aqt.qt import QApplication, QMessageBox, Qt
+
+    done, answer, mine = threading.Event(), {"allowed": False}, {}
+
+    def finished(box, allow) -> None:
+        answer["allowed"] = box.clickedButton() is allow
+        if _open_prompt.get("box") is box:
+            _open_prompt.clear()
+        done.set()
 
     def show() -> None:
+        old = _open_prompt.get("box")
+        if old is not None:
+            old.reject()                      # the older attempt gets Deny; its browser tab is no longer used
         title, text = approval_text(name, host, known)
         box = QMessageBox(QMessageBox.Icon.Question if known else QMessageBox.Icon.Warning, title, text,
                           parent=mw)
         allow = box.addButton("Allow", QMessageBox.ButtonRole.AcceptRole)
         deny = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(deny)
-        box_ref["box"] = box
-        mw.activateWindow()
-        box.exec()
-        answer["allowed"] = box.clickedButton() is allow
-        done.set()
+        _start_countdown(box, remote.APPROVAL_WAIT)
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        box.finished.connect(lambda _result: finished(box, allow))
+        _open_prompt["box"] = mine["box"] = box
+        if mw.isMinimized():
+            mw.showNormal()
+        box.open()                            # not exec(): a second prompt mustn't nest inside the first
+        box.raise_()
+        box.activateWindow()
+        QApplication.alert(mw)                # flash the taskbar/Dock icon in case the window can't come forward
 
     mw.taskman.run_on_main(show)
     if not done.wait(remote.APPROVAL_WAIT):
-        mw.taskman.run_on_main(lambda: box_ref.get("box") and box_ref["box"].reject())
+        def close() -> None:
+            if mine.get("box") is not None and not done.is_set():
+                mine["box"].reject()          # only this attempt's prompt, never a newer one
+        mw.taskman.run_on_main(close)
         return False
     return answer["allowed"]
 
@@ -172,6 +225,7 @@ def ask_change(app: str, title: str, details: str, can_undo: bool) -> bool:
     deny = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(deny)
     box.setEscapeButton(deny)
+    _start_countdown(box, tools.ASK_TIMEOUT)
     QTimer.singleShot(int(tools.ASK_TIMEOUT * 1000), box.reject)
     mw.activateWindow()
     box.exec()
@@ -210,6 +264,7 @@ def show_connect_window() -> None:
     title_row.addStretch()
     new_address = QPushButton("Get a new address...")
     new_address.setToolTip("Stops your current address and gives you a new one. Connected apps are removed.")
+    new_address.setAutoDefault(False)     # never the button Enter presses: it replaces the address
     title_row.addWidget(new_address)
     on_layout.addLayout(title_row)
     row = QHBoxLayout()
@@ -217,8 +272,14 @@ def show_connect_window() -> None:
     address_box.setReadOnly(True)
     row.addWidget(address_box)
     copy = QPushButton("Copy")
+    copy.setAutoDefault(False)
     row.addWidget(copy)
     on_layout.addLayout(row)
+    keeps = QLabel("This address stays the same, even after restarts or a lost connection: add it once, and Anki "
+                   "reconnects by itself.")
+    keeps.setWordWrap(True)
+    keeps.setStyleSheet("color: gray")
+    on_layout.addWidget(keeps)
     steps = []                           # one label per app, added straight to the window so each wraps properly
     for text in ("<b>For Claude:</b> Settings &gt; Connectors &gt; Add custom connector. Name it Anki, paste your "
                  "address, click Add.",
@@ -231,6 +292,7 @@ def show_connect_window() -> None:
     exact = QPushButton("More help ▸")
     exact.setCheckable(True)
     exact.setFlat(True)
+    exact.setAutoDefault(False)
     exact.setStyleSheet("text-align: left; padding: 2px 0")
     exact_text = QLabel("<b>Claude:</b> if no sign-in page opens, click Connect next to Anki in Settings &gt; "
                         "Connectors. Works on the website, desktop and phone apps.<br><br>"
@@ -263,6 +325,7 @@ def show_connect_window() -> None:
     close_row = QHBoxLayout()
     close_row.addStretch()
     close = QPushButton("Close")
+    close.setAutoDefault(False)
     close.clicked.connect(dialog.accept)
     close_row.addWidget(close)
     layout.addLayout(close_row)
@@ -279,6 +342,12 @@ def show_connect_window() -> None:
         address_box.setText(remote.address(state) or "")
         address_box.setCursorPosition(0)   # show the start of the address
         on_box.setVisible(on and bool(state.get("base")))
+        # Enter copies the address when there is one (the thing people came for), and closes the window otherwise.
+        # Keyboard focus starts on Copy too, so a stray key never lands on "Get a new address...".
+        has_address = on and bool(state.get("base"))
+        copy.setDefault(has_address)
+        close.setDefault(not has_address)
+        (copy if has_address else switch).setFocus()
         while apps_slot.count():
             old = apps_slot.takeAt(0).widget()
             if old:
@@ -299,6 +368,7 @@ def show_connect_window() -> None:
             line.addWidget(QLabel(f"{app['name']}" + (f"  <span style='color:gray'>since {since}</span>" if since else "")))
             line.addStretch()
             remove = QPushButton("Remove")
+            remove.setAutoDefault(False)
             remove.clicked.connect(lambda _=False, a=app: (
                 askUser(f"Remove {a['name']}? It will lose access to your Anki right away.", parent=dialog,
                         title="AIConnector") and remote.remove_app(a["client_id"])))
@@ -492,10 +562,115 @@ def _show_anking_window() -> None:
     anking_finder.show_window()
 
 
+# "Find matching AnKing cards" uses SapBERT in the cloud by default, so the menu item can only be clicked while this
+# computer can reach that service (any internet connection: Wi-Fi or cable). Offline it stays in the menu, greyed out
+# and saying it needs internet, so people can still find it. Checked in the background when the add-on starts and each
+# time the AIConnector menu opens; the menu never waits for it.
+ANKING_TITLE = "Find matching AnKing cards..."
+ANKING_TITLE_OFFLINE = "Find matching AnKing cards... (needs internet)"
+REVERT_TITLE = "Revert last AnKing subdeck move..."
+REVERT_TITLE_NOTHING = "Revert last AnKing subdeck move (nothing to revert yet)"
+_anking_action: Any = None
+_online_check: threading.Thread | None = None
+
+
+def _sapbert_address() -> tuple[str, int] | None:
+    """(host, port) of the SapBERT service, or None when SapBERT isn't set up (then the finder matches offline and
+    needs no internet, so its menu item is always shown)."""
+    import urllib.parse
+
+    config = _config()
+    url = str(config.get("sapbert_url") or "").strip()
+    if url.lower() == "relay":
+        url = str(config.get("relay_url") or "").strip()
+    if not url:
+        return None
+    parts = urllib.parse.urlsplit(url)
+    if not parts.hostname:
+        return None
+    return parts.hostname, parts.port or (80 if parts.scheme == "http" else 443)
+
+
+def _can_reach(address: tuple[str, int]) -> bool:
+    """One TCP connection to the service, closed at once (nothing is sent). Tests replace this."""
+    import socket
+
+    try:
+        with socket.create_connection(address, timeout=4):
+            return True
+    except OSError:
+        return False
+
+
+def _set_anking_online(online: bool) -> None:
+    if _anking_action is None:
+        return
+    _anking_action.setVisible(True)
+    _anking_action.setEnabled(online)
+    _anking_action.setText(ANKING_TITLE if online else ANKING_TITLE_OFFLINE)
+    _anking_action.setToolTip("" if online else "Connect to the internet, then open this menu again.")
+
+
+def _apply_online_check(address: tuple[str, int], online: bool) -> None:
+    """Show a finished check's result, unless the SapBERT setting changed while it ran (then it's stale: a check of
+    an address no longer used, e.g. SapBERT was switched off, must not grey the item out)."""
+    current = _sapbert_address()
+    if current is None:
+        _set_anking_online(True)
+    elif current == address:
+        _set_anking_online(online)
+
+
+def check_online() -> None:
+    """Update the Find matching AnKing cards menu item to whether SapBERT can be reached (in the background)."""
+    global _online_check
+    address = _sapbert_address()
+    if address is None:
+        _set_anking_online(True)
+        return
+    if _online_check is not None and _online_check.is_alive():
+        return
+
+    def work() -> None:
+        online = _can_reach(address)
+        mw.taskman.run_on_main(lambda: _apply_online_check(address, online))
+
+    _online_check = threading.Thread(target=work, name="aiconnector-online-check", daemon=True)
+    _online_check.start()
+
+
+def _show_scope_window() -> None:
+    from . import anking_scope
+
+    anking_scope.show_window()
+
+
+SCOPE_TITLE = "Filter AnKing subdeck by lectures..."
+
+
+def _revert_anking_move() -> None:
+    from . import anking_finder
+
+    anking_finder.revert_last_move()
+
+
+def _update_revert_action(action: Any) -> None:
+    """Only clickable when there is a Move to subdeck to revert (checked each time the menu opens)."""
+    try:
+        from . import anking_finder
+
+        can = anking_finder.can_revert()
+    except Exception:  # noqa: BLE001 - leave it clickable; it says so if there is nothing to revert
+        can = True
+    action.setEnabled(can)
+    action.setText(REVERT_TITLE if can else REVERT_TITLE_NOTHING)   # a greyed-out item says why
+
+
 def update_menu() -> None:
-    """"Connection Status" only makes sense once ChatGPT/Claude access has been turned on."""
+    """"Connection Status" is always in the menu, so people can find it before switching access on: with access off
+    it says so and how to switch it on."""
     if _check_action is not None:
-        _check_action.setVisible(remote_on())
+        _check_action.setVisible(True)
 
 
 def add_menu() -> QMenu:
@@ -504,6 +679,7 @@ def add_menu() -> QMenu:
     if existing is not None:
         return existing
     menu = QMenu(MENU_TITLE, mw)
+    menu.setToolTipsVisible(True)         # Qt menus hide tooltips unless asked; ours explain greyed-out items
     global _check_action
     connect_action = QAction("Connect to AI...", menu)
     connect_action.triggered.connect(show_connect_window)
@@ -512,12 +688,25 @@ def add_menu() -> QMenu:
     _check_action.triggered.connect(show_check_window)
     menu.addAction(_check_action)
     menu.addSeparator()
-    anking_action = QAction("Find matching AnKing cards...", menu)
+    global _anking_action
+    anking_action = QAction(ANKING_TITLE, menu)
     anking_action.triggered.connect(_show_anking_window)
     menu.addAction(anking_action)
-    menu.addSeparator()
-    sidebar.add_menu_items(menu)
+    _anking_action = anking_action
+    menu.aboutToShow.connect(check_online)
+    revert_action = QAction(REVERT_TITLE, menu)
+    revert_action.setToolTip("Put the AnKing cards back where they were before the last Move to subdeck")
+    revert_action.triggered.connect(_revert_anking_move)
+    menu.addAction(revert_action)
+    menu.aboutToShow.connect(lambda: _update_revert_action(revert_action))
+    menu.addSeparator()   # its own feature: kept apart from Find matching AnKing cards and its Revert
+    scope_action = QAction(SCOPE_TITLE, menu)
+    scope_action.setToolTip("Find the cards in an AnKing subdeck that go beyond your lecture PDFs, or that the PDFs "
+                            "label as not assessed")
+    scope_action.triggered.connect(_show_scope_window)
+    menu.addAction(scope_action)
     update_menu()
+    check_online()
     help_menu = getattr(mw.form, "menuHelp", None)
     if help_menu is not None:
         mw.form.menubar.insertMenu(help_menu.menuAction(), menu)

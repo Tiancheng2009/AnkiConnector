@@ -1,10 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """The AI sidebar: ChatGPT, Claude or Gemini in a panel beside the reviewer, opened by an "Explain" button in
 the review screen's bottom bar (next to Edit). The button opens the panel, puts the front of the current card (text
 and images) into the chat and sends it. No API key: the user signs in to the chat site inside the panel once, and
 stays signed in.
 
 - The panel is only the chat site itself, so it looks and works like the normal chat. Which AI, the text put before
-  the card, and whether the panel opens on its own are chosen in AIConnector > AI sidebar settings....
+  the card, and whether the panel opens on its own are chosen in Tools > 🤖 AI sidebar > AI sidebar settings....
 - The card goes in like the user pasting by hand: it goes onto the clipboard, the chat box is focused, and Qt
   WebEngine pastes it, so the site handles it as an ordinary paste (images included). The user's clipboard is put
   back afterwards. If the text didn't land, sidebar_paste.js types it in instead. Then Enter is pressed in the box,
@@ -14,6 +17,10 @@ stays signed in.
   stop matching, the most likely text box on the page is used meanwhile.
 
 Nothing here loads Qt WebEngine until the panel is first opened.
+
+Credit: this sidebar is based on Anki Terminator by Shige (shigeyukey),
+https://github.com/shigeyukey/Anki-Terminator- (AnkiWeb 1428126516). The idea, the Tools submenu and toolbar link, and
+the way the chat sites are embedded and signed in to come from it; this version is adapted for different needs.
 """
 
 from __future__ import annotations
@@ -25,24 +32,37 @@ import time
 from typing import Any, Callable
 
 from aqt import gui_hooks, mw
-from aqt.qt import (QAction, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QEvent,
-                    QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMimeData, QTimer, Qt, QVBoxLayout, QWidget)
+from aqt.qt import (QAction, QActionGroup, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QEvent,
+                    QImage, QKeyEvent, QKeySequence, QLabel, QLineEdit, QMenu, QMimeData, QObject, QTimer, Qt,
+                    QVBoxLayout, QWidget)
 
 from . import card_front, sidebar_sites
 
 ADDON_KEY = __name__.split(".")[0]
 HERE = os.path.dirname(os.path.abspath(__file__))
-# What Explain asks for, before the card. Users can change it in AI sidebar settings.
+# What Explain asks for, before the card: general, or for histology with Histology mode on (AI sidebar settings,
+# off by default). Users can also write their own there, which is used in either mode.
 DEFAULT_PROMPT = (
+    "Explain this Anki flashcard.\n"
+    "- Give at most 3 big main points."
+)
+HISTOLOGY_PROMPT = (
+    "Explain this Anki flashcard.\n"
+    "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
+    "- Give at most 3 big main points."
+)
+STANDARD_PROMPTS = (DEFAULT_PROMPT, HISTOLOGY_PROMPT)
+OLD_DEFAULT_PROMPTS = {  # saved by earlier versions: upgraded
+    "Help me understand this Anki flashcard:",
     "Explain this Anki flashcard.\n"
     "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
     "- Use my lecture PDFs as the source if you have them (in this project or chat), and say which lecture. "
-    "If they don't cover it, search the web and give at most 3 big main points."
-)
-OLD_DEFAULT_PROMPTS = {"Help me understand this Anki flashcard:"}  # saved by earlier versions: upgraded
+    "If they don't cover it, search the web and give at most 3 big main points.",
+}
 DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
 PYCMD = "aiconnector:search_card"
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
+FOCUS_LOST = "The card wasn't sent: click once on the card or in Anki, then press Explain again."
 IMAGE_DELAY_MS = 900   # images take longer: the site reads and uploads them
 FIND_TRIES = 16        # a just-opened page needs a few seconds before its chat box exists
 SEND_POLL_MS = 300     # how often to look whether the card has gone out
@@ -56,6 +76,7 @@ SIDEBAR_START_WIDTH = 480  # the panel's usual width (the daily site check looks
 _dock: Any = None
 _sites: dict | None = None
 _menu_actions: dict[str, QAction] = {}
+_tools_menu: Any = None
 
 
 # ---------------------------------------------------------------- settings
@@ -84,13 +105,27 @@ def project_path(key: str) -> str | None:
     return sidebar_sites.project_path(projects().get(key, ""), key)
 
 
+def histology_mode() -> bool:
+    """Histology mode (off by default): Explain asks histology questions and says when a card is from histology."""
+    return _config().get("sidebar_histology_mode", False) is True
+
+
+def standard_prompt(histology: bool | None = None) -> str:
+    return HISTOLOGY_PROMPT if (histology_mode() if histology is None else histology) else DEFAULT_PROMPT
+
+
 def prompt_text() -> str:
-    saved = str(_config().get("sidebar_prompt", DEFAULT_PROMPT)).strip()
-    return DEFAULT_PROMPT if not saved or saved in OLD_DEFAULT_PROMPTS else saved
+    saved = str(_config().get("sidebar_prompt") or "").strip()
+    if not saved or saved in OLD_DEFAULT_PROMPTS or saved in STANDARD_PROMPTS:
+        return standard_prompt()
+    return saved
 
 
 def _card_context(card: Any) -> str:
-    """A note for the AI from the card's deck and tags (e.g. that it's histology); empty if there's nothing to say."""
+    """A note for the AI from the card's deck and tags (that it's histology, in Histology mode); empty if there's
+    nothing to say."""
+    if not histology_mode():
+        return ""
     try:
         deck = mw.col.decks.name(getattr(card, "odid", 0) or card.did)
         tags = list(card.note().tags)
@@ -167,9 +202,11 @@ def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
     """Delete the saved sign-in, retrying until it's gone. Chromium keeps writing to the folder for a moment after the
     sidebar closes (seconds on a slow machine): a delete can fail half way, or the folder can come back right after
     it. So keep trying every half second until it's gone and stays gone, for up to 30 seconds. If that runs out, the
-    marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again (opening
-    it already deleted the folder, and its new browser now owns it)."""
-    if _dock is not None:
+    marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again with
+    "Keep me signed in" on (opening it already deleted the folder, and its new browser now owns it). A sidebar opened
+    with it off keeps nothing on disk and doesn't own the folder, so the deleting goes on: otherwise the closed
+    browser's last writes would leave the saved sign-in behind."""
+    if _dock is not None and not _dock.profile.isOffTheRecord():
         return
     gone = _forget_saved_sign_in()
     if waited_ms >= FORGET_RETRY_FOR_MS:
@@ -184,6 +221,11 @@ def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
 def _note_sign_out_pending() -> None:
     with open(_sign_out_marker(), "w", encoding="utf-8") as f:
         f.write("delete sidebar_browser before the sidebar opens again\n")
+
+
+def keep_open() -> bool:
+    """Keep the sidebar open after Explain, instead of closing it at the next key or click on the review screen."""
+    return _config().get("sidebar_keep_open", False) is True
 
 
 def stay_signed_in() -> bool:
@@ -207,8 +249,9 @@ def _make_profile(parent: Any) -> Any:
         profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
     else:
         profile = QWebEngineProfile(parent)  # off the record: memory only
-    # Some sign-in pages turn away browsers that name themselves "QtWebEngine"; it is Chromium underneath.
-    profile.setHttpUserAgent(re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent()))
+    # The browser keeps its own name ("... QtWebEngine/... Chrome/..."). Passing it off as plain Chrome made Google
+    # sign-in pick methods only real Chrome has, then give up and close its window (AnkiTerminator, whose Google
+    # sign-in works, leaves the name alone too).
     profile.downloadRequested.connect(lambda item: item.cancel())  # nothing is ever saved to the computer
     return profile
 
@@ -260,33 +303,48 @@ def _page_class() -> type:
         (sidebar_sites.allowed_in_panel). Anything else opens in the user's own browser instead, so a look-alike
         sign-in page can never appear here, where there is no address bar to check."""
 
-        def __init__(self, profile: Any, parent: Any, site_key: Callable[[], str]) -> None:
+        def __init__(self, profile: Any, parent: Any, site_key: Callable[[], str],
+                     on_blocked: Callable[[str], None] | None = None) -> None:
             super().__init__(profile, parent)
             self.site_key = site_key
+            self.on_blocked = on_blocked  # set in a sign-in window: say a page was blocked, keep the window
             self.navigated = False
+            self.last_blocked = False  # a navigation was just refused: the next address change is Qt reporting a blank page, not a new page
+            self.trail: list[str] = []  # where a sign-in window went (no queries), for the note if it closes
             _lock_down(self)
 
         def acceptNavigationRequest(self, url: Any, kind: Any, is_main_frame: bool) -> bool:
             if not is_main_frame:
                 return True  # frames inside an allowed page (e.g. a bot check); they can't change the address
+            ok = self._allowed(url, kind)
+            self.last_blocked = not ok
+            self.trail = (self.trail + [("" if ok else "blocked ") + _short_address(url.toString())])[-6:]
+            if not ok:
+                if self.on_blocked:
+                    self.on_blocked(url.toString())
+                else:
+                    _open_outside(url)
+            return ok
+
+        def _allowed(self, url: Any, kind: Any) -> bool:
             first, self.navigated = not self.navigated, True
-            if url.scheme() == "about" and first:
-                return True  # a fresh page starts blank; never later (a blank page can be written into by others)
+            if url.scheme() == "about" and (first or self.on_blocked):
+                # a fresh page starts blank. In the panel, never later (a blank page can be written into by others);
+                # a sign-in window may pass through one, and its address bar then warns not to type anything.
+                return True
             if url.scheme() == "data" and kind == QWebEnginePage.NavigationType.NavigationTypeTyped:
                 return True  # setHtml(), never from a link
-            if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
-                return True
-            _open_outside(url)
-            return False
+            return sidebar_sites.allowed_in_panel(url.toString(), self.site_key())
 
         def createWindow(self, kind: Any) -> Any:
             tabs = (QWebEnginePage.WebWindowType.WebBrowserTab, QWebEnginePage.WebWindowType.WebBrowserBackgroundTab)
             if kind in tabs:
                 return ExternalLink(self.profile(), self)
-            # Sign-in pop-ups (Google, Apple, Microsoft) stay inside, so the session lands in this profile. They
-            # follow the same rules, and show their address with a lock. The window only appears once it has
-            # reached an allowed sign-in page: a pop-up that stays blank (which its opener could write a fake
-            # sign-in into) or goes anywhere else is never shown, and is thrown away.
+            # Sign-in pop-ups (Google, Apple) stay inside, so the session lands in this profile. Like a normal
+            # browser (and AnkiTerminator), the window opens at once and stays open until the page closes it or the
+            # user does. It follows the same rules as the panel: only the AI's own site and its official sign-in
+            # pages, never anything else. Its address bar shows the real address with a lock, or a warning on any
+            # other page; a page that isn't on the list is blocked and named, so it can be added if it should be.
             popup = QDialog(mw)
             popup.setWindowTitle("Sign in")
             popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -294,26 +352,86 @@ def _page_class() -> type:
             layout = QVBoxLayout(popup)
             layout.setContentsMargins(0, 0, 0, 0)
             address = _address_label(popup)
+            address.setWordWrap(True)
             layout.addWidget(address)
             view = QWebEngineView(popup)
             page = Page(self.profile(), view, self.site_key)
             view.setPage(page)
             layout.addWidget(view)
+            key = self.site_key
+
+            def warn(text: str) -> None:
+                address.setText(text)
+                address.setStyleSheet("color: #c0392b;")
+                address.show()
 
             def url_changed(url: Any) -> None:
-                if sidebar_sites.allowed_in_panel(url.toString(), self.site_key()):
-                    _show_address(address, url.toString(), self.site_key(), True)
-                    if not popup.isVisible():
-                        popup.show()
-                elif popup.isVisible():
-                    popup.close()
+                text = url.toString()
+                refused, page.last_blocked = page.last_blocked, False
+                if refused and not sidebar_sites.allowed_in_panel(text, key()):
+                    return  # a refused page: keep the "Blocked" note instead of the blank address Qt reports for it
+                if sidebar_sites.allowed_in_panel(text, key()):
+                    address.setStyleSheet("")
+                    _show_address(address, text, key(), True)
+                elif url.scheme() == "about" or not text:
+                    warn("\u26A0 Blank page: not a sign-in page. Don't type anything here.")
+                else:
+                    warn(f"\u26A0 Not a sign-in page: {_short_address(text)}")
 
+            def blocked(url: str) -> None:
+                note = _sign_in_blocked_note(url)
+                warn(note)
+                if _dock is not None:
+                    _dock.say(note, error=True)
+                    _dock.sign_in_note = True
+
+            def load_finished(ok: bool) -> None:
+                if not ok:
+                    page.trail = (page.trail + ["couldn't load"])[-6:]
+
+            def close_requested() -> None:
+                """The page closed its window: normal once signing in is done. If the panel still isn't on the
+                chat a moment later, say so, with where the window went."""
+                steps = " \u2192 ".join(page.trail) or "none"
+                popup.close()
+
+                def check() -> None:
+                    if _dock is not None and _dock.site_key == key() and not _dock.on_chat_page():
+                        _dock.say(f"{_sign_in_closed_note()}\nSteps: {steps}", error=True)
+                        _dock.sign_in_note = True
+                QTimer.singleShot(4000, check)
+
+            page.on_blocked = blocked
             view.urlChanged.connect(url_changed)
-            page.windowCloseRequested.connect(popup.close)
-            QTimer.singleShot(30000, lambda: None if popup.isVisible() else popup.close())
+            view.loadFinished.connect(load_finished)
+            page.windowCloseRequested.connect(close_requested)
+            warn("Opening the sign-in page\u2026")
+            address.setStyleSheet("color: palette(mid);")
+            QTimer.singleShot(0, popup.show)
             return page
 
     return Page
+
+
+def _short_address(url: str) -> str:
+    """An address without its query or fragment (those can hold one-time sign-in codes), kept short."""
+    head = re.split(r"[?#]", url, 1)[0]
+    return head[:90] + ("…" if len(head) > 90 else "")
+
+
+def _sign_in_blocked_note(url: str) -> str:
+    """A sign-in window tried to open a page that isn't on the sidebar's list."""
+    host = sidebar_sites.host_of(url)
+    where = host or _short_address(url) or "a page"
+    extra = "" if host else " (not a secure https page)"
+    return (f"\u26A0 Blocked: {where}{extra} isn't on the sidebar's list of sign-in pages, so sign-in stopped "
+            "there. If you trust it, ask for it to be added to the list.")
+
+
+def _sign_in_closed_note() -> str:
+    """The sign-in page closed its own window, but the sidebar still isn't signed in."""
+    return ("The sign-in window closed, but the sidebar still isn't signed in. Press the sign-in button again; if "
+            "this keeps happening, copy this note (including the steps) and send it along.")
 
 
 def _address_label(parent: Any) -> QLabel:
@@ -349,6 +467,7 @@ class SidebarDock(QDockWidget):
         layout.addWidget(self.address)
         self.status = QLabel("", body)
         self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)  # so it can be copied
         self.status.hide()
         layout.addWidget(self.status)
         self.view = QWebEngineView(body)
@@ -361,11 +480,26 @@ class SidebarDock(QDockWidget):
         self.loaded = False
         self.sender: Any = None  # the search in progress (or a note that the card is being read)
         self.view.loadStarted.connect(lambda: setattr(self, "loaded", False))
-        self.view.loadFinished.connect(lambda _ok: setattr(self, "loaded", True))
-        self.view.urlChanged.connect(lambda url: _show_address(self.address, url.toString(), self.site_key))
+        self.view.loadFinished.connect(self._load_finished)
+        self.sign_in_note = False  # a note about the sign-in window, cleared once the chat page is reached
+        self.view.urlChanged.connect(self._url_changed)
         self.open_site(chosen_site())
         self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
         self.visibilityChanged.connect(_sync_menu)
+        self.visibilityChanged.connect(lambda visible: visible or setattr(_keeper, "armed", False))
+
+    def _url_changed(self, url: Any) -> None:
+        _show_address(self.address, url.toString(), self.site_key)
+        self._clear_sign_in_note()
+
+    def _load_finished(self, _ok: bool) -> None:
+        self.loaded = True
+        self._clear_sign_in_note()
+
+    def _clear_sign_in_note(self) -> None:
+        if self.sign_in_note and self.on_chat_page():
+            self.sign_in_note = False
+            self.say("")
 
     def open_site(self, key: str) -> None:
         """Open the chosen AI: the user's project with their lecture PDFs if they set one, else a new chat."""
@@ -433,11 +567,8 @@ class _Sender:
     - whatever happens (the page reloads, a step never answers), it gives up after TIME_LIMIT_MS, and the user's
       clipboard is always put back."""
 
-    def __init__(self, dock: SidebarDock, text: str, images: list[str],
-                 on_done: Callable[[bool, str], None] | None = None, retry: str = "") -> None:
+    def __init__(self, dock: SidebarDock, text: str, images: list[str]) -> None:
         self.dock, self.text, self.images = dock, text, list(images)
-        self.on_done = on_done  # called with (sent, message) when it's over, once the sidebar is free again
-        self.retry = retry      # what the messages tell the user to do again, instead of pressing Explain
         self.site = sites()["sites"][dock.site_key]
         self.args = json.dumps(self.site["input"])
         self.clipboard = QApplication.clipboard()
@@ -467,8 +598,15 @@ class _Sender:
             self._finish("The page changed while the card was going in. Press Explain to try again.",
                          error=True)
 
+    def _focus_page(self) -> None:
+        # setFocus() does nothing when the Qt view already has the focus, even if the page inside it lost
+        # its own focus (a page loaded in place does that), so let go first.
+        view = self.dock.view
+        view.clearFocus()
+        view.setFocus()
+
     def _find(self) -> None:
-        self.dock.view.setFocus()
+        self._focus_page()
         if not self.dock.loaded:
             return self._retry_find()
         if not self.dock.on_chat_page():
@@ -510,14 +648,13 @@ class _Sender:
             if r.get("focused"):
                 return then()
             if not again:
-                return self._finish("Something else on the page took the focus, so the card wasn't sent. Press "
-                                    "Explain to try again.", error=True)
+                return self._finish(FOCUS_LOST, error=True)
             self._js(f"window.__aic.focus({self.args})",
                      lambda _r: self._js(f"window.__aic.focused({self.args})", lambda r2: check(r2, False)))
 
         if not self.dock.on_chat_page():
             return self._finish("The page changed while the card was going in.", error=True)
-        self.dock.view.setFocus()
+        self._focus_page()
         self._js(f"window.__aic.focused({self.args})", lambda r: check(r, True))
 
     def _paste(self, fill: Callable[[QMimeData], None], then: Callable[[], None]) -> None:
@@ -610,13 +747,10 @@ class _Sender:
             self.dock.run_js("window.__aic.guard(false)", lambda _r: None)
         if self.guessed and not error:
             print("AI Assistant Connector: sidebar used a guessed message box; the site may have changed.")
-        if self.retry:
-            message = message.replace("Press Explain", self.retry[:1].upper() + self.retry[1:])
-            message = message.replace("press Explain", self.retry)
         self.dock.say(message, error)
         self.dock.sender = None
-        if self.on_done is not None:
-            self.on_done(not error, message)
+        if not error:
+            _after_explain()
 
 
 # ---------------------------------------------------------------- the front of the card, as the user sees it
@@ -685,6 +819,7 @@ def send_card() -> None:
     dock = show(True)
     if dock.sender is not None:
         return
+    _keeper.armed = False
     dock.sender = "reading the card"  # busy from the press on: a second press while reading does nothing
 
     def go(front: tuple[str, list[str]] | None, why: str) -> None:
@@ -700,22 +835,119 @@ def send_card() -> None:
     read_front(go)
 
 
-# ---------------------------------------------------------------- sending a request for another feature
+# ---------------------------------------------------------------- after Explain: Anki keeps the keyboard
 
-def ai_name() -> str:
-    return sidebar_sites.SITES[chosen_site()]["name"]
+CLOSE_CHECK_MS = 250   # a key or click that was itself Explain (shortcut, button) starts a new one within this
+MODIFIER_KEYS = {Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta, Qt.Key.Key_AltGr,
+                 Qt.Key.Key_CapsLock}
+# Whether a click in the panel was meant for its page: typing in a text box, or selecting text to copy.
+_WANTS_KEYS_JS = """(function () {
+  var a = document.activeElement, sel = String(window.getSelection ? window.getSelection() : "");
+  var edit = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  return JSON.stringify({edit: edit, selected: sel.length > 0});
+})()"""
 
 
-def send_message(text: str, on_done: Callable[[bool, str], None], retry: str) -> bool:
-    """Open the sidebar and send `text` into the chat, exactly as Explain sends a card (same checks: only the AI's
-    own chat page, only into an empty box). on_done(sent, message) once it's over. False if the sidebar is busy.
-    `retry` replaces "press Explain" in the messages (e.g. "click Find matches")."""
-    dock = show(True)
-    if dock.sender is not None:
-        return False
-    dock.sender = _Sender(dock, text, [], on_done=on_done, retry=retry)
-    dock.sender.start()
-    return True
+def _focus_reviewer() -> None:
+    web = getattr(getattr(mw, "reviewer", None), "web", None)
+    if mw.state == "review" and web is not None:
+        web.setFocus()
+
+
+def _after_explain() -> None:
+    """The card went out: give the keyboard back to the review screen, and close the panel at the next key or click
+    there (it still does what it normally does, e.g. Space shows the answer), unless "Keep the sidebar open" is on."""
+    if _dock is None or not _dock.isVisible():
+        return
+    _keeper.install()
+    _keeper.armed = True
+    _focus_reviewer()
+
+
+def _in_dock(widget: Any) -> bool:
+    return _dock is not None and widget is not None and (widget is _dock or _dock.isAncestorOf(widget))
+
+
+class _FocusKeeper(QObject):
+    """Watches Anki's keys and clicks after an Explain (`armed`):
+
+    - a key pressed or a click in Anki's main window, outside the panel, closes the panel;
+    - a click in the panel hands the keyboard straight back to the review screen, unless it went into a text box (a
+      follow-up question) or selected text, so review keys keep working."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.armed = False
+        self.installed = False
+        self.close_pending = False
+
+    def install(self) -> None:
+        if not self.installed:
+            QApplication.instance().installEventFilter(self)
+            self.installed = True
+
+    def eventFilter(self, obj: Any, event: Any) -> bool:  # noqa: N802 - Qt's name
+        try:
+            if self.armed and _dock is not None and _dock.isVisible():
+                kind = event.type()
+                if kind == QEvent.Type.KeyPress:
+                    self._key(event)
+                elif kind == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget):
+                    self._click(obj)
+        except RuntimeError:  # a widget Qt has already deleted
+            pass
+        return False  # never swallow anything: the key or click still does its normal job
+
+    def _key(self, event: Any) -> None:
+        if event.key() in MODIFIER_KEYS:
+            return
+        focus = QApplication.focusWidget()
+        if focus is not None and focus.window() is mw and not _in_dock(focus):
+            self._close_soon()
+
+    def _click(self, widget: QWidget) -> None:
+        if widget.window() is not mw:
+            return
+        if not _in_dock(widget):
+            return self._close_soon()
+        QTimer.singleShot(0, self._give_back_focus)
+
+    def _give_back_focus(self) -> None:
+        from aqt.qt import QWebEngineScript
+
+        dock = _dock
+        if dock is None or not self.armed:
+            return
+
+        def got(result: Any) -> None:
+            try:
+                r = json.loads(result) if isinstance(result, str) else {}
+            except ValueError:
+                r = {}
+            if self.armed and _dock is dock and not r.get("edit") and not r.get("selected"):
+                _focus_reviewer()
+
+        # Run after the page has handled the click (focus moved, selection made).
+        QTimer.singleShot(50, lambda: dock.view.page().runJavaScript(
+            _WANTS_KEYS_JS, QWebEngineScript.ScriptWorldId.ApplicationWorld, got))
+
+    def _close_soon(self) -> None:
+        if self.close_pending or keep_open():
+            return
+        self.close_pending = True
+
+        def close() -> None:
+            self.close_pending = False
+            # Not if that key or click was Explain itself (its shortcut or button), which is running again now.
+            if self.armed and _dock is not None and _dock.sender is None:
+                self.armed = False
+                _dock.hide()
+                _focus_reviewer()
+
+        QTimer.singleShot(CLOSE_CHECK_MS, close)
+
+
+_keeper = _FocusKeeper()
 
 
 # ---------------------------------------------------------------- signing out
@@ -802,6 +1034,7 @@ def apply_config() -> None:
     """Called when the add-on's config changes (settings window or Tools > Add-ons > Config)."""
     if _dock is not None:
         _dock.open_site(chosen_site())
+    _sync_ai_menu()
     action = _menu_actions.get("send")
     if action is not None:
         _set_shortcut(action)
@@ -871,6 +1104,16 @@ def show_settings() -> None:
     auto = QCheckBox("Also open the sidebar whenever I start reviewing", dialog)
     auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
     layout.addWidget(auto)
+    histology = QCheckBox("Histology mode: ask histology questions (what to look for on a slide)", dialog)
+    histology.setToolTip("Off: Explain uses general instructions for any card. On: it asks for the 3 main things to "
+                         "look for on histology images, and tells the AI when a card's deck or tags say histology.")
+    histology.setChecked(histology_mode())
+    layout.addWidget(histology)
+    stay_open = QCheckBox("Keep the sidebar open after Explain (don't close it at the next key or click)", dialog)
+    stay_open.setToolTip("Off: after Explain, the next key or click on the review screen (e.g. Space for the answer, "
+                         "or moving to the next card) closes the sidebar. On: it stays open until you close it.")
+    stay_open.setChecked(keep_open())
+    layout.addWidget(stay_open)
     keep = QCheckBox("Keep me signed in after closing Anki", dialog)
     keep.setToolTip("Off: nothing about your sign-in is saved on this computer, and closing Anki signs you out.")
     keep.setChecked(stay_signed_in())
@@ -880,7 +1123,14 @@ def show_settings() -> None:
     prompt.setMinimumHeight(110)
     layout.addWidget(prompt)
     reset = QPushButton("Use the standard instructions", dialog)
-    reset.clicked.connect(lambda: prompt.setPlainText(DEFAULT_PROMPT))
+    reset.clicked.connect(lambda: prompt.setPlainText(standard_prompt(histology.isChecked())))
+
+    def mode_switched(on: bool) -> None:
+        # Standard instructions follow the mode; instructions the user wrote are left alone.
+        if prompt.toPlainText().strip() in STANDARD_PROMPTS:
+            prompt.setPlainText(standard_prompt(on))
+
+    histology.toggled.connect(mode_switched)
     layout.addWidget(reset)
     tip = QLabel(f"Explain ({_shortcut()}, or the button at the bottom of the review screen) opens the "
                  "sidebar and asks the AI about the front of the card you're on. Sign in to the AI inside the "
@@ -912,17 +1162,42 @@ def show_settings() -> None:
                 _forget_saved_sign_in_soon()
         text = prompt.toPlainText().strip()
         _save_config(sidebar_ai=choice.currentData(), sidebar_show_when_reviewing=auto.isChecked(),
+                     sidebar_keep_open=stay_open.isChecked(), sidebar_histology_mode=histology.isChecked(),
                      sidebar_stay_signed_in=keep.isChecked(),
-                     sidebar_prompt=text if text and text != DEFAULT_PROMPT else "",
+                     sidebar_prompt=text if text and text not in STANDARD_PROMPTS else "",
                      sidebar_projects={k: sidebar_sites.project_url(v, k) for k, v in typed.items() if v})
         apply_config()
 
 
 # ---------------------------------------------------------------- menu and hooks
 
-def add_menu_items(menu: Any) -> None:
-    """The AI sidebar's entries in the AIConnector menu."""
-    show_action = QAction("AI sidebar", menu)
+# Laid out like AnkiTerminator's: not in the add-on's own AIConnector menu, but in a submenu of Anki's Tools menu,
+# plus an "AI" link in Anki's top toolbar (after Sync) that opens the sidebar.
+MENU_TITLE = "🤖 AI sidebar"
+SHOW_LABEL = "Show AI sidebar"           # the submenu's on/off item (not just "AI sidebar", the submenu's own name)
+SIGNPOST_LABEL = "🤖 AI sidebar settings..."  # in the AIConnector menu, where people look first
+TOOLBAR_LABEL = "AI"
+TOOLBAR_ID = "aic-sidebar-toolbar"
+TOOLBAR_CMD = "aiconnector_sidebar_toolbar_clicked"
+TOOLBAR_INDEX = 5  # after Decks, Add, Browse, Stats and Sync
+MENU_AI_ORDER = ("claude", "gemini", "chatgpt")  # the AI choices in Tools > 🤖 AI sidebar, in this order
+
+
+def tools_menu() -> QMenu:
+    """Tools > 🤖 AI sidebar, made the first time it's needed."""
+    global _tools_menu
+    if not isinstance(_tools_menu, QMenu):
+        _tools_menu = QMenu(MENU_TITLE, mw)
+        mw.form.menuTools.addMenu(_tools_menu)
+    return _tools_menu
+
+
+def add_menu_items(menu: Any = None) -> None:
+    """The AI sidebar's entries, in Tools > 🤖 AI sidebar (or the menu given)."""
+    if _menu_actions:
+        return  # already added
+    menu = menu if menu is not None else tools_menu()
+    show_action = QAction(SHOW_LABEL, menu)
     show_action.setCheckable(True)
     show_action.toggled.connect(toggle)
     menu.addAction(show_action)
@@ -937,6 +1212,52 @@ def add_menu_items(menu: Any) -> None:
     sign_out_action.triggered.connect(lambda: sign_out(True))
     menu.addAction(sign_out_action)
     _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action)
+    # Which AI the sidebar uses, chosen right here (the same choice as in AI sidebar settings).
+    menu.addSeparator()
+    group = QActionGroup(menu)
+    group.setExclusive(True)
+    for key in MENU_AI_ORDER:
+        action = QAction(f"Use {sidebar_sites.SITES[key]['name']}", menu)
+        action.setCheckable(True)
+        action.triggered.connect(lambda _checked=False, k=key: choose_ai(k))
+        group.addAction(action)
+        menu.addAction(action)
+        _menu_actions[f"ai_{key}"] = action
+    _sync_ai_menu()
+
+
+def choose_ai(key: str) -> None:
+    """Switch the sidebar to this AI (from the menu): saved like the settings window's choice."""
+    if key not in sidebar_sites.SITES:
+        return
+    if key != chosen_site():
+        _save_config(sidebar_ai=key)
+    apply_config()
+
+
+def _sync_ai_menu() -> None:
+    chosen = chosen_site()
+    for key in sidebar_sites.SITES:
+        action = _menu_actions.get(f"ai_{key}")
+        if action is not None:
+            action.setChecked(key == chosen)
+
+
+def _toolbar_clicked() -> None:
+    """The AI link in the top toolbar opens the panel, or closes it when it's open."""
+    show(not (_dock is not None and _dock.isVisible()))
+    if not _dock.isVisible():
+        _focus_reviewer()
+
+
+def _toolbar_link(links: list, toolbar: Any) -> None:
+    """The "AI" link in Anki's top toolbar, like AnkiTerminator's: it opens the sidebar."""
+    try:
+        link = toolbar.create_link(TOOLBAR_CMD, TOOLBAR_LABEL, _toolbar_clicked,
+                                   tip=f"Open the AI sidebar (Explain: {_shortcut()})", id=TOOLBAR_ID)
+        links.insert(min(TOOLBAR_INDEX, len(links)), link)
+    except Exception as e:  # noqa: BLE001 - never break Anki's toolbar
+        print(f"AI Assistant Connector: could not add the AI link to the toolbar: {e}")
 
 
 # The "Explain" button, put next to Edit in the review screen's bottom bar.
@@ -952,7 +1273,14 @@ BUTTON_JS = """
   var edit = document.querySelector("button[onclick*=\\"pycmd('edit')\\"]");
   var cell = edit ? edit.parentNode : document.querySelector("td.stat");
   if (!cell) return;
-  if (edit) cell.insertBefore(b, edit.nextSibling); else cell.appendChild(b);
+  // The button sits in a zero-width wrapper and is positioned out of the flow, so it takes no room: Edit, the
+  // answer buttons and More stay exactly where Anki puts them (the bar's three cells stay centred).
+  var wrap = document.createElement("span");
+  wrap.id = "aic-search-wrap";
+  wrap.style.cssText = "display:inline-block;position:relative;width:0;height:0;vertical-align:top;white-space:nowrap";
+  b.style.cssText = "position:absolute;left:4px;top:0";
+  wrap.appendChild(b);
+  if (edit) cell.insertBefore(wrap, edit.nextSibling); else cell.appendChild(wrap);
   // Below 584px Anki hides the bar's side cells (Edit, More, and this button with them): then a small copy shows
   // at the bottom left instead, so Explain stays reachable when the sidebar makes the review area narrow.
   var small = b.cloneNode(true);
@@ -963,6 +1291,77 @@ BUTTON_JS = """
   css.textContent = "#aic-search-card-small{display:none;position:fixed;left:6px;bottom:6px;z-index:5}" +
                     "@media(max-width:583px){#aic-search-card-small{display:inline-block}}";
   document.head.appendChild(css);
+  // The side cells are narrow table cells with the answer buttons centred between them. A button added in the
+  // flow widens the left cell, which pushes the answer buttons to the right. So take it out of the flow: it sits
+  // just right of Edit, over the empty space, and takes no width from the cell.
+  // The wrapper must not be positioned itself: then the button is placed relative to the cell, where Edit's offsets
+  // are measured. (A positioned wrapper added Edit's offsets a second time: the button sat far right of Edit and
+  // dropped below the bar, cut off.) Placed again whenever the layout can change: fonts loading, resizing.
+  if (edit) {
+    cell.style.position = "relative";
+    wrap.style.position = "static";
+    b.style.position = "absolute";
+    b.style.margin = "0";        // Edit's offsets already include its margin; ours would shift the button again
+    // Other add-ons (AnkiHub's "View on AnkiHub") add their own buttons beside Edit, in this cell or elsewhere in
+    // the bar. Start just right of Edit, then step right past any other visible button that our button would cover.
+    // Everything is measured each time it is placed, so it follows the window's width, the bar's fonts and whatever
+    // other add-ons put there (they can be added after this script runs):
+    //  - the gap is Anki's own spacing between buttons (Edit's margins), and past another add-on's button the gap
+    //    that button keeps before it (AnkiHub's is wide), so the spacing looks even either way;
+    //  - when the answer buttons leave too little room for "Explain", a short "AI" label is used; with no room even
+    //    for that, the bar button is hidden rather than laid over Again or Show Answer (Explain stays in the More
+    //    menu and on the shortcut).
+    var FULL = b.textContent, SHORT = "AI";
+    var px = function (v) { return parseFloat(v) || 0; };
+    var place = function () {
+      var cr = cell.getBoundingClientRect(), er = edit.getBoundingClientRect(), cs = getComputedStyle(edit);
+      var gap = Math.min(24, Math.max(4, Math.round(px(cs.marginLeft) + px(cs.marginRight))));
+      var row = [].filter.call(document.querySelectorAll("button, a.btn, input[type=button]"), function (el) {
+        return el !== b && el !== small && el !== edit && el.offsetWidth > 0 &&
+               getComputedStyle(el).visibility !== "hidden" &&
+               Math.abs(el.getBoundingClientRect().top - er.top) < er.height;
+      });
+      var others = row.filter(function (el) {
+        return !/ease|\\bans|flip|more/i.test((el.getAttribute("onclick") || "") + el.id);
+      });
+      b.textContent = FULL;
+      b.style.minWidth = "";
+      var fullW = b.getBoundingClientRect().width;
+      var x = er.right + gap, prev = er.right;
+      for (var n = 0; n < 8; n++) {
+        var hit = null;
+        for (var i = 0; i < others.length; i++) {
+          var r = others[i].getBoundingClientRect();
+          if (r.right > x && r.left < x + fullW && r.right + 4 > x) { hit = r; break; }
+        }
+        if (!hit) break;
+        x = hit.right + Math.min(40, Math.max(4, Math.round(hit.left - prev)));
+        prev = hit.right;
+      }
+      var limit = Infinity;   // the nearest button to the right in the same row (an answer button, More, ...)
+      row.forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        if (r.right > x && r.left < limit) limit = r.left;
+      });
+      var room = limit - gap - x;
+      var short = fullW > room + 0.5;
+      b.textContent = short ? SHORT : FULL;
+      b.style.minWidth = short ? "0" : "";
+      b.dataset.fit = JSON.stringify({gap: gap, x: x, limit: limit, room: room, full: fullW, w: b.offsetWidth});
+      b.style.visibility = b.getBoundingClientRect().width <= room + 0.5 ? "visible" : "hidden";
+      b.style.left = (x - cr.left) + "px";
+      b.style.top = (er.top - cr.top) + "px";
+    };
+    place();
+    // Our own label changes are mutations too: only changes elsewhere in the bar need it placed again.
+    if (window.MutationObserver) new MutationObserver(function (recs) {
+      if (recs.some(function (r) { return r.target !== b && !b.contains(r.target); })) place();
+    }).observe(document.body, {childList: true, subtree: true, characterData: true});
+    [300, 1000, 2500, 5000].forEach(function (t) { setTimeout(place, t); });
+    window.addEventListener("resize", place);
+    window.addEventListener("load", place);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(place);
+  }
 })();
 </script>
 """
@@ -974,6 +1373,13 @@ def _bottom_bar_button(web_content: Any, context: Any) -> None:
     if isinstance(context, ReviewerBottomBar):
         title = f"Ask the AI about this card ({_shortcut()})"
         web_content.body += BUTTON_JS % {"title": json.dumps(title), "cmd": json.dumps(PYCMD)}
+
+
+def _more_menu_item(reviewer: Any, menu: Any) -> None:
+    """Explain in the reviewer's More menu too: the bar button is hidden when a narrow window leaves it no room."""
+    # The shortcut is shown after a tab, not registered again: Tools > 🤖 AI sidebar already owns it.
+    action = menu.addAction(f"Explain in AI sidebar\t{_shortcut()}")
+    action.triggered.connect(lambda: send_card())
 
 
 def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tuple[bool, Any]:
@@ -990,8 +1396,34 @@ def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tup
     return True, None
 
 
+def init_toolbar() -> None:
+    """Called when the add-on loads, before Anki's main window (and its top toolbar) is drawn."""
+    if _toolbar_link not in gui_hooks.top_toolbar_did_init_links._hooks:
+        gui_hooks.top_toolbar_did_init_links.append(_toolbar_link)
+
+
+def add_signpost() -> None:
+    """One entry in the AIConnector menu that opens the AI sidebar settings, so people who look there first find the
+    sidebar. Its full menu stays in Tools > 🤖 AI sidebar (the tooltip says so)."""
+    menu = getattr(mw.form, "menuAIConnector", None)
+    if menu is None or _menu_actions.get("signpost") is not None:
+        return
+    action = QAction(SIGNPOST_LABEL, menu)
+    action.setToolTip("The Explain button and AI panel. Its full menu is in Tools > 🤖 AI sidebar.")
+    action.triggered.connect(show_settings)
+    menu.addSeparator()
+    menu.addAction(action)
+    _menu_actions["signpost"] = action
+
+
 def init() -> None:
+    """Tools > 🤖 AI sidebar, the Explain button and opening when reviewing. The toolbar's AI link is hooked in
+    earlier (init_toolbar), when the add-on loads, so it's there the first time Anki draws the toolbar."""
+    add_menu_items()
+    add_signpost()
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.webview_will_set_content.append(_bottom_bar_button)
+    if _more_menu_item not in gui_hooks.reviewer_will_show_context_menu._hooks:
+        gui_hooks.reviewer_will_show_context_menu.append(_more_menu_item)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)
     gui_hooks.reviewer_did_show_question.append(_remember_front)

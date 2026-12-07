@@ -156,9 +156,11 @@ def run_checks(env: Env, progress: Callable[[Check], None] | None = None) -> lis
                 f"Connected since {local_time(since)}." if since else "The connection is up.")
         elif client is not None and client.status == "error":
             add(FAIL, "Anki is connected to the relay", client.error or "The relay refused the connection.",
-                "Open AIConnector > Connect to AI and click Get a new address, then add the new address "
-                "in ChatGPT or Claude." if "no longer knows" in (client.error or "") else
-                "Close any other copy of Anki that uses this address, then check again.")
+                "Anki keeps your address and retries by itself every few minutes. If this lasts, open AIConnector > "
+                "Connect to AI and click Get a new address, then add the new address in ChatGPT or Claude."
+                if "no longer knows" in (client.error or "") else
+                "Close any other copy of Anki that uses this address. This one then takes over by itself within "
+                "a few minutes.")
         else:
             add(FAIL, "Anki is connected to the relay", "Anki couldn't connect to the relay, even after retrying.",
                 "Check your internet connection, then check again. A firewall or VPN can also block it.")

@@ -3,12 +3,12 @@
 Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import importlib.util, sys, tempfile, time, types
+import importlib.util, sys, tempfile, threading, time, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt  # the real Anki GUI package
 from aqt.qt import (QApplication, QCheckBox, QDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QObject,
-                    QPushButton, QTimer, pyqtSignal)
+                    QPushButton, Qt, QTimer, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
 
@@ -115,8 +115,15 @@ setup.init()
 menu = mw.form.menuAIConnector
 check("AIConnector has its own menu, between Tools and Help", [a.text() for a in bar.actions()] == ["&Tools", "AIConnector", "&Help"])
 visible = lambda: [a.text() for a in menu.actions() if a.isVisible() and not a.isSeparator()]
-SIDEBAR_ITEMS = ["AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar..."]
-check("before turning on, only Connect, the AnKing finder and the AI sidebar are in the menu", visible() == ["Connect to AI...", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
+check("before turning on, Connection Status is already in the menu (so it can be found), with the AnKing items",
+      visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards...", "Revert last AnKing subdeck move...", "Filter AnKing subdeck by lectures..."])
+_acts = [a for a in menu.actions() if a.isVisible()]
+_i = next(i for i, a in enumerate(_acts) if a.text() == "Filter AnKing subdeck by lectures...")
+check("Filter AnKing subdeck by lectures is its own group in the menu, after a separator",
+      _acts[_i - 1].isSeparator() and _acts[_i - 2].text() == "Revert last AnKing subdeck move...")
+check("the AI sidebar isn't in the AIConnector menu (it's under Tools, like AnkiTerminator)",
+      not any("sidebar" in a.text().lower() for a in menu.actions()))
+check("the menu doesn't end with a separator", not menu.actions()[-1].isSeparator())
 check("nothing for developers in the menu", not any(w in a.text() for a in menu.actions() for w in ("Code", "Codex", "token", "details")))
 setup.add_menu()
 check("adding it twice doesn't duplicate the menu", [a.text() for a in bar.actions()].count("AIConnector") == 1)
@@ -132,6 +139,7 @@ check("window title", seen["title"] == "AIConnector: Connect to AI")
 check("switch is off, with a plain label", not seen["checked"] and seen["switch_text"] == "Let my ChatGPT and Claude chats use Anki")
 check("no address shown while off", not seen["address_shown"])
 check("status says Off", "Off" in seen["labels"])
+check("and says what ticking the box does", "Tick the box above to get your private address" in seen["labels"])
 check("mentions the offline Claude desktop extension", "anki-plus.mcpb" in seen["labels"])
 check("no developer words", not any(w in seen["labels"].lower() for w in ("token", "oauth", "mcp server", "json")))
 
@@ -157,11 +165,13 @@ def turn_on(d):
     title = next(l for l in d.findChildren(QLabel) if l.text() == "<b>Your address</b>")
     seen["new_beside"] = (btn.isVisibleTo(d) and abs(btn.mapTo(d, btn.rect().center()).y() - title.mapTo(d, title.rect().center()).y()) < 12
                           and btn.mapTo(d, btn.rect().topLeft()).x() > title.mapTo(d, title.rect().topRight()).x())
+    seen["keys"] = (buttons["Copy"].isDefault(), buttons["Get a new address..."].autoDefault(),
+                    buttons["Get a new address..."].isDefault(), d.focusWidget() is buttons["Copy"])
     buttons["Copy"].click(); seen["clip"] = QApplication.clipboard().text()
     buttons["More help ▸"].click(); pump(); seen["exact"] = parts(d)[3]
 with_window(turn_on)
 check("setting saved as on", config["remote_access"] is True)
-check("after turning on, Connection Status appears in the menu", visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
+check("after turning on, Connection Status is still in the menu", visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards...", "Revert last AnKing subdeck move...", "Filter AnKing subdeck by lectures..."])
 check("your own address appears", seen["shown"] and seen["address"] == "https://relay.example/u/install00000000000000001/mcp")
 import re as _re
 check("status says it's connected, with the exact local time",
@@ -173,6 +183,8 @@ check("extra help starts hidden", "Developer mode" not in seen["labels"])
 check("More help reveals the extra details for each app", "Developer mode" in seen["exact"] and "click Connect" in seen["exact"])
 check("privacy note shown", "passes through the AIConnector relay" in seen["labels"])
 check("Copy copies the address", seen["clip"] == seen["address"])
+check("Enter copies the address and Copy has the focus; Enter can never press Get a new address",
+      seen["keys"] == (True, False, False, True))
 check("no apps yet", "None yet." in seen["labels"])
 
 print("== approving an app in Anki")
@@ -184,18 +196,60 @@ def click(label):
     def go():
         box = next(w for w in app.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible())
         seen["box"] = (box.windowTitle(), box.defaultButton().text())
+        seen["countdown"] = box.informativeText()
+        seen["on_top"] = bool(box.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
         next(b for b in box.buttons() if b.text() == label).click()
     QTimer.singleShot(50, go)
+def ask_in_background(*args):
+    """Like the add-on does: the sign-in request asks from a background thread while Anki's window keeps running."""
+    out = {}
+    t = threading.Thread(target=lambda: out.update(answer=setup.ask_approval(*args)), daemon=True)
+    t.start()
+    return t, out
+def wait_for(t, seconds=5):
+    end = time.time() + seconds
+    while t.is_alive() and time.time() < end:
+        app.processEvents(); time.sleep(0.01)
+    return not t.is_alive()
+def ask(*args):
+    t, out = ask_in_background(*args)
+    wait_for(t)
+    return out.get("answer")
 click("Allow")
-check("clicking Allow allows", setup.ask_approval("ChatGPT", "chatgpt.com", True) is True)
+check("clicking Allow allows", ask("ChatGPT", "chatgpt.com", True) is True)
 check("Deny is the default button", seen["box"] == ("Allow ChatGPT to use your Anki?", "Deny"))
+check("the prompt stays on top of the browser the person is looking at", seen["on_top"])
+check("the prompt says it answers Deny by itself, with a countdown", _re.fullmatch(r"No answer means Deny, automatically in [12]:\d\d\.", seen["countdown"]) is not None)
+check("countdown text", setup.countdown_text(120) == "No answer means Deny, automatically in 2:00."
+      and setup.countdown_text(59.2) == "No answer means Deny, automatically in 1:00."
+      and setup.countdown_text(-3) == "No answer means Deny, automatically in 0:00.")
 click("Deny")
-check("clicking Deny denies", setup.ask_approval("ChatGPT", "chatgpt.com", True) is False)
+check("clicking Deny denies", ask("ChatGPT", "chatgpt.com", True) is False)
+prompts = lambda: [w for w in app.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible()]
+t1, out1 = ask_in_background("Claude", "claude.ai", True)          # first try: the prompt goes unnoticed
+for _ in range(50):
+    app.processEvents(); time.sleep(0.01)
+check("first sign-in attempt shows a prompt", len(prompts()) == 1)
+t2, out2 = ask_in_background("Claude", "claude.ai", True)          # the person clicks Connect again in Claude
+first_done = wait_for(t1, 2)
+check("trying again replaces the old prompt instead of queueing behind it",
+      first_done and out1.get("answer") is False and len(prompts()) == 1)
+click("Allow")
+check("and Allow on the new prompt connects the attempt the person is waiting on", wait_for(t2) and out2.get("answer") is True)
+check("no prompts left over", prompts() == [])
+saved_wait = remote.APPROVAL_WAIT
+remote.APPROVAL_WAIT = 0.3
+t1, out1 = ask_in_background("Claude", "claude.ai", True)
+wait_for(t1, 2)
+for _ in range(20):                            # the prompt is closed on Anki's main thread right after
+    app.processEvents(); time.sleep(0.01)
+check("no answer in time counts as Deny, and its prompt closes", out1.get("answer") is False and prompts() == [])
 remote.APPROVAL_WAIT = 0.2
 saved = mw.taskman.run_on_main
 mw.taskman.run_on_main = lambda f: None        # nobody at the computer: the prompt never gets an answer
-check("no answer in time counts as Deny", setup.ask_approval("ChatGPT", "chatgpt.com", True) is False)
+check("no answer at all counts as Deny", ask("ChatGPT", "chatgpt.com", True) is False)
 mw.taskman.run_on_main = saved
+remote.APPROVAL_WAIT = saved_wait
 
 print("== connected apps")
 state = remote.load_state()
@@ -234,7 +288,7 @@ def turn_off(d):
 with_window(turn_off)
 check("setting saved as off, address hidden, status Off", seen["saved"] is False and not seen["shown"] and "Off" in seen["labels"])
 check("background connection stopped", setup._client.status == "off")
-check("after turning off, Connection Status is hidden again", visible() == ["Connect to AI...", "Find matching AnKing cards..."] + SIDEBAR_ITEMS)
+check("after turning off, Connection Status stays in the menu", visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards...", "Revert last AnKing subdeck move...", "Filter AnKing subdeck by lectures..."])
 
 print("== Connection Status")
 diag = sys.modules["claude_anki_mcp.diagnostics"]
@@ -291,12 +345,14 @@ def press(label):
     def go():
         box = next(w for w in app.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible())
         seen["change_box"] = (box.windowTitle(), box.defaultButton().text(), box.escapeButton().text())
+        seen["change_countdown"] = box.informativeText()
         next(b for b in box.buttons() if b.text() == label).click()
     QTimer.singleShot(50, go)
 press("Allow")
 check("clicking Allow allows", setup.ask_change("Claude", "delete 1 note (1 card)", "", True) is True)
 check("Deny is the default button, and Escape means Deny",
       seen["change_box"] == ("Allow Claude to make this change?", "Deny", "Deny"))
+check("the change prompt counts down too", seen["change_countdown"].startswith("No answer means Deny, automatically in "))
 press("Deny")
 check("clicking Deny denies", setup.ask_change("Claude", "delete 1 note (1 card)", "", True) is False)
 tools_mod.ASK_TIMEOUT = 0.3

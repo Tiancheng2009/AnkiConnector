@@ -30,6 +30,10 @@ on:
       sites:
         description: "Sites to check (comma-separated)"
         default: "chatgpt,claude,gemini"
+      trace_sign_in:
+        description: "Also record where Claude's sign-in buttons go (signed out, nothing typed)"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -38,7 +42,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Waits while the monthly code cleanup (a scheduled Claude task) holds its lock, so nothing else runs alongside it.
+  # Goes ahead after 330 min, or if the lock is stale or can't be read (scripts/cleanup_lock.py).
+  cleanup-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/cleanup_lock.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Wait for the monthly code cleanup to finish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/cleanup_lock.py wait --max-wait-minutes 330
+
   check:
+    needs: cleanup-lock
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -59,10 +82,12 @@ jobs:
           sudo apt-get install -y -q xvfb
 
       - name: Check the sites (signed out)
+        timeout-minutes: 10
         env:
           SITES: ${{ inputs.sites || 'chatgpt,claude,gemini' }}
+          TRACE: ${{ inputs.trace_sign_in && '--trace-sign-in' || '' }}
         run: |
-          xvfb-run -a python scripts/watch_sidebar_sites.py --out report --write-fixes --sites "$SITES"
+          xvfb-run -a python scripts/watch_sidebar_sites.py --out report --write-fixes --sites "$SITES" $TRACE
           cp sidebar_sites.json report/proposed_sidebar_sites.json
           cat report/report.md >> "$GITHUB_STEP_SUMMARY"
 

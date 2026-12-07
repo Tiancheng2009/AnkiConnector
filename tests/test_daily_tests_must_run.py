@@ -1,0 +1,151 @@
+"""The Daily tests "must run" check only demands a suite where the branch has the code the suite tests.
+
+Run 54 (scheduled, 2026-11-17) failed for beta-dev with "test_anking_concept.py did not run": the workflow
+demanded the suite on a branch that didn't have anking_concept.py yet. Tests travel with their feature."""
+import os, re, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+wf = open(os.path.join(ROOT, ".github/workflows/daily-tests.yml")).read()
+m = re.search(r'(          for pair in .*?\n          done\n)', wf, re.S)
+passed = failed = 0
+
+def check(name, ok):
+    global passed, failed
+    print(("  ok   " if ok else "FAIL ") + name)
+    passed += ok; failed += (not ok)
+
+check("workflow has a per-module must-run loop", bool(m))
+loop = "\n".join(l[10:] for l in m.group(1).splitlines()) if m else ""
+
+def run(files, ran):
+    with tempfile.TemporaryDirectory() as d:
+        for f in files:
+            name, _, body = f.partition("=")   # "anking_finder.py=NEW_CUTOFF ..." writes that text into the file
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)   # "scripts/package.py=..."
+            with open(os.path.join(d, name), "w") as fh:
+                fh.write(body)
+        script = f'status=0\nran=" {ran}"\n{loop}\necho status=$status'
+        out = subprocess.run(["bash", "-c", script], cwd=d, capture_output=True, text=True).stdout
+        return out
+
+out = run(["anking_finder.py"], "test_anking test_anking_isolation")
+check("branch without anking_concept.py isn't failed for lacking its suite", "status=0" in out)
+out = run(["anking_finder.py", "anking_concept.py"], "test_anking test_anking_isolation")
+check("branch with anking_concept.py must run its suite", "status=1" in out and "test_anking_concept" in out)
+out = run(["anking_finder.py", "anking_concept.py"], "test_anking test_anking_isolation test_anking_concept")
+check("everything ran: ok", "status=0" in out)
+out = run([], "")
+check("branch without the finder: nothing demanded", "status=0" in out)
+ALL = "test_anking test_anking_isolation test_anking_concept"
+out = run(["anking_finder.py", "anking_concept.py"], ALL)
+check("finder without the revert / default-mode features: their suites aren't demanded", "status=0" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70", "anking_concept.py"], ALL)
+check("finder with them: both suites must run",
+      "status=1" in out and "test_anking_revert" in out and "test_anking_defaults" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70", "anking_concept.py"],
+          ALL + " test_anking_revert test_anking_defaults")
+check("finder with them, and both ran: ok", "status=0" in out)
+out = run(["anking_finder.py=NEW_CUTOFF_OLD = 1", "anking_concept.py"], ALL)
+check("a symbol is matched as a whole word only", "status=0" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
+          ALL + " test_anking_revert test_anking_defaults")
+check("finder with suspend / unsuspend: its suite must run", "status=1" in out and "test_anking_suspend" in out)
+out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
+          ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
+check("... and when it ran: ok", "status=0" in out)
+# Keeping your notes unsuspended (clicking Your card, green): demanded only where anking_finder.py has KEEP_NOTE.
+SUSP = "anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass"
+ALL_SUSP = ALL + " test_anking_revert test_anking_defaults test_anking_suspend"
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without keeping notes unsuspended: test_anking_keep isn't demanded", "status=0" in out and "test_anking_keep" not in out)
+out = run([SUSP + "\nKEEP_NOTE = 'your green notes'", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_keep must run",
+      "status=1" in out and "test_anking_keep.py did not run" in out)
+out = run([SUSP + "\nKEEP_NOTE = 'your green notes'", "anking_concept.py"], ALL_SUSP + " test_anking_keep")
+check("... and when it ran: ok", "status=0" in out)
+out = run([SUSP + "\nKEEP_COLUMN = 'Keep unsuspended'", "anking_concept.py"], ALL_SUSP)
+check("the old Keep unsuspended column (KEEP_COLUMN, removed) no longer demands it", "status=0" in out)
+# Shared AnKing notes selected by clicking (purple on every row): demanded only where anking_finder.py has PICK_PURPLE.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without click selection: test_anking_shared isn't demanded", "test_anking_shared" not in out)
+out = run([SUSP + "\nPICK_PURPLE = (186, 104, 200)", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_shared must run", "status=1" in out and "test_anking_shared.py did not run" in out)
+out = run([SUSP + "\nPICK_PURPLE = (186, 104, 200)", "anking_concept.py"], ALL_SUSP + " test_anking_shared")
+check("... and when it ran: ok", "status=0" in out)
+out = run([SUSP + "\nbest_score = {}", "anking_concept.py"], ALL_SUSP)
+check("the old shared-tick code (best_score, removed) no longer demands it", "test_anking_shared" not in out)
+check("the must-run loop names no symbol the finder removed (Lock / Keep / Move columns, ticked_*, best_score)",
+      not re.search(r":(KEEP_COLUMN|LOCK_\w*|MOVE_COLUMN|LOCKED_\w*|ticked_by_default|ticked_selection|best_score)\b", loop))
+# The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
+out = run(["sapbert_server/app.py=def match(): pass"], "")
+check("SapBERT service without the container split: its suite isn't demanded",
+      "status=0" in out and "test_sapbert_split" not in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "")
+check("SapBERT service with the split: test_sapbert_split must run", "status=1" in out and "test_sapbert_split" in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "test_sapbert_split")
+check("... and when it ran: ok", "status=0" in out)
+# The "cloud is busy" check: demanded where the service has BUSY_SHARE or the add-on has SapbertBusy.
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1", "sapbert_client.py=class SapbertError: pass"],
+          "test_sapbert_split")
+check("SapBERT service and client without the busy check: test_sapbert_busy isn't demanded",
+      "status=0" in out and "test_sapbert_busy" not in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1\nBUSY_SHARE = 0.8"], "test_sapbert_split")
+check("service with the busy check (BUSY_SHARE): test_sapbert_busy must run",
+      "status=1" in out and "test_sapbert_busy.py did not run" in out)
+out = run(["sapbert_client.py=class SapbertBusy(SapbertError): pass"], "")
+check("add-on with SapbertBusy: test_sapbert_busy must run", "status=1" in out and "test_sapbert_busy.py did not run" in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1\nBUSY_SHARE = 0.8",
+           "sapbert_client.py=class SapbertBusy(SapbertError): pass"], "test_sapbert_split test_sapbert_busy")
+check("... and when it ran: ok", "status=0" in out)
+# The lecture-PDF reader (read on the user's computer): both its suites, demanded where anking_pdf.py exists.
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py"], ALL + " test_anking_scope")
+check("branch without anking_pdf.py: the PDF reader's suites aren't demanded",
+      "status=0" in out and "test_anking_pdf" not in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"], ALL + " test_anking_scope")
+check("branch with anking_pdf.py: test_anking_pdf and test_anking_pdf_e2e must run",
+      "status=1" in out and "test_anking_pdf.py did not run" in out and "test_anking_pdf_e2e.py did not run" in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
+          ALL + " test_anking_scope test_anking_pdf")
+check("... the end-to-end one can't be skipped on its own", "status=1" in out and "test_anking_pdf_e2e.py did not run" in out
+      and "test_anking_pdf.py did not run" not in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
+          ALL + " test_anking_scope test_anking_pdf test_anking_pdf_e2e")
+check("... and when both ran: ok", "status=0" in out)
+# Testing the SapBERT image locally before Cloudflare: demanded where the local check script exists. (Its file name is
+# built in pieces so a change to that script doesn't select this suite too.)
+LOCAL_CHECK = "scripts/sapbert_" + "local_check.py"
+out = run(["sapbert_server/app.py=def match(): pass"], "")
+check("branch without the local image check: test_sapbert_local_check isn't demanded",
+      "status=0" in out and "test_sapbert_local_check" not in out)
+out = run([LOCAL_CHECK + "=def judge_health(): pass"], "")
+check("branch with the local check script: test_sapbert_local_check must run",
+      "status=1" in out and "test_sapbert_local_check.py did not run" in out)
+out = run([LOCAL_CHECK + "=def judge_health(): pass"], "test_sapbert_local_check")
+check("... and when it ran: ok", "status=0" in out)
+# The path-filtered workflows' gate (skip a workflow when a branch push only merged main in): demanded where its
+# script exists. (Name built in pieces, as above.)
+GATE = "scripts/changed_" + "vs_main.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the workflow gate script: test_changed_vs_main isn't demanded",
+      "status=0" in out and "test_changed_vs_main" not in out)
+out = run([GATE + "=def decide(): pass"], "")
+check("branch with the workflow gate script: test_changed_vs_main must run",
+      "status=1" in out and "test_changed_vs_main.py did not run" in out)
+out = run([GATE + "=def decide(): pass"], "test_changed_vs_main")
+check("... and when it ran: ok", "status=0" in out)
+out = run(["scripts/package.py=def build(): pass"], "")
+check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
+out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
+check("package.py with the dev-only guard: test_release_no_tests must run",
+      "status=1" in out and "test_release_no_tests" in out)
+out = run(["scripts/package.py=def dev_only_files(names): pass"], "test_release_no_tests")
+check("... and when it ran: ok", "status=0" in out)
+out = run(["sidebar.py=def send_card(): pass"], "")
+check("sidebar without the More-menu / fitted Explain button: its suites aren't demanded", "status=0" in out)
+out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar")
+check("sidebar with them: test_sidebar and test_real_anki must run",
+      "status=1" in out and "test_real_anki" in out)
+out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
+check("... and when both ran: ok", "status=0" in out)
+print(f"\n{passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)

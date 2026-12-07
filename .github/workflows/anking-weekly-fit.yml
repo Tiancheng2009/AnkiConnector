@@ -1,0 +1,67 @@
+# Every Sunday: collects the week's AnKing finder feedback from the relay (anking_feedback.py uploads it), reports how
+# precise the matches were and what NEW_CUTOFF would have reached the target, refits the match chance, then deletes the
+# collected batches from the relay. The batches hold card text: it stays on the runner (never committed, never in the
+# summary); only aggregate numbers are printed. Needs the repository secrets RELAY_URL (https://<your relay>) and
+# FEEDBACK_ADMIN_KEY (the same value as the relay's FEEDBACK_ADMIN_KEY secret; relay/wrangler.toml says how to set it).
+# GitHub only runs schedules from the default branch, so this starts once the feature is on main; Run workflow works any time.
+name: AnKing weekly fit
+
+on:
+  schedule:
+    - cron: "17 14 * * 0"   # Sunday 08:17 CST / 09:17 CDT
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anking-weekly-fit
+  cancel-in-progress: false
+
+jobs:
+  # Waits while the monthly code cleanup (a scheduled Claude task) holds its lock, so nothing else runs alongside it.
+  # Goes ahead after 330 min, or if the lock is stale or can't be read (scripts/cleanup_lock.py).
+  cleanup-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/cleanup_lock.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Wait for the monthly code cleanup to finish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/cleanup_lock.py wait --max-wait-minutes 330
+
+  fit:
+    needs: cleanup-lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Check the secrets are set
+        env:
+          RELAY: ${{ secrets.RELAY_URL }}
+          KEY: ${{ secrets.FEEDBACK_ADMIN_KEY }}
+        run: |
+          [ -n "$RELAY" ] && [ -n "$KEY" ] || { echo "::error::Add the repository secrets RELAY_URL and FEEDBACK_ADMIN_KEY first."; exit 1; }
+
+      - run: pip install numpy scikit-learn
+
+      - name: Process the week's feedback
+        env:
+          RELAY: ${{ secrets.RELAY_URL }}
+          KEY: ${{ secrets.FEEDBACK_ADMIN_KEY }}
+        # pipefail: without it the step took tee's exit code, and a run whose collection failed showed green.
+        run: |
+          set -o pipefail
+          python scripts/process_feedback.py --relay "$RELAY" --key "$KEY" | tee -a "$GITHUB_STEP_SUMMARY"

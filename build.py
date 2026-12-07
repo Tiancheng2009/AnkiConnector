@@ -12,7 +12,7 @@ import zipfile
 from aqt import mw
 from aqt.qt import QColor, QFont, QImage, QPainter, QRectF, Qt
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 ADDON = os.path.join(mw.addonManager.addonsFolder(), "claude_anki_mcp")
 OUT = os.path.dirname(os.path.abspath(BUILD_SCRIPT))  # noqa: F821 - set by the caller
 SKIP = {"meta.json", "user_files", "__pycache__", "build.py", ".gitignore", "CHANGELOG.md"}
@@ -23,12 +23,18 @@ def build_ankiaddon() -> str:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for name in sorted(os.listdir(ADDON)):
             full = os.path.join(ADDON, name)
-            if name not in SKIP and os.path.isfile(full) and not name.endswith((".bak", ".tmp")):
+            if (name not in SKIP and os.path.isfile(full) and not name.endswith((".bak", ".tmp"))
+                    and not name.startswith("test_") and not name.endswith("_test.py") and name != "conftest.py"):
                 z.write(full, name)
         bundle = os.path.join(ADDON, "anking_bundle")  # the AnKing matcher used by anking_finder.py
         for name in sorted(os.listdir(bundle)):
-            if os.path.isfile(os.path.join(bundle, name)) and name.endswith((".py", ".gz")):
+            if (os.path.isfile(os.path.join(bundle, name)) and name.endswith((".py", ".gz", ".txt"))
+                    and not name.startswith("test_") and not name.endswith("_test.py") and name != "conftest.py"):
                 z.write(os.path.join(bundle, name), f"anking_bundle/{name}")
+        heads = os.path.join(ADDON, "head_gestures_bundle")  # MediaPipe, for head_gestures.py (offline)
+        for name in sorted(os.listdir(heads)):
+            if os.path.isfile(os.path.join(heads, name)) and not name.endswith((".bak", ".tmp")):
+                z.write(os.path.join(heads, name), f"head_gestures_bundle/{name}")
     return path
 
 
@@ -63,7 +69,7 @@ Lets Claude read and change your Anki collection: notes, cards, decks, note type
 statistics and Anki's own windows. FSRS settings and memory states are read-only. Raw Python / SQL writes are off
 unless you enable them in the add-on's config.
 
-This extension is only the Claude desktop app side. It needs the **AI Assistant Connector** Anki add-on
+This extension is only the Claude desktop app side. It needs the **AIConnector** Anki add-on
 (ai_assistant_connector.ankiaddon). Anki must be open on this computer while you use it; nothing works without it.
 
 If Anki is installed somewhere unusual, set the environment variable ANKI_MCP_ADDON_DIR to the add-on folder.
@@ -77,7 +83,7 @@ def build_mcpb() -> str:
     manifest = {
         "manifest_version": "0.3",
         "name": "anki-plus",
-        "display_name": "Anki (anki-plus)",
+        "display_name": "Anki (AIConnector)",
         "version": VERSION,
         "description": "Read/write control of your open Anki collection from Claude (FSRS read-only).",
         "long_description": (
@@ -85,7 +91,7 @@ def build_mcpb() -> str:
             "suspend, flag and move cards; manage decks, deck options (FSRS read-only), note types, tags and "
             "media; and study statistics. FSRS settings and memory states are read-only, and raw Python / SQL "
             "writes are off unless enabled in the add-on config. Every change is one Anki undo step, and risky "
-            "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires the 'AI Assistant Connector' Anki "
+            "changes back up your collection first. Works only with Anki open on this computer.\n\nRequires the 'AIConnector' Anki "
             "add-on (ai_assistant_connector.ankiaddon). Keep Anki open while using it."),
         "author": {"name": "Tiancheng Zheng"},
         "license": "MIT",

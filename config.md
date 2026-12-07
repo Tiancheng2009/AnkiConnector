@@ -44,7 +44,7 @@ you can list:
 - note types: `create_note_type`, `update_note_type`, `note_type_fields`, `delete_note_type`
 - tags: `add_tags`, `remove_tags`, `rename_tag`, `clear_unused_tags`
 - media: `store_media`, `delete_media`, `check_media`
-- other: `undo`, `sync`, `run_python`, `sql_execute`, `anking_matches_prune` (changes only the AnKing match list)
+- other: `undo`, `sync`, `run_python`, `sql_execute`
 
 Example, grammar fixes and quizzing only: `"restrict_edits": true, "allowed_edit_tools": ["grammar_fix_words",
 "answer_card", "gui_answer"]`.
@@ -66,27 +66,48 @@ normally don't change it. Empty means remote access isn't available.
 
 Turn power saving off if the assistant's Anki actions are slow while Anki isn't the front window.
 
-**AI sidebar** – ChatGPT, Claude or Gemini in a panel beside the reviewer, with a **Explain** button at the
+**AI sidebar** – ChatGPT, Claude or Gemini in a panel beside the reviewer, with an **Explain** button at the
 bottom of the review screen that asks the AI about the front of the card you're on. Easiest to change from
-**AIConnector > AI sidebar settings...**.
+**Tools > 🤖 AI sidebar > AI sidebar settings...**.
 
 - **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
-- **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions: for a
-  histology image or diagram, the 3 main things to look for; use your lecture PDFs if the AI has them (and say which
-  lecture), otherwise search the web for at most 3 big main points.
+- **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions:
+  explain the card in at most 3 big main points (in Histology mode, also the 3 main things to look for on a
+  histology image or diagram).
+- **sidebar_histology_mode** – `false` (default): general instructions for any card. `true`: histology instructions,
+  and the AI is told when the card's deck or tags mention histology.
 - **sidebar_projects** – your project with your lecture PDFs, per AI, e.g.
   `{"claude": "https://claude.ai/project/..."}` (a ChatGPT project, Claude project or Gemini Gem address). Explain
   opens it. Easiest to set in **AI sidebar settings...**.
 - **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Explain. `true`:
   it also opens whenever you start reviewing.
+- **sidebar_keep_open** – `false` (default): after Explain, the keyboard goes back to the review screen and the next
+  key or click there (Space for the answer, an answer button, the next card) closes the sidebar. `true`: the sidebar
+  stays open until you close it (the keyboard still goes back to the review screen).
 - **sidebar_stay_signed_in** – `true` (default): the AI's sign-in cookie is kept (in a private folder) so you
   stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
-  **AIConnector > Sign out of AI sidebar...** deletes the saved sign-in at any time.
+  **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).
 
-**sapbert_url** – where SapBERT matching runs (tools `anking_sapbert_match` / `anking_sapbert_status`: "find the AnKing
-cards that match my deck"). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
+**sapbert_url** – where **Find matching AnKing cards** runs SapBERT, and where **Filter AnKing subdeck by lectures**
+reads PDFs and checks cards (only those windows use it; ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
 as remote access (needs internet; your card text goes to the service, which keeps nothing). Empty = SapBERT matching
-off. For testing a service of your own, its address, for example `http://localhost:8080`.
+off. While it's set, **Find matching AnKing cards** is left out of the AIConnector menu whenever the
+service can't be reached; empty, it matches offline and is always in the menu. For testing a service of your own, its address, for example `http://localhost:8080`.
 
 **sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.
+
+**head_gestures** – `false` (default). `true` opens a small camera window while you review, and nodding or turning
+your head presses a reviewer button (**AIConnector > Head gestures** sets it). Works offline: head tracking
+(MediaPipe) comes with the add-on. Closing the camera window sets this back to `false`.
+
+**head_gestures_question** / **head_gestures_answer** – what each gesture (`up`, `down`, `left`, `right`; left and
+right are your own) does on the question and on the answer. Any of: `none`, `show_answer`, `again`, `hard`, `good`,
+`easy` (on the question: show the answer, then rate), `undo`, `replay_audio`, `pause_audio`, `mark_note`,
+`flag_1` … `flag_7` (red, orange, green, blue, pink, turquoise, purple), `bury_card`, `bury_note`, `suspend_card`,
+`suspend_note`, `edit_note`, `card_info`, or `key:<shortcut>` to press a keyboard shortcut (for example
+`key:Ctrl+Shift+H`). Defaults: question, all `show_answer`; answer, up `hard`, down `good`, left `again`, right
+`easy`. Anything else falls back to the default. **AIConnector > Head gesture settings...** sets these.
+
+**head_gestures_sensitivity** – how big a head movement counts: `"less"` (only clear nods and turns),
+`"regular"` (default) or `"more"` (small movements count too).

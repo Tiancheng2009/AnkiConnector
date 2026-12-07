@@ -7,6 +7,9 @@
 //   Public (ChatGPT / Claude):  https://<relay>/u/<id>/...  and  /.well-known/<kind>/u/<id>/...
 //   Anki add-on:                POST /api/register  ->  {id, secret}
 //                               GET  /u/<id>/agent/connect  (WebSocket; requests go down it, answers come back)
+//                               POST /u/<id>/agent/anking-feedback  (the weekly batch of how the AnKing finder did, with the
+//                                    cards' text, kept privately until the Sunday job collects and deletes it; see
+//                                    anking_feedback.py. This is the one thing the relay stores besides addresses.)
 //                               POST /u/<id>/agent/sapbert/match  (SapBERT matching: passed to the SapBERT service
 //                                    with the relay's own SAPBERT_KEY, which the add-on never sees; see sapbert_server/)
 //
@@ -16,17 +19,26 @@
 
 const ID_RE = "[A-Za-z0-9_-]{22,64}";
 const ALIVE_MS = 150_000;             // Anki counts as open if its connection pinged this recently (it pings every 60 s)
-const ANSWER_TIMEOUT_MS = 330_000;    // matches the add-on's own limit for slow Anki operations
+const ANSWER_TIMEOUT_MS = 330_000;    // matches the add-on's own limit for slow Anki operations (tool calls)
+const APPROVAL_TIMEOUT_MS = 150_000;  // /authorize waits for the person to click Allow in Anki (up to 120 s)
+const QUICK_TIMEOUT_MS = 30_000;      // sign-in discovery, registration, tokens: Anki answers these at once
+const CHECK_EVERY_MS = 5_000;         // while waiting, how often to check Anki's connection is still the live one
 const MAX_BODY = 1_000_000;           // bytes, each way
 const PUBLIC_PER_MINUTE = 120;        // requests per install per minute from the internet
 const REGISTRATIONS_PER_HOUR = 10;    // new addresses per IP per hour
 const SAPBERT_PER_DAY = 400;          // SapBERT requests per install per day (100 cards each: ~40,000 cards)
+const FEEDBACK_MAX_BODY = 100_000;    // bytes per upload (a Durable Object value holds up to 128 KiB)
+const FEEDBACK_PER_DAY = 40;          // uploads per install per day
+const FEEDBACK_MAX_BATCHES = 5_000;   // stored at once, across installs; further uploads are refused until collected
 const SAPBERT_MAX_BODY = 2_000_000;   // bytes; a whole-AnKing request of 100 cards is ~30 KB
 const SAPBERT_TIMEOUT_MS = 300_000;   // a sleeping container has to start first
 const FORWARD_REQUEST_HEADERS = ["content-type", "accept", "authorization", "mcp-protocol-version",
   "mcp-session-id", "last-event-id", "user-agent"];
 const FORWARD_RESPONSE_HEADERS = ["content-type", "www-authenticate", "location", "mcp-session-id",
   "cache-control"];
+
+const offline = (status, extra = {}) => json({ error: "anki_offline",
+  message: "Anki isn't open on the owner's computer right now. Open Anki and try again." }, status, extra);
 
 const json = (obj, status = 200, extra = {}) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json", ...extra } });
@@ -95,6 +107,15 @@ export default {
       return json({ id, secret, base: `${url.origin}/u/${id}` }, 201);
     }
 
+    if (path === "/api/feedback" || path === "/api/feedback/ack") {   // the Sunday job (needs FEEDBACK_ADMIN_KEY)
+      const want = env.FEEDBACK_ADMIN_KEY || "";
+      const auth = request.headers.get("authorization") || "";
+      const given = auth.startsWith("Bearer ") ? await sha256(auth.slice(7)) : "";
+      if (!want || !timingSafeEqual(given, await sha256(want))) return json({ error: "not found" }, 404);
+      const stub = env.FEEDBACK.get(env.FEEDBACK.idFromName("all"));
+      return stub.fetch(new Request("https://feedback" + path, { method: request.method, body: request.body }));
+    }
+
     // OAuth discovery documents at the root, with the install's path appended (RFC 8414 / RFC 9728 style).
     let m = path.match(new RegExp(`^/\\.well-known/(oauth-protected-resource|oauth-authorization-server|openid-configuration)/u/(${ID_RE})(/.*)?$`));
     if (m) return forward(env, m[2], `/.well-known/${m[1]}${m[3] || ""}`, request);
@@ -150,6 +171,7 @@ export class Mailbox {
       const given = auth.startsWith("Bearer ") ? await sha256(auth.slice(7)) : "";
       if (!timingSafeEqual(given, secretHash)) return json({ error: "unauthorized" }, 401);
       if (inner === "/agent/sapbert/match") return this.sapbert(request);
+      if (inner === "/agent/anking-feedback") return this.feedback(request);
       if (inner !== "/agent/connect") return json({ error: "not found" }, 404);
       if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
         return json({ error: "expected a WebSocket" }, 426);
@@ -165,8 +187,25 @@ export class Mailbox {
     return this.fromPublic(inner, request);
   }
 
+  // The weekly feedback batch from the add-on: a daily limit, then into the shared Feedback store.
+  async feedback(request) {
+    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    const now = Date.now();
+    const hits = ((await this.state.storage.get("feedbackHits")) || []).filter((t) => now - t < 86_400_000);
+    if (hits.length >= FEEDBACK_PER_DAY) return json({ error: "feedback_limit" }, 429, { "retry-after": "3600" });
+    const body = await request.arrayBuffer();
+    if (body.byteLength > FEEDBACK_MAX_BODY) return json({ error: "request too large" }, 413);
+    if (!body.byteLength) return json({ error: "empty" }, 400);
+    hits.push(now);
+    await this.state.storage.put("feedbackHits", hits);
+    const stub = this.env.FEEDBACK.get(this.env.FEEDBACK.idFromName("all"));
+    const r = await stub.fetch(new Request("https://feedback/put", { method: "POST", body }));
+    return json({ ok: r.status === 201 }, r.status === 201 ? 201 : 503);
+  }
+
   // SapBERT matching for this install's add-on: a daily limit, then on to the SapBERT service with the relay's key.
   // The relay keeps nothing: no card text or result is stored or logged.
+  // Only text: lecture PDFs are read on the user's computer (anking_pdf.py) and arrive as passages to match.
   async sapbert(request) {
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
     const target = (this.env.SAPBERT_URL || "").replace(/\/+$/, "");
@@ -215,15 +254,45 @@ export class Mailbox {
 
   async webSocketError() {}
 
+  // Sends one request down Anki's connection; returns its rid and the promise of the answer, or null.
+  send(ws, message) {
+    const rid = randomId(12);
+    const answer = new Promise((resolve) => this.pending.set(rid, resolve));
+    try {
+      ws.send(JSON.stringify({ rid, ...message }));
+    } catch {
+      this.pending.delete(rid);
+      return null;
+    }
+    return { rid, answer };
+  }
+
+  // The answer, null on timeout, or "lost" as soon as that connection is closed, replaced or stops pinging.
+  async waitFor({ rid, answer }, ws, deadline) {
+    try {
+      while (Date.now() < deadline) {
+        let timer;
+        const tick = new Promise((resolve) => {
+          timer = setTimeout(() => resolve(undefined), Math.min(CHECK_EVERY_MS, deadline - Date.now()));
+        });
+        const reply = await Promise.race([answer, tick]);
+        clearTimeout(timer);
+        if (reply !== undefined) return reply;
+        if (ws.readyState !== WebSocket.READY_STATE_OPEN || this.agent() !== ws) return "lost";
+      }
+      return null;
+    } finally {
+      this.pending.delete(rid);
+    }
+  }
+
   async fromPublic(inner, request) {
     const now = Date.now();
     this.recent = this.recent.filter((t) => now - t < 60_000);
     if (this.recent.length >= PUBLIC_PER_MINUTE) return json({ error: "too many requests" }, 429, { "retry-after": "30" });
     this.recent.push(now);
     const ws = this.agent();
-    if (!ws) {
-      return json({ error: "anki_offline", message: "Anki isn't open on the owner's computer right now. Open Anki and try again." }, 503);
-    }
+    if (!ws) return offline(503);
     const body = await request.arrayBuffer();
     if (body.byteLength > MAX_BODY) return json({ error: "request too large" }, 413);
     const url = new URL(request.url);
@@ -232,23 +301,23 @@ export class Mailbox {
       const v = request.headers.get(h);
       if (v !== null) headers[h] = v;
     }
-    const rid = randomId(12);
-    const answer = new Promise((resolve) => this.pending.set(rid, resolve));
-    try {
-      ws.send(JSON.stringify({ rid, method: request.method, path: inner, query: url.search.slice(1), headers, body: toB64(body) }));
-    } catch {
-      this.pending.delete(rid);
-      return json({ error: "anki_offline", message: "Anki isn't open on the owner's computer right now. Open Anki and try again." }, 503);
+    const deadline = now + (inner === "/mcp" ? ANSWER_TIMEOUT_MS : inner === "/authorize" ? APPROVAL_TIMEOUT_MS : QUICK_TIMEOUT_MS);
+    const message = { method: request.method, path: inner, query: url.search.slice(1), headers, body: toB64(body) };
+    // A request can only be sent again safely if it can't have changed anything (GET/HEAD).
+    const resendable = request.method === "GET" || request.method === "HEAD";
+    let reply = null, target = ws;
+    for (;;) {
+      const sent = this.send(target, message);
+      if (!sent) return offline(503);
+      reply = await this.waitFor(sent, target, deadline);
+      if (reply !== "lost") break;
+      // Anki's connection went away (it slept, the network changed, or it reconnected) before it answered.
+      // Don't leave the app waiting minutes for an answer that can't come: resend to the new connection if Anki
+      // is already back and that's safe, otherwise say so now so the app can retry.
+      target = this.agent();
+      if (!target || !resendable || Date.now() >= deadline) return offline(503, { "retry-after": "2" });
     }
-
-    let timer;
-    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), ANSWER_TIMEOUT_MS); });
-    const reply = await Promise.race([answer, timeout]);
-    clearTimeout(timer);
-    if (!reply) {
-      this.pending.delete(rid);
-      return json({ error: "timeout", message: "Anki didn't answer in time." }, 504);
-    }
+    if (!reply) return json({ error: "timeout", message: "Anki didn't answer in time." }, 504);
     if ((reply.body || "").length > MAX_BODY * 1.4) return json({ error: "answer too large" }, 502);
     const out = new Headers();
     for (const [k, v] of Object.entries(reply.headers || {})) {
@@ -272,5 +341,32 @@ export class Limits {
     hits.push(now);
     await this.state.storage.put("hits", hits);
     return new Response("ok", { status: 200 });
+  }
+}
+
+// Where the weekly feedback batches wait for the Sunday job. Nothing here is tied to an install or an address.
+// GET /api/feedback -> up to 40 batches {key, body}; POST /api/feedback/ack {keys: [...]} deletes them.
+export class Feedback {
+  constructor(state) { this.state = state; }
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/put") {
+      const have = await this.state.storage.list({ prefix: "b:", limit: FEEDBACK_MAX_BATCHES });
+      if (have.size >= FEEDBACK_MAX_BATCHES) return new Response("full", { status: 507 });
+      await this.state.storage.put(`b:${String(Date.now()).padStart(15, "0")}:${randomId(6)}`, await request.text());
+      return new Response("stored", { status: 201 });
+    }
+    if (path === "/api/feedback" && request.method === "GET") {
+      const rows = await this.state.storage.list({ prefix: "b:", limit: 40 });
+      return json({ batches: [...rows].map(([key, body]) => ({ key, body })) });
+    }
+    if (path === "/api/feedback/ack" && request.method === "POST") {
+      let keys = [];
+      try { keys = (await request.json()).keys || []; } catch {}
+      keys = keys.filter((k) => typeof k === "string" && k.startsWith("b:")).slice(0, 128);
+      if (keys.length) await this.state.storage.delete(keys);
+      return json({ deleted: keys.length });
+    }
+    return json({ error: "not found" }, 404);
   }
 }

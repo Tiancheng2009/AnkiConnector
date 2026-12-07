@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """Attacks on the AI sidebar, end to end with Anki's real Qt WebEngine (no screen): a hostile shared deck, a hostile
 or flaky chat page, content embedded in the chat page, and a poisoned selector update. Each check passes only if the
 attack fails. (The daily site check's own attacks are in tests/test_site_check.py.)
@@ -322,10 +325,24 @@ for trigger in ("box.addEventListener('paste', () => setTimeout(() => location.r
     check(f"search ends ({trigger[:30]}...)", dock.sender is None)
     check("user's clipboard is back", QApplication.clipboard().text() == "user-password-XYZ",
           QApplication.clipboard().text())
-open_page(chat_page())
+# A reload the last page started just before it was replaced can cancel the new page and load the reloading one again,
+# or fire during the search that follows. Open the plain page (marked, so a reloaded page can't pass for it) until it
+# has stayed loaded and unreloaded across two waits, each longer than the 400 ms reload timer.
+stable = False
+for _ in range(10):
+    open_page(chat_page(extra="<script>window.__plain = 1</script>"))
+    pump(0.6)
+    if js("window.__plain") != 1:
+        continue
+    pump(0.6)
+    if js("window.__plain") == 1:
+        stable = True
+        break
+check("the plain page stays loaded after the reloading ones", stable)
 show_card("After the reloads")
+# A page loaded in place leaves Chromium's page unfocused though the Qt view has the focus: Explain must still work.
 search()
-check("Explain still works afterwards", "After the reloads" in sent_text()[0], sent_text()[1])
+check("Explain still works afterwards", "After the reloads" in sent_text()[0], (sent_text()[1], dock.status.text()))
 
 # ---------------------------------------------------------------- 8
 print("8. a frame on the chat page grabbing focus")
@@ -457,11 +474,36 @@ wait_until(lambda: not os.path.exists(folder), 8)
 pump(1.0)
 check("the closed browser is fully shut down before sign out stops trying", sidebar._closing_profiles[0] == 0,
       sidebar._closing_profiles)
+# Let sign-out finish (gone, and staying gone) before the next browser opens, so anything on disk below is that one's.
+# "Staying gone" is measured on the clock, not by counting polls: a busy machine polls slowly, so a poll count with a
+# short time limit could end the wait while the closed browser was still writing its folder back, and the next check
+# then blamed the new browser for it (it failed in 3 of 5 runs on a loaded machine).
+def folder_stays_gone(quiet=3.0, timeout=60):
+    gone_since = []
+    def settled():
+        if os.path.exists(folder):
+            gone_since.clear()
+            return False
+        if not gone_since:
+            gone_since.append(time.time())
+        return time.time() - gone_since[0] >= quiet
+    return wait_until(settled, timeout)
+
+
+check("sign-out has finished: the saved sign-in is gone and stays gone", folder_stays_gone(), os.path.exists(folder))
 config["sidebar_stay_signed_in"] = False
 dock = sidebar.show(True)
 pump(1.0)
 check("'Keep me signed in' off: the browser keeps nothing on disk",
       dock.profile.isOffTheRecord() and not os.path.exists(folder), (dock.profile.isOffTheRecord(), os.path.exists(folder)))
+# Turning it off and opening the sidebar again at once: the closed browser can still write the folder back, and the
+# new (off the record) sidebar must not stop sign-out deleting it.
+os.makedirs(os.path.join(folder, "Cookies"))
+sidebar._forget_saved_sign_in_soon()
+pump(0.1)
+os.makedirs(os.path.join(folder, "Session Storage"))  # written back by the closed browser
+check("an off-the-record sidebar doesn't stop sign-out deleting a written-back sign-in",
+      wait_until(lambda: not os.path.exists(folder), 5), os.path.exists(folder))
 set_site("chatgpt")
 open_page(chat_page())
 show_card("Still works signed-out-on-close")

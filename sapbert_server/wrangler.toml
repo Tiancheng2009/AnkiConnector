@@ -4,13 +4,22 @@ name = "aiconnector-sapbert"
 main = "worker/index.js"
 compatibility_date = "2026-10-01"
 
+# Cloudflare bills memory and disk for every second a container is awake and CPU only while it works, and a custom
+# size needs at least 3 GiB of memory per vCPU. Lecture PDFs are read on the user's computer (anking_pdf.py), so the
+# service only ever gets text: no PDF reader (Docling) here any more.
+
+# Matching (SapBERT, the AnKing index, MedCPT): uses ~650 MB. 1 vCPU / 3 GiB is the smallest 1-vCPU size: half the
+# memory cost of standard-2 (6 GiB) at the same speed (~40 cards/s; a 2,400-card deck in about a minute, plus MedCPT
+# ~0.2 s per card). 2 vCPUs (memory_mib = 6144, and THREADS=2 in Dockerfile) would be ~2x faster at about today's price.
+# disk_mb must hold the image (~0.6 GB).
 [[containers]]
 class_name = "SapbertContainer"
 image = "./Dockerfile"
-# standard-2: 1 vCPU, 6 GiB (the service uses ~650 MB). ~40 cards/s; a 2,400-card deck in about a minute.
-# standard-3 (2 vCPU) halves that at a higher price. basic (1 GiB) is too tight.
-instance_type = "standard-2"
+instance_type = { vcpu = 1, memory_mib = 3072, disk_mb = 4000 }
 max_instances = 2
+# Roll a new image out to every instance in one step. The default rolls out gradually, so for a while after a deploy a
+# fresh container could still start on the old image (the deploy check then saw the old /health).
+rollout_step_percentage = 100
 
 [[durable_objects.bindings]]
 name = "SAPBERT"
@@ -19,6 +28,15 @@ class_name = "SapbertContainer"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["SapbertContainer"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["DoclingContainer"]
+
+# The Docling container (lecture PDFs) was retired: PDFs are read on the user's computer now.
+[[migrations]]
+tag = "v3"
+deleted_classes = ["DoclingContainer"]
 
 [observability]
 enabled = false   # requests carry card text: no request logs

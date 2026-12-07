@@ -1,0 +1,61 @@
+# Head gestures on every desktop Anki runs on: tests/test_head_gestures.py on Windows, macOS and Linux.
+#
+# Runs Anki's real Qt WebEngine with Chromium's fake camera (a face photo), MediaPipe from head_gestures_bundle/
+# (offline: the test blocks the internet), and the camera window, settings and reviewer buttons. Runs when head
+# gestures change, on any branch that has them; the daily run (daily-tests.yml) runs it on Linux too.
+name: Head gestures (Windows, macOS, Linux)
+
+on:
+  push:
+    paths: ["head_gestures*", "head_gestures_bundle/**", "tests/test_head_gestures.py", "tests/head_gestures_face.jpg",
+            "scripts/package.py", ".github/workflows/head-gestures.yml"]
+  workflow_dispatch:
+
+jobs:
+  # Runs only when what this branch changed compared with main touches the paths above: a push that merges main in
+  # isn't a reason to re-test what main already had (scripts/changed_vs_main.py). Schedules, manual runs and pushes to
+  # main are unaffected.
+  changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changed
+        run: |
+          git fetch -q origin main || true
+          # If the script itself fails, run: a skipped check is worse than an extra one.
+          out=$(python3 scripts/changed_vs_main.py ".github/workflows/head-gestures.yml") || out=run=true
+          echo "$out" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Linux libraries for Qt
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
+
+      - name: Install Anki's GUI
+        run: pip install anki==26.9.3 aqt==26.9.3
+
+      - name: Run tests/test_head_gestures.py
+        run: python tests/test_head_gestures.py
