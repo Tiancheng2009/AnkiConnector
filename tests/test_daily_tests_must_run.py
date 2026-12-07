@@ -111,5 +111,21 @@ check("... the end-to-end one can't be skipped on its own", "status=1" in out an
 out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
           ALL + " test_anking_scope test_anking_pdf test_anking_pdf_e2e")
 check("... and when both ran: ok", "status=0" in out)
+# Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
+# uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.
+up = re.search(r'- name: Keep the screenshots\n.*?name: ([^\n]+)', wf, re.S)
+check("the screenshot artifact's name doesn't come straight from the branch name",
+      bool(up) and "matrix.ref" not in up.group(1))
+step = re.search(r'id: shots\n.*?run: (.*?)\n', wf, re.S)
+if step:
+    cmd = step.group(1).replace("${{ matrix.os }}", "macos-latest")
+    for ref, want in (("claude/weird-workflows-daily", "deck-shots-macos-latest-claude-weird-workflows-daily"),
+                      ("AISideBar", "deck-shots-macos-latest-AISideBar")):
+        with tempfile.NamedTemporaryFile("r", suffix=".out") as o:
+            subprocess.run(["bash", "-c", cmd], env=dict(os.environ, REF=ref, GITHUB_OUTPUT=o.name), check=True)
+            got = open(o.name).read().strip()
+        check(f"screenshot artifact for {ref}: {got}", got == "name=" + want and "/" not in got)
+else:
+    check("the workflow names the screenshot artifact in a step with id: shots", False)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

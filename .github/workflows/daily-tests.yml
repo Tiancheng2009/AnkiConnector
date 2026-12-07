@@ -271,11 +271,19 @@ jobs:
           done
           exit $status
 
+      - name: Name the screenshots
+        if: always()
+        id: shots
+        env:
+          REF: ${{ matrix.ref }}
+        # An artifact name can't contain "/", and a pushed branch can (claude/...): use "-" there instead.
+        run: echo "name=deck-shots-${{ matrix.os }}-${REF//\//-}" >> "$GITHUB_OUTPUT"
+
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: deck-shots-${{ matrix.os }}-${{ matrix.ref }}
+          name: ${{ steps.shots.outputs.name }}
           path: shots
           if-no-files-found: ignore
           retention-days: 7
