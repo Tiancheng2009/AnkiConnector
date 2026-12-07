@@ -289,7 +289,8 @@ def step_anking_window(next_step):
         pixmap = dialog.grab()
         save("anking-3-results", pixmap, {"match": rect_in(view, dialog, first_two),
                                           "score": rect_in(view, dialog, score_cell)})
-        save("anking-4-move", pixmap, {"move": rect_in(move, dialog)})
+        table.cellClicked.emit(0, 1)     # nothing starts selected: click the first match so Move to subdeck has work
+        save("anking-4-move", dialog.grab(), {"move": rect_in(move, dialog)})
         QTimer.singleShot(800, lambda: question(dialog))
         move.click()                     # blocks until the question is answered
         QTimer.singleShot(1200, lambda: finish(dialog))

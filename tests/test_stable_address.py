@@ -79,6 +79,7 @@ remote.save_state({"relay": "https://relay.example", "id": "i" * 22, "secret": "
 address_before = remote.address()
 remote.RETRY_SLOW = 0.3
 remote.RETRY_MAX = 0.2
+remote.TAKEOVER_GRACE = 0.6
 
 print("== the relay says it doesn't know the address")
 attempts = []
@@ -118,6 +119,15 @@ check("pauses instead of fighting over it", wait_for(lambda: client.status == "e
 time.sleep(1)
 check("while the other copy answers, it stays paused (and doesn't reconnect)", client.status == "error" and len(attempts) == 1
       and probes and probes[-1].endswith("/mcp"))
+# A relay restart drops the other copy for a moment; it reconnects within seconds. This copy mustn't grab the address
+# in that gap (it would pause the copy the person is using).
+seen = len(probes)
+other_online[0] = False
+wait_for(lambda: len(probes) > seen, 2)
+time.sleep(0.1); other_online[0] = True
+time.sleep(1.5)
+check("a moment offline (a relay restart) doesn't make it take the address from the other copy",
+      client.status == "error" and len(attempts) == 1)
 other_online[0] = False
 check("once the other copy closes, it takes the address back by itself", wait_for(lambda: client.status == "online")
       and len(attempts) == 2)

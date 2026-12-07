@@ -49,3 +49,36 @@ to leave it out.
 When you hit an issue during any development and would ask the user to test something out, test and solve it yourself
 instead: reproduce it, try fixes, and prove the fix with a test. Ask the user only for what can't be tested here (their
 real collection, accounts or computer), and then say what you tried and give one specific thing to check.
+
+## Pull requests into main run only the relevant tests
+
+Any branch with a pull request into `main` triggers only the tests relevant to what it changed, never every suite. The
+Daily tests workflow's push runs pick them with `scripts/select_tests.py` (a changed workflow or script runs the suites
+that test it; a changed file no suite tests runs nothing and is listed as "untested"). Don't add a rule that turns a
+push into "run everything" (no `.github/` or unknown-file catch-alls); if something isn't covered, write the suite that
+names it. Only scheduled and manual runs run everything.
+
+## Cloudflare: test locally, deploy only what passed
+
+Cloudflare bills a preview or staging deployment the same as production (and the relay and the SapBERT service use
+Durable Objects, which get no preview URLs), so there is no cheap "test environment" there. Test locally by default:
+
+- SapBERT service (`sapbert_server/`): `python scripts/sapbert_local_check.py` builds the image and checks it in Docker
+  at `wrangler.toml`'s size. The **SapBERT image check** workflow runs it on pushes; **Deploy SapBERT** runs it first.
+- Relay (`relay/`): `tests/test_remote.py` and `tests/test_sapbert_relay.py` run it with `wrangler dev`; **Deploy
+  relay** runs them before deploying.
+- Never deploy to Cloudflare to try something out, and don't add `[env.*]` staging Workers or preview deploys. Deploy
+  only when the user asks, after the local checks pass.
+
+## Playwright ↔ GitHub Actions compatibility
+
+The **Playwright compatibility** workflow (`.github/workflows/playwright-compat.yml`, `scripts/playwright_compat.py`)
+checks every day that the pinned Playwright still installs and starts Chromium on GitHub's current runner.
+
+- When that workflow is red, a change touches Playwright (a `playwright==` pin in `.github/workflows/`,
+  `scripts/watch_sidebar_sites.py`, `tests/test_site_check.py`), or a workflow run warns that Playwright's Chromium
+  didn't install, run the `playwright-compat-checker` agent.
+- If its report ends with `HANDOFF: workflow-fixer "<Workflow>" — <reason>`, immediately run the `workflow-fixer`
+  agent with that workflow name and the reason/evidence from the report. After workflow-fixer pushes, run
+  `playwright-compat-checker` once more to confirm `VERDICT: COMPATIBLE`.
+- Keep every workflow on the same `playwright==` pin; the daily check fails when they differ.

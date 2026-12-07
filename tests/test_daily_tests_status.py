@@ -97,9 +97,15 @@ try:
     ran_matrix = wfd.tests_ran({"id": 1})[0]
     wfd.get = fake_get([{"name": "test (main)", "conclusion": "skipped"}])
     skipped_matrix = wfd.tests_ran({"id": 1})[0]
+    wfd.get = fake_get([{"name": "when", "conclusion": "success"}, {"name": "select", "conclusion": "success"},
+                        {"name": "test (x)", "conclusion": "skipped"}])
+    push_none = wfd.tests_ran({"id": 1, "event": "push"})[0]
+    sched_skip = wfd.tests_ran({"id": 1, "event": "schedule"})[0]
 finally:
     wfd.get = real_get
 check("a matrix run whose tests ran isn't mistaken for the skipped twin", ran_matrix and not skipped_matrix)
+check("a push that needed no suite counts as finished, not as still waiting (select ran, test skipped)", push_none)
+check("... but a scheduled run that skipped its test job still doesn't count", not sched_skip)
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

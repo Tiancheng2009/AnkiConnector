@@ -1,6 +1,7 @@
-"""scripts/select_tests.py: a push to a branch runs only the suites for what it changed, and never skips one it needs.
+"""scripts/select_tests.py: a push to a branch runs only the suites relevant to what it changed, never everything.
 
-The Daily tests workflow uses it on pushes to any branch except main; scheduled and manual runs run everything."""
+The Daily tests workflow uses it on pushes to any branch except main (every branch with a pull request into main);
+scheduled and manual runs run everything. Rule: a branch with a PR into main triggers only the relevant tests."""
 import os, re, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -21,9 +22,45 @@ check("the real-Anki driver runs the real-Anki suite", "test_real_anki" in st.se
 check("a changed test file runs itself", "test_sidebar" in st.select(["tests/test_sidebar.py"]))
 check("documentation alone runs nothing", st.select(["README.md", "docs/install/step1.png", "CHANGELOG.md"]) == "NONE")
 check("agent files and CLAUDE.md run nothing", st.select([".claude/agents/feature-test-writer.md", "CLAUDE.md"]) == "NONE")
-check("a file nothing tests runs everything", st.select([UNKNOWN]) == "ALL")
-check("a workflow change runs everything", st.select([".github/workflows/daily-tests.yml"]) == "ALL")
-check("a change to the selector itself runs everything", st.select(["scripts/select_tests.py"]) == "ALL")
+untested = []
+check("a file nothing tests runs nothing, not everything", st.select([UNKNOWN], untested) == "NONE")
+check("... and is reported as untested", untested == [UNKNOWN], untested)
+wf_suites = st.select([".github/workflows/daily-tests.yml"])
+check("a change to the Daily tests workflow runs only the suites that test it",
+      wf_suites != "ALL" and {"test_select_tests", "test_daily_tests_must_run"} <= set(wf_suites)
+      and len(wf_suites) <= 4, wf_suites)
+check("a workflow no suite tests runs nothing", st.select([".github/workflows/brand-" + "new-flow.yml"]) == "NONE")
+check("a change to the selector itself runs its own suite, not everything",
+      st.select(["scripts/select_tests.py"]) == ["test_select_tests"], st.select(["scripts/select_tests.py"]))
+check("no single changed file outside the shared core runs everything",
+      all(st.select([f]) != "ALL" for f in ["sidebar.py", "scripts/package.py", "relay/src/index.js",
+                                             ".github/workflows/release.yml", "sapbert_server/app.py"]))
+relay = st.select(["relay/src/index.js"])
+check("the relay's JavaScript runs the suites that start the relay (named by its folder)",
+      relay != "ALL" and "test_remote" in relay and len(relay) <= 8, relay)
+check("... and not suites that only use the word 'relay' as a dict key", "test_diagnostics" not in relay, relay)
+check("a requirements file is code, not documentation (sapbert_server/requirements.txt -> the SapBERT suites)",
+      "test_sapbert" in st.select(["sapbert_server/" + "requirements.txt"]))
+check("a data file runs the suites of its same-named module (sidebar_sites.json -> sidebar_sites.py)",
+      "test_sidebar" in st.select(["sidebar_sites.json"]))
+sap = st.select(["sapbert_server/app.py"])
+check("a module in a folder isn't confused with a same-named import elsewhere (`from aqt import app`)",
+      "test_head_gestures" not in sap and "test_real_anki" not in sap and "test_confirm" not in sap, sap)
+check("the CI self-tests don't run for an add-on change just because their test data names it",
+      not set(st.CI_SUITES) & set(sidebar), sidebar)
+check("a suite named only in another suite's comment isn't pulled in (test_safety's comment names test_confirm)",
+      "test_safety" not in st.select(["tests/test_confirm.py"]), st.select(["tests/test_confirm.py"]))
+check("a changed script runs the CI suite that tests it (wait_for_daily_tests.py -> test_daily_tests_status)",
+      "test_daily_tests_status" in st.select(["scripts/wait_for_daily_tests.py"])
+      and len(st.select(["scripts/wait_for_daily_tests.py"])) <= 2,
+      st.select(["scripts/wait_for_daily_tests.py"]))
+check("a folder named as a path counts (pdf_bundle/a.js names pdf_bundle/b.js)",
+      st.names_folder('x = "pdf_bundle/a.js"', "pdf_bundle/b.js"))
+check("... so does os.path.join(ROOT, 'relay', ...)", st.names_folder('os.path.join(ROOT, "relay", "src")', "relay/src/index.js"))
+check("... but the folder name as a plain word does not", not st.names_folder('d = {"relay": 1}', "relay/src/index.js"))
+check("a quoted module name in a folder needs the folder named too ('app' alone is not sapbert_server/app.py)",
+      not st.names_file('d = {"app": 1}', "sapbert_server/app.py")
+      and st.names_file('d = {"app": 1}  # sapbert_server', "sapbert_server/app.py"))
 finder = st.select(["anking_concept.py"])
 check("a module another module imports runs the suites of the importer (anking_concept -> finder suites)",
       {"test_anking", "test_anking_revert"} <= set(finder), finder)
@@ -33,7 +70,11 @@ check("a suite that builds on another suite runs when that one is chosen (test_e
 tools = st.select(["tools.py"])
 check("a shared module (tools.py) runs the many suites that use it", len(tools) >= 20, tools)
 check("a change plus a docs change is still just the change", st.select(["sidebar.py", "README.md"]) == sidebar)
-check("one unknown file among known ones runs everything", st.select(["sidebar.py", UNKNOWN]) == "ALL")
+check("one untested file among known ones adds nothing", st.select(["sidebar.py", UNKNOWN]) == sidebar)
+r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "select_tests.py"), "--files", UNKNOWN],
+                   capture_output=True, text=True)
+check("the command lists untested files on stderr, keeping stdout to suite names",
+      r.stdout.strip() == "NONE" and UNKNOWN in r.stderr, r.stdout + r.stderr)
 r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "select_tests.py"), "--files", "sidebar.py"],
                    capture_output=True, text=True)
 check("the command prints suite names separated by spaces", r.returncode == 0 and "test_sidebar" in r.stdout.split(), r.stdout)
@@ -41,10 +82,30 @@ r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "select_tests.
                    capture_output=True, text=True, cwd=ROOT)
 check("when the changes can't be worked out it prints ALL", r.stdout.strip() == "ALL", r.stdout + r.stderr)
 
+# Testing the SapBERT image locally before Cloudflare: its script, workflows and the container's size files run its
+# suite (names built in pieces so this CI suite isn't selected for them itself).
+LOCAL = "test_sapbert_" + "local_check"
+for f in ["scripts/sapbert_" + "local_check.py", ".github/workflows/sapbert-" + "image-check.yml",
+          ".github/workflows/deploy-" + "sapbert.yml", ".github/workflows/deploy-" + "relay.yml",
+          "sapbert_server/" + "wrangler.toml", "sapbert_server/" + "Dockerfile"]:
+    got = st.select([f])
+    check(f"{f} runs the local image check's suite", got != "ALL" and LOCAL in got, got)
+check("a change to the local check script runs only its suite",
+      st.select(["scripts/sapbert_" + "local_check.py"]) == [LOCAL], st.select(["scripts/sapbert_" + "local_check.py"]))
+check("the service's Python alone doesn't run it (the image is checked by the image-check workflow)",
+      LOCAL not in st.select(["sapbert_server/app.py"]))
+
 wf = open(os.path.join(ROOT, ".github", "workflows", "daily-tests.yml"), encoding="utf-8").read()
 check("the workflow runs on pushes to every branch except main", 'branches-ignore: ["main"]' in wf)
-check("scheduled and manual runs still run everything",
-      'if [ "${{ github.event_name }}" = push ]; then want=$(python scripts/select_tests.py' in wf and "want=ALL" in wf)
+check("scheduled and manual runs still run everything; pushes ask the selector",
+      "want=ALL" in wf and "want=$(python scripts/select_tests.py --base origin/main)" in wf)
+check("the suites are worked out once, in a select job the others use",
+      "  select:" in wf and wf.count("needs.select.outputs.suites") >= 3 and wf.count("scripts/select_tests.py --base") == 1)
+check("a push that needs no suite skips pre-flight and the test job",
+      wf.count("needs.select.outputs.suites != 'NONE'") >= 2)
+check("macOS/Windows start only when a deck suite is needed", "needs.select.outputs.desktop == 'true'" in wf)
+check("... and the desktop trigger lists both deck suites and ALL",
+      all('*" %s "*' % n in wf for n in ("ALL", "test_deck_actions", "test_real_anki_decks")))
 check("the workflow checks out the whole history to compare with main", "fetch-depth: 0" in wf)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

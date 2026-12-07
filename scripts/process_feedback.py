@@ -16,11 +16,30 @@ import json
 import os
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 
 TARGET_PRECISION = 0.80   # share of shown matches that should be left ticked
 BANDS = [(0.0, 0.15), (0.15, 0.30), (0.30, 0.50), (0.50, 0.70), (0.70, 0.90), (0.90, 1.01)]
 MIN_JUDGED = 200          # fewer judged matches than this and no cutoff is suggested (too little to say)
+# Cloudflare's bot protection refuses Python's default "Python-urllib/3.x" with 403 (error 1010) before the relay sees
+# the request: the first run with the secrets set (2026-12-07) failed that way. The add-on names itself too (remote.py).
+USER_AGENT = "AIConnector-feedback-job"
+
+
+def _open(req: urllib.request.Request) -> bytes:
+    """The relay's answer to req, sent with our own User-Agent. A refusal ends the run with what the relay said and
+    what to check (never card text: the relay only sends that with a 200)."""
+    req.add_header("User-Agent", USER_AGENT)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        body = e.read()[:300].decode("utf-8", "replace")
+        hint = {404: "the key was refused: FEEDBACK_ADMIN_KEY must be the same in GitHub's secrets and on the relay "
+                     "(Cloudflare: the worker's Settings > Variables and Secrets)",
+                403: "Cloudflare refused the request before it reached the relay (bot protection or a WAF rule)"}
+        raise SystemExit(f"The relay answered {e.code} for {req.full_url}: {hint.get(e.code, 'see its answer')}.\n{body}")
 
 
 def parse(text: str) -> list[dict]:
@@ -101,8 +120,7 @@ def fetch(relay: str, key: str) -> tuple[list[str], list[str]]:
     texts, keys = [], []
     while True:
         req = urllib.request.Request(relay.rstrip("/") + "/api/feedback", headers={"authorization": f"Bearer {key}"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            batches = json.load(r)["batches"]
+        batches = json.loads(_open(req))["batches"]
         new = [b for b in batches if b["key"] not in keys]
         if not new:
             return texts, keys
@@ -117,7 +135,7 @@ def ack(relay: str, key: str, keys: list[str]) -> None:
         req = urllib.request.Request(relay.rstrip("/") + "/api/feedback/ack", method="POST",
                                      data=json.dumps({"keys": keys[i:i + 100]}).encode(),
                                      headers={"authorization": f"Bearer {key}", "content-type": "application/json"})
-        urllib.request.urlopen(req, timeout=60).read()
+        _open(req)
 
 
 def main() -> int:

@@ -1,0 +1,173 @@
+<!doctype html>
+<!-- The PDF reader for "Filter AnKing subdeck by lectures" (anking_pdf.py). Runs hidden inside Anki, on this computer:
+     PDF.js reads each page's text (with its size and position) and finds the pictures; each picture is drawn and read
+     with Tesseract OCR. Only the text goes back to Python: no PDF and no picture leaves the computer. Everything it
+     loads is in pdf_bundle/ (served by Anki's own web server); nothing is fetched from the internet.
+     Made for slow laptops too: one page at a time, each repeated picture (a logo) read once, pictures scaled down
+     before OCR, a time limit per picture, no graphics card needed (2D canvas), PDF.js's build for older browsers and
+     Tesseract's build for processors without SIMD. -->
+<html>
+<head><meta charset="utf-8"><title>PDF reader</title></head>
+<body>
+<script src="pdf_bundle/tesseract.min.js"></script>
+<script type="module">
+import * as pdfjsLib from "./pdf_bundle/pdf.min.mjs";
+pdfjsLib.GlobalWorkerOptions.workerSrc = "./pdf_bundle/pdf.worker.min.mjs";
+
+const send = (msg) => console.log("aicpdf:" + JSON.stringify(msg));
+const OPS = pdfjsLib.OPS;
+let parts = [];
+let worker = null;
+let cancelled = false;
+
+// Tesseract picks a core by CPU features and would ask for a "relaxed SIMD" build that isn't bundled: pick here
+// between the two that are (SIMD for most computers, plain for old processors).
+const SIMD_TEST = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0,
+                                  65, 0, 253, 15, 253, 98, 11]);
+function simd() { try { return WebAssembly.validate(SIMD_TEST); } catch (e) { return false; } }
+
+async function ocrWorker() {
+  if (worker) return worker;
+  const core = simd() ? "tesseract-core-simd-lstm.wasm.js" : "tesseract-core-lstm.wasm.js";
+  const base = new URL("./pdf_bundle/", location.href).href;
+  worker = await Tesseract.createWorker("eng", 1, {           // 1 = LSTM only: the int8 "best_int" English model
+    workerPath: base + "worker.min.js", corePath: base + core, langPath: base.replace(/\/$/, ""),
+    gzip: true, workerBlobURL: false, cacheMethod: "none",
+  });
+  await worker.setParameters({ tessedit_pageseg_mode: "3" });  // automatic layout: keeps a table's rows together
+  return worker;
+}
+
+function mul(m, n) {   // PDF matrix product m x n ([a b c d e f])
+  return [m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3], m[2] * n[0] + m[3] * n[2],
+          m[2] * n[1] + m[3] * n[3], m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5]];
+}
+
+// Where each picture is drawn on the page: follow the transformation matrix through the drawing commands.
+function pictureBoxes(opList) {
+  const boxes = [];
+  let ctm = [1, 0, 0, 1, 0, 0];
+  const stack = [];
+  for (let i = 0; i < opList.fnArray.length; i++) {
+    const fn = opList.fnArray[i], args = opList.argsArray[i];
+    if (fn === OPS.save) stack.push(ctm);
+    else if (fn === OPS.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+    else if (fn === OPS.transform) ctm = mul(args, ctm);
+    else if (fn === OPS.paintFormXObjectBegin) { stack.push(ctm); if (args[0]) ctm = mul(args[0], ctm); }
+    else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+    else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject
+             || fn === OPS.paintImageXObjectRepeat) {
+      const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => [ctm[0] * x + ctm[2] * y + ctm[4],
+                                                                   ctm[1] * x + ctm[3] * y + ctm[5]]);
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      boxes.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+    }
+  }
+  return boxes;
+}
+
+function fingerprint(ctx, w, h) {   // the same picture on many pages (a logo) is read once
+  const d = ctx.getImageData(0, 0, w, h).data;
+  let hash = 2166136261 >>> 0;
+  const step = Math.max(4, Math.floor(d.length / 4096 / 4) * 4);
+  for (let i = 0; i < d.length; i += step) hash = Math.imul(hash ^ d[i] ^ (d[i + 1] << 8) ^ (d[i + 2] << 16), 16777619) >>> 0;
+  return `${w}x${h}:${hash.toString(16)}`;
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+}
+
+window.pdfReader = {
+  addChunk(b64) { parts.push(b64); },
+  cancel() { cancelled = true; },
+  async read(opts) {
+    cancelled = false;
+    const o = Object.assign({ minSide: 60, minArea: 9000, maxSide: 1600, scale: 2, maxPictures: 300,
+                              ocrTimeoutMs: 60000, ocr: true }, opts || {});
+    try {
+      let total = 0;
+      const decoded = parts.map((p) => { const s = atob(p); total += s.length; return s; });
+      parts = [];
+      const data = new Uint8Array(total);
+      let at = 0;
+      for (const s of decoded) { for (let i = 0; i < s.length; i++) data[at + i] = s.charCodeAt(i); at += s.length; }
+      decoded.length = 0;
+      const task = pdfjsLib.getDocument({ data, isEvalSupported: false, disableFontFace: false,
+                                          useSystemFonts: true });
+      const doc = await task.promise;
+      send({ kind: "start", pages: doc.numPages });
+      const seen = new Map();   // fingerprint -> OCR result
+      let pictures = 0, skipped = 0;
+      for (let n = 1; n <= doc.numPages; n++) {
+        if (cancelled) { send({ kind: "cancelled" }); return; }
+        const page = await doc.getPage(n);
+        const tc = await page.getTextContent(); 
+        const text = tc.items.filter((it) => it.str !== undefined).map((it) => [
+          it.str, Math.round(it.transform[4] * 10) / 10, Math.round(it.transform[5] * 10) / 10,
+          Math.round(Math.hypot(it.transform[2], it.transform[3]) * 10) / 10, it.hasEOL ? 1 : 0]);
+        const out = [];
+        if (o.ocr) {
+          const boxes = pictureBoxes(await page.getOperatorList())
+            .filter((b) => b[2] - b[0] >= o.minSide / o.scale && b[3] - b[1] >= o.minSide / o.scale
+                           && (b[2] - b[0]) * (b[3] - b[1]) * o.scale * o.scale >= o.minArea);
+          if (boxes.length) {
+            const viewport = page.getViewport({ scale: o.scale });
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            await page.render({ canvasContext: ctx, viewport, intent: "print" }).promise; 
+            for (const b of boxes) {
+              if (cancelled) break;
+              const t = viewport.transform;   // page coordinates -> canvas pixels
+              const pt = (x, y) => [t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]];
+              const p0 = pt(b[0], b[1]), p1 = pt(b[2], b[3]);
+              const r = [p0[0], p0[1], p1[0], p1[1]];
+              const x0 = Math.max(0, Math.floor(Math.min(r[0], r[2]))), y0 = Math.max(0, Math.floor(Math.min(r[1], r[3])));
+              const x1 = Math.min(canvas.width, Math.ceil(Math.max(r[0], r[2])));
+              const y1 = Math.min(canvas.height, Math.ceil(Math.max(r[1], r[3])));
+              const w = x1 - x0, h = y1 - y0;
+              if (w < o.minSide || h < o.minSide || w * h < o.minArea) continue;
+              const k = Math.min(1, o.maxSide / Math.max(w, h));   // scaled down: OCR time grows with pixels
+              const crop = document.createElement("canvas");
+              crop.width = Math.round(w * k); crop.height = Math.round(h * k);
+              const cctx = crop.getContext("2d", { willReadFrequently: true });
+              cctx.drawImage(canvas, x0, y0, w, h, 0, 0, crop.width, crop.height);
+              const fp = fingerprint(cctx, crop.width, crop.height);
+              if (!seen.has(fp)) {
+                if (pictures >= o.maxPictures) { skipped++; continue; }
+                pictures++;
+                send({ kind: "ocr", page: n, picture: pictures });
+                let res = { text: "", confidence: 0 };
+                try {
+                  const r2 = await withTimeout((await ocrWorker()).recognize(crop), o.ocrTimeoutMs);
+                  res = { text: r2.data.text || "", confidence: r2.data.confidence || 0 };
+                } catch (e) {
+                  res = { text: "", confidence: 0, error: String(e && e.message || e) };
+                  if (String(e && e.message) === "timeout") { try { await worker.terminate(); } catch (_) {} worker = null; }
+                }
+                seen.set(fp, res);
+              }
+              const res = seen.get(fp);
+              out.push({ id: fp, text: res.text, confidence: res.confidence, error: res.error || "",
+                         box: [x0 / o.scale, y0 / o.scale, x1 / o.scale, y1 / o.scale] });
+            }
+            canvas.width = canvas.height = 0;   // free the page image now (old laptops have little memory)
+          }
+        }
+        page.cleanup();
+        send({ kind: "page", page: n, pages: doc.numPages,
+               height: page.view[3] - page.view[1], text, pictures: out });
+      }
+      const numPages = doc.numPages;
+      await task.destroy();
+      send({ kind: "done", pages: numPages, pictures, skipped });
+    } catch (e) {
+      send({ kind: "error", message: String(e && e.message || e), name: String(e && e.name || "") });
+    }
+  },
+};
+send({ kind: "ready", simd: simd() });
+</script>
+</body>
+</html>
