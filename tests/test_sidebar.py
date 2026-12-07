@@ -143,6 +143,74 @@ check("no note for other cards", card_front.context_note("Cardio::Valves", ["ana
 check("image-only card still has text", "image" in card_front.message("", "", 1))
 
 
+# ---------------------------------------------------------------- Explain with the answer showing
+# Bug: AnKing's cloze back has no <hr id=answer>, so the answer side doesn't repeat the front. _remember_front only
+# kept the front while the sidebar dock existed, so Explain pressed with the sidebar closed until the answer showed
+# failed with "Couldn't read this card. Press Explain while the question is showing."
+
+print("Explain with the answer showing")
+
+
+def show_answer(html):
+    """Flip the stand-in reviewer to the answer side of the same card (inside #qa, as Anki does)."""
+    mw.reviewer.state = "answer"
+    done = []
+    reviewer_web.loadFinished.connect(lambda _ok: done.append(1))
+    reviewer_web.setHtml(f"<html><body><div id=qa>{html}</div></body></html>",
+                         QUrl.fromLocalFile(os.path.join(media, "_card.html")))
+    wait_until(lambda: done, 10)
+    reviewer_web.loadFinished.disconnect()
+    pump(0.4)
+
+
+def explain_now():
+    got = {}
+    sidebar.read_front(lambda f, why: got.update(f=f, why=why))
+    wait_until(lambda: got, 10)
+    return got
+
+
+check("the sidebar dock hasn't been made yet", sidebar._dock is None)
+show_card("<div>The <span class=cloze>[...]</span> valve sits between the left atrium and ventricle</div>")
+_card = mw.reviewer.card
+sidebar._front_cache[-1] = {"text": "stale", "images": []}
+sidebar._remember_front(_card)
+check("remembering a new front drops other cards' fronts", -1 not in sidebar._front_cache)
+wait_until(lambda: _card.id in sidebar._front_cache, 5)
+check("the front is kept even while the sidebar is closed",
+      "[...] valve sits between" in sidebar._front_cache.get(_card.id, {}).get("text", ""),
+      repr(sidebar._front_cache))
+
+# An AnKing-style cloze back: the whole card again with the cloze filled, no <hr id=answer>.
+show_answer("<div>The <span class=cloze>mitral</span> valve sits between the left atrium and ventricle"
+            "<div class=extra>Extra: prevents backflow</div></div>")
+r = explain_now()
+text = (r.get("f") or ("", []))[0]
+check("answer showing, no answer line, front kept: Explain sends the kept front", r.get("why") == ""
+      and "[...] valve sits between" in text and "mitral" not in text, repr(r))
+check("... without the answer-side note", card_front.ANSWER_SIDE_NOTE not in text, repr(text))
+
+sidebar._front_cache.clear()
+r = explain_now()
+text = (r.get("f") or ("", []))[0]
+check("answer showing, no answer line, nothing kept: no error", r.get("f") is not None and r.get("why") == "", repr(r))
+check("... sends what the answer side shows, marked as the answer side",
+      text.startswith(card_front.ANSWER_SIDE_NOTE + "\n\n") and "mitral valve sits between" in text
+      and "prevents backflow" in text, repr(text))
+check("... and not the old 'Press Explain while the question is showing' failure",
+      "Couldn't read" not in (r.get("why") or ""), repr(r))
+
+# A normal back: the front, <hr id=answer>, then the answer. Only what's above the line counts.
+show_answer("<div>Which valve stops backflow into the left atrium?</div><hr id=answer><div>The mitral valve</div>")
+r = explain_now()
+text = (r.get("f") or ("", []))[0]
+check("answer showing with an answer line: only the text above the line",
+      r.get("why") == "" and "Which valve stops backflow" in text and "The mitral valve" not in text, repr(r))
+check("... without the answer-side note", card_front.ANSWER_SIDE_NOTE not in text, repr(text))
+sidebar._front_cache.clear()
+mw.reviewer.state = "question"
+
+
 # ---------------------------------------------------------------- the site list
 
 print("site list")

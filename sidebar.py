@@ -782,9 +782,9 @@ def _read_reviewer(done: Callable[[dict | None], None]) -> None:
 
 
 def _remember_front(card: Any) -> None:
-    """Keep what the front looked like, for cards whose answer side doesn't repeat the front."""
-    if _dock is None:
-        return
+    """Keep what the front looked like, for cards whose answer side doesn't repeat the front (no <hr id=answer>, e.g.
+    AnKing's cloze back). Kept even while the sidebar is closed: Explain is often pressed for the first time with the
+    answer already showing."""
     card_id = getattr(card, "id", None)
 
     def capture() -> None:
@@ -796,18 +796,29 @@ def _remember_front(card: Any) -> None:
 
 
 def read_front(done: Callable[[tuple[str, list[str]] | None, str], None]) -> None:
-    """(text, image files) of the front of the card being studied, only what the user can see; or None and why."""
+    """(text, image files) of the front of the card being studied, only what the user can see; or None and why.
+    With the answer showing on a card whose back doesn't repeat the front and whose front wasn't kept, it's what the
+    answer side shows (still only what the user can see), marked as such."""
     card = getattr(getattr(mw, "reviewer", None), "card", None)
     if mw.state != "review" or card is None:
         return done(None, "Start reviewing a deck, then press Explain to bring the card you're on into the chat.")
     answer_showing = getattr(mw.reviewer, "state", "") == "answer"
 
     def got(r: dict | None) -> None:
+        answer_side = False
         if r is not None and answer_showing and not r.get("frontShown"):
-            r = _front_cache.get(card.id)  # the answer side doesn't repeat the front: use what it looked like
+            # The answer side doesn't repeat the front: use what it looked like, else what's on screen now.
+            kept = _front_cache.get(card.id)
+            if kept is not None:
+                r = kept
+            else:
+                answer_side = True
         if r is None:
-            return done(None, "Couldn't read this card. Press Explain while the question is showing.")
-        done(card_front.resolve(r.get("text", ""), r.get("images", []), mw.col.media.dir()), "")
+            return done(None, "Couldn't read this card. Press Explain again.")
+        text, files = card_front.resolve(r.get("text", ""), r.get("images", []), mw.col.media.dir())
+        if answer_side:
+            text = card_front.ANSWER_SIDE_NOTE + "\n\n" + text
+        done((text, files), "")
 
     _read_reviewer(got)
 
