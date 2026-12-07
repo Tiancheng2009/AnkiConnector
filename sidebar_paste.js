@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+// Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 // Finds the message box on the ChatGPT, Claude or Gemini page and puts text into it. Shared by the add-on's AI
 // sidebar (sidebar.py, run in Qt WebEngine) and the daily site check (scripts/watch_sidebar_sites.py, run in
 // Playwright), so both test exactly the same code. Defines window.__aic; every function returns JSON text.

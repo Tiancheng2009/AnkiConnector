@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """Checks that the AI sidebar still works on the real ChatGPT, Claude and Gemini pages, and finds a fix when it doesn't.
 
 For each site it opens the page in Chromium (headed; under xvfb on Linux servers), runs the add-on's own

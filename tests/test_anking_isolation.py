@@ -7,8 +7,8 @@ feature end to end, and checks that nothing else moved:
 - startup: nothing is imported or loaded until the menu item is used
 - collection access only on the main thread; no network; no files written; no threads left running
 - the add-on's MCP tools: same list and same answers before and after
-- Move to subdeck works offline right after Find matches (no network) and changes only the moved cards' deck, and
-  suspends the picked deck's cards that have a matching AnKing card (nothing else in your deck changes: the unmatched
+- Move to subdeck works offline right after Find matches and clicking the matches (no network) and changes only the
+  moved cards' deck, and suspends the picked deck's cards that have a matching AnKing card (nothing else in your deck changes: the unmatched
   ones aren't suspended, so there is nothing to unsuspend)
 - the release .ankiaddon: still has every earlier file, and the feature works from the installed copy
 
@@ -274,6 +274,8 @@ def drive_move():
         buttons["Find matches"].click()
         pump(lambda: buttons["Find matches"].isEnabled() and table.rowCount() > 0)
         seen["move_right_away"] = buttons["Move to subdeck"].isEnabled()
+        for r in range(table.rowCount()):   # nothing starts selected: click every match (unmovable ones ignore it)
+            table.cellClicked.emit(r, 1); app.processEvents()
         buttons["Move to subdeck"].click()
     finally:
         d.accept()
@@ -345,8 +347,10 @@ check("the feature and its index are in the release", all(f in names for f in [
       "anking_finder.py", "anking_concept.py", "anking_embed.py", "anking_bundle/__init__.py",
       "anking_bundle/anking_match.py", "anking_bundle/cardbreakdown.py", "anking_bundle/anking_index.bin.gz",
       "anking_bundle/embed_pubmedbert.bin.gz", "anking_bundle/embed_sapbert.bin.gz", "anking_bundle/EMBEDDINGS_NOTICE.txt"]))
+# pdf_bundle/ is now the on-computer lecture-PDF reader (PDF.js + Tesseract, anking_pdf.py): only the old finder's
+# pypdf must stay out.
 check("the removed PDF finder isn't in the release (nor its pypdf), and no caches are",
-      not any(f.startswith(("pdf_finder", "pdf_bundle/")) for f in names)
+      not any(f.startswith("pdf_finder") or "pypdf" in f.lower() for f in names)
       and not any("__pycache__" in f or f.endswith(".pyc") for f in names))
 installed = tempfile.mkdtemp()
 zipfile.ZipFile(os.path.join(ROOT, "dist", "ai_assistant_connector.ankiaddon")).extractall(os.path.join(installed, "addon_1234"))

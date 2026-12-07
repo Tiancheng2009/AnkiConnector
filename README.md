@@ -234,8 +234,11 @@ needs an internet connection: while Anki can't reach the matching service the me
      then reads each card together with its top AnKing matches, and the Score column is the **match chance**: how
      likely (0 to 1) the AnKing card tests the same fact as yours (about a minute for a 2,400-card deck). If the
      service can't run MedCPT, the match chance comes from SapBERT alone and the window says so. Your deck's card
-     text is sent to that service, which keeps nothing. Every match with a match chance of **0.15** and up is kept
-     (no limit per card). AnKing cards already in another AnKing subdeck are shown too, with a box in the **Move to
+     text is sent to that service, which keeps nothing.
+     To tune the match chance, each try is also logged on your computer (the matches' scores, the card and AnKing
+     text, and which matches you left ticked when you clicked Move to subdeck). On Sundays the log is sent to your
+     relay, which holds it only until the weekly tuning job collects and deletes it.
+     Every match with a match chance of **0.15** and up is kept (no limit per card). AnKing cards already in another AnKing subdeck are shown too, with a box in the **Move to
      subdeck** column: ticked from **0.50**, unticked below. Move to subdeck moves the ticked ones too; change the
      ticks as you like.
    - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so these
@@ -301,9 +304,10 @@ labelled as not assessed ("not tested", "not examinable", "FYI", "for your inter
 It needs an internet connection.
 
 1. Pick the **AnKing subdeck** (any deck under your AnKing deck).
-2. Click **Add PDFs...** and choose your lecture PDFs (slides or notes, up to 40 MB each). Each PDF is read once by
-   Docling, a document reader from IBM, on the add-on's own service, which keeps nothing; the result stays on your
-   computer, so the same PDF isn't sent again. The list shows each PDF's pages and the not-assessed labels found:
+2. Click **Add PDFs...** and choose your lecture PDFs (slides or notes). Each PDF is read once, on your computer:
+   its text, and the text inside its pictures (labelled diagrams, tables pasted as images) with OCR. No PDF or picture
+   leaves your computer, and the result is kept so the same PDF isn't read again. A long lecture full of pictures can
+   take a few minutes on an older laptop; the window shows which page it's on. The list shows each PDF's pages and the not-assessed labels found:
    a label in a heading covers that section, a label standing alone on a slide covers the slide, a label inside a
    sentence covers that sentence. If a PDF marks material another way (a red box, a strikethrough), type those pages
    in the **Also not assessed** column (for example `3, 7-9`).
@@ -318,8 +322,8 @@ It needs an internet connection.
    **Edit > Undo** step.
 
 The cutoff for In scope (0.50) is under **Advanced**. It's a starting point: look over the cards near it and move it
-if the split looks wrong (higher puts more cards out of scope). The subdeck's card text (Text field) and the PDFs go
-to the service; nothing is stored there, and ChatGPT and Claude can't use this window.
+if the split looks wrong (higher puts more cards out of scope). Only text goes to the service: the subdeck's card
+text (Text field) and the passages read from the PDFs; nothing is stored there, and ChatGPT and Claude can't use this window.
 
 ## AI sidebar: Explain
 
@@ -336,15 +340,20 @@ toolbar (after Sync) that opens the sidebar. The AIConnector menu has one shortc
 3. The first time, sign in to the AI inside the panel. It remembers you after that.
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
-press Explain. Close it with its **×** or untick **Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you
-start reviewing, tick that box in the settings.
+press Explain. Close it with its **×**, by clicking the **AI** link in the top toolbar again, or by unticking
+**Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you start reviewing, tick that box in the
+settings.
+
+After Explain, your keyboard stays on the card: Space, 1–4 and Anki's other keys keep working. The next key or click
+on the review screen (showing the answer, answering, moving to the next card) closes the panel. Clicking in the panel
+to read or scroll doesn't take the keyboard away from the card; clicking in its chat box does, so you can type a
+follow-up question. To keep the panel open instead, tick **Keep the sidebar open after Explain** in the settings.
 
 **What Explain asks for** (you can change it in the settings):
 
-- For a **histology** image or diagram: the **3 main things to look for** to recognise it.
-- **Your lecture PDFs first:** the answer uses your lectures when they cover the card, and says which lecture.
-  Otherwise the AI searches the web and gives **at most 3 big main points**.
-- If the card's deck or tags mention histology, the AI is told so.
+- An explanation of the card in **at most 3 big main points**.
+- **Histology mode** (off by default; tick it in the settings): for a histology image or diagram, also the **3 main
+  things to look for** to recognise it, and if the card's deck or tags mention histology, the AI is told so.
 
 **Your lecture PDFs:** upload them once to a ChatGPT project, a Claude project or a Gemini Gem, then paste its
 address into **AI sidebar settings...** under that AI. Explain then opens your project, so every card is answered
@@ -596,6 +605,24 @@ merges it into `main`, but only if every test suite still passes after the merge
 alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
 request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary).
 
+## Credits
+
+The AI sidebar is based on ideas and code from **[Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-)**
+by [Shige (shigeyukey)](https://github.com/shigeyukey), which puts ChatGPT and other chat sites in a panel beside the
+reviewer with no API key. Its layout (a **Tools** submenu and an **AI** link in the top toolbar) and its approach of
+embedding the chat sites themselves, signing in inside the panel, are borrowed from it. This version is adapted for
+my own study needs (Explain button, card pasted in automatically, lecture PDFs, per-site selectors). Thank you to
+Shige for the original; if you want the full-featured sidebar, use
+[Anki Terminator](https://ankiweb.net/shared/info/1428126516).
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Two licences, by file:
+
+- **The AI sidebar is AGPL-3.0** ([LICENSE-AGPL](LICENSE-AGPL)), because it is based on
+  [Anki Terminator](https://github.com/shigeyukey/Anki-Terminator-), which is AGPL-licensed. That covers `sidebar.py`,
+  `sidebar_sites.py`, `sidebar_sites.json`, `sidebar_paste.js`, the sidebar's tests and its site-check scripts.
+- **Everything else is MIT** ([LICENSE](LICENSE)).
+
+The add-on is shipped as one package, so as distributed it's AGPL-governed: anyone who gets it can have the source (it's
+all in this repository), and the MIT files stay usable on their own under MIT. See [Credits](#credits).

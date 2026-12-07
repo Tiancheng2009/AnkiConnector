@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tiancheng Zheng. Based on Anki Terminator by Shige (https://github.com/shigeyukey/Anki-Terminator-).
+# Licensed under the GNU Affero General Public License v3; see LICENSE-AGPL. The rest of the add-on is MIT (LICENSE).
 """The AI sidebar, end to end with Anki's real Qt WebEngine (no screen): the "Explain" button in the reviewer's
 bottom bar, reading the front of the card, pasting text and images into a chat box, sending it, and putting the
 user's clipboard back. The chat sites are stand-in pages that behave like ChatGPT/Claude/Gemini (a box that handles
@@ -228,6 +231,20 @@ sidebar._bottom_bar_button(content, ReviewerBottomBar(fake_reviewer))
 other = types.SimpleNamespace(body="x")
 sidebar._bottom_bar_button(other, object())
 check("only the reviewer's bottom bar gets the button", other.body == "x")
+# BUTTON_JS is a plain (non-raw) Python string: a JS "\b" written with one backslash became a backspace (\x08), so
+# the answer-button exclusion never matched Show Answer and Explain hid itself beside AnkiHub's button.
+import re as _re
+_page_js = sidebar.BUTTON_JS % {"title": json.dumps("t"), "cmd": json.dumps(sidebar.PYCMD)}
+_ctrl = sorted({hex(ord(c)) for c in _page_js if ord(c) < 32 and c not in "\n\r\t"})
+check("the button script the page receives has no control characters (a lost \\b becomes \\x08)", not _ctrl, _ctrl)
+_m = _re.search(r"!/((?:[^/\\\n]|\\.)*)/i\.test\(", _page_js)
+check("the button script has the answer-button regex", _m is not None)
+if _m:
+    _ans = _re.compile(_m.group(1), _re.I)
+    check("the answer-button regex catches Show Answer and the ease buttons",
+          bool(_ans.search("pycmd('ans');ansbut")) and bool(_ans.search("pycmd('ease1')")), _m.group(1))
+    check("but not AnkiHub's or another add-on's button",
+          not _ans.search("pycmd('ankihub')") and not _ans.search("pycmd('other_addon');myaddon-btn"), _m.group(1))
 def bottom_layout(html):
     """Where Anki's own bottom-bar pieces sit (the left cell, the answer buttons, the right cell)."""
     view = QWebEngineView()
@@ -247,6 +264,9 @@ def bottom_layout(html):
 check("Explain doesn't move Edit, the answer buttons or More",
       bottom_layout(bottom_html) == bottom_layout(content.body), (bottom_layout(bottom_html), bottom_layout(content.body)))
 bottom = QWebEngineView()
+bottom.resize(900, 200)  # a normal-width bar (shown, so it is laid out): in a tiny one the button rightly shortens to "AI" or hides
+bottom.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)  # laid out, but takes no focus from the tests below
+bottom.show()
 bottom.setHtml("<html><body><script>window.calls=[];function pycmd(c){calls.push(c)}</script>" + content.body
                + "</body></html>")
 loaded = []
@@ -255,12 +275,61 @@ wait_until(lambda: loaded)
 result = {}
 bottom.page().runJavaScript(
     "var b=document.getElementById('aic-search-card'); var e=b&&b.parentNode.previousElementSibling; b&&b.click();"
-    "JSON.stringify({text:b&&b.textContent, afterEdit:!!e&&e.getAttribute('onclick').indexOf('edit')>=0,"
+    "JSON.stringify({fit:b&&b.dataset.fit, iw:innerWidth, text:b&&b.textContent, afterEdit:!!e&&e.getAttribute('onclick').indexOf('edit')>=0,"
     " calls:window.calls})", lambda r: result.update(json.loads(r)))
 wait_until(lambda: result)
 check("button says Explain, right after Edit", result.get("text") == "Explain" and result.get("afterEdit"),
       result)
 check("clicking it asks the add-on to search the card", result.get("calls") == [sidebar.PYCMD], result)
+# Narrowing the window re-places it: it shortens to "AI", then hides, and never lies over Show Answer or More.
+_FIT_JS = ("var b=document.getElementById('aic-search-card'), r=b.getBoundingClientRect();"
+           "JSON.stringify({w:innerWidth, text:b.textContent, shown:getComputedStyle(b).visibility!=='hidden',"
+           " l:r.left, r:r.right, others:[...document.querySelectorAll('button')].filter(e=>!e.id.startsWith('aic-')"
+           " && e.offsetWidth>0 && !/edit/i.test(e.getAttribute('onclick')||'')).map(e=>{var q=e.getBoundingClientRect();"
+           " return [q.left,q.right,q.top,q.bottom]}), top:r.top, bottom:r.bottom})")
+def _fit_at(width):
+    bottom.resize(width, 200)
+    out = {}
+    def poll():
+        if out.get("w") == width:
+            return True
+        bottom.page().runJavaScript(_FIT_JS, lambda r: out.update(json.loads(r)))
+        wait_until(lambda: "w" in out, 2)
+        return out.get("w") == width
+    wait_until(poll, 10)
+    wait_until(lambda: False, 0.3)  # the resize handler has run
+    out.clear()
+    bottom.page().runJavaScript(_FIT_JS, lambda r: out.update(json.loads(r)))
+    wait_until(lambda: out)
+    return out
+fits = {w: _fit_at(w) for w in (900, 600, 340, 220, 180, 160, 140, 120, 100, 80)}
+labels = {w: (f["text"] if f["shown"] else None) for w, f in fits.items()}
+check("full Explain label in a normal-width bar", labels[900] == "Explain" and labels[600] == "Explain", labels)
+check("shortens to AI when room runs short, then hides, as the bar narrows",
+      "AI" in labels.values() and None in labels.values()
+      and [v for v in labels.values()] == sorted(labels.values(), key=lambda v: {"Explain": 0, "AI": 1, None: 2}[v]),
+      labels)
+_over = [(w, o) for w, f in fits.items() if f["shown"] for o in f["others"]
+         if o[0] < f["r"] and o[1] > f["l"] and o[2] < f["bottom"] and o[3] > f["top"]]
+check("shown or shortened, it never overlaps Show Answer or More", not _over, _over)
+bottom.close()
+# Explain is in the reviewer's More menu too, for when a narrow window leaves the bar no room for the button.
+from aqt.qt import QMenu
+more = QMenu()
+sidebar._more_menu_item(None, more)
+more_items = [a.text() for a in more.actions()]
+check("the More-menu entry is hooked in once (init ran twice)",
+      gui_hooks.reviewer_will_show_context_menu._hooks.count(sidebar._more_menu_item) == 1)
+check("the More menu has Explain in AI sidebar, with the shortcut shown",
+      more_items == [f"Explain in AI sidebar\t{sidebar._shortcut()}"], more_items)
+_sent_from_more = []
+_orig_send = sidebar.send_card
+sidebar.send_card = lambda: _sent_from_more.append(1)
+try:
+    more = QMenu(); sidebar._more_menu_item(None, more); more.actions()[0].trigger()
+finally:
+    sidebar.send_card = _orig_send
+check("choosing it explains the card", _sent_from_more == [1])
 handled = sidebar._on_js_message((False, None), "something else", None)
 check("other bottom-bar commands are left to Anki", handled == (False, None))
 
@@ -364,6 +433,134 @@ pump(1.0)
 check("user's clipboard put back", QApplication.clipboard().text() == "the user's own clipboard",
       QApplication.clipboard().text())
 
+print("explain: afterwards the review screen keeps the keyboard, and the next key or click there closes the panel")
+from aqt.qt import QEvent, QKeyEvent, QMouseEvent, QPoint, QPointF
+def focus_in_reviewer():
+    f = QApplication.focusWidget()
+    return f is not None and (f is reviewer_web or reviewer_web.isAncestorOf(f))
+def press_key(key=Qt.Key.Key_Space, text=" ", mods=Qt.KeyboardModifier.NoModifier):
+    target = QApplication.focusWidget() or mw
+    for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        QApplication.sendEvent(target, QKeyEvent(kind, key, mods, text))
+def click(widget, pos=None):
+    pos = QPointF(pos or QPoint(5, 5))
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        QApplication.sendEvent(widget, QMouseEvent(kind, pos, widget.mapToGlobal(pos), Qt.MouseButton.LeftButton,
+                                                   Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+def view_target(view):
+    return view.focusProxy() or view
+mw.activateWindow(); pump(0.3)
+check("after Explain the keyboard is back on the review screen", focus_in_reviewer(), QApplication.focusWidget())
+check("the panel is still open to read the answer", dock.isVisible())
+press_key(Qt.Key.Key_Shift, "")
+pump(0.5)
+check("a modifier key alone (start of the Explain shortcut) doesn't close the panel", dock.isVisible())
+# A click in the panel's page (not in the chat box) gives the keyboard back to the review screen.
+dock.view.setFocus(); pump(0.1)
+js("(function(){document.activeElement && document.activeElement.blur(); return 1})()")
+click(view_target(dock.view), QPoint(5, 5))
+wait_until(focus_in_reviewer, 3)
+check("clicking in the panel leaves the keyboard with the review screen", focus_in_reviewer(), QApplication.focusWidget())
+check("clicking in the panel doesn't close it", dock.isVisible())
+# A click into the chat box keeps the keyboard there, for a follow-up question.
+dock.view.setFocus(); pump(0.1)
+_r = js("(function(){var b=document.getElementById('prompt-textarea'); b.focus(); var r=b.getBoundingClientRect();"
+       " return [Math.round(r.left+r.width/2), Math.round(r.top+r.height/2)]})()")
+click(view_target(dock.view), QPoint(*_r))
+pump(0.5)
+check("clicking into the chat box keeps the keyboard there (follow-up questions)", not focus_in_reviewer()
+      and dock.isVisible(), QApplication.focusWidget())
+press_key(Qt.Key.Key_A, "a")
+pump(0.5)
+check("typing in the chat box doesn't close the panel", dock.isVisible())
+js("(function(){var b=document.getElementById('prompt-textarea'); b.innerHTML=''; b.blur(); return 1})()")
+reviewer_web.setFocus(); pump(0.2)
+press_key()
+wait_until(lambda: not dock.isVisible(), 3)
+check("the next key on the review screen closes the panel", not dock.isVisible())
+check("and the review screen still has the keyboard", focus_in_reviewer(), QApplication.focusWidget())
+search()
+check("Explain opens the panel again", dock.isVisible() and len(js("window.sent")) == 2, js("window.sent"))
+click(view_target(reviewer_web))
+wait_until(lambda: not dock.isVisible(), 3)
+check("a click on the review screen closes the panel too", not dock.isVisible())
+dock.show(); pump(0.3)
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("opened by hand (not by Explain), a key doesn't close it", dock.isVisible())
+search()
+sidebar._keeper.armed = True
+dock.sender = "reading the card"   # as if that key was the Explain shortcut, starting a new Explain
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("a key that starts a new Explain doesn't close the panel", dock.isVisible())
+dock.sender = None; sidebar._keeper.armed = False
+config["sidebar_keep_open"] = True
+search()
+check("with Keep the sidebar open on, the keyboard still goes back to the review screen", focus_in_reviewer())
+reviewer_web.setFocus(); press_key(); pump(0.6)
+click(view_target(reviewer_web)); pump(0.6)
+check("with Keep the sidebar open on, keys and clicks on the review screen leave it open", dock.isVisible())
+config["sidebar_keep_open"] = "yes"
+check("only a real true turns Keep the sidebar open on", sidebar.keep_open() is False)
+config["sidebar_keep_open"] = False
+# A click in the panel that selects text (to copy part of the answer) keeps the keyboard in the panel.
+search()
+dock.view.setFocus(); pump(0.1)
+js("(function(){var p=document.createElement('p'); p.id='answer'; p.textContent='the answer to copy';"
+   " document.body.appendChild(p); document.activeElement && document.activeElement.blur(); return 1})()")
+click(view_target(dock.view), QPoint(5, 5))
+# The page selects the text right after the click, as a drag-select would (before the panel looks, 50 ms on).
+dock.view.page().runJavaScript("setTimeout(function(){var r=document.createRange();"
+                               " r.selectNodeContents(document.getElementById('answer'));"
+                               " var s=getSelection(); s.removeAllRanges(); s.addRange(r);}, 5)")
+pump(0.6)
+check("clicking to select text in the panel keeps the keyboard there (to copy it)", not focus_in_reviewer()
+      and dock.isVisible(), QApplication.focusWidget())
+js("(function(){getSelection().removeAllRanges(); var p=document.getElementById('answer'); p && p.remove();"
+   " return 1})()")
+# A key typed in another window (a dialog over Anki) doesn't close the panel.
+from aqt.qt import QDialog as _Dialog
+other = _Dialog(mw); other_box = QLineEdit(other); other.show(); other.activateWindow(); other_box.setFocus(); pump(0.2)
+press_key(Qt.Key.Key_A, "a"); pump(0.6)
+check("a key typed in another window doesn't close the panel", dock.isVisible(),
+      (QApplication.focusWidget(), other.isActiveWindow()))
+other.close(); other.deleteLater(); mw.activateWindow(); pump(0.2)
+# Closing the panel by hand ends the watch: opened again by hand, a key doesn't close it.
+check("still watching after Explain", sidebar._keeper.armed)
+dock.hide(); pump(0.1)
+check("closing the panel stops the watch", not sidebar._keeper.armed)
+dock.show(); pump(0.2)
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("so a key after reopening it by hand leaves it open", dock.isVisible())
+# The AI link in the top toolbar toggles the panel. Clicking the link puts the keyboard in Anki's top toolbar (a
+# stand-in box here), so closing the panel must hand it to the review screen itself, not leave it in the toolbar.
+from aqt.qt import QToolBar
+_top_bar = QToolBar(mw); _toolbar_web = QLineEdit(_top_bar); _top_bar.addWidget(_toolbar_web); mw.addToolBar(_top_bar)
+pump(0.1)
+search()
+check("armed after Explain, before the toolbar link", sidebar._keeper.armed and dock.isVisible())
+_toolbar_web.setFocus(); pump(0.2)
+check("(clicking the link: the top toolbar has the keyboard)", QApplication.focusWidget() is _toolbar_web,
+      QApplication.focusWidget())
+sidebar._toolbar_clicked(); pump(0.3)
+check("the toolbar AI link closes the panel when it's open", not dock.isVisible())
+check("and moves the keyboard from the top toolbar to the review screen", focus_in_reviewer(), QApplication.focusWidget())
+check("and closing it that way stops the watch", not sidebar._keeper.armed)
+_toolbar_web.setFocus(); pump(0.1)
+sidebar._toolbar_clicked(); pump(0.3)
+check("the toolbar AI link opens the panel when it's closed", dock.isVisible())
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("opened by the toolbar link (not by Explain), a key doesn't close it", dock.isVisible())
+mw.state = "deckBrowser"
+_toolbar_web.setFocus(); pump(0.1)
+sidebar._toolbar_clicked(); pump(0.3)
+check("away from the review screen the toolbar link still closes it", not dock.isVisible())
+check("without pulling the keyboard to the (hidden) review screen", QApplication.focusWidget() is _toolbar_web,
+      QApplication.focusWidget())
+sidebar._toolbar_clicked(); pump(0.3)
+check("and opens it again", dock.isVisible())
+mw.state = "review"
+mw.removeToolBar(_top_bar); _top_bar.deleteLater(); reviewer_web.setFocus(); pump(0.1)
+
 print("explain: images wait for upload")
 open_page(chat_page())
 show_card('Name this: <img src="heart%20diagram.png"><img src="second.jpg">')
@@ -408,6 +605,9 @@ sidebar.FIND_TRIES = 3
 search()
 check("explains to sign in", "sign in" in dock.status.text().lower() and "Gemini" in dock.status.text(),
       dock.status.text())
+check("a failed Explain doesn't start watching for the next key", not sidebar._keeper.armed)
+reviewer_web.setFocus(); press_key(); pump(0.6)
+check("so the panel stays open to show what went wrong", dock.isVisible())
 
 
 # ---------------------------------------------------------------- signing in safely
@@ -574,11 +774,46 @@ check("and takes it back once free", sidebar._menu_actions["send"].shortcut().to
 
 print("settings")
 from aqt.qt import QPlainTextEdit, QPushButton, QDialogButtonBox, QLabel
-check("the standard instructions ask for 3 things to look for on histology, lectures first, else the web (max 3)",
-      "histology" in sidebar.DEFAULT_PROMPT and "3 main things to look for" in sidebar.DEFAULT_PROMPT
-      and "lecture PDFs" in sidebar.DEFAULT_PROMPT and "at most 3 big main points" in sidebar.DEFAULT_PROMPT)
+check("the standard instructions are general: at most 3 main points, nothing about histology",
+      "at most 3 big main points" in sidebar.DEFAULT_PROMPT and "histolog" not in sidebar.DEFAULT_PROMPT.lower())
+check("the histology instructions ask for 3 things to look for on histology and at most 3 main points",
+      "histology" in sidebar.HISTOLOGY_PROMPT and "3 main things to look for" in sidebar.HISTOLOGY_PROMPT
+      and "at most 3 big main points" in sidebar.HISTOLOGY_PROMPT)
+check("neither asks to put lecture PDFs first",
+      not any("lecture" in t.lower() for t in (sidebar.DEFAULT_PROMPT, sidebar.HISTOLOGY_PROMPT)))
+check("Histology mode is off by default", config.get("sidebar_histology_mode") is False
+      and not sidebar.histology_mode() and sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+config["sidebar_histology_mode"] = True
+check("with Histology mode on, Explain uses the histology instructions", sidebar.prompt_text() == sidebar.HISTOLOGY_PROMPT)
+config["sidebar_prompt"] = sidebar.DEFAULT_PROMPT   # a standard text saved by hand follows the mode too
+check("a saved standard text follows the mode", sidebar.prompt_text() == sidebar.HISTOLOGY_PROMPT)
+config["sidebar_prompt"] = "Quiz me:"
+check("instructions the user wrote are used in Histology mode", sidebar.prompt_text() == "Quiz me:")
+config["sidebar_histology_mode"] = False
+check("and with it off", sidebar.prompt_text() == "Quiz me:")
+config["sidebar_prompt"] = ""
+_histo_card = types.SimpleNamespace(odid=0, did=7, note=lambda: types.SimpleNamespace(tags=["histology"]))
+_col_decks = getattr(mw.col, "decks", None)
+mw.col.decks = types.SimpleNamespace(name=lambda did: "Med::Block 2")
+check("Histology mode off: no histology note about the card", sidebar._card_context(_histo_card) == "")
+config["sidebar_histology_mode"] = True
+check("Histology mode on: a histology-tagged card gets the note",
+      sidebar._card_context(_histo_card) == "This card is from my histology studies.")
+config["sidebar_histology_mode"] = False
+if _col_decks is None:
+    del mw.col.decks
+else:
+    mw.col.decks = _col_decks
 config["sidebar_prompt"] = "Help me understand this Anki flashcard:"
 check("the old standard text is upgraded to the new one", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+config["sidebar_histology_mode"] = True
+check("and to the histology one in Histology mode", sidebar.prompt_text() == sidebar.HISTOLOGY_PROMPT)
+config["sidebar_histology_mode"] = False
+config["sidebar_prompt"] = ("Explain this Anki flashcard.\n"
+    "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
+    "- Use my lecture PDFs as the source if you have them (in this project or chat), and say which lecture. "
+    "If they don't cover it, search the web and give at most 3 big main points.")
+check("the previous standard text (lecture PDFs first) is upgraded too", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
 config["sidebar_prompt"] = ""
 seen = {}
 def settings_dialog():
@@ -590,6 +825,27 @@ def fill_settings():
     d = settings_dialog()
     d.findChild(QComboBox).setCurrentIndex(1)  # Claude
     d.findChild(QCheckBox).setChecked(True)
+    seen["keep_open_box"] = [b for b in d.findChildren(QCheckBox) if b.text().startswith("Keep the sidebar open")]
+    seen["keep_open_was"] = [b.isChecked() for b in seen["keep_open_box"]]
+    for b in seen["keep_open_box"]:
+        b.setChecked(True)
+    histo_box = [b for b in d.findChildren(QCheckBox) if b.text().startswith("Histology mode")]
+    seen["histo_box_was"] = [b.isChecked() for b in histo_box]
+    box = d.findChild(QPlainTextEdit)
+    seen["prompt_before"] = box.toPlainText()
+    for b in histo_box:
+        b.setChecked(True)
+    seen["prompt_histo"] = box.toPlainText()
+    for b in histo_box:
+        b.setChecked(False)
+    seen["prompt_general"] = box.toPlainText()
+    box.setPlainText("My own words")
+    for b in histo_box:
+        b.setChecked(True)
+    seen["prompt_own"] = box.toPlainText()
+    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Use the standard instructions")
+    reset.click()
+    seen["prompt_reset"] = box.toPlainText()
     d.findChild(QLineEdit).setText("https://claude.ai.evil.example/project/abc")  # not Claude's own site
     save_button(d).click()
     app.processEvents()
@@ -607,6 +863,17 @@ check("Explain opens the project with the lecture PDFs",
       dock.site_url == "https://claude.ai/project/0193-histology", getattr(dock, "site_url", None))
 check("chats in that project count as the user's own",
       sidebar_sites.is_chat_page("https://claude.ai/project/0193-histology", "claude", sidebar.project_path("claude")))
+check("settings has a Keep the sidebar open box, off by default", len(seen.get("keep_open_box", [])) == 1
+      and seen.get("keep_open_was") == [False], seen.get("keep_open_was"))
+check("ticking it saves sidebar_keep_open", config.get("sidebar_keep_open") is True)
+check("settings has a Histology mode box, off by default", seen.get("histo_box_was") == [False], seen.get("histo_box_was"))
+check("the instructions box shows the general instructions with it off", seen.get("prompt_before") == sidebar.DEFAULT_PROMPT)
+check("ticking Histology mode swaps in the histology instructions, unticking swaps back",
+      seen.get("prompt_histo") == sidebar.HISTOLOGY_PROMPT and seen.get("prompt_general") == sidebar.DEFAULT_PROMPT)
+check("instructions the user wrote aren't replaced by ticking it", seen.get("prompt_own") == "My own words")
+check("Use the standard instructions gives the histology ones in Histology mode",
+      seen.get("prompt_reset") == sidebar.HISTOLOGY_PROMPT)
+check("Histology mode is saved", config.get("sidebar_histology_mode") is True)
 check("settings saved", config["sidebar_ai"] == "claude" and config["sidebar_show_when_reviewing"] is True
       and config["sidebar_prompt"] == "Quiz me on this:", {k: v for k, v in config.items() if "sidebar" in k})
 check("sidebar switched to the chosen AI", dock.site_key == "claude" and dock.windowTitle() == "Claude",
@@ -633,6 +900,14 @@ check("menu tick follows the sidebar", sidebar._menu_actions["show"].isChecked()
 dock.hide()
 fake_toolbar.link_handlers[sidebar.TOOLBAR_CMD]()
 check("the toolbar's AI link opens the sidebar", dock.isVisible() and sidebar._menu_actions["show"].isChecked())
+mw.state = "review"; mw.activateWindow(); dock.view.setFocus(); pump(0.2)
+fake_toolbar.link_handlers[sidebar.TOOLBAR_CMD]()
+pump(0.2)
+check("clicking the toolbar's AI link again closes the sidebar", not dock.isVisible()
+      and not sidebar._menu_actions["show"].isChecked())
+check("and the review screen gets the keyboard back", focus_in_reviewer(), QApplication.focusWidget())
+fake_toolbar.link_handlers[sidebar.TOOLBAR_CMD]()
+check("and a third click opens it again", dock.isVisible())
 check("the add-on never downloads its site list (fixes ship in releases)",
       not hasattr(sidebar_sites, "fetch_latest") and "urlopen" not in open(sidebar_sites.__file__).read()
       and "urlopen" not in open(sidebar.__file__).read())

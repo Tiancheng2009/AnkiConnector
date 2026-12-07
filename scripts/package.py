@@ -4,6 +4,7 @@
     python scripts/package.py --expect 0.2.0     # also fail unless every file says version 0.2.0
     python scripts/package.py --set-version 0.2.0  # bump the version everywhere, then build
     python scripts/package.py --release-notes notes.md  # also write the GitHub release text
+    python scripts/package.py --pdf              # also build the instructions PDF (needs: pip install reportlab)
 
 GitHub Actions runs this for every pushed version tag (.github/workflows/release.yml). build.py does the same
 job from inside Anki; keep the manifest text in both in step.
@@ -22,10 +23,13 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
-ADDON_FILES = ["LICENSE", "README.md", "__init__.py", "appnap.py", "diagnostics.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
-               "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_scope.py", "anking_concept.py", "anking_embed.py",
-               "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
-               "sapbert_client.py", "head_gestures.py", "head_gestures.html",
+ADDON_FILES = ["LICENSE", "LICENSE-AGPL", "README.md", "__init__.py", "appnap.py", "diagnostics.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
+               "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_scope.py", "anking_concept.py", "anking_embed.py", "anking_feedback.py",
+               "deck_actions.py", "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
+               "sapbert_client.py", "head_gestures.py", "head_gestures.html", "anking_pdf.py", "pdf_read.html",
+               "pdf_bundle/pdf.min.mjs", "pdf_bundle/pdf.worker.min.mjs", "pdf_bundle/tesseract.min.js",
+               "pdf_bundle/worker.min.js", "pdf_bundle/tesseract-core-simd-lstm.wasm.js",
+               "pdf_bundle/tesseract-core-lstm.wasm.js", "pdf_bundle/eng.traineddata.gz", "pdf_bundle/NOTICE.txt",
                "head_gestures_bundle/vision_bundle.mjs", "head_gestures_bundle/vision_wasm_internal.js",
                "head_gestures_bundle/vision_wasm_internal.wasm", "head_gestures_bundle/face_landmarker.task",
                "head_gestures_bundle/NOTICE.txt",
@@ -41,6 +45,9 @@ VERSION_SPOTS = [
     ("bridge.ps1", r'`"name`":`"anki-plus`",`"version`":`"([^`]+)`"'),
 ]
 SEMVER = re.compile(r"\d+\.\d+\.\d+")
+# Development-only files that must never ship to users (tests, fixtures, CI helpers): build() refuses them.
+DEV_ONLY = re.compile(r"(^|/)(tests?|scripts|docs|reports|relay|sapbert_server|try-it|\.github|\.claude)/"
+                      r"|(^|/)(test_[^/]*|[^/]*_test\.py|conftest\.py|pytest\.ini|build\.py)$")
 
 EXT_README = """# anki-plus (Claude desktop extension)
 
@@ -412,6 +419,101 @@ Good to know:
 """
 
 
+PDF_NAME = "AI-Assistant-Connector-instructions.pdf"
+PDF_LINE = f"Prefer paper or a second screen? Download **{PDF_NAME}**: these same instructions as a PDF.\n"
+SOURCE_LINE = 'You can ignore the "Source code" downloads; GitHub adds them to every release.\n'
+PICTURE = re.compile(r"!\[([^\]]*)\]\(https://github\.com/[^/]+/[^/]+/raw/v[^/]+/(docs/install/[^)]+)\)")
+
+
+def release_notes(version: str, pdf: bool = False) -> str:
+    """The GitHub release text; with pdf=True it also points to the instructions PDF."""
+    text = RELEASE_NOTES.format(version=version, changes=changelog_section(version))
+    return text.replace(SOURCE_LINE, SOURCE_LINE + "\n" + PDF_LINE, 1) if pdf else text
+
+
+def instructions_markdown(version: str) -> str:
+    """The install / connect / safety part of the release notes (everything before "What's new"), as Markdown."""
+    text = RELEASE_NOTES.split("## What's new")[0].format(version=version, changes="")
+    return text.replace("## Download", f"## AI Assistant Connector {version}: instructions", 1).strip() + "\n"
+
+
+def _inline(text: str) -> str:
+    """Markdown bold / code to ReportLab's mini-HTML (everything else is escaped)."""
+    text = text.replace("\u2318", "Cmd+")  # the PDF's built-in font has no Command-key symbol
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = re.sub(r"`([^`]+)`", r'<font face="Courier">\1</font>', text)
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+
+
+def render_pdf(markdown: str, path: str) -> None:
+    """Write the small Markdown subset used by the release notes (headings, lists, bold, code, <details>) as a PDF.
+
+    Needs reportlab (pip install reportlab); only the release workflow and --pdf use it.
+    """
+    from reportlab.lib.enums import TA_LEFT
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import inch
+    from reportlab.lib.utils import ImageReader
+    from reportlab.platypus import Image, KeepTogether, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer
+
+    base = getSampleStyleSheet()["BodyText"]
+    body = ParagraphStyle("body", parent=base, fontSize=10.5, leading=15, alignment=TA_LEFT)
+    h1 = ParagraphStyle("h1", parent=body, fontName="Helvetica-Bold", fontSize=20, leading=25, spaceAfter=10)
+    h2 = ParagraphStyle("h2", parent=body, fontName="Helvetica-Bold", fontSize=14, leading=18, spaceBefore=14, spaceAfter=5)
+    h3 = ParagraphStyle("h3", parent=body, fontName="Helvetica-Bold", fontSize=11.5, leading=15, spaceBefore=8, spaceAfter=3)
+
+    story: list = []
+    items: list[str] = []
+    ordered = False
+    first = 1
+
+    def flush() -> None:
+        nonlocal items
+        if items:
+            story.append(ListFlowable([ListItem(Paragraph(_inline(t), body), leftIndent=18) for t in items],
+                                      bulletType="1" if ordered else "bullet", bulletFormat="%s." if ordered else None, start=first if ordered else "•",
+                                      leftIndent=18, bulletFontSize=10.5))
+            story.append(Spacer(1, 4))
+        items = []
+
+    for raw in markdown.splitlines():
+        line = raw.rstrip()
+        stripped = line.strip()
+        if re.fullmatch(r"</?details>", stripped):
+            flush()
+        elif picture := PICTURE.fullmatch(stripped):
+            flush()
+            local = os.path.join(ROOT, picture.group(2))  # the release text links the tag's copy; use the same file from here
+            if os.path.exists(local):
+                width, height = ImageReader(local).getSize()
+                scale = min(6.5 * inch / width, 3.6 * inch / height)
+                story.append(KeepTogether([Image(local, width * scale, height * scale), Spacer(1, 8)]))
+        elif summary := re.fullmatch(r"<summary>(.*)</summary>", stripped):
+            flush()
+            story.append(Paragraph(_inline(summary.group(1)), h3))
+        elif heading := re.match(r"(#{1,3}) (.*)", line):
+            flush()
+            story.append(Paragraph(_inline(heading.group(2)), {1: h1, 2: h2, 3: h3}[len(heading.group(1))]))
+        elif item := re.match(r"(\d+\.|-) (.*)", line):
+            if items and ordered != item.group(1).endswith("."):
+                flush()
+            if not items:
+                ordered = item.group(1).endswith(".")
+                first = int(item.group(1)[:-1]) if ordered else 1  # a list resumes at its own number after a picture
+            items.append(item.group(2))
+        elif stripped and items and raw.startswith(" "):
+            items[-1] += " " + stripped  # a wrapped list line
+        elif stripped:
+            flush()
+            story.append(Paragraph(_inline(stripped), body))
+        else:
+            flush()
+    flush()
+    SimpleDocTemplate(path, pagesize=letter, leftMargin=inch, rightMargin=inch, topMargin=0.9 * inch, bottomMargin=0.9 * inch,
+                      title="AI Assistant Connector: instructions", author="AI Assistant Connector").build(story)
+
+
 def changelog_section(version: str) -> str:
     text = read("CHANGELOG.md")
     match = re.search(rf"^## {re.escape(version)}\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
@@ -420,12 +522,25 @@ def changelog_section(version: str) -> str:
     return match.group(1).strip()
 
 
+def dev_only_files(names) -> list[str]:
+    """The names that are tests or other development-only files (they would only add bloat for users)."""
+    return [n for n in names if DEV_ONLY.search(n.replace("\\", "/"))]
+
+
 def build(version: str) -> list[str]:
+    bad = dev_only_files(ADDON_FILES)
+    if bad:
+        sys.exit(f"Refusing to ship development-only files in the add-on: {', '.join(bad)}")
     os.makedirs(DIST, exist_ok=True)
     addon = os.path.join(DIST, "ai_assistant_connector.ankiaddon")
     with zipfile.ZipFile(addon, "w", zipfile.ZIP_DEFLATED) as z:
         for name in ADDON_FILES:
             z.write(os.path.join(ROOT, name), name)
+    with zipfile.ZipFile(addon) as z:  # belt and braces: check what actually went in
+        bad = dev_only_files(z.namelist())
+    if bad:
+        os.remove(addon)
+        sys.exit(f"The built add-on contains development-only files: {', '.join(bad)}")
     mcpb = os.path.join(DIST, "anki-plus.mcpb")
     with zipfile.ZipFile(mcpb, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest(version), indent=2, ensure_ascii=False))
@@ -442,6 +557,7 @@ def main() -> None:
     parser.add_argument("--expect", help="Fail unless every file has this version (e.g. from the git tag).")
     parser.add_argument("--set-version", help="Write this version into every file before building.")
     parser.add_argument("--release-notes", metavar="FILE", help="Also write the GitHub release text to FILE.")
+    parser.add_argument("--pdf", action="store_true", help=f"Also build dist/{PDF_NAME} (needs reportlab) and link it in the notes.")
     args = parser.parse_args()
     if args.set_version:
         if not SEMVER.fullmatch(args.set_version):
@@ -450,8 +566,13 @@ def main() -> None:
     version = check_version(args.expect.lstrip("v") if args.expect else None)
     if args.release_notes:
         with open(args.release_notes, "w", encoding="utf-8") as f:
-            f.write(RELEASE_NOTES.format(version=version, changes=changelog_section(version)))
-    for path in build(version):
+            f.write(release_notes(version, args.pdf))
+    paths = build(version)
+    if args.pdf:
+        pdf = os.path.join(DIST, PDF_NAME)
+        render_pdf(instructions_markdown(version), pdf)
+        paths.append(pdf)
+    for path in paths:
         print(path)
 
 

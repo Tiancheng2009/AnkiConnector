@@ -37,6 +37,12 @@ Every release on GitHub (built by `.github/workflows/release.yml` from `scripts/
    `("at", x, y)`, puts its label there), and which window or menu it opens in
    `scripts/screenshot_driver/__init__.py`.
 
+5. **The instructions PDF** – `AI-Assistant-Connector-instructions.pdf`, attached to every release. It is built
+   by `python scripts/package.py --pdf` (`render_pdf` in `scripts/package.py`) from everything in `RELEASE_NOTES`
+   before "What's new", with the pictures taken from `docs/install/`. Nothing to edit by hand: change the release text
+   and the PDF follows. Keep to the Markdown the PDF understands (headings, lists, bold, `code`, `<details>`,
+   the picture lines) and avoid symbols outside Latin-1 (`tests/test_release_pdf.py` checks this).
+
 The version itself lives in the files listed in `VERSION_SPOTS` in `scripts/package.py` (manifest.json, server.py,
 build.py, bridge.sh, bridge.ps1).
 
