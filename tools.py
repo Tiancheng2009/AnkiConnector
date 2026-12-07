@@ -1410,7 +1410,9 @@ def filtered_deck(col, a):
     del cfg.search_terms[:]
     for s, lim, order in terms:
         term = cfg.search_terms.add()
-        term.search, term.limit, term.order = s, lim, order
+        # Anki's own 8 and 9 are FSRS retrievability orders (a raw SQL error without FSRS, which also wipes Undo);
+        # relative overdueness, the 8 this tool describes, is Anki's RELATIVE_OVERDUENESS (10).
+        term.search, term.limit, term.order = s, lim, (term.RELATIVE_OVERDUENESS if order == 8 else order)
     cfg.reschedule = a.get("reschedule") is not False
     out = col.sched.add_or_update_filtered_deck(fd)
     return {"deck_id": out.id, "cards": len(col.find_cards(f"did:{out.id}"))}

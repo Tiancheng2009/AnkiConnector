@@ -212,6 +212,10 @@ check("filtered_deck with a good search and a bad search2 is refused before Anki
 check("... and the earlier write is still the undo step (Anki's refusal would clear the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 check("... and no filtered deck was made", lambda: sorted(d.name for d in col.decks.all_names_and_ids()) == _decks0 or 1/0)
 call("undo", {})
+_r8 = check("filtered_deck order 8 (relative overdueness, as described) works", lambda: call("filtered_deck", {"name": "Overdue first", "search": "deck:Default", "order": 8}))
+check("... stored as Anki's relative overdueness (Anki's own 8 is FSRS retrievability: a raw SQL error that wiped Undo)", lambda: col.sched.get_or_create_filtered_deck(_r8["deck_id"]).config.search_terms[0].order == 10 or 1/0)
+if _r8:
+    call("undo", {})   # take the cards back home for the checks below
 _fd = call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["deck_id"]
 check("updating a filtered deck with the cards it already holds still works", lambda: call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["cards"] > 0 or 1/0)
 _r = call("add_notes", {"notes": [{"deck": 'Inbox "*"', "fields": {"Front": "posted to a filtered deck"}}]})
