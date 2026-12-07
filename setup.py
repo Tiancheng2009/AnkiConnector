@@ -45,6 +45,23 @@ def _save_config(**changes: Any) -> None:
     mw.addonManager.writeConfig(ADDON_KEY, config)
 
 
+# Relay addresses that no longer work. Turning remote access on saves the whole config, relay_url included, and a
+# saved value overrides config.json's default; so replace a saved old address with the current default.
+RETIRED_RELAY_URLS = ("https://aiconnector-relay.tiancheng2009.workers.dev",)
+
+
+def replace_retired_relay_url() -> bool:
+    """True if the saved relay_url was a retired address and is now config.json's current one."""
+    saved = str(_config().get("relay_url") or "").strip().rstrip("/")
+    if saved not in RETIRED_RELAY_URLS:
+        return False
+    default = (mw.addonManager.addonConfigDefaults(ADDON_KEY) or {}).get("relay_url")
+    if not default or default.strip().rstrip("/") in RETIRED_RELAY_URLS:
+        return False
+    _save_config(relay_url=default)
+    return True
+
+
 def relay_url() -> str:
     return str(_config().get("relay_url") or "").strip().rstrip("/")
 
@@ -129,6 +146,10 @@ def init() -> None:
     from . import tools
 
     tools.ask_change = ask_change
+    try:
+        replace_retired_relay_url()
+    except Exception as e:  # noqa: BLE001 - never let this break Anki startup
+        print(f"AI Assistant Connector: could not update the relay address: {e}")
     add_menu()
     start_remote()
 

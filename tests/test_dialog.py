@@ -36,7 +36,13 @@ def _timer(delay, func, repeat, *args, **kwargs):
 mw = QMainWindow()
 bar = mw.menuBar()
 mw.form = types.SimpleNamespace(menubar=bar, menuTools=bar.addMenu("&Tools"), menuHelp=bar.addMenu("&Help"))
-mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config), writeConfig=lambda k, c: config.update(c))
+import json as _json
+with open(os.path.join(ROOT, "config.json")) as _f:
+    config_defaults = _json.load(_f)
+writes = []
+mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config),
+                                        writeConfig=lambda k, c: (writes.append(dict(c)), config.update(c)),
+                                        addonConfigDefaults=lambda k: dict(config_defaults))
 mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f))
 mw.progress = types.SimpleNamespace(timer=_timer)
 aqt.mw = mw
@@ -360,6 +366,38 @@ started = time.time()
 check("no answer in time counts as Deny", setup.ask_change("ChatGPT", "delete 1 deck", "", True) is False
       and time.time() - started < 5)
 tools_mod.ASK_TIMEOUT = 120
+
+print("== replacing a retired relay address")
+OLD_RELAY = "https://aiconnector-relay.tiancheng2009.workers.dev"
+check("config.json's relay_url is not a retired one",
+      config_defaults["relay_url"] and config_defaults["relay_url"].rstrip("/") not in setup.RETIRED_RELAY_URLS)
+check("the old tiancheng2009 relay is listed as retired", OLD_RELAY in setup.RETIRED_RELAY_URLS)
+kept = dict(config)
+for label, saved in (("old address", OLD_RELAY), ("old address with a trailing slash", OLD_RELAY + "/"),
+                     ("old address with spaces", "  " + OLD_RELAY + " ")):
+    config["relay_url"] = saved; writes.clear()
+    check(f"{label}: replaced with config.json's default", setup.replace_retired_relay_url() is True
+          and config["relay_url"] == config_defaults["relay_url"] and len(writes) == 1)
+    check(f"{label}: other saved settings kept", config["remote_access"] == kept["remote_access"])
+for label, saved in (("current default", config_defaults["relay_url"]), ("custom relay", "https://my-relay.example"),
+                     ("empty", ""), ("missing", None)):
+    config["relay_url"] = saved; writes.clear()
+    check(f"{label}: left alone, nothing written",
+          setup.replace_retired_relay_url() is False and config["relay_url"] == saved and not writes)
+real_defaults = config_defaults
+for label, default in (("default is itself retired", {"relay_url": OLD_RELAY}), ("default missing", {})):
+    config_defaults = default; config["relay_url"] = OLD_RELAY; writes.clear()
+    check(f"{label}: does nothing", setup.replace_retired_relay_url() is False
+          and config["relay_url"] == OLD_RELAY and not writes)
+config_defaults = real_defaults
+config["relay_url"] = OLD_RELAY; writes.clear()
+_saved_start = setup.start_remote
+_order = []
+setup.start_remote = lambda: _order.append(config["relay_url"])
+setup.init()
+setup.start_remote = _saved_start
+check("startup replaces it before starting remote access", _order == [config_defaults["relay_url"]])
+config.clear(); config.update(kept)
 
 check("no errors inside the window", not slot_errors)
 for e in slot_errors:
