@@ -999,9 +999,12 @@ def cards_bury(col, a):
 @tool("cards_flag", "Set the flag on cards: 0 none, 1 red, 2 orange, 3 green, 4 blue, 5 pink, 6 turquoise, 7 purple.",
       {**CARDS, "flag": I("Flag number 0-7.")}, required=("flag",), writes=True)
 def cards_flag(col, a):
+    flag = int(a["flag"])
+    if not 0 <= flag <= 7:   # Anki: a bare "Value out of range: -1" (or 2**32), or "invalid flag"
+        raise ToolError(f"flag must be 0-7 (got {flag}). Nothing was changed.")
     cids = _card_ids(col, a)
-    col.set_user_flag_for_cards(int(a["flag"]), cids)
-    return {"cards": len(cids), "flag": int(a["flag"])}
+    col.set_user_flag_for_cards(flag, cids)
+    return {"cards": len(cids), "flag": flag}
 
 
 @tool("cards_set_due", "Reschedule cards as reviews due in N days. days: '0' today, '1' tomorrow, '3-7' random "
