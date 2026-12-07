@@ -207,6 +207,11 @@ check("filtered_deck matching no cards is refused", lambda: call("filtered_deck"
 check("... and the earlier write is still the undo step (Anki's refusal would clear the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 call("undo", {})
 check("... which undo then reverts", lambda: "undo_survives_fd" not in col.get_note(e1.id).tags or 1/0)
+call("add_tags", {"note_ids": [e1.id], "tags": ["undo_survives_fd2"]})
+check("filtered_deck with a good search and a bad search2 is refused before Anki sees it", lambda: call("filtered_deck", {"name": "Odd order", "search": "deck:Default", "search2": "deck:(", "limit2": 5}), "Invalid search")
+check("... and the earlier write is still the undo step (Anki's refusal would clear the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("... and no filtered deck was made", lambda: sorted(d.name for d in col.decks.all_names_and_ids()) == _decks0 or 1/0)
+call("undo", {})
 _fd = call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["deck_id"]
 check("updating a filtered deck with the cards it already holds still works", lambda: call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["cards"] > 0 or 1/0)
 _r = call("add_notes", {"notes": [{"deck": 'Inbox "*"', "fields": {"Front": "posted to a filtered deck"}}]})
