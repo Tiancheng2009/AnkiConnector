@@ -21,7 +21,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Runs only when what this branch changed compared with main touches the paths above: a push that merges main in
+  # isn't a reason to re-test what main already had (scripts/changed_vs_main.py). Schedules, manual runs and pushes to
+  # main are unaffected.
+  changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changed
+        run: |
+          git fetch -q origin main || true
+          # If the script itself fails, run: a skipped check is worse than an extra one.
+          out=$(python3 scripts/changed_vs_main.py ".github/workflows/sapbert-image-check.yml") || out=run=true
+          echo "$out" >> "$GITHUB_OUTPUT"
+
   check:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

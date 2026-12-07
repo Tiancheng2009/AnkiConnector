@@ -30,6 +30,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Runs only when what this branch changed compared with main touches the paths above: a push that merges main in
+  # isn't a reason to re-test what main already had (scripts/changed_vs_main.py). Schedules, manual runs and pushes to
+  # main are unaffected.
+  changed:
+    needs: cleanup-lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changed
+        run: |
+          git fetch -q origin main || true
+          # If the script itself fails, run: a skipped check is worse than an extra one.
+          out=$(python3 scripts/changed_vs_main.py ".github/workflows/playwright-compat.yml") || out=run=true
+          echo "$out" >> "$GITHUB_OUTPUT"
+
   # Waits while the monthly code cleanup (a scheduled Claude task) holds its lock, so nothing else runs alongside it.
   # Goes ahead after 330 min, or if the lock is stale or can't be read (scripts/cleanup_lock.py).
   cleanup-lock:
@@ -49,7 +72,8 @@ jobs:
         run: python3 scripts/cleanup_lock.py wait --max-wait-minutes 330
 
   check:
-    needs: cleanup-lock
+    needs: [cleanup-lock, changed]
+    if: needs.changed.outputs.run == 'true'
     # The same runner and Python as the workflows that install Playwright.
     runs-on: ubuntu-latest
     timeout-minutes: 20

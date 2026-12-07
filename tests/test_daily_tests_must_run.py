@@ -21,7 +21,7 @@ def run(files, ran):
     with tempfile.TemporaryDirectory() as d:
         for f in files:
             name, _, body = f.partition("=")   # "anking_finder.py=NEW_CUTOFF ..." writes that text into the file
-            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)   # e.g. sapbert_server/app.py
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)   # "scripts/package.py=..."
             with open(os.path.join(d, name), "w") as fh:
                 fh.write(body)
         script = f'status=0\nran=" {ran}"\n{loop}\necho status=$status'
@@ -121,6 +121,24 @@ out = run([LOCAL_CHECK + "=def judge_health(): pass"], "")
 check("branch with the local check script: test_sapbert_local_check must run",
       "status=1" in out and "test_sapbert_local_check.py did not run" in out)
 out = run([LOCAL_CHECK + "=def judge_health(): pass"], "test_sapbert_local_check")
+check("... and when it ran: ok", "status=0" in out)
+# The path-filtered workflows' gate (skip a workflow when a branch push only merged main in): demanded where its
+# script exists. (Name built in pieces, as above.)
+GATE = "scripts/changed_" + "vs_main.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the workflow gate script: test_changed_vs_main isn't demanded",
+      "status=0" in out and "test_changed_vs_main" not in out)
+out = run([GATE + "=def decide(): pass"], "")
+check("branch with the workflow gate script: test_changed_vs_main must run",
+      "status=1" in out and "test_changed_vs_main.py did not run" in out)
+out = run([GATE + "=def decide(): pass"], "test_changed_vs_main")
+check("... and when it ran: ok", "status=0" in out)
+out = run(["scripts/package.py=def build(): pass"], "")
+check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
+out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
+check("package.py with the dev-only guard: test_release_no_tests must run",
+      "status=1" in out and "test_release_no_tests" in out)
+out = run(["scripts/package.py=def dev_only_files(names): pass"], "test_release_no_tests")
 check("... and when it ran: ok", "status=0" in out)
 out = run(["sidebar.py=def send_card(): pass"], "")
 check("sidebar without the More-menu / fitted Explain button: its suites aren't demanded", "status=0" in out)
