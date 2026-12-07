@@ -6,6 +6,11 @@
 # Each run makes a NEW random key and stores it only on Cloudflare: as the service's SAPBERT_KEY secret and as the
 # relay's SAPBERT_KEY + SAPBERT_URL secrets (secrets survive relay deploys). No GitHub secret or variable to manage.
 # Step by step: sapbert_server/GO_LIVE.md.
+#
+# Local first (the default): before anything is sent to Cloudflare, the image is built and checked on the runner
+# (scripts/sapbert_local_check.py: real SapBERT, MedCPT, the AnKing index, threads and memory at wrangler.toml's size).
+# Only an image that passes is deployed, so a broken build never wakes a billed container. The deploy then reuses
+# Docker's cache from that build.
 name: Deploy SapBERT
 
 on:
@@ -81,6 +86,12 @@ jobs:
           docker system prune -af >/dev/null 2>&1 || true
           df -h /
 
+      - name: Check the image on the runner first (nothing billed until it passes)
+        run: |
+          # Stamped into the image and reported by /health ("build"), so the checks know which image answers.
+          echo "$GITHUB_SHA" > sapbert_server/BUILD
+          python scripts/sapbert_local_check.py --image aiconnector-sapbert-local
+
       - name: Retire the Docling container (lecture PDFs are read on the user's computer now)
         # wrangler.toml deletes the DoclingContainer class (migration v3); its container application has to go first.
         # Nothing to do once it's gone.
@@ -105,8 +116,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
         run: |
-          # Stamped into the image and reported by /health ("build"), so the check below knows the new image is live.
-          echo "$GITHUB_SHA" > BUILD
+          # BUILD (this commit) was written by the local check above; the check below uses it to know the new image is live.
           npm install --no-audit --no-fund --silent
           secrets="$RUNNER_TEMP/sapbert-secrets.json"
           (umask 077; jq -n --arg k "$SAPBERT_KEY" '{SAPBERT_KEY: $k}' > "$secrets")

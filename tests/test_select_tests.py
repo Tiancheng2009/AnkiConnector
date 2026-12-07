@@ -82,6 +82,19 @@ r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "select_tests.
                    capture_output=True, text=True, cwd=ROOT)
 check("when the changes can't be worked out it prints ALL", r.stdout.strip() == "ALL", r.stdout + r.stderr)
 
+# Testing the SapBERT image locally before Cloudflare: its script, workflows and the container's size files run its
+# suite (names built in pieces so this CI suite isn't selected for them itself).
+LOCAL = "test_sapbert_" + "local_check"
+for f in ["scripts/sapbert_" + "local_check.py", ".github/workflows/sapbert-" + "image-check.yml",
+          ".github/workflows/deploy-" + "sapbert.yml", ".github/workflows/deploy-" + "relay.yml",
+          "sapbert_server/" + "wrangler.toml", "sapbert_server/" + "Dockerfile"]:
+    got = st.select([f])
+    check(f"{f} runs the local image check's suite", got != "ALL" and LOCAL in got, got)
+check("a change to the local check script runs only its suite",
+      st.select(["scripts/sapbert_" + "local_check.py"]) == [LOCAL], st.select(["scripts/sapbert_" + "local_check.py"]))
+check("the service's Python alone doesn't run it (the image is checked by the image-check workflow)",
+      LOCAL not in st.select(["sapbert_server/app.py"]))
+
 wf = open(os.path.join(ROOT, ".github", "workflows", "daily-tests.yml"), encoding="utf-8").read()
 check("the workflow runs on pushes to every branch except main", 'branches-ignore: ["main"]' in wf)
 check("scheduled and manual runs still run everything; pushes ask the selector",

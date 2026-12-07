@@ -94,4 +94,123 @@ check("the report holds no card text", "SECRET" not in md and "SECRET" not in js
 lab = pf.labelled(tries)
 check("fit input has labels but no text", len(lab) == 1 and lab[0]["matches"][0]["same"] is True and "SECRET" not in json.dumps(lab))
 
+
+# ---- Talking to the relay. A local stand-in for the relay behind Cloudflare: Cloudflare's bot protection answers 403 to
+# Python's default "Python-urllib/3.x" agent (or none) before the relay sees the request; the relay itself answers 404
+# to a wrong key; otherwise the real routes (GET /api/feedback, 40 batches a page; POST /api/feedback/ack).
+import http.server, threading
+ADMIN_KEY = "right-key"
+relay_store = {f"k{i:03d}": f'{{"n": {i}}}\n' for i in range(95)}
+relay_agents = []
+class Relay(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, code, body):
+        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        self.send_response(code); self.send_header("content-length", str(len(data))); self.end_headers(); self.wfile.write(data)
+    def _gate(self):
+        ua = self.headers.get("User-Agent") or ""
+        relay_agents.append(ua)
+        if not ua or ua.startswith("Python-urllib"):
+            self._send(403, "error code: 1010"); return False
+        if self.headers.get("authorization") != f"Bearer {ADMIN_KEY}":
+            self._send(404, "Not found"); return False
+        return True
+    def do_GET(self):
+        if not self._gate(): return
+        if self.path != "/api/feedback": return self._send(404, "Not found")
+        self._send(200, {"batches": [{"key": k, "body": relay_store[k]} for k in sorted(relay_store)[:40]]})
+    def do_POST(self):
+        if not self._gate(): return
+        if self.path != "/api/feedback/ack": return self._send(404, "Not found")
+        keys = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)))["keys"]
+        for k in keys: relay_store.pop(k, None)
+        self._send(200, {"deleted": len(keys)})
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+RELAY = f"http://127.0.0.1:{srv.server_address[1]}/"
+
+def refusal(fn):
+    """The SystemExit message fn ends with, or None if it didn't end that way."""
+    try: fn()
+    except SystemExit as e: return str(e.code)
+    except Exception as e: return f"raised {type(e).__name__} instead of SystemExit: {e}"
+    return None
+
+# The paging only moves on once a page is acked, as on the real relay; fetch reads all it can see without acking.
+try:
+    got_texts, got_keys = pf.fetch(RELAY, ADMIN_KEY)
+except Exception as e:  # e.g. Cloudflare's 403 to the default agent
+    got_texts, got_keys = [], []; print(f"  fetch raised {type(e).__name__}: {e}")
+UA = getattr(pf, "USER_AGENT", None)
+check("fetch with the right key gets the first page of 40", len(got_keys) == 40 and got_texts[0] == relay_store["k000"])
+check("requests carry the job's own User-Agent, not Python-urllib",
+      UA and relay_agents and all(a == UA for a in relay_agents) and not UA.startswith("Python-urllib"))
+if got_keys:
+    pf.ack(RELAY, ADMIN_KEY, got_keys)
+    check("ack removes the acked batches from the relay", len(relay_store) == 55 and "k000" not in relay_store)
+    all_keys = []
+    while True:
+        _, ks = pf.fetch(RELAY, ADMIN_KEY)
+        if not ks: break
+        all_keys += ks; pf.ack(RELAY, ADMIN_KEY, ks)
+    check("fetch + ack drain the relay page by page", len(all_keys) == 55 and not relay_store)
+    check("an empty relay gives nothing", pf.fetch(RELAY, ADMIN_KEY) == ([], []))
+else:
+    check("ack and paging could be checked (fetch failed above)", False)
+relay_store.clear()
+
+relay_store.update({"z1": "x\n"})
+msg = refusal(lambda: pf.fetch(RELAY, "wrong-key"))
+check("a wrong key ends the run with a message naming 404 and FEEDBACK_ADMIN_KEY",
+      msg is not None and "404" in msg and "FEEDBACK_ADMIN_KEY" in msg)
+msg = refusal(lambda: pf.ack(RELAY, "wrong-key", ["z1"]))
+check("a wrong key on ack also ends the run naming 404", msg is not None and "404" in msg and "z1" in relay_store)
+
+pf.USER_AGENT = "Python-urllib/3.13"   # what Cloudflare sees without our own agent
+try:
+    msg = refusal(lambda: pf.fetch(RELAY, ADMIN_KEY))
+finally:
+    pf.USER_AGENT = UA
+check("a 403 ends the run with a message naming 403 and Cloudflare", msg is not None and "403" in msg and "Cloudflare" in msg)
+check("the refusal message carries the start of the reply", msg is not None and "1010" in msg)
+srv.shutdown()
+
+# ---- The weekly workflow (.github/workflows/anking-weekly-fit.yml) must fail its step when process_feedback.py fails:
+# its output is piped into tee, so without pipefail the step took tee's exit code and a failed run showed green.
+import re, shutil, subprocess
+wf = open(os.path.join(ROOT, ".github", "workflows", "anking-weekly-fit.yml"), encoding="utf-8").read().splitlines()
+def step_run(lines, name):
+    """The run: script of the step named name (block "run: |" or one line), without a YAML library."""
+    i = next(n for n, l in enumerate(lines) if re.match(r"\s*- name:\s*" + re.escape(name) + r"\s*$", l))
+    step_indent = len(lines[i]) - len(lines[i].lstrip()) + 2
+    for n in range(i + 1, len(lines)):
+        l = lines[n]
+        if l.strip() and len(l) - len(l.lstrip()) < step_indent: break
+        m = re.match(r"\s*run:\s*(.*)$", l)
+        if not m: continue
+        if m.group(1) not in ("|", "|-", ">", ">-"): return m.group(1)
+        body = []
+        for b in lines[n + 1:]:
+            if b.strip() and len(b) - len(b.lstrip()) <= len(l) - len(l.lstrip()): break
+            body.append(b)
+        ind = min(len(b) - len(b.lstrip()) for b in body if b.strip())
+        return "\n".join(b[ind:] for b in body)
+    raise LookupError(name)
+script = step_run(wf, "Process the week's feedback")
+check("the feedback step still runs process_feedback.py through tee", "process_feedback.py" in script and "| tee" in script)
+bash = shutil.which("bash")
+if bash:
+    fake = tempfile.mkdtemp(); summary = os.path.join(fake, "summary.md")
+    open(os.path.join(fake, "python"), "w").write("#!/bin/sh\necho 'The relay answered 403' >&2\nexit 1\n")
+    os.chmod(os.path.join(fake, "python"), 0o755)
+    env = dict(os.environ, PATH=fake + os.pathsep + os.environ.get("PATH", ""), RELAY="http://x", KEY="k",
+               GITHUB_STEP_SUMMARY=summary)
+    r = subprocess.run([bash, "-e", "-c", script], env=env, capture_output=True, text=True, timeout=60, cwd=ROOT)
+    check("the step fails when process_feedback.py fails (pipefail)", r.returncode != 0)
+    open(os.path.join(fake, "python"), "w").write("#!/bin/sh\necho report\n")
+    r = subprocess.run([bash, "-e", "-c", script], env=env, capture_output=True, text=True, timeout=60, cwd=ROOT)
+    check("the step passes and fills the summary when it succeeds", r.returncode == 0 and "report" in open(summary).read())
+else:
+    check("bash is available to run the workflow step", False)
+
 print(f"\n{ok} passed, {fail} failed"); sys.exit(1 if fail else 0)
