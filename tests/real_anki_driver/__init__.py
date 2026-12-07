@@ -281,8 +281,12 @@ def narrow_check():
 
 def overlap_check():
     """Another add-on (AnkiHub's "View on AnkiHub") puts a button beside Edit in the bottom bar: Explain must not
-    cover it, whether it is there from the start or added a moment later."""
+    cover it, whether it is there from the start or added a moment later. At DRIVER_WIDTH if given (a narrow bar shows
+    the short "AI" label instead of "Explain")."""
     m = sb()
+    w = int(os.environ.get("DRIVER_WIDTH", "0"))
+    if w:
+        mw.resize(w, 800)
     patch_sites()
     from anki.collection import ImportAnkiPackageRequest, ImportAnkiPackageOptions
     mw.col.import_anki_package(ImportAnkiPackageRequest(package_path=DECK, options=ImportAnkiPackageOptions(with_scheduling=False)))
@@ -290,9 +294,10 @@ def overlap_check():
     mw.moveToState("overview"); yield ("sleep", 1); mw.moveToState("review")
     yield ("until", lambda: mw.state == "review" and mw.reviewer.card is not None, 15)
     yield ("sleep", 1.5)
+    # A button that is there but hidden (visibility: hidden, as Explain is when even "AI" doesn't fit) covers nothing.
     probe = ("(() => { const bs = [...document.querySelectorAll('button')].filter(e => e.offsetWidth > 0 && "
-             "getComputedStyle(e).display !== 'none').map(e => { const r = e.getBoundingClientRect(); "
-             "return {t: e.textContent.trim(), l: Math.round(r.left), r: Math.round(r.right), "
+             "getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden').map(e => { const r = e.getBoundingClientRect(); "
+             "return {t: e.textContent.trim(), id: e.id, l: Math.round(r.left), r: Math.round(r.right), "
              "top: Math.round(r.top), b: Math.round(r.bottom)}; }); const hits = []; "
              "for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) { "
              "const a = bs[i], c = bs[j]; if (a.l < c.r && c.l < a.r && a.top < c.b && c.top < a.b) "

@@ -161,23 +161,32 @@ for width, which in ((667, "small"), (1280, "full")):
         check("the sidebar leaves the review area wide enough for Anki's full bottom bar",
               (steps.get("with the sidebar open") or {}).get("dock") == 480 and bar.get("width", 0) >= 584, steps)
 
-print("\nanother add-on's button beside Edit (AnkiHub's View on AnkiHub), in real Anki")
-steps_o, raw_o, log_o = run_anki("overlap")
-for name in ("no other add-on button", "AnkiHub button added later", "AnkiHub button there from the start"):
-    res = (steps_o.get(name) or {}).get("result") or {}
-    texts = [b["t"] for b in res.get("buttons", [])]
-    check(f"Explain is in the bar and covers nothing: {name}", "Explain" in texts and not res.get("overlaps"),
-          (res, log_o[-800:]))
-    if "AnkiHub" in name:
-        check(f"Explain sits right of View on AnkiHub: {name}", "View on AnkiHub" in texts and "Explain" in texts
-              and texts.index("Explain") > texts.index("View on AnkiHub"), res)
-        bs = {b["t"]: b for b in res.get("buttons", [])}
-        if {"Edit", "View on AnkiHub", "Explain"} <= set(bs):
-            g1 = bs["View on AnkiHub"]["l"] - bs["Edit"]["r"]
-            g2 = bs["Explain"]["l"] - bs["View on AnkiHub"]["r"]
-            check(f"even spacing Edit / View on AnkiHub / Explain ({g1}px vs {g2}px): {name}", abs(g1 - g2) <= 2, res)
+# At a fixed window width each: on GitHub's runner Anki's default window was narrow enough (2026-12-06) that, beside
+# AnkiHub's button, Explain rightly shortened to "AI", and checks that looked for the word "Explain" failed. Our button
+# is found by its id, whichever label it shows.
+for width, label in ((1280, "Explain"), (640, "AI")):
+    print(f"\nanother add-on's button beside Edit (AnkiHub's View on AnkiHub), window {width}px wide, in real Anki")
+    steps_o, raw_o, log_o = run_anki("overlap", width)
+    for name in ("no other add-on button", "AnkiHub button added later", "AnkiHub button there from the start"):
+        res = (steps_o.get(name) or {}).get("result") or {}
+        buttons = [dict(b, t="Explain" if b.get("id") == "aic-search-card" else b["t"]) for b in res.get("buttons", [])]
+        texts = [b["t"] for b in buttons]
+        ours = next((b for b in res.get("buttons", []) if b.get("id") == "aic-search-card"), {})
+        check(f"Explain is in the bar and covers nothing: {name}", "Explain" in texts and not res.get("overlaps"),
+              (res, log_o[-800:]))
+        if "AnkiHub" in name:
+            check(f"it reads {label!r}: {name}", ours.get("t") == label, res)
+            check(f"Explain sits right of View on AnkiHub: {name}", "View on AnkiHub" in texts and "Explain" in texts
+                  and texts.index("Explain") > texts.index("View on AnkiHub"), res)
+            bs = {b["t"]: b for b in buttons}
+            if {"Edit", "View on AnkiHub", "Explain"} <= set(bs):
+                g1 = bs["View on AnkiHub"]["l"] - bs["Edit"]["r"]
+                g2 = bs["Explain"]["l"] - bs["View on AnkiHub"]["r"]
+                check(f"even spacing Edit / View on AnkiHub / Explain ({g1}px vs {g2}px): {name}", abs(g1 - g2) <= 2, res)
+            else:
+                check(f"Edit, View on AnkiHub and Explain all in the bar: {name}", False, res)
         else:
-            check(f"Edit, View on AnkiHub and Explain all in the bar: {name}", False, res)
+            check(f"the full Explain label with nothing beside it: {width}px", ours.get("t") == "Explain", res)
 
 print("\nspacing beside Explain as the window narrows (question and answer side; no other add-on button, one flush"
       " against Edit, one with a wide margin like AnkiHub's), in real Anki")
