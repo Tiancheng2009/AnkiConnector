@@ -1,6 +1,6 @@
 // Front door of the SapBERT matching service: checks the key, then hands the request to the container
 // (sapbert_server/app.py): POST /match and GET /health. It only ever gets text: lecture PDFs are read on the user's
-// computer (anking_pdf.py). The container sleeps after SLEEP_AFTER without requests, so an idle service costs little;
+// computer (anking_pdf.py). The container sleeps after sleepAfter (3 min) without requests, so an idle service costs little;
 // the first request after that waits for it to start (the model loads in about 2 s).
 import { Container, getContainer } from "@cloudflare/containers";
 
@@ -8,7 +8,9 @@ const MAX_BODY = 8 * 1024 * 1024;
 
 export class SapbertContainer extends Container {
   defaultPort = 8080;
-  sleepAfter = "10m";
+  // Billed for memory every second it is awake, so it sleeps soon after the last request: a match run sends its
+  // requests back to back, and waking again costs a few seconds (the model loads in about 2 s). Was 10m.
+  sleepAfter = "3m";
   enableInternet = false;   // the service needs no internet: model and AnKing index are in the image
 
   constructor(ctx, env) {

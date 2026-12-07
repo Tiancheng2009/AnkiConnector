@@ -38,7 +38,23 @@ per card, and MedCPT (`rerank`) reads each card with its top 10 passages.
 
 Not part of the add-on: `build.py` / `scripts/package.py` only pack top-level files and `anking_bundle/`.
 
-## Test it locally (no Cloudflare)
+## Test it locally (no Cloudflare): the default
+
+Try every change here first, never on Cloudflare: a deployed container is billed for every second it is awake, and
+there is no cheaper "test" deployment (a preview or staging Worker is billed the same). One command builds the image
+`wrangler deploy` would build and checks it at the container's size from `wrangler.toml`:
+
+```bash
+python scripts/sapbert_local_check.py
+```
+
+It checks the key, `/health` (build, MedCPT, threads vs usable CPUs, memory under 80%), that real SapBERT ranks a
+reworded fact first, that MedCPT scores the true pair highest, the whole-AnKing search (when
+`index/anking_index.npz` is there) and the busy check. `--no-build` reuses the last image; `--keep` leaves it running.
+On GitHub the **SapBERT image check** workflow runs it on every push that changes `sapbert_server/`, and **Deploy
+SapBERT** runs it before deploying, so an image that fails it never reaches Cloudflare.
+
+To use the image from Anki by hand:
 
 ```bash
 docker build -t sapbert sapbert_server
@@ -63,7 +79,7 @@ cards from IIH Exam 2 and SFoM Exams 1-2 (`scripts/fit_match_chance.py`).
 
 ```
 add-on --(its relay secret)--> relay /u/<id>/agent/sapbert/match --(SAPBERT_KEY)--> Worker (worker/index.js)
-       --> container (Dockerfile: app.py + SapBERT + MedCPT + AnKing index), sleeps after 10 min idle
+       --> container (Dockerfile: app.py + SapBERT + MedCPT + AnKing index), sleeps after 3 min idle
 ```
 
 ## Cost and size (`wrangler.toml`)

@@ -21,7 +21,7 @@ def run(files, ran):
     with tempfile.TemporaryDirectory() as d:
         for f in files:
             name, _, body = f.partition("=")   # "anking_finder.py=NEW_CUTOFF ..." writes that text into the file
-            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)   # e.g. sapbert_server/app.py
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)   # "scripts/package.py=..."
             with open(os.path.join(d, name), "w") as fh:
                 fh.write(body)
         script = f'status=0\nran=" {ran}"\n{loop}\necho status=$status'
@@ -110,6 +110,42 @@ check("... the end-to-end one can't be skipped on its own", "status=1" in out an
       and "test_anking_pdf.py did not run" not in out)
 out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
           ALL + " test_anking_scope test_anking_pdf test_anking_pdf_e2e")
+check("... and when both ran: ok", "status=0" in out)
+# Testing the SapBERT image locally before Cloudflare: demanded where the local check script exists. (Its file name is
+# built in pieces so a change to that script doesn't select this suite too.)
+LOCAL_CHECK = "scripts/sapbert_" + "local_check.py"
+out = run(["sapbert_server/app.py=def match(): pass"], "")
+check("branch without the local image check: test_sapbert_local_check isn't demanded",
+      "status=0" in out and "test_sapbert_local_check" not in out)
+out = run([LOCAL_CHECK + "=def judge_health(): pass"], "")
+check("branch with the local check script: test_sapbert_local_check must run",
+      "status=1" in out and "test_sapbert_local_check.py did not run" in out)
+out = run([LOCAL_CHECK + "=def judge_health(): pass"], "test_sapbert_local_check")
+check("... and when it ran: ok", "status=0" in out)
+# The path-filtered workflows' gate (skip a workflow when a branch push only merged main in): demanded where its
+# script exists. (Name built in pieces, as above.)
+GATE = "scripts/changed_" + "vs_main.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the workflow gate script: test_changed_vs_main isn't demanded",
+      "status=0" in out and "test_changed_vs_main" not in out)
+out = run([GATE + "=def decide(): pass"], "")
+check("branch with the workflow gate script: test_changed_vs_main must run",
+      "status=1" in out and "test_changed_vs_main.py did not run" in out)
+out = run([GATE + "=def decide(): pass"], "test_changed_vs_main")
+check("... and when it ran: ok", "status=0" in out)
+out = run(["scripts/package.py=def build(): pass"], "")
+check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
+out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
+check("package.py with the dev-only guard: test_release_no_tests must run",
+      "status=1" in out and "test_release_no_tests" in out)
+out = run(["scripts/package.py=def dev_only_files(names): pass"], "test_release_no_tests")
+check("... and when it ran: ok", "status=0" in out)
+out = run(["sidebar.py=def send_card(): pass"], "")
+check("sidebar without the More-menu / fitted Explain button: its suites aren't demanded", "status=0" in out)
+out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar")
+check("sidebar with them: test_sidebar and test_real_anki must run",
+      "status=1" in out and "test_real_anki" in out)
+out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
 check("... and when both ran: ok", "status=0" in out)
 # Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
 # uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.

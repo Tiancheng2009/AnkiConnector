@@ -58,6 +58,18 @@ that test it; a changed file no suite tests runs nothing and is listed as "untes
 push into "run everything" (no `.github/` or unknown-file catch-alls); if something isn't covered, write the suite that
 names it. Only scheduled and manual runs run everything.
 
+## Cloudflare: test locally, deploy only what passed
+
+Cloudflare bills a preview or staging deployment the same as production (and the relay and the SapBERT service use
+Durable Objects, which get no preview URLs), so there is no cheap "test environment" there. Test locally by default:
+
+- SapBERT service (`sapbert_server/`): `python scripts/sapbert_local_check.py` builds the image and checks it in Docker
+  at `wrangler.toml`'s size. The **SapBERT image check** workflow runs it on pushes; **Deploy SapBERT** runs it first.
+- Relay (`relay/`): `tests/test_remote.py` and `tests/test_sapbert_relay.py` run it with `wrangler dev`; **Deploy
+  relay** runs them before deploying.
+- Never deploy to Cloudflare to try something out, and don't add `[env.*]` staging Workers or preview deploys. Deploy
+  only when the user asks, after the local checks pass.
+
 ## Playwright ↔ GitHub Actions compatibility
 
 The **Playwright compatibility** workflow (`.github/workflows/playwright-compat.yml`, `scripts/playwright_compat.py`)

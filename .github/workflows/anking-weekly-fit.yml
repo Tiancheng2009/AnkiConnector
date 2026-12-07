@@ -61,4 +61,7 @@ jobs:
         env:
           RELAY: ${{ secrets.RELAY_URL }}
           KEY: ${{ secrets.FEEDBACK_ADMIN_KEY }}
-        run: python scripts/process_feedback.py --relay "$RELAY" --key "$KEY" | tee -a "$GITHUB_STEP_SUMMARY"
+        # pipefail: without it the step took tee's exit code, and a run whose collection failed showed green.
+        run: |
+          set -o pipefail
+          python scripts/process_feedback.py --relay "$RELAY" --key "$KEY" | tee -a "$GITHUB_STEP_SUMMARY"

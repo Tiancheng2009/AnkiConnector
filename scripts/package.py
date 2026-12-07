@@ -45,6 +45,9 @@ VERSION_SPOTS = [
     ("bridge.ps1", r'`"name`":`"anki-plus`",`"version`":`"([^`]+)`"'),
 ]
 SEMVER = re.compile(r"\d+\.\d+\.\d+")
+# Development-only files that must never ship to users (tests, fixtures, CI helpers): build() refuses them.
+DEV_ONLY = re.compile(r"(^|/)(tests?|scripts|docs|reports|relay|sapbert_server|try-it|\.github|\.claude)/"
+                      r"|(^|/)(test_[^/]*|[^/]*_test\.py|conftest\.py|pytest\.ini|build\.py)$")
 
 EXT_README = """# anki-plus (Claude desktop extension)
 
@@ -519,12 +522,25 @@ def changelog_section(version: str) -> str:
     return match.group(1).strip()
 
 
+def dev_only_files(names) -> list[str]:
+    """The names that are tests or other development-only files (they would only add bloat for users)."""
+    return [n for n in names if DEV_ONLY.search(n.replace("\\", "/"))]
+
+
 def build(version: str) -> list[str]:
+    bad = dev_only_files(ADDON_FILES)
+    if bad:
+        sys.exit(f"Refusing to ship development-only files in the add-on: {', '.join(bad)}")
     os.makedirs(DIST, exist_ok=True)
     addon = os.path.join(DIST, "ai_assistant_connector.ankiaddon")
     with zipfile.ZipFile(addon, "w", zipfile.ZIP_DEFLATED) as z:
         for name in ADDON_FILES:
             z.write(os.path.join(ROOT, name), name)
+    with zipfile.ZipFile(addon) as z:  # belt and braces: check what actually went in
+        bad = dev_only_files(z.namelist())
+    if bad:
+        os.remove(addon)
+        sys.exit(f"The built add-on contains development-only files: {', '.join(bad)}")
     mcpb = os.path.join(DIST, "anki-plus.mcpb")
     with zipfile.ZipFile(mcpb, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest(version), indent=2, ensure_ascii=False))

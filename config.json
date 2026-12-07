@@ -8,7 +8,7 @@
         "grammar_fix_words"
     ],
     "remote_access": false,
-    "relay_url": "https://aiconnector-relay.tiancheng2009.workers.dev",
+    "relay_url": "https://aiconnector-relay.ankiconnector.workers.dev",
     "sidebar_ai": "chatgpt",
     "sidebar_prompt": "",
     "sidebar_show_when_reviewing": false,

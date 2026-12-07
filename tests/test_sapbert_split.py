@@ -13,7 +13,7 @@ and without the models:
   - build_id() (sapbert_server/BUILD: the commit, stripped, max 64 chars, "dev" if missing/empty) and /health "build";
     the Dockerfile copying BUILD;
   - the deploy workflow: its jq health checks and the step retiring the Docling container before the deploy; and, run
-    in bash with a stand-in curl/npx/sleep, the deploy step stamping BUILD with $GITHUB_SHA before wrangler deploy,
+    in bash with a stand-in curl/npx/sleep, the local image check step stamping BUILD with $GITHUB_SHA before wrangler deploy,
     the live check waiting while /health reports another build or none (an old image has cpus too), and the
     end-to-end check (40 tries through the relay, then the busy check through the relay); the step order (the relay
     gets the new key right after the deploy, before the wait for the new image) and the steps from the deploy to the
@@ -485,8 +485,8 @@ console.log(JSON.stringify({ out, nokey: nokey.status, calls: calls.length, expo
             check("no SAPBERT_KEY on the worker: 503", res["nokey"] == 503, res["nokey"])
             check("exactly the 4 good requests reached a container, all SAPBERT", res["calls"] == 4, res["calls"])
             cfg_c = res["sapbert"]
-            check("container: sleepAfter stays 10m, port 8080, no internet, gets the key",
-                  cfg_c["sleepAfter"] == "10m" and cfg_c["port"] == 8080 and cfg_c["internet"] is False
+            check("container: sleepAfter stays 3m (billed while awake), port 8080, no internet, gets the key",
+                  cfg_c["sleepAfter"] == "3m" and cfg_c["port"] == 8080 and cfg_c["internet"] is False
                   and cfg_c["env"] == {"SAPBERT_KEY": "k3y"}, cfg_c)
     wsrc = open(os.path.join(SRV, "worker", "index.js")).read()
     check("worker/index.js has no DOCLING binding or /parse route", "DOCLING" not in wsrc and "/parse" not in wsrc)
@@ -684,18 +684,28 @@ bash = shutil.which("bash")
 if not (bash and jq):
     print("SKIP bash or jq isn't installed; the workflow steps weren't run")
 else:
-    # The deploy step: BUILD holds this commit when wrangler deploy builds the image.
+    # The deploy step: BUILD holds this commit when wrangler deploy builds the image. Local first: the step that checks
+    # the image on the runner (before anything goes to Cloudflare) writes sapbert_server/BUILD, and the deploy step, in
+    # sapbert_server, builds from it.
     deploy_sh = step_run("Deploy to Cloudflare")
+    local_sh = step_run("Check the image on the runner first")
     check("the deploy step's script was found", "wrangler" in deploy_sh and "deploy" in deploy_sh, deploy_sh[:200])
-    w = deploy_sh.find('echo "$GITHUB_SHA" > BUILD')
-    dpl = deploy_sh.find("wrangler@")
-    check("the deploy step writes BUILD from $GITHUB_SHA before wrangler deploy", 0 <= w < dpl, (w, dpl))
+    check("the local image check step's script was found", "local_check" in local_sh, local_sh[:200])
+    w = local_sh.find('echo "$GITHUB_SHA" > sapbert_server/BUILD')
+    chk = local_sh.find("local_check")
+    check("the local check step writes BUILD from $GITHUB_SHA before checking the image", 0 <= w < chk, (w, chk))
+    check("... and that step comes before the deploy step", 0 <= wf.find("- name: Check the image on the runner first")
+          < wf.find("- name: Deploy to Cloudflare"))
+    check("the deploy step doesn't write a different BUILD", "> BUILD" not in deploy_sh and "BUILD\n" not in deploy_sh)
     check("the deploy step runs in sapbert_server (where the Dockerfile copies BUILD from)",
           re.search(r"- name: Deploy to Cloudflare.*?\n        working-directory: sapbert_server\n", wf, re.S) is not None)
-    code, out, _, d = run_step(deploy_sh, {}, {"GITHUB_SHA": SHA, "SAPBERT_KEY": "k"}, files={"BUILD": "dev\n"})
+    # The image check itself needs Docker (tests/test_sapbert_local_check.py covers it offline): stubbed out here.
+    local_stub = re.sub(r"python scripts/sapbert_local_check\.py[^\n]*", ": local image check stubbed", local_sh)
+    codes, out, _, d = run_steps([(local_stub, ""), (deploy_sh, "sapbert_server")], {},
+                                 {"GITHUB_SHA": SHA, "SAPBERT_KEY": "k"}, files={"sapbert_server/BUILD": "dev\n"})
     at_deploy = open(os.path.join(d, "stub", "BUILD.at-deploy")).read() if os.path.exists(
         os.path.join(d, "stub", "BUILD.at-deploy")) else None
-    check("deploy step (stubbed) succeeds", code == 0, out[-400:])
+    check("local check + deploy steps (stubbed) succeed", codes == [0, 0], (codes, out[-400:]))
     check("... and wrangler deploy sees BUILD = this commit (not the committed \"dev\")",
           at_deploy is not None and at_deploy.strip() == SHA, at_deploy)
     check("... and the address goes to GITHUB_ENV", "url=https://aiconnector-sapbert.example.workers.dev" in
