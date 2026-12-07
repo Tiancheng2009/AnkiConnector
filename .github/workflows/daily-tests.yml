@@ -1,6 +1,7 @@
-# Runs every test suite in tests/ on the daily and on-demand runs (safety, grammar, restrict, edge cases, connection, dialog, AI sidebar, AnKing finder + its
-# isolation checks, diagnostics, confirm, remote access + relay) every day at 04:00 US Central time
-# (America/Chicago), and on demand from the Actions tab.
+# Runs every test suite in tests/ on the daily and on-demand runs (safety, grammar, restrict, edge cases, connection,
+# dialog, AI sidebar, AnKing finder + its isolation checks, the lecture-PDF reader (anking_pdf.py, end to end in Anki's
+# Qt WebEngine, offline), the SapBERT service and its busy check, diagnostics, confirm, remote access + relay) every day
+# at 04:00 US Central time (America/Chicago), and on demand from the Actions tab.
 #
 # GitHub schedules are UTC only, and 04:00 Chicago is 09:00 UTC in daylight saving time (CDT) and 10:00 UTC in
 # standard time (CST). Both are scheduled; the "when" job lets only the one that is 04:00 in Chicago that day go
@@ -44,7 +45,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Waits while the monthly code cleanup (a scheduled Claude task) holds its lock, so nothing else runs alongside it.
+  # Goes ahead after 330 min, or if the lock is stale or can't be read (scripts/cleanup_lock.py).
+  cleanup-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/cleanup_lock.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Wait for the monthly code cleanup to finish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/cleanup_lock.py wait --max-wait-minutes 330
+
   when:
+    needs: cleanup-lock
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.check.outputs.run }}
@@ -139,7 +159,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the Anki library and Anki's GUI (for the dialog, AnKing finder and install-screenshot tests)
+      - name: Install the Anki library and Anki's GUI (for the dialog, AnKing finder, PDF reader and install-screenshot tests)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libnss3 libxkbfile1
           pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow reportlab playwright==1.64.0
@@ -175,10 +195,15 @@ jobs:
           # The release must never ship tests: test_release_no_tests is demanded wherever package.py has the guard.
           for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept \
                       test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
-                      test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:best_score \
+                      test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:PICK_PURPLE \
                       test_anking_in_target:anking_finder:notes_in_target \
+                      test_anking_keep:anking_finder:KEEP_NOTE \
                       test_anking_feedback:anking_finder:anking_feedback \
                       test_anking_scope:anking_scope \
+                      test_anking_pdf:anking_pdf test_anking_pdf_e2e:anking_pdf \
+                      test_sapbert_split:sapbert_server/app:usable_cpus \
+                      test_sapbert_busy:sapbert_server/app:BUSY_SHARE test_sapbert_busy:sapbert_client:SapbertBusy \
+                                            test_sapbert_local_check:scripts/sapbert_local_check \
                       test_release_no_tests:scripts/package:dev_only_files; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue

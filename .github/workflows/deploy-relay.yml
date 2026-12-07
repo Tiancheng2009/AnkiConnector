@@ -6,6 +6,8 @@
 #   CLOUDFLARE_ACCOUNT_ID  - your Cloudflare account ID
 # Then run this workflow from the Actions tab. It also runs whenever relay/ or the add-on's remote code changes on
 # main, and after deploying it runs the full end-to-end test (tests/test_remote.py) against the live relay.
+# Local first (the default): the relay's end-to-end suites run against `wrangler dev` on the runner before the deploy,
+# and only a relay that passes them is deployed.
 # SapBERT matching is switched on by the "Deploy SapBERT" workflow (it sets the relay's secrets; deploys keep them).
 name: Deploy relay
 
@@ -38,6 +40,16 @@ jobs:
             exit 1
           fi
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Test the relay locally first (wrangler dev on the runner; nothing deployed until it passes)
+        run: |
+          pip install -q anki==26.9.3 requests numpy
+          python tests/test_remote.py
+          python tests/test_sapbert_relay.py
+
       - name: Deploy to Cloudflare
         working-directory: relay
         env:
@@ -63,13 +75,8 @@ jobs:
           echo "::warning::Deployed, but $url didn't answer yet (new workers.dev addresses can take a minute)."
           echo "url=$url" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-
       - name: End-to-end test against the live relay
         run: |
           url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' relay/deploy.log | head -n 1)
           [ -n "$url" ] || { echo "::warning::No relay address found; skipping the live test."; exit 0; }
-          pip install -q anki==26.9.3 requests
           RELAY_URL="$url" python tests/test_remote.py

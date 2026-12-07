@@ -387,7 +387,7 @@ def _known_ids(col, table: str, ids: list, what: str) -> list[int]:
 def _card_ids(col, a: dict) -> list[int]:
     if a.get("card_ids"):
         return _known_ids(col, "cards", a["card_ids"], "Card")
-    if a.get("query"):
+    if a.get("query") and str(a["query"]).strip():   # " " is an empty search: Anki matches everything
         return list(col.find_cards(a["query"]))
     raise ToolError("Pass card_ids or a non-empty query.")
 
@@ -395,9 +395,15 @@ def _card_ids(col, a: dict) -> list[int]:
 def _note_ids(col, a: dict) -> list[int]:
     if a.get("note_ids"):
         return _known_ids(col, "notes", a["note_ids"], "Note")
-    if a.get("query"):
+    if a.get("query") and str(a["query"]).strip():   # " " is an empty search: Anki matches everything
         return list(col.find_notes(a["query"]))
     raise ToolError("Pass note_ids or a non-empty query.")
+
+
+def _fits_id(n: int) -> bool:
+    """Anki's ids are signed 64-bit: a longer number (a deck named "10000000000000000000000") fails inside Anki
+    with a bare "Value out of range", so it can't be an id."""
+    return -2**63 <= n < 2**63
 
 
 def _deck_id(col, deck: Any, create: bool = False) -> int:
@@ -414,7 +420,7 @@ def _deck_id(col, deck: Any, create: bool = False) -> int:
     # An id as text, maybe with stray spaces (" 1700000000000" would otherwise create a deck named after it). Only
     # ASCII digits: int("１") is 1, the Default deck.
     if isinstance(deck, int) or (isinstance(deck, str) and deck.strip().isascii() and deck.strip().isdigit()):
-        if col.decks.get(int(deck), default=False):
+        if _fits_id(int(deck)) and col.decks.get(int(deck), default=False):
             return int(deck)
     did = col.decks.id_for_name(str(deck))
     if did:
@@ -443,7 +449,7 @@ def _notetype(col, name: Any) -> dict:
         name = int(name)
     # An id as a number or text, maybe with stray spaces, as the deck tools take it (only ASCII digits).
     if isinstance(name, int) or (isinstance(name, str) and name.strip().isascii() and name.strip().isdigit()):
-        m = col.models.get(int(name))
+        m = col.models.get(int(name)) if _fits_id(int(name)) else None
     if m is None:
         m = col.models.by_name(unicodedata.normalize("NFC", str(name)))   # Anki stores names in NFC
     if m is None:
@@ -599,7 +605,7 @@ def _field_text(name: str, value: Any) -> str:
     """Anki wants text in a field: numbers are written out, anything else is refused clearly (not as a TypeError)."""
     if isinstance(value, str):
         return value
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):   # true would be written as "True"
         return str(value)
     raise ToolError(f"Field '{name}' must be text (got {type(value).__name__}).")
 
@@ -780,9 +786,30 @@ def review_history(col, a):
       {"field": S("Field name to compare."), "query": S("Limit to notes matching this search (e.g. 'note:Basic').")},
       required=("field",))
 def find_duplicates(col, a):
-    # Anki stores field names in NFC; a decomposed "Größe" made Anki fail with a bare KeyError.
-    groups = col.find_dupes(unicodedata.normalize("NFC", str(a["field"])), a.get("query") or "")
-    return [{"value": v, "note_ids": list(nids)} for v, nids in groups]
+    # Anki stores field names in NFC; a decomposed "Größe" made Anki fail with a bare KeyError. Anki's search also
+    # matches "GRÖSSE" to a field "Größe" (full case folding), but col.find_dupes then looks the field up with
+    # lower() and fails with a bare KeyError: group here, finding the field the way the search did.
+    from anki.collection import SearchNode
+    from anki.utils import ids2str, split_fields, strip_html_media
+
+    name = unicodedata.normalize("NFC", str(a["field"]))
+    nids = col.find_notes(col.build_search_string(a.get("query") or "", SearchNode(field_name=name)))
+    ords: dict[int, int | None] = {}
+    vals: dict[str, list[int]] = {}
+    dupes = []
+    for nid, mid, flds in col.db.all(f"select id, mid, flds from notes where id in {ids2str(nids)}"):
+        if mid not in ords:
+            ords[mid] = next((i for i, f in enumerate(col.models.get(mid)["flds"])
+                              if f["name"].casefold() == name.casefold()), None)
+        if ords[mid] is None:
+            continue
+        val = strip_html_media(split_fields(flds)[ords[mid]])
+        if not val:   # empty does not count as a duplicate (as in Anki)
+            continue
+        vals.setdefault(val, []).append(nid)
+        if len(vals[val]) == 2:
+            dupes.append((val, vals[val]))
+    return [{"value": v, "note_ids": list(nids)} for v, nids in dupes]
 
 
 # ================================================================ notes
@@ -867,6 +894,10 @@ def delete_notes(col, a):
        "match_case": B("Case sensitive.")}, required=("search", "replacement"), writes=True)
 def find_replace(col, a):
     nids = _note_ids(col, a)
+    if not isinstance(a.get("search"), str) or a["search"] == "":
+        # Anki reads an empty search as "match between every character": the replacement would be put
+        # between all the letters of every field of every target note.
+        raise ToolError("search must be some text to find (not empty). Nothing was changed.")
     if a.get("regex"):
         # Anki discards the whole undo history when its own regex parser refuses the pattern mid-operation:
         # try the pattern on an empty string first (the same engine, but outside the operation).
@@ -888,6 +919,8 @@ def find_replace(col, a):
       required=("note_ids", "new_note_type"), destructive=True)
 def change_note_type(col, a):
     _require_full_sync_ok(a, "changing the note type of notes")
+    if not a["note_ids"]:   # _note_ids would say "Pass note_ids or a non-empty query", but this tool has no query
+        raise ToolError("Pass at least one note id in note_ids. Nothing was changed.")
     nids = _note_ids(col, {"note_ids": a["note_ids"]})
     _require_one_note_type(col, nids)
     old = col.get_note(nids[0]).note_type()
@@ -996,8 +1029,12 @@ def cards_forget(col, a):
       writes=True)
 def cards_reposition(col, a):
     cids = _card_ids(col, a)
-    out = col.sched.reposition_new_cards(card_ids=cids, starting_from=int(a.get("start") or 0),
-                                         step_size=int(a.get("step") or 1), randomize=bool(a.get("randomize")),
+    start, step = int(a.get("start") or 0), int(a.get("step") or 1)
+    for what, v in (("start", start), ("step", step)):   # Anki stores 32-bit unsigned numbers: else a bare "out of range"
+        if not 0 <= v < 2**32:
+            raise ToolError(f"{what} must be between 0 and {2**32 - 1} (got {v}). Nothing was changed.")
+    out = col.sched.reposition_new_cards(card_ids=cids, starting_from=start,
+                                         step_size=step, randomize=bool(a.get("randomize")),
                                          shift_existing=bool(a.get("shift_existing")))
     return {"repositioned": getattr(out, "count", len(cids))}   # Anki only moves new cards; count those
 
@@ -1006,6 +1043,8 @@ def cards_reposition(col, a):
       "odid, odue, flags, custom_data, ...). FSRS memory state is read-only. Use with care; values are written as given.",
       {**CARDS, "set": O("{attribute: value}, e.g. {\"factor\": 2500, \"ivl\": 30}.")}, required=("set",), writes=True)
 def cards_edit(col, a):
+    if not a["set"]:   # {} would rewrite every card (each then syncs) and report them "edited", changing nothing
+        raise ToolError("Pass at least one attribute in set. Nothing was changed.")
     cards = [col.get_card(c) for c in _card_ids(col, a)]
     for card in cards:
         for k, v in a["set"].items():
@@ -1031,13 +1070,16 @@ RATING = {1: "AGAIN", 2: "HARD", 3: "GOOD", 4: "EASY"}
       {"deck": S("Deck name or id (default: current deck)."), "limit": I("Max cards (default 10)."),
        "render": B("Include rendered question/answer.")})
 def get_due_cards(col, a):
+    limit = int(a.get("limit") or 10)
+    if not 0 < limit < 2**32:   # Anki would fail with a bare "Value out of range: -1"
+        raise ToolError(f"limit must be between 1 and {2**32 - 1} (got {limit}).")
     prev = col.decks.get_current_id()
     did = _deck_id(col, a["deck"]) if a.get("deck") else prev
     status = col.undo_status()
     if did != prev:
         col.decks.select(did)
     try:
-        q = col.sched.get_queued_cards(fetch_limit=int(a.get("limit") or 10))
+        q = col.sched.get_queued_cards(fetch_limit=limit)
     finally:
         if did != prev:
             col.decks.select(prev)
@@ -1210,6 +1252,8 @@ def update_deck_options(col, a):
     if str(changes.pop("id", conf["id"])) != str(conf["id"]):
         raise ToolError(f"changes can't set the preset id (this deck's preset is {conf['id']}). Use set_deck_preset "
                         "to switch presets. Nothing was changed.")
+    if not changes:   # {} (or only id/mod/usn) would save the preset anyway: it syncs, and leaves an empty undo step
+        raise ToolError("changes has no option to change. Nothing was changed.")
     # Anki stores steps of 0 or less as given; its own options dialog refuses them ("steps must be numbers").
     bad = [f"{s}.delays" for s in ("new", "lapse") if isinstance(changes.get(s), dict)
            and isinstance(changes[s].get("delays"), list)
@@ -1373,11 +1417,14 @@ def filtered_deck(col, a):
       {"deck": S("Filtered deck name or id."), "action": S("'rebuild' or 'empty'.", enum=["rebuild", "empty"])},
       required=("deck", "action"), writes=True)
 def filtered_deck_action(col, a):
+    action = a["action"].strip().lower() if isinstance(a["action"], str) else a["action"]
+    if action not in ("rebuild", "empty"):  # anything else used to empty the deck
+        raise ToolError(f"action must be 'rebuild' or 'empty', not {a['action']!r}. Nothing was changed.")
     did = _deck_id(col, a["deck"])
     if not col.decks.is_filtered(did):  # Anki refuses too, but its refusal discards the whole undo history
         raise ToolError(f"\"{col.decks.name(did)}\" is a normal deck, not a filtered deck. Nothing was changed.")
-    (col.sched.rebuild_filtered_deck if a["action"] == "rebuild" else col.sched.empty_filtered_deck)(did)
-    return {"deck_id": did, "action": a["action"]}
+    (col.sched.rebuild_filtered_deck if action == "rebuild" else col.sched.empty_filtered_deck)(did)
+    return {"deck_id": did, "action": action}
 
 
 # ================================================================ note types
@@ -1435,7 +1482,8 @@ def create_note_type(col, a):
 
 
 @tool("update_note_type", "Change a note type: rename it, set CSS, edit/add/rename/remove card templates, set the "
-      "sort field. Editing names, CSS and template HTML syncs normally; ADDING or REMOVING templates " + FULL_SYNC,
+      "sort field. Editing names, CSS and template HTML syncs normally; ADDING or REMOVING templates or changing "
+      "the sort field " + FULL_SYNC,
       {"name": S("Note type name or id."), "new_name": S("Rename to."), "css": S("Replace styling CSS."),
        "templates": {"type": "array", "items": {"type": "object"},
                      "description": "[{name, front?, back?, new_name?}] - updates a template by name or adds it."},
@@ -1489,6 +1537,8 @@ def update_note_type(col, a):
             sort_field = names[sort_field]
         if sort_field not in names:
             raise ToolError(f"No field named {sort_field} (has {', '.join(names)}). Nothing was changed.")
+        if names.index(sort_field) != m["sortf"]:   # Anki marks a new sort field as a schema change
+            _require_full_sync_ok(a, "changing the sort field")
         mm.set_sort_index(m, names.index(sort_field))
     _check_notetype(m, mm.get(m["id"]))
     mm.update_dict(m)
@@ -1526,7 +1576,14 @@ def note_type_fields(col, a):
     for n in a.get("add") or []:
         mm.add_field(m, mm.new_field(free(n)))
     for n, idx in (a.get("reposition") or {}).items():
-        f, idx = field(n), int(idx)
+        f = field(n)
+        # int() would read 0.9 as 0 and True as 1, moving the field somewhere it wasn't asked to go, silently.
+        if isinstance(idx, float) and idx.is_integer():
+            idx = int(idx)
+        elif isinstance(idx, str) and idx.strip().isascii() and idx.strip().isdigit():
+            idx = int(idx)
+        if isinstance(idx, bool) or not isinstance(idx, int):
+            raise ToolError(f"reposition: {n} needs a whole-number position (got {idx!r}). Nothing was changed.")
         # Python's list.insert would read -1 as "before the last field" and 9 as "at the end", silently.
         if not 0 <= idx < len(m["flds"]):
             raise ToolError(f"reposition: {n} can go to 0-{len(m['flds']) - 1} (got {idx}). Nothing was changed.")
@@ -1927,6 +1984,8 @@ def gui_add_cards(col, a):
       required=("screen",))
 def gui_show(col, a):
     _require_gui()
+    if a["screen"] not in ("decks", "overview", "review"):  # Anki would raise a raw AttributeError for another state
+        raise ToolError(f"screen must be 'decks', 'overview' or 'review', not {a['screen']!r}.")
     if a.get("deck"):
         col.decks.select(_deck_id(col, a["deck"]))
     mw.moveToState({"decks": "deckBrowser"}.get(a["screen"], a["screen"]))

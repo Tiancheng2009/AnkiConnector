@@ -53,6 +53,75 @@ check("finder with suspend / unsuspend: its suite must run", "status=1" in out a
 out = run(["anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass", "anking_concept.py"],
           ALL + " test_anking_revert test_anking_defaults test_anking_suspend")
 check("... and when it ran: ok", "status=0" in out)
+# Keeping your notes unsuspended (clicking Your card, green): demanded only where anking_finder.py has KEEP_NOTE.
+SUSP = "anking_finder.py=def revert_move(): pass\nNEW_CUTOFF = 0.70\ndef plan_suspend(): pass"
+ALL_SUSP = ALL + " test_anking_revert test_anking_defaults test_anking_suspend"
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without keeping notes unsuspended: test_anking_keep isn't demanded", "status=0" in out and "test_anking_keep" not in out)
+out = run([SUSP + "\nKEEP_NOTE = 'your green notes'", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_keep must run",
+      "status=1" in out and "test_anking_keep.py did not run" in out)
+out = run([SUSP + "\nKEEP_NOTE = 'your green notes'", "anking_concept.py"], ALL_SUSP + " test_anking_keep")
+check("... and when it ran: ok", "status=0" in out)
+out = run([SUSP + "\nKEEP_COLUMN = 'Keep unsuspended'", "anking_concept.py"], ALL_SUSP)
+check("the old Keep unsuspended column (KEEP_COLUMN, removed) no longer demands it", "status=0" in out)
+# Shared AnKing notes selected by clicking (purple on every row): demanded only where anking_finder.py has PICK_PURPLE.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without click selection: test_anking_shared isn't demanded", "test_anking_shared" not in out)
+out = run([SUSP + "\nPICK_PURPLE = (186, 104, 200)", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_shared must run", "status=1" in out and "test_anking_shared.py did not run" in out)
+out = run([SUSP + "\nPICK_PURPLE = (186, 104, 200)", "anking_concept.py"], ALL_SUSP + " test_anking_shared")
+check("... and when it ran: ok", "status=0" in out)
+out = run([SUSP + "\nbest_score = {}", "anking_concept.py"], ALL_SUSP)
+check("the old shared-tick code (best_score, removed) no longer demands it", "test_anking_shared" not in out)
+check("the must-run loop names no symbol the finder removed (Lock / Keep / Move columns, ticked_*, best_score)",
+      not re.search(r":(KEEP_COLUMN|LOCK_\w*|MOVE_COLUMN|LOCKED_\w*|ticked_by_default|ticked_selection|best_score)\b", loop))
+# The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
+out = run(["sapbert_server/app.py=def match(): pass"], "")
+check("SapBERT service without the container split: its suite isn't demanded",
+      "status=0" in out and "test_sapbert_split" not in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "")
+check("SapBERT service with the split: test_sapbert_split must run", "status=1" in out and "test_sapbert_split" in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1"], "test_sapbert_split")
+check("... and when it ran: ok", "status=0" in out)
+# The "cloud is busy" check: demanded where the service has BUSY_SHARE or the add-on has SapbertBusy.
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1", "sapbert_client.py=class SapbertError: pass"],
+          "test_sapbert_split")
+check("SapBERT service and client without the busy check: test_sapbert_busy isn't demanded",
+      "status=0" in out and "test_sapbert_busy" not in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1\nBUSY_SHARE = 0.8"], "test_sapbert_split")
+check("service with the busy check (BUSY_SHARE): test_sapbert_busy must run",
+      "status=1" in out and "test_sapbert_busy.py did not run" in out)
+out = run(["sapbert_client.py=class SapbertBusy(SapbertError): pass"], "")
+check("add-on with SapbertBusy: test_sapbert_busy must run", "status=1" in out and "test_sapbert_busy.py did not run" in out)
+out = run(["sapbert_server/app.py=def usable_cpus(): return 1\nBUSY_SHARE = 0.8",
+           "sapbert_client.py=class SapbertBusy(SapbertError): pass"], "test_sapbert_split test_sapbert_busy")
+check("... and when it ran: ok", "status=0" in out)
+# The lecture-PDF reader (read on the user's computer): both its suites, demanded where anking_pdf.py exists.
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py"], ALL + " test_anking_scope")
+check("branch without anking_pdf.py: the PDF reader's suites aren't demanded",
+      "status=0" in out and "test_anking_pdf" not in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"], ALL + " test_anking_scope")
+check("branch with anking_pdf.py: test_anking_pdf and test_anking_pdf_e2e must run",
+      "status=1" in out and "test_anking_pdf.py did not run" in out and "test_anking_pdf_e2e.py did not run" in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
+          ALL + " test_anking_scope test_anking_pdf")
+check("... the end-to-end one can't be skipped on its own", "status=1" in out and "test_anking_pdf_e2e.py did not run" in out
+      and "test_anking_pdf.py did not run" not in out)
+out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
+          ALL + " test_anking_scope test_anking_pdf test_anking_pdf_e2e")
+check("... and when both ran: ok", "status=0" in out)
+# Testing the SapBERT image locally before Cloudflare: demanded where the local check script exists. (Its file name is
+# built in pieces so a change to that script doesn't select this suite too.)
+LOCAL_CHECK = "scripts/sapbert_" + "local_check.py"
+out = run(["sapbert_server/app.py=def match(): pass"], "")
+check("branch without the local image check: test_sapbert_local_check isn't demanded",
+      "status=0" in out and "test_sapbert_local_check" not in out)
+out = run([LOCAL_CHECK + "=def judge_health(): pass"], "")
+check("branch with the local check script: test_sapbert_local_check must run",
+      "status=1" in out and "test_sapbert_local_check.py did not run" in out)
+out = run([LOCAL_CHECK + "=def judge_health(): pass"], "test_sapbert_local_check")
+check("... and when it ran: ok", "status=0" in out)
 out = run(["scripts/package.py=def build(): pass"], "")
 check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
 out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
