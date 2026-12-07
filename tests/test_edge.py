@@ -57,6 +57,13 @@ _ac = col.new_note(col.models.by_name("Basic")); _ac["Front"] = "secs"; col.add_
 check("answer_card negative seconds refused clearly", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": -1}), "seconds must be")
 check("answer_card huge seconds refused clearly", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 10**9}), "seconds must be")
 check("answer_card with sane seconds still works", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 30}))
+_rc = [c.id for c in _ac.cards()]
+check("cards_reposition negative start refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "start": -5}), "start must be")
+check("cards_reposition negative step refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "step": -1}), "step must be")
+check("cards_reposition huge start refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "start": 2**32}), "start must be")
+check("cards_reposition sane numbers still work", lambda: call("cards_reposition", {"card_ids": _rc, "start": 5, "step": 2}))
+check("get_due_cards negative limit refused clearly", lambda: call("get_due_cards", {"limit": -1}), "limit must be")
+check("get_due_cards huge limit refused clearly", lambda: call("get_due_cards", {"limit": 2**32}), "limit must be")
 
 print("== raw access config is strict")
 for val in (1, "true", None, [True], {"on": True}):
@@ -132,6 +139,15 @@ check("add_tags with no targets refused", lambda: call("add_tags", {"tags": ["x"
 call("add_tags", {"query": "deck:*", "tags": ["fr_probe"]})
 check("find_replace invalid regex refused", lambda: call("find_replace", {"query": "deck:*", "search": "(", "replacement": "x", "regex": True}), "Invalid regular expression")
 check("... and keeps Anki's undo history", lambda: (col.undo_status().undo == "AI assistant: add_tags") or 1/0)
+_fr = col.get_note(col.find_notes("")[0]).fields[:]
+for _s in ("", None):
+    check(f"find_replace empty search {_s!r} refused", lambda: call("find_replace", {"query": "deck:*", "search": _s, "replacement": "Z"}), "not empty")
+check("find_replace empty search leaves every field alone", lambda: col.get_note(col.find_notes("")[0]).fields == _fr or 1/0)
+_nn = len(col.find_notes(""))
+for _q in (" ", "\t\n "):
+    check(f"delete_notes blank query {_q!r} refused", lambda: call("delete_notes", {"query": _q}), "non-empty query")
+    check(f"cards_suspend blank query {_q!r} refused", lambda: call("cards_suspend", {"query": _q}), "non-empty query")
+check("blank query deleted no notes", lambda: len(col.find_notes("")) == _nn or 1/0)
 check("find_replace valid regex still works", lambda: call("find_replace", {"query": "deck:*", "search": "(zzzz)", "replacement": "${1}", "regex": True})["notes_changed"] == 0 or 1/0)
 check("update_notes fields as a string gets a clear error", lambda: call("update_notes", {"updates": [{"note_id": _tn.id, "fields": "Front"}]}), "fields must be an object")
 check("add_notes fields as a list gets a clear error", lambda: call("add_notes", {"notes": [{"deck": "Default", "note_type": "Basic", "fields": ["x"]}]})["results"][0]["error"].startswith("fields must be an object") or 1/0)
@@ -149,6 +165,7 @@ check("delete_notes with an unknown note id refused", lambda: call("delete_notes
 check("known note not deleted by the refused call", lambda: (n_count() == total) or 1/0)
 check("add_tags with an unknown note id refused", lambda: call("add_tags", {"note_ids": [e1.id, _gh.id], "tags": ["x"]}), "Note not found")
 check("change_note_type with an unknown note id: clear error", lambda: call("change_note_type", {"note_ids": [_gh.id], "new_note_type": "Basic", "confirm_full_sync": True}), "Note not found")
+check("change_note_type with note_ids [] asks for a note id, not for a 'query' it doesn't take", lambda: call("change_note_type", {"note_ids": [], "new_note_type": "Basic", "confirm_full_sync": True}), "Pass at least one note id in note_ids")
 check("a card id given twice counts once", lambda: call("cards_flag", {"card_ids": [e1c, str(e1c)], "flag": 0})["cards"] == 1 or 1/0)
 
 print("== decks")
@@ -207,9 +224,16 @@ check("... and the earlier write is still the undo step (Anki's refusal would cl
 call("undo", {})
 check("... which undo then reverts", lambda: "undo_survives_kid" not in col.get_note(e1.id).tags or 1/0)
 col.remove_notes([_cram.id])
+_held = len(col.find_cards(f"did:{_fd}"))
+for _act in ("delete", "", None, 5):
+    check(f"filtered_deck_action action {_act!r} is refused (it used to empty the deck)", lambda _act=_act: call("filtered_deck_action", {"deck": 'Inbox "*"', "action": _act}), "must be 'rebuild' or 'empty'")
+check("... and the filtered deck still holds its cards", lambda: len(col.find_cards(f"did:{_fd}")) == _held > 0 or 1/0)
+check("filtered_deck_action reads ' Rebuild ' as rebuild, not empty", lambda: call("filtered_deck_action", {"deck": 'Inbox "*"', "action": " Rebuild "})["action"] == "rebuild" and len(col.find_cards(f"did:{_fd}")) == _held or 1/0)
 call("add_tags", {"note_ids": [e1.id], "tags": ["undo_survives_fda"]})
 check("filtered_deck_action rebuild on a normal deck is refused clearly", lambda: call("filtered_deck_action", {"deck": "Other", "action": "rebuild"}), "not a filtered deck")
 check("filtered_deck_action empty on a normal deck is refused clearly", lambda: call("filtered_deck_action", {"deck": "Default", "action": "empty"}), "not a filtered deck")
+check("gui_show with an unknown screen is refused (Anki would raise AttributeError)", lambda: call("gui_show", {"screen": "stats"}), "screen must be")
+check("... also when it is not text", lambda: call("gui_show", {"screen": None}), "screen must be")
 check("... and the earlier write is still the undo step (Anki's own refusal clears the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 call("undo", {})
 _conf0 = col.decks.all_config()
@@ -235,6 +259,13 @@ check("cards_move to a full-width digit '１' doesn't pick Default (id 1)", lamb
 check("... and the spaced id made no deck named after it", lambda: str(_other) not in {d.name for d in col.decks.all_names_and_ids()} or 1/0)
 col.set_deck([e1c], 1); col.decks.remove([col.decks.id_for_name("１")])
 check("deck id given as 1.0 is still Default", lambda: call("cards_move", {"card_ids": [e1c], "deck": 1.0})["deck"] == "Default" or 1/0)
+_huge = str(10**30)
+check("get_deck_options with a deck id beyond 64 bits is 'not found' (not Anki's bare 'Value out of range')", lambda: call("get_deck_options", {"deck": 10**30}), "Deck not found")
+check("rename_deck with a 2**64 deck id as text is 'not found'", lambda: call("rename_deck", {"deck": str(2**64), "new_name": "x"}), "Deck not found")
+check("get_note_type with a note type id beyond 64 bits is 'not found'", lambda: call("get_note_type", {"name": _huge}), "Note type not found")
+check("cards_move to a deck named with 31 digits creates that deck (created if missing)", lambda: call("cards_move", {"card_ids": [e1c], "deck": _huge})["deck"] == _huge or 1/0)
+check("... and get_due_cards finds it by that name", lambda: call("get_due_cards", {"deck": _huge})["cards"][0]["card_id"] == e1c or 1/0)
+col.set_deck([e1c], 1); col.decks.remove([col.decks.id_for_name(_huge)])
 check("list_decks glob filter is case-insensitive",lambda: [d["name"] for d in call("list_decks", {"filter": "a::*"})] == ["A::B"] or 1/0)
 call("create_deck", {"name": "Straße"}); call("create_deck", {"name": "ΟΔΟΣ"})
 check("list_decks filter finds a deck by the name Anki treats as the same (STRASSE, οδοσ)", lambda: [d["name"] for d in call("list_decks", {"filter": "STRASSE"})] + [d["name"] for d in call("list_decks", {"filter": "οδοσ"})] == ["Straße", "ΟΔΟΣ"] or 1/0)
@@ -279,6 +310,11 @@ check("search_notes fields given in NFD ('Größe' decomposed) returns that fiel
 _grn2 = mk("big", nt="Units")
 import anki.lang; anki.lang.set_lang("en")  # real Anki always sets a language; find_dupes needs one
 check("find_duplicates with the field named in NFD finds the twins (Anki failed with a bare KeyError)", lambda: call("find_duplicates", {"field": unicodedata.normalize("NFD", "Größe"), "query": "note:Units"}) == [{"value": "big", "note_ids": sorted([_grn.id, _grn2.id])}] or 1/0)
+check("find_duplicates with the field as 'GRÖSSE' (Anki's search folds ß to SS) finds the twins, no bare KeyError", lambda: call("find_duplicates", {"field": "GRÖSSE", "query": "note:Units"}) == [{"value": "big", "note_ids": sorted([_grn.id, _grn2.id])}] or 1/0)
+check("... and across the whole collection too", lambda: {"value": "big", "note_ids": sorted([_grn.id, _grn2.id])} in call("find_duplicates", {"field": "grösse"}) or 1/0)
+_tw = [mk("<b>dupe twin</b>"), mk("dupe twin")]
+check("find_duplicates 'front' still groups Basic notes like Anki (HTML stripped)", lambda: [(d["value"], d["note_ids"]) for d in call("find_duplicates", {"field": "front", "query": "note:Basic"})] == [(v, list(n)) for v, n in col.find_dupes("Front", "note:Basic")] and ("dupe twin", sorted(x.id for x in _tw)) in [(d["value"], sorted(d["note_ids"])) for d in call("find_duplicates", {"field": "front"})] or 1/0)
+col.remove_notes([x.id for x in _tw])
 _gra = call("add_notes", {"notes": [{"note_type": "Units", "fields": {unicodedata.normalize("NFD", "Größe"): "nfd"}}]})["results"][0]
 check("add_notes with a field named in NFD fills that field (was refused: 'Größe' not in note type, has ['Größe'])", lambda: col.get_note(_gra["note_id"])["Größe"] == "nfd" or 1/0)
 check("update_notes with a field named in NFD edits that field", lambda: call("update_notes", {"updates": [{"note_id": _grn.id, "fields": {unicodedata.normalize("NFD", "Größe"): "huge"}}]}) and col.get_note(_grn.id)["Größe"] == "huge" or 1/0)
@@ -367,12 +403,16 @@ check("... and both templates keep their names", lambda: (col.models._clear_cach
 check("renaming a template to its own name in other case still works", lambda: call("update_note_type", {"name": _rev, "templates": [{"name": "Card 2", "new_name": "card 2"}]})["templates"] == ["Card 1", "card 2"] or 1/0)
 call("update_note_type", {"name": _rev, "templates": [{"name": "card 2", "new_name": "Card 2"}]})
 check("unknown sort_field: clear error", lambda: call("update_note_type", {"name": "Basic", "sort_field": "back"}), "No field named back")
-call("update_note_type", {"name": "Basic", "sort_field": "Back"})
+call("update_note_type", {"name": "Basic", "sort_field": "Back", "confirm_full_sync": True})
 _sf = call("get_note_type", {"name": "Basic"})["sort_field"]
-call("update_note_type", {"name": "Basic", "sort_field": "Front"})
-check("sort_field echoed from get_note_type (an index) is accepted", lambda: call("update_note_type", {"name": "Basic", "sort_field": _sf}) and col.models.by_name("Basic")["sortf"] == _sf == 1 or 1/0)
-call("update_note_type", {"name": "Basic", "sort_field": "Back"})
-check("sort_field 0 sets the first field (not ignored)", lambda: call("update_note_type", {"name": "Basic", "sort_field": 0}) and col.models.by_name("Basic")["sortf"] == 0 or 1/0)
+call("update_note_type", {"name": "Basic", "sort_field": "Front", "confirm_full_sync": True})
+check("sort_field echoed from get_note_type (an index) is accepted", lambda: call("update_note_type", {"name": "Basic", "sort_field": _sf, "confirm_full_sync": True}) and col.models.by_name("Basic")["sortf"] == _sf == 1 or 1/0)
+call("update_note_type", {"name": "Basic", "sort_field": "Back", "confirm_full_sync": True})
+check("sort_field 0 sets the first field (not ignored)", lambda: call("update_note_type", {"name": "Basic", "sort_field": 0, "confirm_full_sync": True}) and col.models.by_name("Basic")["sortf"] == 0 or 1/0)
+_scm = col.db.scalar("select scm from col")
+check("changing sort_field without confirm_full_sync is refused (Anki marks it a schema change)", lambda: call("update_note_type", {"name": "Basic", "sort_field": "Back"}), "confirm_full_sync=true")
+check("... and the sort field and schema stamp are unchanged", lambda: col.models.by_name("Basic")["sortf"] == 0 and col.db.scalar("select scm from col") == _scm or 1/0)
+check("setting the sort field it already has needs no confirmation", lambda: call("update_note_type", {"name": "Basic", "sort_field": "Front"}) and col.db.scalar("select scm from col") == _scm or 1/0)
 check("sort_field index past the last field: clear error", lambda: call("update_note_type", {"name": "Basic", "sort_field": 5}), "No field named 5")
 check("refused field change (rename + unknown remove)", lambda: call("note_type_fields", {"name": "Basic", "rename": {"Back": "Answer"}, "remove": ["Ghost"], "confirm_full_sync": True}), "No field named Ghost")
 check("refused note type change (rename + unknown template)", lambda: call("update_note_type", {"name": "Basic", "new_name": "Renamed", "remove_templates": ["Ghost"], "confirm_full_sync": True}), "No template named Ghost")
@@ -386,7 +426,11 @@ check("renaming onto another field's name refused", lambda: call("note_type_fiel
 check("the same new field twice in one add refused", lambda: call("note_type_fields", {"name": "Basic", "add": ["Extra", "Extra"], "confirm_full_sync": True}), "already has a field named Extra")
 check("reposition to -1 refused (Python would put it before the last field)", lambda: call("note_type_fields", {"name": "Basic", "reposition": {"Front": -1}, "confirm_full_sync": True}), "can go to 0-1")
 check("reposition past the end refused", lambda: call("note_type_fields", {"name": "Basic", "reposition": {"Front": 9}, "confirm_full_sync": True}), "can go to 0-1")
+check("reposition to 0.9 refused (int() would move the field to 0)", lambda: call("note_type_fields", {"name": "Basic", "reposition": {"Back": 0.9}, "confirm_full_sync": True}), "whole-number position")
+check("reposition to true refused (it isn't position 1)", lambda: call("note_type_fields", {"name": "Basic", "reposition": {"Back": True}, "confirm_full_sync": True}), "whole-number position")
+check("reposition to null refused clearly, not a raw TypeError", lambda: call("note_type_fields", {"name": "Basic", "reposition": {"Back": None}, "confirm_full_sync": True}), "whole-number position")
 check("fields unchanged after those refusals", lambda: col.models.field_names(col.models.by_name("Basic")) == ["Front", "Back"] or 1/0)
+check("reposition to 1.0 or \"1\" still works", lambda: [call("note_type_fields", {"name": "Basic", "reposition": {"Front": p}, "confirm_full_sync": True})["fields"] for p in (1.0, "0")] == [["Back", "Front"], ["Front", "Back"]] or 1/0)
 check("reposition to a real index still works", lambda: call("note_type_fields", {"name": "Basic", "reposition": {"Front": 1}, "confirm_full_sync": True})["fields"] == ["Back", "Front"] or 1/0)
 call("note_type_fields", {"name": "Basic", "reposition": {"Front": 0}, "confirm_full_sync": True})
 check("a field's own name in other case is still a rename", lambda: call("note_type_fields", {"name": "Basic", "rename": {"Back": "back"}, "confirm_full_sync": True})["fields"] == ["Front", "back"] or 1/0)
@@ -454,6 +498,9 @@ check("add_notes writes a number as text", lambda: col.get_note(call("add_notes"
 check("add_notes refuses a list field clearly", lambda: call("add_notes", {"notes": [{"fields": {"Front": "lst", "Back": ["a"]}}]})["results"][0]["error"].startswith("Field 'Back' must be text") or 1/0)
 check("update_notes writes a number as text", lambda: (call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": 7.5}}]}), col.get_note(e2.id)["Back"] == "7.5")[1] or 1/0)
 check("update_notes refuses None clearly", lambda: call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": None}}]}), "must be text")
+check("add_notes refuses true as a field, not the text 'True'", lambda: call("add_notes", {"notes": [{"fields": {"Front": "boolfield", "Back": True}}]})["results"][0]["error"].startswith("Field 'Back' must be text") or 1/0)
+check("update_notes refuses false as a field, not the text 'False'", lambda: call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": False}}]}), "must be text")
+check("... and the field still holds what it had", lambda: col.get_note(e2.id)["Back"] == "7.5" or 1/0)
 
 print("== tags")
 call("rename_tag", {"old": "edge", "new": "edgy"})
@@ -547,6 +594,14 @@ for tname, targs, msg in (("update_notes", {"updates": []}, "at least one update
                           ("delete_media", {"filenames": []}, "at least one file name")):
     check(f"{tname} with an empty list is refused", lambda: call(tname, targs), msg)
     check(f"{tname} refusal leaves the earlier write undoable", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+col.db.execute("update cards set mod = 1 where id = ?", e1c); _e1c_mod = col.db.first("select mod, usn from cards where id=?", e1c)
+call("add_tags", {"note_ids": [nid0], "tags": ["emptyobject"]})   # a raw SQL write clears undo: a fresh probe write
+for tname, targs, msg in (("cards_edit", {"card_ids": [e1c], "set": {}}, "at least one attribute"),
+                          ("update_deck_options", {"deck": "Default", "changes": {}}, "no option to change"),
+                          ("update_deck_options", {"deck": "Default", "changes": {"id": 1, "mod": 5}}, "no option to change")):
+    check(f"{tname} with nothing to change is refused", lambda: call(tname, targs), msg)
+    check(f"{tname} refusal leaves the earlier write undoable", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("cards_edit with nothing to set leaves the card unmodified (no sync)", lambda: col.db.first("select mod, usn from cards where id=?", e1c) == _e1c_mod or 1/0)
 call("delete_media", {"filenames": ["up.png"]})
 check("delete_media removes the file from media", lambda: ("up.png" not in os.listdir(mdir)) or 1/0)
 check("list_media pattern", lambda: all(f.endswith(".png") for f in call("list_media", {"pattern": "*.PNG"})["files"]) or 1/0)
