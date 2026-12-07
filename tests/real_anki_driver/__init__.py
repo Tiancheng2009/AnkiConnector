@@ -2,7 +2,8 @@
 list with the practice deck (try-it/), clicking the real Explain button, and records what each search put into a
 stand-in chat page (the tests run offline, so the real AI sites are replaced by that page). Never shipped.
 
-DRIVER_MODE=size checks the bottom bar at a given window width (DRIVER_WIDTH) instead."""
+DRIVER_MODE=size checks the bottom bar at a given window width (DRIVER_WIDTH) instead; DRIVER_MODE=spacing records
+where Explain sits beside Edit at several widths, with and without another add-on's button."""
 import json, os, time, traceback
 from aqt import gui_hooks, mw
 from aqt.qt import QTimer, QUrl, QApplication, Qt
@@ -280,8 +281,12 @@ def narrow_check():
 
 def overlap_check():
     """Another add-on (AnkiHub's "View on AnkiHub") puts a button beside Edit in the bottom bar: Explain must not
-    cover it, whether it is there from the start or added a moment later."""
+    cover it, whether it is there from the start or added a moment later. At DRIVER_WIDTH if given (a narrow bar shows
+    the short "AI" label instead of "Explain")."""
     m = sb()
+    w = int(os.environ.get("DRIVER_WIDTH", "0"))
+    if w:
+        mw.resize(w, 800)
     patch_sites()
     from anki.collection import ImportAnkiPackageRequest, ImportAnkiPackageOptions
     mw.col.import_anki_package(ImportAnkiPackageRequest(package_path=DECK, options=ImportAnkiPackageOptions(with_scheduling=False)))
@@ -289,19 +294,22 @@ def overlap_check():
     mw.moveToState("overview"); yield ("sleep", 1); mw.moveToState("review")
     yield ("until", lambda: mw.state == "review" and mw.reviewer.card is not None, 15)
     yield ("sleep", 1.5)
+    # A button that is there but hidden (visibility: hidden, as Explain is when even "AI" doesn't fit) covers nothing.
     probe = ("(() => { const bs = [...document.querySelectorAll('button')].filter(e => e.offsetWidth > 0 && "
-             "getComputedStyle(e).display !== 'none').map(e => { const r = e.getBoundingClientRect(); "
-             "return {t: e.textContent.trim(), l: Math.round(r.left), r: Math.round(r.right), "
+             "getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden').map(e => { const r = e.getBoundingClientRect(); "
+             "return {t: e.textContent.trim(), id: e.id, l: Math.round(r.left), r: Math.round(r.right), "
              "top: Math.round(r.top), b: Math.round(r.bottom)}; }); const hits = []; "
              "for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) { "
              "const a = bs[i], c = bs[j]; if (a.l < c.r && c.l < a.r && a.top < c.b && c.top < a.b) "
-             "hits.push([a.t, c.t]); } return {buttons: bs, overlaps: hits}; })()")
+             "hits.push([a.t, c.t]); } const ours = document.getElementById('aic-search-card'); "
+             "return {buttons: bs, overlaps: hits, width: innerWidth, fit: ours && ours.dataset.fit, "
+             "visibility: ours && getComputedStyle(ours).visibility}; })()")
     before = yield ("js", mw.reviewer.bottom.web, probe)
     results.append({"step": "no other add-on button", "result": before})
     # Late, the way an add-on that adds its button after the bar has loaded does.
     mw.reviewer.bottom.web.eval(
         "(() => { const edit = document.querySelector(\"button[onclick*='edit']\"); const e = document.createElement('button');"
-        " e.textContent = 'View on AnkiHub'; e.setAttribute('onclick', \"pycmd('ankihub')\"); "
+        " e.textContent = 'View on AnkiHub'; e.style.marginLeft = '24px'; e.setAttribute('onclick', \"pycmd('ankihub')\"); "
         "edit.parentNode.insertBefore(e, edit.nextSibling); })()")
     yield ("sleep", 1)
     after = yield ("js", mw.reviewer.bottom.web, probe)
@@ -312,7 +320,7 @@ def overlap_check():
         from aqt.reviewer import ReviewerBottomBar
         if isinstance(context, ReviewerBottomBar):
             web_content.body += ("<script>(function(){var ed=document.querySelector(\"button[onclick*='edit']\");"
-                                 "if(!ed)return;var e=document.createElement('button');e.textContent='View on AnkiHub';"
+                                 "if(!ed)return;var e=document.createElement('button');e.textContent='View on AnkiHub';e.style.marginLeft='24px';"
                                  "ed.parentNode.insertBefore(e,ed.nextSibling);})();</script>")
     gui_hooks.webview_will_set_content.append(add_early)
     mw.moveToState("overview"); yield ("sleep", 1); mw.moveToState("review")
@@ -321,6 +329,46 @@ def overlap_check():
     early = yield ("js", mw.reviewer.bottom.web, probe)
     results.append({"step": "AnkiHub button there from the start", "result": early})
     shot("overlap-early")
+    finish()
+
+
+SPACING_PROBE = ("(() => { const want = (e) => e.offsetWidth > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden'; "
+                 "const bs = [...document.querySelectorAll('button')].filter(want).map(e => { const r = e.getBoundingClientRect(); "
+                 "return {t: e.textContent.trim(), id: e.id, l: Math.round(r.left), r: Math.round(r.right), "
+                 "top: Math.round(r.top), b: Math.round(r.bottom)}; }); return {width: innerWidth, buttons: bs, fit: (document.getElementById('aic-search-card')||{dataset:{}}).dataset.fit}; })()")
+
+
+def spacing_check():
+    """The gaps beside Explain in the review bar at several window widths, with no other add-on button, with one
+    flush against Edit and with one that keeps a wide margin (as AnkiHub's does), added before or after the bar loads."""
+    m = sb()
+    patch_sites()
+    from anki.collection import ImportAnkiPackageRequest, ImportAnkiPackageOptions
+    mw.col.import_anki_package(ImportAnkiPackageRequest(package_path=DECK, options=ImportAnkiPackageOptions(with_scheduling=False)))
+    mw.col.decks.select(mw.col.decks.id_for_name("AI sidebar - try it"))
+    variant = {"v": ""}
+    def add_early(web_content, context):
+        from aqt.reviewer import ReviewerBottomBar
+        if isinstance(context, ReviewerBottomBar) and variant["v"]:
+            web_content.body += ("<script>(function(){var ed=document.querySelector(\"button[onclick*='edit']\");"
+                                 "if(!ed)return;var e=document.createElement('button');e.textContent='View on AnkiHub';"
+                                 "e.style.marginLeft='%s';ed.parentNode.insertBefore(e,ed.nextSibling);})();</script>"
+                                 % variant["v"])
+    gui_hooks.webview_will_set_content.append(add_early)
+    for v in ("", "0px", "24px"):
+        variant["v"] = v
+        mw.moveToState("overview"); yield ("sleep", 1); mw.moveToState("review")
+        yield ("until", lambda: mw.state == "review" and mw.reviewer.card is not None, 15)
+        yield ("sleep", 1.5)
+        for side in ("question", "answer"):
+            if side == "answer":
+                mw.resize(1200, 800); mw.reviewer._showAnswer(); yield ("sleep", 1.5)
+            for w in (1400, 1000, 800, 700, 640, 600, 1200):
+                mw.resize(w, 800)
+                yield ("sleep", 1.2)
+                res = yield ("js", mw.reviewer.bottom.web, SPACING_PROBE)
+                results.append({"step": f"ankihub {v or 'none'} {side} at {w}", "result": res})
+                mw.reviewer.bottom.web.grab().save(os.path.join(OUT, f"bar-{v or 'none'}-{side}-{w}.png"))
     finish()
 
 
@@ -434,7 +482,7 @@ def decks_scenario():
 
 def start():
     mode = os.environ.get("DRIVER_MODE")
-    run(decks_scenario() if mode == "decks" else overlap_check() if mode == "overlap" else narrow_check() if mode == "size" else scenario())
+    run(decks_scenario() if mode == "decks" else overlap_check() if mode == "overlap" else spacing_check() if mode == "spacing" else narrow_check() if mode == "size" else scenario())
 
 
 gui_hooks.profile_did_open.append(lambda: QTimer.singleShot(1500, start))

@@ -1304,29 +1304,59 @@ BUTTON_JS = """
     b.style.margin = "0";        // Edit's offsets already include its margin; ours would shift the button again
     // Other add-ons (AnkiHub's "View on AnkiHub") add their own buttons beside Edit, in this cell or elsewhere in
     // the bar. Start just right of Edit, then step right past any other visible button that our button would cover.
-    // Placed again when one arrives (they can be added after this script runs).
+    // Everything is measured each time it is placed, so it follows the window's width, the bar's fonts and whatever
+    // other add-ons put there (they can be added after this script runs):
+    //  - the gap is Anki's own spacing between buttons (Edit's margins), and past another add-on's button the gap
+    //    that button keeps before it (AnkiHub's is wide), so the spacing looks even either way;
+    //  - when the answer buttons leave too little room for "Explain", a short "AI" label is used; with no room even
+    //    for that, the bar button is hidden rather than laid over Again or Show Answer (Explain stays in the More
+    //    menu and on the shortcut).
+    var FULL = b.textContent, SHORT = "AI";
+    var px = function (v) { return parseFloat(v) || 0; };
     var place = function () {
-      var cr = cell.getBoundingClientRect(), er = edit.getBoundingClientRect();
-      var others = [].filter.call(document.querySelectorAll("button, a.btn, input[type=button]"), function (el) {
-        var oc = el.getAttribute("onclick") || "";
-        return el !== b && el !== small && el !== edit && !/ease|answer|flip|more/i.test(oc + el.id) &&
-               el.offsetWidth > 0 && Math.abs(el.getBoundingClientRect().top - er.top) < er.height;
+      var cr = cell.getBoundingClientRect(), er = edit.getBoundingClientRect(), cs = getComputedStyle(edit);
+      var gap = Math.min(24, Math.max(4, Math.round(px(cs.marginLeft) + px(cs.marginRight))));
+      var row = [].filter.call(document.querySelectorAll("button, a.btn, input[type=button]"), function (el) {
+        return el !== b && el !== small && el !== edit && el.offsetWidth > 0 &&
+               getComputedStyle(el).visibility !== "hidden" &&
+               Math.abs(el.getBoundingClientRect().top - er.top) < er.height;
       });
-      var x = er.right + 4;
+      var others = row.filter(function (el) {
+        return !/ease|\\bans|flip|more/i.test((el.getAttribute("onclick") || "") + el.id);
+      });
+      b.textContent = FULL;
+      b.style.minWidth = "";
+      var fullW = b.getBoundingClientRect().width;
+      var x = er.right + gap, prev = er.right;
       for (var n = 0; n < 8; n++) {
         var hit = null;
         for (var i = 0; i < others.length; i++) {
           var r = others[i].getBoundingClientRect();
-          if (r.right > x && r.left < x + b.offsetWidth && r.right + 4 > x) { hit = r; break; }
+          if (r.right > x && r.left < x + fullW && r.right + 4 > x) { hit = r; break; }
         }
         if (!hit) break;
-        x = hit.right + 4;
+        x = hit.right + Math.min(40, Math.max(4, Math.round(hit.left - prev)));
+        prev = hit.right;
       }
+      var limit = Infinity;   // the nearest button to the right in the same row (an answer button, More, ...)
+      row.forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        if (r.right > x && r.left < limit) limit = r.left;
+      });
+      var room = limit - gap - x;
+      var short = fullW > room + 0.5;
+      b.textContent = short ? SHORT : FULL;
+      b.style.minWidth = short ? "0" : "";
+      b.dataset.fit = JSON.stringify({gap: gap, x: x, limit: limit, room: room, full: fullW, w: b.offsetWidth});
+      b.style.visibility = b.getBoundingClientRect().width <= room + 0.5 ? "visible" : "hidden";
       b.style.left = (x - cr.left) + "px";
       b.style.top = (er.top - cr.top) + "px";
     };
     place();
-    if (window.MutationObserver) new MutationObserver(place).observe(document.body, {childList: true, subtree: true});
+    // Our own label changes are mutations too: only changes elsewhere in the bar need it placed again.
+    if (window.MutationObserver) new MutationObserver(function (recs) {
+      if (recs.some(function (r) { return r.target !== b && !b.contains(r.target); })) place();
+    }).observe(document.body, {childList: true, subtree: true, characterData: true});
     [300, 1000, 2500, 5000].forEach(function (t) { setTimeout(place, t); });
     window.addEventListener("resize", place);
     window.addEventListener("load", place);
@@ -1343,6 +1373,13 @@ def _bottom_bar_button(web_content: Any, context: Any) -> None:
     if isinstance(context, ReviewerBottomBar):
         title = f"Ask the AI about this card ({_shortcut()})"
         web_content.body += BUTTON_JS % {"title": json.dumps(title), "cmd": json.dumps(PYCMD)}
+
+
+def _more_menu_item(reviewer: Any, menu: Any) -> None:
+    """Explain in the reviewer's More menu too: the bar button is hidden when a narrow window leaves it no room."""
+    # The shortcut is shown after a tab, not registered again: Tools > 🤖 AI sidebar already owns it.
+    action = menu.addAction(f"Explain in AI sidebar\t{_shortcut()}")
+    action.triggered.connect(lambda: send_card())
 
 
 def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tuple[bool, Any]:
@@ -1386,5 +1423,7 @@ def init() -> None:
     add_signpost()
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.webview_will_set_content.append(_bottom_bar_button)
+    if _more_menu_item not in gui_hooks.reviewer_will_show_context_menu._hooks:
+        gui_hooks.reviewer_will_show_context_menu.append(_more_menu_item)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)
     gui_hooks.reviewer_did_show_question.append(_remember_front)
