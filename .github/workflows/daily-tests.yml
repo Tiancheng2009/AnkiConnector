@@ -201,7 +201,8 @@ jobs:
                       test_anking_scope:anking_scope \
                       test_anking_pdf:anking_pdf test_anking_pdf_e2e:anking_pdf \
                       test_sapbert_split:sapbert_server/app:usable_cpus \
-                      test_sapbert_busy:sapbert_server/app:BUSY_SHARE test_sapbert_busy:sapbert_client:SapbertBusy; do
+                      test_sapbert_busy:sapbert_server/app:BUSY_SHARE test_sapbert_busy:sapbert_client:SapbertBusy \
+                      test_sapbert_local_check:scripts/sapbert_local_check; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue
             [ -z "$symbol" ] || grep -qw -- "$symbol" "$module.py" || continue

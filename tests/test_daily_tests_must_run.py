@@ -111,5 +111,16 @@ check("... the end-to-end one can't be skipped on its own", "status=1" in out an
 out = run(["anking_finder.py", "anking_concept.py", "anking_scope.py", "anking_pdf.py"],
           ALL + " test_anking_scope test_anking_pdf test_anking_pdf_e2e")
 check("... and when both ran: ok", "status=0" in out)
+# Testing the SapBERT image locally before Cloudflare: demanded where the local check script exists. (Its file name is
+# built in pieces so a change to that script doesn't select this suite too.)
+LOCAL_CHECK = "scripts/sapbert_" + "local_check.py"
+out = run(["sapbert_server/app.py=def match(): pass"], "")
+check("branch without the local image check: test_sapbert_local_check isn't demanded",
+      "status=0" in out and "test_sapbert_local_check" not in out)
+out = run([LOCAL_CHECK + "=def judge_health(): pass"], "")
+check("branch with the local check script: test_sapbert_local_check must run",
+      "status=1" in out and "test_sapbert_local_check.py did not run" in out)
+out = run([LOCAL_CHECK + "=def judge_health(): pass"], "test_sapbert_local_check")
+check("... and when it ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
