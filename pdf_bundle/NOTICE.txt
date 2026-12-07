@@ -1,0 +1,10 @@
+Third-party files in pdf_bundle/, unchanged from npm (scripts/update_pdf_bundle.py fetches and checks them):
+
+- pdf.min.mjs, pdf.worker.min.mjs: PDF.js (pdfjs-dist 6.5.438, legacy build), Mozilla, Apache License 2.0.
+- tesseract.min.js, worker.min.js: tesseract.js 7.0.0, Apache License 2.0.
+- tesseract-core-simd-lstm.wasm.js, tesseract-core-lstm.wasm.js: tesseract.js-core 7.0.0 (Tesseract OCR compiled to
+  WebAssembly), Apache License 2.0.
+- eng.traineddata.gz: @tesseract.js-data/eng 1.0.0 (4.0.0_best_int), Tesseract's English model, Apache License 2.0
+  (package metadata: MIT).
+
+They run only inside Anki, on this computer (pdf_read.html); nothing is fetched from the internet.

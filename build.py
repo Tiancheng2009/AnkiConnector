@@ -23,11 +23,13 @@ def build_ankiaddon() -> str:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for name in sorted(os.listdir(ADDON)):
             full = os.path.join(ADDON, name)
-            if name not in SKIP and os.path.isfile(full) and not name.endswith((".bak", ".tmp")):
+            if (name not in SKIP and os.path.isfile(full) and not name.endswith((".bak", ".tmp"))
+                    and not name.startswith("test_") and not name.endswith("_test.py") and name != "conftest.py"):
                 z.write(full, name)
         bundle = os.path.join(ADDON, "anking_bundle")  # the AnKing matcher used by anking_finder.py
         for name in sorted(os.listdir(bundle)):
-            if os.path.isfile(os.path.join(bundle, name)) and name.endswith((".py", ".gz", ".txt")):
+            if (os.path.isfile(os.path.join(bundle, name)) and name.endswith((".py", ".gz", ".txt"))
+                    and not name.startswith("test_") and not name.endswith("_test.py") and name != "conftest.py"):
                 z.write(os.path.join(bundle, name), f"anking_bundle/{name}")
         heads = os.path.join(ADDON, "head_gestures_bundle")  # MediaPipe, for head_gestures.py (offline)
         for name in sorted(os.listdir(heads)):

@@ -25,8 +25,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
 ADDON_FILES = ["LICENSE", "LICENSE-AGPL", "README.md", "__init__.py", "appnap.py", "diagnostics.py", "bridge.ps1", "bridge.sh", "config.json", "config.md",
                "manifest.json", "remote.py", "server.py", "setup.py", "tools.py", "anking_finder.py", "anking_scope.py", "anking_concept.py", "anking_embed.py", "anking_feedback.py",
-               "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
-               "sapbert_client.py", "head_gestures.py", "head_gestures.html",
+               "deck_actions.py", "sidebar.py", "sidebar_sites.py", "sidebar_sites.json", "sidebar_paste.js", "card_visible.js", "card_front.py",
+               "sapbert_client.py", "head_gestures.py", "head_gestures.html", "anking_pdf.py", "pdf_read.html",
+               "pdf_bundle/pdf.min.mjs", "pdf_bundle/pdf.worker.min.mjs", "pdf_bundle/tesseract.min.js",
+               "pdf_bundle/worker.min.js", "pdf_bundle/tesseract-core-simd-lstm.wasm.js",
+               "pdf_bundle/tesseract-core-lstm.wasm.js", "pdf_bundle/eng.traineddata.gz", "pdf_bundle/NOTICE.txt",
                "head_gestures_bundle/vision_bundle.mjs", "head_gestures_bundle/vision_wasm_internal.js",
                "head_gestures_bundle/vision_wasm_internal.wasm", "head_gestures_bundle/face_landmarker.task",
                "head_gestures_bundle/NOTICE.txt",
@@ -42,6 +45,9 @@ VERSION_SPOTS = [
     ("bridge.ps1", r'`"name`":`"anki-plus`",`"version`":`"([^`]+)`"'),
 ]
 SEMVER = re.compile(r"\d+\.\d+\.\d+")
+# Development-only files that must never ship to users (tests, fixtures, CI helpers): build() refuses them.
+DEV_ONLY = re.compile(r"(^|/)(tests?|scripts|docs|reports|relay|sapbert_server|try-it|\.github|\.claude)/"
+                      r"|(^|/)(test_[^/]*|[^/]*_test\.py|conftest\.py|pytest\.ini|build\.py)$")
 
 EXT_README = """# anki-plus (Claude desktop extension)
 
@@ -516,12 +522,25 @@ def changelog_section(version: str) -> str:
     return match.group(1).strip()
 
 
+def dev_only_files(names) -> list[str]:
+    """The names that are tests or other development-only files (they would only add bloat for users)."""
+    return [n for n in names if DEV_ONLY.search(n.replace("\\", "/"))]
+
+
 def build(version: str) -> list[str]:
+    bad = dev_only_files(ADDON_FILES)
+    if bad:
+        sys.exit(f"Refusing to ship development-only files in the add-on: {', '.join(bad)}")
     os.makedirs(DIST, exist_ok=True)
     addon = os.path.join(DIST, "ai_assistant_connector.ankiaddon")
     with zipfile.ZipFile(addon, "w", zipfile.ZIP_DEFLATED) as z:
         for name in ADDON_FILES:
             z.write(os.path.join(ROOT, name), name)
+    with zipfile.ZipFile(addon) as z:  # belt and braces: check what actually went in
+        bad = dev_only_files(z.namelist())
+    if bad:
+        os.remove(addon)
+        sys.exit(f"The built add-on contains development-only files: {', '.join(bad)}")
     mcpb = os.path.join(DIST, "anki-plus.mcpb")
     with zipfile.ZipFile(mcpb, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest(version), indent=2, ensure_ascii=False))

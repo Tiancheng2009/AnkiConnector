@@ -611,6 +611,16 @@ def _set_anking_online(online: bool) -> None:
     _anking_action.setToolTip("" if online else "Connect to the internet, then open this menu again.")
 
 
+def _apply_online_check(address: tuple[str, int], online: bool) -> None:
+    """Show a finished check's result, unless the SapBERT setting changed while it ran (then it's stale: a check of
+    an address no longer used, e.g. SapBERT was switched off, must not grey the item out)."""
+    current = _sapbert_address()
+    if current is None:
+        _set_anking_online(True)
+    elif current == address:
+        _set_anking_online(online)
+
+
 def check_online() -> None:
     """Update the Find matching AnKing cards menu item to whether SapBERT can be reached (in the background)."""
     global _online_check
@@ -623,7 +633,7 @@ def check_online() -> None:
 
     def work() -> None:
         online = _can_reach(address)
-        mw.taskman.run_on_main(lambda: _set_anking_online(online))
+        mw.taskman.run_on_main(lambda: _apply_online_check(address, online))
 
     _online_check = threading.Thread(target=work, name="aiconnector-online-check", daemon=True)
     _online_check.start()

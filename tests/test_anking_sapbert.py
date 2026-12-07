@@ -5,9 +5,11 @@ collection, against a SapBERT service on this computer that holds an AnKing inde
   (whole-AnKing search) and shows its matches and scores, so Move to subdeck works on them.
 - The service's MedCPT cross-encoder reads each card with its top matches; the window keeps matches by match chance.
 - Two cutoffs, in the folded-away Advanced section: matches are kept from a match chance of 0.15; matches already in
-  another subdeck are shown too, and start ticked to move from 0.50. Changing them updates the results without asking SapBERT again, and each
+  another subdeck are shown too (from 0.50 when that is lower); nothing starts selected to move. Changing them updates the results without asking SapBERT again, and each
   window opening starts at the defaults again.
 - The tag search: an AnKing note the service's index doesn't hold is still found under its matches' AnKing tag.
+- The cloud busy (80% of its capacity, sapbert_server/app.py Load): the busy banner, no matching request and no
+  offline fallback; Find matches works again once the others are done. Every request of a run carries one job id.
 - Service down: says so and matches offline instead.
 - No sapbert_url: offline as before.
 - The collection isn't changed by finding matches.
@@ -92,7 +94,12 @@ def cross(pairs):  # stand-in for the MedCPT cross-encoder: shared words, on Med
 ids = list(anking_text)
 index = service.AnkingIndex(np.array(ids), embed([service.clean(anking_text[i]) for i in ids]), "test index")
 requests_seen = []
-Base = service.make_handler(embed, "k3y", index, cross)
+# The service's load (the "cloud is busy" check): memory never makes it busy here, and the jobs it counts are recorded.
+svc_load = service.Load(memory_limit_mb=1, memory=lambda: 0)
+jobs_started = []
+_start = svc_load.start
+svc_load.start = lambda job: (jobs_started.append(job), _start(job))[1]
+Base = service.make_handler(embed, "k3y", index, cross, load=svc_load)
 class Watching(Base):
     def do_POST(self):
         requests_seen.append(self.path); super().do_POST()
@@ -208,9 +215,11 @@ check("image occlusion ids aren't shown as card text",
       af.plain("804ebe4b7bdc446089cd6ca5c1e1e32b-ao-1 Lymph Node - Paracortex") == "Lymph Node - Paracortex")
 check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
 check("the headline says which cutoffs are in use, and the matches were checked with MedCPT",
-      "Match chance 0.15+ (0.50+ if already in another subdeck)." in seen["headline"]
+      "Match chance 0.15+." in seen["headline"] and "if already in another subdeck" not in seen["headline"]
       and "Not checked with MedCPT" not in seen["headline"])
 check("Find matches asked the reranker too", requests_seen.count("/match") >= 2)
+check("every request of that Find matches carried one job id (the service counts runs, not requests)",
+      len(jobs_started) >= 2 and len(set(jobs_started)) == 1 and isinstance(jobs_started[0], str))
 rows = seen["rows"]
 check("digoxin card: its two AnKing cards, one per row, each with a match chance",
       {r[1] for r in rows[:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])} and all(float(r[2]) >= 0.15 for r in rows[:2]))
@@ -225,7 +234,7 @@ check("one card, many AnKing cards: Move to subdeck would move both digoxin AnKi
 check("Move to subdeck is ready", seen["move"])
 check("finding matches didn't change the collection", snapshot() == before)
 
-print("== matches already in another subdeck: always shown, ticked to move from the subdeck cutoff")
+print("== matches already in another subdeck: always shown; only the matches clicked (selected) move")
 renal = col.decks.id("AnKing Step Deck::Renal")
 lithium_cards = list(col.get_note(lithium_true).card_ids())
 col.set_deck(lithium_cards, renal)    # moved there earlier, for another deck of yours
@@ -236,67 +245,70 @@ def in_subdeck(p, seen):
     find(p)
     t = p["table"]
     texts = lambda: [t.item(r, 1).text() for r in range(t.rowCount())]
-    def lithium_box():
-        row = next((r for r in range(t.rowCount()) if t.item(r, 1).text() == af.plain(anking_text[lithium_true])), None)
-        return row, (t.item(row, len(af.COLUMNS)) if row is not None else None)
+    in_deck = {af.plain(tx) for tx in anking_text.values()}
+    lithium_text = af.plain(anking_text[lithium_true])
+    def click(text):
+        """Click the first row showing this AnKing note (once: a second click would unselect it)."""
+        r = next(r for r in range(t.rowCount()) if t.item(r, 1).text() == text)
+        t.cellClicked.emit(r, 1); app.processEvents()
     def moved_now():
-        ticked_moves.clear(); to_move.clear()
+        ticked_moves.clear(); plans_seen.clear()
         p["buttons"]["Move to subdeck"].click(); app.processEvents()
         return ({c for e in (ticked_moves[-1] if ticked_moves else []) for c in e["cards"]},
-                set(to_move[-1]) if to_move else set())
+                {c for cs in plans_seen[-1]["move"].values() for c in cs} if plans_seen else set())
     seen["strict"] = texts()
-    row, box = lithium_box()
-    seen["strict_box"] = box is not None and bool(box.flags() & Qt.ItemFlag.ItemIsUserCheckable) \
-        and box.checkState() == Qt.CheckState.Unchecked
     seen["strict_moved"] = moved_now()
     n = len(requests_seen)
     p["sub"].setValue(0.5); app.processEvents()
     seen["requests"] = len(requests_seen) - n
-    row, box = lithium_box()
-    seen["ticked"] = box is not None and box.checkState() == Qt.CheckState.Checked
-    in_deck = {af.plain(tx) for tx in anking_text.values()}
-    others = [t.item(r, len(af.COLUMNS)) for r in range(t.rowCount()) if r != row and t.item(r, 1).text() in in_deck]
-    seen["others_box"] = bool(others) and all(b.flags() & Qt.ItemFlag.ItemIsUserCheckable
-                                              and b.checkState() == Qt.CheckState.Checked for b in others)
-    # The counts at the top follow the boxes: untick the lithium match, then tick it again.
+    seen["after_cutoff"] = texts()
     import re as _re
     counts = lambda: tuple(map(int, _re.search(r"(\d+)/(\d+) notes matched (\d+) AnKing", p["headline"]()).groups()))
-    seen["counts_ticked"] = counts()
-    box.setCheckState(Qt.CheckState.Unchecked); app.processEvents()
-    seen["counts_unticked"] = counts()
-    box.setCheckState(Qt.CheckState.Checked); app.processEvents()
-    seen["counts_reticked"] = counts()
-    seen["ticked_moved"], seen["master_moved"] = moved_now()
-    # Untick a master-deck match: its cards stay out of the move.
-    other_rows = [r for r in range(t.rowCount()) if r != row and t.item(r, len(af.COLUMNS)).flags() & Qt.ItemFlag.ItemIsUserCheckable]
-    seen["unticked_text"] = t.item(other_rows[0], 1).text()
-    t.item(other_rows[0], len(af.COLUMNS)).setCheckState(Qt.CheckState.Unchecked); app.processEvents()
-    plans_seen.clear()
-    p["buttons"]["Move to subdeck"].click(); app.processEvents()
-    seen["after_untick"] = {c for cs in plans_seen[-1]["move"].values() for c in cs} if plans_seen else None
+    picked = lambda: tuple(map(int, _re.search(r"Selected to move: (\d+) of (\d+)", p["headline"]()).groups()))
+    seen["counts_start"], seen["picked_start"] = counts(), picked()
+    seen["nothing_moved"] = moved_now()
+    seen["nothing_headline"] = p["headline"]()
+    move = p["buttons"]["Move to subdeck"]
+    seen["move_after_nothing"] = move.isEnabled()
+    click(lithium_text)
+    seen["move_after_select"] = move.isEnabled()
+    p["sub"].setValue(0.51); app.processEvents()   # a redraw turns Move to subdeck back on (and keeps the selection)
+    seen["counts_lithium"], seen["picked_lithium"] = counts(), picked()
+    others = sorted({tx for tx in texts() if tx in in_deck and tx != lithium_text})
+    for tx in others:
+        click(tx)
+    seen["picked_all"] = picked()
+    seen["ticked_moved"], seen["all_moved"] = moved_now()
+    # Unselect a master-deck match: its cards stay out of the move; select it again and they're back.
+    seen["unticked_text"] = others[0]
+    click(others[0])
+    seen["after_untick"] = moved_now()[1]
     seen["unticked_cards"] = set(col.get_note(next(n for n, tx in anking_text.items()
                                                     if af.plain(tx) == seen["unticked_text"])).card_ids())
-    plans_seen.clear()
-    t.item(other_rows[0], len(af.COLUMNS)).setCheckState(Qt.CheckState.Checked); app.processEvents()
-    p["buttons"]["Move to subdeck"].click(); app.processEvents()
-    seen["after_retick"] = {c for cs in plans_seen[-1]["move"].values() for c in cs} if plans_seen else None
+    click(others[0])
+    seen["after_retick"] = moved_now()[1]
 seen = open_window(in_subdeck)
-check("unticking a match's box updates the counts at the top at once (one AnKing note and its only card of yours fewer)",
-      seen["counts_unticked"][0] == seen["counts_ticked"][0] - 1 and seen["counts_unticked"][2] == seen["counts_ticked"][2] - 1
-      and seen["counts_unticked"][1] == seen["counts_ticked"][1])
-check("... and ticking it again puts them back", seen["counts_reticked"] == seen["counts_ticked"])
 check("reopening the window starts at the default cutoffs again", seen["reopened"] == (0.15, 0.50))
-check("below the subdeck cutoff, a match already in another subdeck is still shown, with its box unticked",
-      af.plain(anking_text[lithium_true]) in seen["strict"] and seen["strict_box"])
-check("... and Move to subdeck leaves it where it is", seen["strict_moved"][0] == set()
-      and not set(lithium_cards) & seen["strict_moved"][1])
-check("at or above the subdeck cutoff it starts ticked (no new request to SapBERT); master-deck matches have a ticked box too",
-      seen["ticked"] and seen["others_box"] and seen["requests"] == 0)
-check("unticking a master-deck match keeps its cards out of Move to subdeck",
-      seen["after_untick"] is not None and seen["unticked_cards"]
-      and not seen["unticked_cards"] & seen["after_untick"] and seen["unticked_cards"] <= seen["after_retick"])
-check("Move to subdeck takes the ticked match along with the master-deck ones",
-      seen["ticked_moved"] == set(lithium_cards) and {digoxin_true, digoxin_also} <= seen["master_moved"])
+check("a match already in another subdeck is shown even with the subdeck cutoff at 0.99 (it only shows more when lower)",
+      af.plain(anking_text[lithium_true]) in seen["strict"])
+check("nothing starts selected: Move to subdeck hands no selected match over and plans to move nothing",
+      seen["strict_moved"] == (set(), set()))
+check("changing the subdeck cutoff selects nothing either (and doesn't ask SapBERT again)",
+      seen["nothing_moved"] == (set(), set()) and seen["requests"] == 0
+      and af.plain(anking_text[lithium_true]) in seen["after_cutoff"])
+check("Move to subdeck with nothing selected: Nothing to move, and the button turns off",
+      "Nothing to move." in seen["nothing_headline"] and seen["move_after_nothing"] is False)
+check("... selecting a match afterwards turns Move to subdeck back on", seen["move_after_select"] is True)
+check("the match counts at the top don't depend on the selection; the Selected to move line does",
+      seen["counts_lithium"] == seen["counts_start"] and seen["picked_start"][0] == 0
+      and seen["picked_lithium"] == (1, seen["picked_start"][1]))
+check("selecting every match counts them all", seen["picked_all"][0] == seen["picked_all"][1] >= 3)
+check("Move to subdeck takes the selected subdeck match along with the selected master-deck ones",
+      seen["ticked_moved"] == set(lithium_cards) and set(lithium_cards) <= seen["all_moved"]
+      and {c for n in (digoxin_true, digoxin_also) for c in col.get_note(n).card_ids()} <= seen["all_moved"])
+check("unselecting a master-deck match keeps its cards out of Move to subdeck; selecting it again puts them back",
+      seen["unticked_cards"] and not seen["unticked_cards"] & seen["after_untick"]
+      and seen["unticked_cards"] <= seen["after_retick"])
 col.set_deck(lithium_cards, ak)
 before = snapshot()
 
@@ -338,6 +350,42 @@ col.remove_notes([missed.id])
 for nid in (digoxin_true, digoxin_also):
     n = col.get_note(nid); n.tags = []; col.update_note(n)
 before = snapshot()
+
+print("== the cloud is busy (80% of its capacity): says so and stops, no offline fallback")
+busy_jobs = [f"job:someone-{i}" for i in range(svc_load.busy_at)]   # other people matching right now
+for j in busy_jobs:
+    svc_load.jobs[j] = svc_load.clock()
+def busy(p, seen):
+    seen["banner_before"] = p["banner"]()
+    n, started = len(requests_seen), len(jobs_started)
+    b = p["buttons"]["Find matches"]
+    b.click()
+    pump(lambda: b.isEnabled() and "busy" in p["banner"]().lower(), 30)
+    seen["banner"] = p["banner"]()
+    seen["headline"] = p["headline"]()
+    seen["requests"] = len(requests_seen) - n
+    seen["jobs"] = len(jobs_started) - started
+    seen["rows"] = p["table"].rowCount()
+    seen["enabled"] = b.isEnabled()
+    seen["move"] = p["buttons"]["Move to subdeck"].isEnabled()
+    for j in busy_jobs:                 # the others finish: the next Find matches works again
+        svc_load.jobs.pop(j, None)
+    find(p)
+    seen["banner_after"] = p["banner"]()
+    seen["rows_after"] = p["table"].rowCount()
+seen = open_window(busy)
+check("the busy banner: the cloud is busy, try again in a few minutes",
+      seen["banner"] == af.banner("busy")[0] and "busy" in seen["banner"] and "try again" in seen["banner"])
+check("the headline says to click Find matches again in a few minutes",
+      "The cloud is busy right now. Click Find matches again in a few minutes." in seen["headline"])
+check("only the 'are you busy?' question was sent: no matching request, no job counted",
+      seen["requests"] == 1 and seen["jobs"] == 0)
+check("no offline matches instead (it stops), Find matches is clickable again, nothing to move",
+      seen["rows"] == 0 and "cards offline" not in seen["headline"] and "Matching service unavailable" not in seen["headline"]
+      and "Couldn't reach" not in seen["banner"] and seen["enabled"] and not seen["move"])
+check("once the others are done, Find matches works again: Online, with results",
+      seen["banner_after"].startswith("<b>Online") and seen["rows_after"] >= len(cards))
+check("the busy check didn't change the collection", snapshot() == before)
 
 print("== service down: offline, and says why")
 srv.shutdown(); srv.server_close()
