@@ -140,5 +140,12 @@ check("package.py with the dev-only guard: test_release_no_tests must run",
       "status=1" in out and "test_release_no_tests" in out)
 out = run(["scripts/package.py=def dev_only_files(names): pass"], "test_release_no_tests")
 check("... and when it ran: ok", "status=0" in out)
+out = run(["sidebar.py=def send_card(): pass"], "")
+check("sidebar without the More-menu / fitted Explain button: its suites aren't demanded", "status=0" in out)
+out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar")
+check("sidebar with them: test_sidebar and test_real_anki must run",
+      "status=1" in out and "test_real_anki" in out)
+out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
+check("... and when both ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

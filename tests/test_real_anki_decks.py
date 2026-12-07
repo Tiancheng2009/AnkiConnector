@@ -42,25 +42,32 @@ pm.save()
 """
 THEMES = ('light', 'dark')
 for THEME in THEMES:
-    base, outdir = os.path.join(work, "base-" + THEME), os.path.join(work, "out-" + THEME)
-    os.makedirs(os.path.join(base, "addons21", "claude_anki_mcp")); os.makedirs(outdir)
-    with zipfile.ZipFile(package) as z:
-        z.extractall(os.path.join(base, "addons21", "claude_anki_mcp"))
-    shutil.copytree(os.path.join(ROOT, "tests", "real_anki_driver"), os.path.join(base, "addons21", "zz_driver"))
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", DRIVER_OUT=outdir, DRIVER_DECK="", DRIVER_MODE="decks", DRIVER_WIDTH="0", DRIVER_THEME=THEME)
-    env.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
-    subprocess.run([sys.executable, "-c", PREP, base, THEME], env=env, capture_output=True, timeout=120)
-    try:
-        r = subprocess.run([sys.executable, "-c", "import aqt, sys; sys.argv = ['anki', '-b', sys.argv[1], '-p', 'Tester']; "
-                            "aqt.run()", base], env=env, capture_output=True, text=True, timeout=300)
-        log = r.stdout + r.stderr
-    except subprocess.TimeoutExpired as e:
-        log = f"timed out: {e}"
-    try:
-        raw = json.load(open(os.path.join(outdir, "results.json")))
-    except (OSError, ValueError):
-        raw = []
-        print(log[-3000:])
+    # Anki is started a second time, in a fresh folder, only if the first one recorded nothing at all: on 2026-12-06
+    # macOS Anki quit during startup ("Context lost" from the GPU) before the driver began, while the same suite passed
+    # on that runner an hour earlier. A run that recorded anything is judged as it is, so a real failure isn't retried away.
+    for attempt in (1, 2):
+        base, outdir = os.path.join(work, f"base-{THEME}-{attempt}"), os.path.join(work, f"out-{THEME}-{attempt}")
+        os.makedirs(os.path.join(base, "addons21", "claude_anki_mcp")); os.makedirs(outdir)
+        with zipfile.ZipFile(package) as z:
+            z.extractall(os.path.join(base, "addons21", "claude_anki_mcp"))
+        shutil.copytree(os.path.join(ROOT, "tests", "real_anki_driver"), os.path.join(base, "addons21", "zz_driver"))
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", DRIVER_OUT=outdir, DRIVER_DECK="", DRIVER_MODE="decks", DRIVER_WIDTH="0", DRIVER_THEME=THEME)
+        env.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+        subprocess.run([sys.executable, "-c", PREP, base, THEME], env=env, capture_output=True, timeout=120)
+        try:
+            r = subprocess.run([sys.executable, "-c", "import aqt, sys; sys.argv = ['anki', '-b', sys.argv[1], '-p', 'Tester']; "
+                                "aqt.run()", base], env=env, capture_output=True, text=True, timeout=300)
+            log = r.stdout + r.stderr
+        except subprocess.TimeoutExpired as e:
+            log = f"timed out: {e}"
+        try:
+            raw = json.load(open(os.path.join(outdir, "results.json")))
+        except (OSError, ValueError):
+            raw = []
+            print(log[-3000:])
+        if raw or attempt == 2:
+            break
+        print(f"[{THEME}] Anki recorded nothing (it quit before the scenario finished): starting it once more, fresh")
     S = {r["step"]: r for r in raw}
     check(f"[{THEME}] Anki ran the whole scenario", "deleted deck" in S and "CRASH" not in S, (S.get("CRASH"), log[-1500:]))
     check("the add-on loaded without errors", "Traceback" not in log and "could not" not in log.lower(), log[-1500:])
