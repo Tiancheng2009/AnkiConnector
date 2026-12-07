@@ -1322,7 +1322,7 @@ BUTTON_JS = """
                Math.abs(el.getBoundingClientRect().top - er.top) < er.height;
       });
       var others = row.filter(function (el) {
-        return !/ease|\bans|flip|more/i.test((el.getAttribute("onclick") || "") + el.id);
+        return !/ease|\\bans|flip|more/i.test((el.getAttribute("onclick") || "") + el.id);
       });
       b.textContent = FULL;
       b.style.minWidth = "";

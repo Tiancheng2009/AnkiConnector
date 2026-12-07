@@ -164,6 +164,10 @@ for width, which in ((667, "small"), (1280, "full")):
 # At a fixed window width each: on GitHub's runner Anki's default window was narrow enough (2026-12-06) that, beside
 # AnkiHub's button, Explain rightly shortened to "AI", and checks that looked for the word "Explain" failed. Our button
 # is found by its id, whichever label it shows.
+# 640px with AnkiHub's button leaves room for "AI" but not "Explain". With the fonts on GitHub's runner (DejaVu Sans)
+# the full label would have touched Show Answer, and Explain stepped right past Show Answer as if it were another
+# add-on's button, then hid for lack of room: the answer-button test in the page read /\x08ans/ (a Python "\b"),
+# so it never matched Show Answer.
 for width, label in ((1280, "Explain"), (640, "AI")):
     print(f"\nanother add-on's button beside Edit (AnkiHub's View on AnkiHub), window {width}px wide, in real Anki")
     steps_o, raw_o, log_o = run_anki("overlap", width)

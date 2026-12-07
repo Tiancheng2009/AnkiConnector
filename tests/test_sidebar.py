@@ -231,6 +231,20 @@ sidebar._bottom_bar_button(content, ReviewerBottomBar(fake_reviewer))
 other = types.SimpleNamespace(body="x")
 sidebar._bottom_bar_button(other, object())
 check("only the reviewer's bottom bar gets the button", other.body == "x")
+# BUTTON_JS is a plain (non-raw) Python string: a JS "\b" written with one backslash became a backspace (\x08), so
+# the answer-button exclusion never matched Show Answer and Explain hid itself beside AnkiHub's button.
+import re as _re
+_page_js = sidebar.BUTTON_JS % {"title": json.dumps("t"), "cmd": json.dumps(sidebar.PYCMD)}
+_ctrl = sorted({hex(ord(c)) for c in _page_js if ord(c) < 32 and c not in "\n\r\t"})
+check("the button script the page receives has no control characters (a lost \\b becomes \\x08)", not _ctrl, _ctrl)
+_m = _re.search(r"!/((?:[^/\\\n]|\\.)*)/i\.test\(", _page_js)
+check("the button script has the answer-button regex", _m is not None)
+if _m:
+    _ans = _re.compile(_m.group(1), _re.I)
+    check("the answer-button regex catches Show Answer and the ease buttons",
+          bool(_ans.search("pycmd('ans');ansbut")) and bool(_ans.search("pycmd('ease1')")), _m.group(1))
+    check("but not AnkiHub's or another add-on's button",
+          not _ans.search("pycmd('ankihub')") and not _ans.search("pycmd('other_addon');myaddon-btn"), _m.group(1))
 def bottom_layout(html):
     """Where Anki's own bottom-bar pieces sit (the left cell, the answer buttons, the right cell)."""
     view = QWebEngineView()

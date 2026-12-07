@@ -301,7 +301,9 @@ def overlap_check():
              "top: Math.round(r.top), b: Math.round(r.bottom)}; }); const hits = []; "
              "for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) { "
              "const a = bs[i], c = bs[j]; if (a.l < c.r && c.l < a.r && a.top < c.b && c.top < a.b) "
-             "hits.push([a.t, c.t]); } return {buttons: bs, overlaps: hits}; })()")
+             "hits.push([a.t, c.t]); } const ours = document.getElementById('aic-search-card'); "
+             "return {buttons: bs, overlaps: hits, width: innerWidth, fit: ours && ours.dataset.fit, "
+             "visibility: ours && getComputedStyle(ours).visibility}; })()")
     before = yield ("js", mw.reviewer.bottom.web, probe)
     results.append({"step": "no other add-on button", "result": before})
     # Late, the way an add-on that adds its button after the bar has loaded does.
