@@ -502,14 +502,21 @@ check("user's clipboard put back", QApplication.clipboard().text() == "the user'
       QApplication.clipboard().text())
 
 print("explain: afterwards the review screen keeps the keyboard, and the next key or click there closes the panel")
-from aqt.qt import QEvent, QKeyEvent, QMouseEvent, QPoint, QPointF
+from aqt.qt import QEvent, QKeyEvent, QKeySequence, QMouseEvent, QPoint, QPointF, QShortcut
 def focus_in_reviewer():
     f = QApplication.focusWidget()
     return f is not None and (f is reviewer_web or reviewer_web.isAncestorOf(f))
+from PyQt6.QtTest import QTest
+# Anki binds its review keys as shortcuts on the main window, so a real key press of one of them runs the shortcut
+# and never arrives as a KeyPress. Do the same here, and press keys the way the OS does (through the window), so
+# the shortcut path is tested, not just plain key presses. A phone remote sends these same keys.
+review_keys = []
+for _k in ("Space", "1", "2", "3", "4"):
+    QShortcut(QKeySequence(_k), mw, activated=lambda k=_k: review_keys.append(k))
 def press_key(key=Qt.Key.Key_Space, text=" ", mods=Qt.KeyboardModifier.NoModifier):
-    target = QApplication.focusWidget() or mw
-    for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
-        QApplication.sendEvent(target, QKeyEvent(kind, key, mods, text))
+    w = QApplication.focusWidget()
+    QTest.keyClick((w.window() if w else mw).windowHandle(), key, mods)
+    app.processEvents()
 def click(widget, pos=None):
     pos = QPointF(pos or QPoint(5, 5))
     for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
@@ -543,12 +550,22 @@ pump(0.5)
 check("typing in the chat box doesn't close the panel", dock.isVisible())
 js("(function(){var b=document.getElementById('prompt-textarea'); b.innerHTML=''; b.blur(); return 1})()")
 reviewer_web.setFocus(); pump(0.2)
+review_keys.clear()
 press_key()
 wait_until(lambda: not dock.isVisible(), 3)
 check("the next key on the review screen closes the panel", not dock.isVisible())
 check("and the review screen still has the keyboard", focus_in_reviewer(), QApplication.focusWidget())
+check("Space still did its job (Anki's show-answer shortcut ran)", review_keys == ["Space"], review_keys)
+# A phone remote types Space, 1, 2, 3, 4 into Anki: each is an Anki shortcut, so no plain key press ever arrives.
+for _key, _name in ((Qt.Key.Key_1, "1"), (Qt.Key.Key_2, "2"), (Qt.Key.Key_3, "3"), (Qt.Key.Key_4, "4")):
+    search(); mw.activateWindow(); reviewer_web.setFocus(); pump(0.2)
+    review_keys.clear()
+    press_key(_key, _name)
+    wait_until(lambda: not dock.isVisible(), 3)
+    check(f"answer key {_name} (as a remote sends it) closes the panel and still answers",
+          not dock.isVisible() and review_keys == [_name], (dock.isVisible(), review_keys))
 search()
-check("Explain opens the panel again", dock.isVisible() and len(js("window.sent")) == 2, js("window.sent"))
+check("Explain opens the panel again", dock.isVisible() and len(js("window.sent")) == 6, js("window.sent"))
 click(view_target(reviewer_web))
 wait_until(lambda: not dock.isVisible(), 3)
 check("a click on the review screen closes the panel too", not dock.isVisible())

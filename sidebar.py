@@ -901,7 +901,9 @@ class _FocusKeeper(QObject):
         try:
             if self.armed and _dock is not None and _dock.isVisible():
                 kind = event.type()
-                if kind == QEvent.Type.KeyPress:
+                # Anki's review keys (Space, 1-4, ...) are shortcuts: Qt asks first (ShortcutOverride), runs the
+                # shortcut and never sends a KeyPress. Keys from a phone remote are the same keys.
+                if kind in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
                     self._key(event)
                 elif kind == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget):
                     self._click(obj)
