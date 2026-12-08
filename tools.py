@@ -1394,8 +1394,9 @@ def filtered_deck(col, a):
         raise ToolError(f"\"{col.decks.name(existing)}\" is a normal deck (deck names ignore case), not a filtered "
                         "deck. Pick another name for the filtered deck.")
     terms = []
-    for s, lim, order in ((a["search"], a.get("limit"), a.get("order")), (a.get("search2"), a.get("limit2"), a.get("order2"))):
-        if s:
+    for i, (s, lim, order) in enumerate(((a["search"], a.get("limit"), a.get("order")),
+                                         (a.get("search2"), a.get("limit2"), a.get("order2")))):
+        if s or (i == 0 and s == ""):   # search "" is the whole collection (as " " and Anki's window), not "no match"
             lim, order = int(lim or 100), int(1 if order is None else order)
             # Anki would store an unknown order (99, -1) as is, or fail with a raw SQL error (9).
             if not 0 <= order <= 8:

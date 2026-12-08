@@ -220,6 +220,10 @@ _r8 = check("filtered_deck order 8 (relative overdueness, as described) works", 
 check("... stored as Anki's relative overdueness (Anki's own 8 is FSRS retrievability: a raw SQL error that wiped Undo)", lambda: col.sched.get_or_create_filtered_deck(_r8["deck_id"]).config.search_terms[0].order == 10 or 1/0)
 if _r8:
     call("undo", {})   # take the cards back home for the checks below
+_rall = check("filtered_deck with search \"\" (the whole collection, like \" \") works, not 'No cards matched'", lambda: call("filtered_deck", {"name": "Everything", "search": "", "limit": 2}))
+check("... and holds 2 cards", lambda: _rall["cards"] == 2 or 1/0)
+if _rall:
+    call("undo", {})   # take the cards back home for the checks below
 _fd = call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["deck_id"]
 check("updating a filtered deck with the cards it already holds still works", lambda: call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["cards"] > 0 or 1/0)
 _r = call("add_notes", {"notes": [{"deck": 'Inbox "*"', "fields": {"Front": "posted to a filtered deck"}}]})
