@@ -102,6 +102,31 @@ tools.ask_change = ask
 
 print("== the app's name comes from its sign-in")
 check("local connections are named as such", server.handle.__defaults__ == ("An app on this computer",))
+
+print("== awkward names in the prompt's card counts")
+for d in ('Hall "quoted"', "Hall\\back", "A_B", "AxB", "Lab*", "Labrador"):
+    note(f"in {d}", d)
+for d in ('Hall "quoted"', "Hall\\back", "A_B", "Lab*"):
+    answers.append(False)
+    r = call_as("Claude", "delete_decks", {"decks": [d]})
+    check(f"deck named {d!r}: asks, saying 1 card (no search crash, no AxB/Labrador cards counted)",
+          "said no" in result_text(r) and asked[-1]["title"] == "delete 1 deck and the 1 card in them"
+          and d in asked[-1]["details"])
+answers.append(True)
+r = call_as("Claude", "delete_decks", {"decks": ['Hall "quoted"']})
+check("Allow: a deck with quotes in its name can be deleted", not r["result"]["isError"]
+      and not col.decks.id_for_name('Hall "quoted"'))
+for ntn, tn in (("T_1", "C_1"), ("TX1", "CX1")):
+    m = col.models.new(ntn); col.models.add_field(m, col.models.new_field("F"))
+    for t in (tn, "Other"):
+        tt = col.models.new_template(t); tt["qfmt"] = "{{F}}" + t; tt["afmt"] = "a"; col.models.add_template(m, tt)
+    col.models.add(m)
+    for i in range(2):
+        x = col.new_note(col.models.by_name(ntn)); x["F"] = f"v{i}"; col.add_note(x, 1)
+answers.append(False)
+r = call_as("Claude", "update_note_type", {"name": "T_1", "remove_templates": ["C_1"], "confirm_full_sync": True})
+check("removing card type C_1 of T_1 counts only its 2 cards (not TX1's CX1 cards too)",
+      "deleting 2 cards" in asked[-1]["details"])
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

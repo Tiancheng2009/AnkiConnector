@@ -247,8 +247,11 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
                 (f"From: {where}\n" if where else "") + ("Including:\n" + "\n".join(examples) if examples else "")
                 + ("\n…" if len(nids) > 3 else ""), True)
     if name == "delete_decks":
+        from anki.collection import SearchNode
         names = [col.decks.name(_deck_id(col, d)) for d in a.get("decks") or []]
-        cards = len(col.find_cards(" or ".join(f'"deck:{n}"' for n in names))) if names else 0
+        # SearchNode escapes the names: a raw "deck:Hall \"x\"" crashed, and "A_B" also counted deck AxB's cards.
+        cards = len(col.find_cards(col.build_search_string(*(SearchNode(deck=n) for n in names), joiner="OR"))) \
+            if names else 0
         return (f"delete {_plural(len(names), 'deck')} and the {_plural(cards, 'card')} in them",
                 "Decks (with their subdecks): " + ", ".join(names), True)
     if name == "delete_note_type":
@@ -281,7 +284,10 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
             changes.append(("edit" if _template(nt, tname) else "add") + f" the card type \"{tname}\"")
         removed = a.get("remove_templates") or []
         if removed:
-            cards = sum(len(col.find_cards(f'"note:{nt["name"]}" "card:{r}"')) for r in removed)
+            # Counted by note type id and template position: a "note:T_1 card:C_1" search also matched TX1's CX1.
+            ords = {t["ord"] for t in (_template(nt, r) for r in removed) if t}
+            cards = col.db.scalar(f"select count() from cards c join notes n on c.nid = n.id where n.mid = ? and c.ord in "
+                                  f"({','.join(str(int(o)) for o in ords) or '-1'})", nt["id"])
             changes.append(f"remove the card type(s) {', '.join(removed)}, deleting {_plural(cards, 'card')}")
         if a.get("sort_field"):
             changes.append(f"sort by \"{a['sort_field']}\"")
