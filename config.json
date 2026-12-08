@@ -33,5 +33,6 @@
         "right": "easy"
     },
     "head_gestures_turn_size": 4,
-    "head_gestures_nod_size": 4
+    "head_gestures_nod_size": 4,
+    "head_gestures_follow_face": true
 }

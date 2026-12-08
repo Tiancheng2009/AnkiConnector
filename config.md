@@ -113,3 +113,6 @@ right are your own) does on the question and on the answer. Any of: `none`, `sho
 window's ring's width) and nods (its height), each a tick from `1` (smallest ring: small movements count) to `7`
 (biggest: only big ones). Default `4`. **Head gesture settings...** sets them by dragging the ring or with the
 sliders. An older `head_gestures_sensitivity` (`"less"`, `"regular"`, `"more"`) is read as 6, 4 or 2 until you save.
+
+**head_gestures_follow_face** – `true` (default): the camera window's ring moves, slowly, to where your face is in
+the picture, so you don't have to sit in the middle of it. `false`: the ring stays in the middle.
