@@ -1087,7 +1087,7 @@ def show_settings() -> None:
     dialog = QDialog(mw)
     dialog.setWindowTitle("AI sidebar settings")
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel("Which AI should the sidebar use?"))
+    layout.addWidget(QLabel("AI to use:"))
     choice = QComboBox(dialog)
     for key, site in sidebar_sites.SITES.items():
         choice.addItem(site["name"], key)
@@ -1115,8 +1115,7 @@ def show_settings() -> None:
         typed[current["key"]] = project.text().strip()
         key = current["key"] = choice.currentData()
         what, example = examples[key]
-        project_label.setText(f"Your lecture PDFs (optional): upload them to {what}, then paste its address here. "
-                              "Explain will open it, so answers can use your lectures.")
+        project_label.setText(f"Lecture PDFs (optional): address of {what} holding them.")
         project.setPlaceholderText(example)
         project.setText(typed.get(key, ""))
         project_error.hide()
@@ -1124,29 +1123,27 @@ def show_settings() -> None:
     show_project()
     choice.currentIndexChanged.connect(show_project)
 
-    auto = QCheckBox("Also open the sidebar whenever I start reviewing", dialog)
+    auto = QCheckBox("Open when I start reviewing", dialog)
     auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
     layout.addWidget(auto)
-    histology = QCheckBox("Histology mode: ask histology questions (what to look for on a slide)", dialog)
-    histology.setToolTip("Off: Explain uses general instructions for any card. On: it asks for the 3 main things to "
-                         "look for on histology images, and tells the AI when a card's deck or tags say histology.")
+    histology = QCheckBox("Histology mode", dialog)
+    histology.setToolTip("Asks what to look for on slides.")
     histology.setChecked(histology_mode())
     layout.addWidget(histology)
-    stay_open = QCheckBox("Keep the sidebar open after Explain (don't close it at the next key or click)", dialog)
-    stay_open.setToolTip("Off: after Explain, the next key or click on the review screen (e.g. Space for the answer, "
-                         "or moving to the next card) closes the sidebar. On: it stays open until you close it.")
+    stay_open = QCheckBox("Keep the sidebar open after Explain", dialog)
+    stay_open.setToolTip("Off: your next key or click closes it.")
     stay_open.setChecked(keep_open())
     layout.addWidget(stay_open)
-    keep = QCheckBox("Keep me signed in after closing Anki", dialog)
-    keep.setToolTip("Off: nothing about your sign-in is saved on this computer, and closing Anki signs you out.")
+    keep = QCheckBox("Stay signed in", dialog)
+    keep.setToolTip("Off: closing Anki signs you out.")
     keep.setChecked(stay_signed_in())
     layout.addWidget(keep)
-    layout.addWidget(QLabel("Your instructions to the AI (edit them to change what Explain asks):"))
+    layout.addWidget(QLabel("Instructions to the AI:"))
     prompt = QPlainTextEdit(prompt_text(), dialog)
     prompt.setMinimumHeight(110)
     layout.addWidget(prompt)
     reset = QPushButton("Reset to default", dialog)
-    reset.setToolTip("Put back the add-on's own instructions (the histology ones when Histology mode is ticked).")
+    reset.setToolTip("Restore the built-in instructions.")
     reset.clicked.connect(lambda: prompt.setPlainText(standard_prompt(histology.isChecked())))
     layout.addWidget(reset)
 
@@ -1185,9 +1182,7 @@ def show_settings() -> None:
 
     if mw.state == "review":
         read_front(got_card)
-    tip = QLabel(f"Explain ({_shortcut()}, or the button at the bottom of the review screen) opens the "
-                 "sidebar and asks the AI about the front of the card you're on. Sign in to the AI inside the "
-                 "sidebar the first time; it remembers you.")
+    tip = QLabel(f"Explain: {_shortcut()} or the Explain button while reviewing.")
     tip.setWordWrap(True)
     layout.addWidget(tip)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
