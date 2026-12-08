@@ -1643,7 +1643,10 @@ def add_tags(col, a):
 @tool("remove_tags", "Remove tags from notes.", {**NOTES, "tags": STRS("Tags to remove.")}, required=("tags",), writes=True)
 def remove_tags(col, a):
     nids = _note_ids(col, a)
-    col.tags.bulk_remove(nids, " ".join(_tag_list(a["tags"])))
+    tags = " ".join(_tag_list(a["tags"])).strip()
+    if not tags:   # Anki would rewrite every note (so they all sync) and remove nothing
+        raise ToolError("Pass at least one tag to remove. Nothing was changed.")
+    col.tags.bulk_remove(nids, tags)
     return {"notes": len(nids)}
 
 

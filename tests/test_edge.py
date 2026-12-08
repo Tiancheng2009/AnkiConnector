@@ -611,6 +611,13 @@ for tname, targs, msg in (("update_notes", {"updates": []}, "at least one update
                           ("delete_media", {"filenames": []}, "at least one file name")):
     check(f"{tname} with an empty list is refused", lambda: call(tname, targs), msg)
     check(f"{tname} refusal leaves the earlier write undoable", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+col.db.execute("update notes set mod = 1, usn = 0")
+call("add_tags", {"note_ids": [nid0], "tags": ["emptytags"]})   # a raw SQL write clears undo: a fresh probe write
+_rt_before = col.db.all("select id, mod, usn from notes order by id")
+for _rt in ([], [""], [" "], ""):
+    check(f"remove_tags tags {_rt!r} is refused (Anki would rewrite every note and remove nothing)", lambda: call("remove_tags", {"query": "deck:*", "tags": _rt}), "at least one tag")
+check("... no note was rewritten (mod/usn unchanged, nothing to sync)", lambda: col.db.all("select id, mod, usn from notes order by id") == _rt_before or 1/0)
+check("... and the earlier write is still the undo step", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 col.db.execute("update cards set mod = 1 where id = ?", e1c); _e1c_mod = col.db.first("select mod, usn from cards where id=?", e1c)
 call("add_tags", {"note_ids": [nid0], "tags": ["emptyobject"]})   # a raw SQL write clears undo: a fresh probe write
 for tname, targs, msg in (("cards_edit", {"card_ids": [e1c], "set": {}}, "at least one attribute"),
