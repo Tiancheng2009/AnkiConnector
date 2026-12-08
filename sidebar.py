@@ -961,6 +961,14 @@ class _FocusKeeper(QObject):
 _keeper = _FocusKeeper()
 
 
+def _review_moved_on(*_args: Any) -> None:
+    """The answer was shown or the card answered, by any means: a phone remote, another add-on, the MCP tools, as well
+    as Anki's own keys and buttons. None of the first ones press a key or click in Anki, so the keeper never sees
+    them; this closes the panel after an Explain all the same (unless "Keep the sidebar open" is on)."""
+    if _keeper.armed and _dock is not None and _dock.isVisible():
+        _keeper._close_soon()
+
+
 # ---------------------------------------------------------------- signing out
 
 def _close_browser() -> None:
@@ -1438,3 +1446,5 @@ def init() -> None:
         gui_hooks.reviewer_will_show_context_menu.append(_more_menu_item)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)
     gui_hooks.reviewer_did_show_question.append(_remember_front)
+    gui_hooks.reviewer_did_show_answer.append(_review_moved_on)
+    gui_hooks.reviewer_did_answer_card.append(_review_moved_on)
