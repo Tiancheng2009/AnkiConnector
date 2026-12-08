@@ -420,6 +420,15 @@ Where a description numbers choices (filtered deck orders, flags, ratings, queue
 - How to apply: print Anki's labels next to the description's list; any number whose meaning differs is a find.
 - Found: 2026-12-07: The Fine Print on the Menu Board, Overdue First, Please -> `filtered_deck` order 8 (see S31, `bb0d4dd`). Flags 0-7 and ratings 1-4 match Anki.
 
+### S35. The confirmation prompt's own arithmetic (was C36, new 2026-12-08, found on its first try)
+Code that runs only on the way to the person's Allow/Deny (`describe_change`) is skipped by every harness that stubs `ask_change`
+with `lambda *a: True`, yet it runs before the tool and can crash it. Give the asking tools awkward names (`"`, `\`, `_`, `*`
+next to look-alikes) and compare the prompt's title and counts with what the tool then really does.
+- How to apply: hook `ask_change` to record (title, details); for each ASK_FIRST tool, Deny once and read the prompt, Allow once and count what changed.
+- Found: 2026-12-08: The Demolition Permit With Quotation Marks -> `delete_decks` of a deck named `Hall "quoted"` or `Hall\back`
+  crashed with a raw SearchError (the deck couldn't be deleted at all), and for `A_B`/`Lab*` the prompt counted AxB's/Labrador's
+  cards too; `update_note_type` remove_templates "C_1" of "T_1" also counted TX1's CX1 cards. Fix `7afaedf`.
+
 ## Candidate strategies (being tried; not yet proven)
 
 Move a candidate to "Proven" when it finds a real bug. Record each day it was tried, even when it found nothing.
@@ -598,6 +607,24 @@ destructive tools first. Anki reads "" and " " as "everything" or "between every
 
 ### C35. Description numbering versus the engine's own list (new 2026-12-07) -> moved to Proven as S34 on its first try.
 
+### C36. The confirmation prompt's own arithmetic (new 2026-12-08) -> moved to Proven as S35 on its first try.
+
+### C37. Engine metacharacters in the output slot (new 2026-12-08)
+Strings that are written, not searched (a `find_replace` replacement in plain mode, a grammar replacement, a new tag/deck name)
+can still be read by an engine: `$0`, `$1`, `${0}`, `$&`, `\1`, `$$` in a Rust/Python regex replacement are group references.
+- How to apply: plain-mode `find_replace` with each token as the replacement; read the stored field (it must hold the token literally).
+- Tried: 2026-12-08: (side check for The Demolition Permit) -> nothing (Anki escapes plain-mode replacements; grammar replacements are letters only).
+
+### 2026-12-08 log of the picks
+- S10+S14 The Field Desk's Rotten Apple Relay: nothing (bad item first/middle/last in `note_type_fields` refused whole, undo kept; "front" refused by note type tools, matched by search tools: as before).
+- S17+S22 Blank Tickets at the Undo Counter: nothing (15 blank-name writes: one undo step each, or refused with the probe kept; `delete_media` [" "] keeps its step like every media write: by design).
+- S9 The Kelvin Sign Census: nothing (Kelvin/Ångström signs are NFC-folded by Anki; "fish"/"FISH" reach the "ﬁsh" deck exactly as `col.decks.id_for_name` does).
+- S21+S5 Rename to a One-Letter Twin: nothing (renames onto twins get Anki's "+" and are reported; 5000-letter deck names work).
+- S19 Fractional Clock Hands: found `filtered_deck` search "" (the whole collection, as " " and Anki's window) refused with a false "No cards matched", fix `93b39c8`. (`answer_card` rating 2.5 grades Hard: typed integer, like `cards_flag` 2.5; left.)
+- S24 Empty Envelopes to the Last Desks: found `remove_tags` tags [] rewrote every target note (mod/usn, so all sync) and removed nothing, fix `e1164b6`; `update_deck_options` {"new": {}} re-saved the preset and said "updated", fix `e4ada1d`. (`note_type_fields` with every list empty re-saves the note type, like no-change `update_note_type`: left.)
+- S25+C27 Truthy Handshake in the Gap: nothing (ids true/false/0 echoed; `arguments` true is a raw TypeError: client error). S25 The Demolition Permit: see S35.
+- S14 Tag Twins at the Census Bureau: nothing. S12 Same Word, Two Passports in the Grammar Basket: nothing (the second identical fix is refused "word not found"; every count is distinct targets).
+
 ### 2026-12-06 log of the other picks
 - S11+S21 The Mirror Pond Rename Relay: nothing (renames onto sibling twins get Anki's "+" suffix and the tool reports it; presets "P2"/"p2 " stored as given: Anki's own; after `rename_tag` Final->exam a note keeps "exam" while the registry says "Exam": Anki's own). C5 The Bystander Ledger for Schemas: nothing (21 writes touch only named rows; field add/reposition rewrite notes by design). `update_notes` add_tags of an already-present tag bumps the note's mod (Anki strips the duplicate on save: left, cosmetic).
 - S4 Numbers in Quotation Marks Night: nothing (strings and floats accepted or clear errors; `cards_flag` flag true -> 1, 2.5 -> 2: left, minor). S21 Sibling Name Swap Meet: nothing.
@@ -676,6 +703,10 @@ destructive tools first. Anki reads "" and " " as "everything" or "between every
 - 2026-12-06: `update_notes` add_tags with a tag the note already has bumps the note's mod (Anki's `add_tag` appends and strips the duplicate on save); `rename_tag` onto a case twin leaves the other note's own spelling. Anki's own; left. `create_backup` in the harness fails with BackendIOError (no backup folder).
 
 - 2026-12-07: when testing filtered decks by hand, `get_or_create_filtered_deck(0)` comes with a default search term ("deck:Default is:due"): clear `search_terms` before adding yours, or every order "matches no cards". `find_replace` whose replacement only adds U+001F counts notes as changed though Anki strips it (Anki's count; left).
+
+- 2026-12-08: Anki's deck lookup equates "fish" and "ﬁsh" but its `deck:fish` search doesn't (Anki's own). `rename_tag` T -> u
+  while another note has "U" leaves that note with both "u" and "U" (Anki's own `tags.rename`). A test that adds notes in the
+  middle of `tests/test_confirm.py` breaks its later `count() == before - 1` checks: append new checks at the end.
 
 ## How to update this file (each daily run)
 
