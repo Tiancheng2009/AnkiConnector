@@ -975,7 +975,7 @@ def fill_settings():
     for b in histo_box:
         b.setChecked(True)
     seen["prompt_own"] = box.toPlainText()
-    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Use the standard instructions")
+    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
     reset.click()
     seen["prompt_reset"] = box.toPlainText()
     d.findChild(QLineEdit).setText("https://claude.ai.evil.example/project/abc")  # not Claude's own site

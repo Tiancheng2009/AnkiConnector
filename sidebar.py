@@ -52,6 +52,8 @@ HISTOLOGY_PROMPT = (
     "- Give at most 3 big main points."
 )
 STANDARD_PROMPTS = (DEFAULT_PROMPT, HISTOLOGY_PROMPT)
+# Stands in for the card in the settings window's "What Explain sends" when you aren't reviewing.
+SAMPLE_CARD = "(the front of the card you're on, as you see it)"
 OLD_DEFAULT_PROMPTS = {  # saved by earlier versions: upgraded
     "Help me understand this Anki flashcard:",
     "Explain this Anki flashcard.\n"
@@ -121,10 +123,10 @@ def prompt_text() -> str:
     return saved
 
 
-def _card_context(card: Any) -> str:
+def _card_context(card: Any, histology: bool | None = None) -> str:
     """A note for the AI from the card's deck and tags (that it's histology, in Histology mode); empty if there's
-    nothing to say."""
-    if not histology_mode():
+    nothing to say. `histology` overrides the saved mode (the settings window, before saving)."""
+    if not (histology_mode() if histology is None else histology):
         return ""
     try:
         deck = mw.col.decks.name(getattr(card, "odid", 0) or card.did)
@@ -1139,20 +1141,50 @@ def show_settings() -> None:
     keep.setToolTip("Off: nothing about your sign-in is saved on this computer, and closing Anki signs you out.")
     keep.setChecked(stay_signed_in())
     layout.addWidget(keep)
-    layout.addWidget(QLabel("What Explain asks the AI (the card goes after it):"))
+    layout.addWidget(QLabel("Your instructions to the AI (edit them to change what Explain asks):"))
     prompt = QPlainTextEdit(prompt_text(), dialog)
     prompt.setMinimumHeight(110)
     layout.addWidget(prompt)
-    reset = QPushButton("Use the standard instructions", dialog)
+    reset = QPushButton("Reset to default", dialog)
+    reset.setToolTip("Put back the add-on's own instructions (the histology ones when Histology mode is ticked).")
     reset.clicked.connect(lambda: prompt.setPlainText(standard_prompt(histology.isChecked())))
+    layout.addWidget(reset)
+
+    # Exactly what Explain sends: the instructions above, then (Histology mode) the note about the card, then the
+    # card. The card you're on when reviewing, else a stand-in.
+    layout.addWidget(QLabel("What Explain sends to the AI:"))
+    sent = QPlainTextEdit(dialog)
+    sent.setReadOnly(True)
+    sent.setMinimumHeight(190)
+    sent.setStyleSheet("QPlainTextEdit { background: palette(window); }")
+    layout.addWidget(sent)
+    card_now: dict = {"text": SAMPLE_CARD, "images": 0, "card": None}
+
+    def show_sent() -> None:
+        context = _card_context(card_now["card"], histology.isChecked()) if card_now["card"] is not None else ""
+        sent.setPlainText(card_front.message(prompt.toPlainText(), card_now["text"], card_now["images"], context))
 
     def mode_switched(on: bool) -> None:
         # Standard instructions follow the mode; instructions the user wrote are left alone.
         if prompt.toPlainText().strip() in STANDARD_PROMPTS:
             prompt.setPlainText(standard_prompt(on))
+        show_sent()
 
     histology.toggled.connect(mode_switched)
-    layout.addWidget(reset)
+    prompt.textChanged.connect(show_sent)
+    show_sent()
+
+    def got_card(front: tuple[str, list[str]] | None, _why: str) -> None:
+        if front is None:
+            return
+        try:
+            card_now.update(text=front[0], images=len(front[1]), card=getattr(mw.reviewer, "card", None))
+            show_sent()
+        except RuntimeError:  # the window was closed first
+            pass
+
+    if mw.state == "review":
+        read_front(got_card)
     tip = QLabel(f"Explain ({_shortcut()}, or the button at the bottom of the review screen) opens the "
                  "sidebar and asks the AI about the front of the card you're on. Sign in to the AI inside the "
                  "sidebar the first time; it remembers you.")
@@ -1160,7 +1192,7 @@ def show_settings() -> None:
     layout.addWidget(tip)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
     layout.addWidget(buttons)
-    dialog.setMinimumWidth(460)
+    dialog.setMinimumWidth(520)
 
     def save() -> None:
         typed[current["key"]] = project.text().strip()
@@ -1175,6 +1207,7 @@ def show_settings() -> None:
 
     buttons.accepted.connect(save)
     buttons.rejected.connect(dialog.reject)
+    dialog.resize(dialog.sizeHint())  # tall enough for every line of the wrapped text
     if dialog.exec() == QDialog.DialogCode.Accepted:
         if keep.isChecked() != stay_signed_in():
             # Switching starts a fresh browser; switching off also deletes what was saved.
