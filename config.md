@@ -109,5 +109,10 @@ right are your own) does on the question and on the answer. Any of: `none`, `sho
 `key:Ctrl+Shift+H`). Defaults: question, all `show_answer`; answer, up `hard`, down `good`, left `again`, right
 `easy`. Anything else falls back to the default. **AIConnector > Head gesture settings...** sets these.
 
-**head_gestures_sensitivity** – how big a head movement counts: `"less"` (only clear nods and turns),
-`"regular"` (default) or `"more"` (small movements count too).
+**head_gestures_turn_size**, **head_gestures_nod_size** – how big a head movement counts, for turns (the camera
+window's ring's width) and nods (its height), each a tick from `1` (smallest ring: small movements count) to `7`
+(biggest: only big ones). Default `4`. **Head gesture settings...** sets them by dragging the ring or with the
+sliders. An older `head_gestures_sensitivity` (`"less"`, `"regular"`, `"more"`) is read as 6, 4 or 2 until you save.
+
+**head_gestures_follow_face** – `true` (default): the camera window's ring moves, slowly, to where your face is in
+the picture, so you don't have to sit in the middle of it. `false`: the ring stays in the middle.
