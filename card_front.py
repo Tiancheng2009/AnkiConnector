@@ -15,6 +15,9 @@ from urllib.parse import unquote
 
 _IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif", ".tif", ".tiff"}
 MAX_IMAGES = 10
+# Put before the card when only its answer side could be read (the back doesn't repeat the front, and the front
+# wasn't on screen while the add-on could see it).
+ANSWER_SIDE_NOTE = "(This is the card with its answer showing.)"
 
 
 def _local_file(src: str, media_dir: str) -> str | None:
