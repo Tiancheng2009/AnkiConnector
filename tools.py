@@ -1261,7 +1261,8 @@ def update_deck_options(col, a):
     if str(changes.pop("id", conf["id"])) != str(conf["id"]):
         raise ToolError(f"changes can't set the preset id (this deck's preset is {conf['id']}). Use set_deck_preset "
                         "to switch presets. Nothing was changed.")
-    if not changes:   # {} (or only id/mod/usn) would save the preset anyway: it syncs, and leaves an empty undo step
+    empty = lambda d: isinstance(d, dict) and all(empty(v) for v in d.values())  # noqa: E731  {} or {"new": {}}
+    if empty(changes):   # {} (or only id/mod/usn) would save the preset anyway: it syncs, and leaves an empty undo step
         raise ToolError("changes has no option to change. Nothing was changed.")
     # Anki stores steps of 0 or less as given; its own options dialog refuses them ("steps must be numbers").
     bad = [f"{s}.delays" for s in ("new", "lapse") if isinstance(changes.get(s), dict)
