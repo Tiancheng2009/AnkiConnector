@@ -60,9 +60,24 @@ KEY_PREFIX = "key:"
 EASES = {"again": 1, "hard": 2, "good": 3, "easy": 4}
 DEFAULT_QUESTION = {"up": "show_answer", "down": "show_answer", "left": "show_answer", "right": "show_answer"}
 DEFAULT_ANSWER = {"up": "hard", "down": "good", "left": "again", "right": "easy"}
-# How big a head movement counts: the nose's sideways offset, as a share of the face's width, for a turn.
-SENSITIVITIES = {"less": ("Less sensitive", 0.17), "regular": ("Regular", 0.125), "more": ("More sensitive", 0.08)}
-DEFAULT_SENSITIVITY = "regular"
+# How big a head movement counts, set separately for turns (the ring's width) and nods (its height) as one of these
+# ticks, 1 (smallest ring: a small movement counts) to 7 (biggest: only a big one). Each tick is how far the nose moves
+# sideways, as a share of the face's width, for a turn; a nod uses the same share of `Detector.PITCH_SCALE`.
+SIZE_TICKS = (0.06, 0.08, 0.10, 0.125, 0.15, 0.17, 0.20)
+DEFAULT_SIZE = 4
+# The old Less / Regular / More setting, as ticks (same thresholds), so a saved choice carries over.
+OLD_SENSITIVITIES = {"less": 6, "regular": 4, "more": 2}
+# How big the ring is drawn: its radius, as a percent of the camera picture's width, per unit of a tick.
+RING_SCALE = 175
+
+
+def valid_size(size) -> bool:
+    return isinstance(size, int) and not isinstance(size, bool) and 1 <= size <= len(SIZE_TICKS)
+
+
+def ring_radii(turn: int, nod: int) -> tuple[float, float]:
+    """The ring's horizontal and vertical radius, as a percent of the picture's width (the picture is 4:3)."""
+    return SIZE_TICKS[turn - 1] * RING_SCALE, SIZE_TICKS[nod - 1] * RING_SCALE
 
 
 def valid_action(action) -> bool:
@@ -100,14 +115,16 @@ class Detector:
     REBASE_AFTER = 3.0     # seconds held away from straight ahead before that becomes the new straight ahead
     DRIFT = 0.03           # how fast the baseline follows a still head
 
-    def __init__(self, sensitivity: str = DEFAULT_SENSITIVITY) -> None:
-        self.set_sensitivity(sensitivity)
+    def __init__(self, turn: int = DEFAULT_SIZE, nod: int = DEFAULT_SIZE) -> None:
+        self.set_sizes(turn, nod)
         self.reset()
 
-    def set_sensitivity(self, sensitivity) -> None:
-        """"less", "regular" or "more" (anything else: regular)."""
-        self.sensitivity = sensitivity if sensitivity in SENSITIVITIES else DEFAULT_SENSITIVITY
-        self.threshold = SENSITIVITIES[self.sensitivity][1]
+    def set_sizes(self, turn, nod) -> None:
+        """The ring's width (turns) and height (nods), each a tick 1-7 (anything else: the default)."""
+        self.turn = turn if valid_size(turn) else DEFAULT_SIZE
+        self.nod = nod if valid_size(nod) else DEFAULT_SIZE
+        self.turn_threshold = SIZE_TICKS[self.turn - 1]
+        self.nod_threshold = SIZE_TICKS[self.nod - 1] * self.PITCH_SCALE
 
     def reset(self) -> None:
         """Forget straight ahead; the next frames set it again (Recenter, or after the face was lost)."""
@@ -125,8 +142,8 @@ class Detector:
         """Where the head points from straight ahead, as a share of the way to a gesture (1 = a gesture)."""
         if self.baseline is None:
             return 0.0, 0.0
-        return ((yaw - self.baseline[0]) / self.threshold,
-                (pitch - self.baseline[1]) / (self.threshold * self.PITCH_SCALE))
+        return ((yaw - self.baseline[0]) / self.turn_threshold,
+                (pitch - self.baseline[1]) / self.nod_threshold)
 
     def feed(self, yaw: float, pitch: float, now: float) -> str | None:
         if self.baseline is None:
@@ -169,12 +186,19 @@ def settings(config: dict) -> dict:
     def mapping(value, default):
         value = value if isinstance(value, dict) else {}
         return {d: value[d] if valid_action(value.get(d)) else default[d] for d in DIRECTIONS}
-    sensitivity = config.get("head_gestures_sensitivity")
+    old = OLD_SENSITIVITIES.get(config.get("head_gestures_sensitivity"), DEFAULT_SIZE)
+
+    def size(key):
+        value = config.get(key)
+        return value if valid_size(value) else old
     return {
         "enabled": config.get("head_gestures") is True,
         "question": mapping(config.get("head_gestures_question"), DEFAULT_QUESTION),
         "answer": mapping(config.get("head_gestures_answer"), DEFAULT_ANSWER),
-        "sensitivity": sensitivity if sensitivity in SENSITIVITIES else DEFAULT_SENSITIVITY,
+        "turn_size": size("head_gestures_turn_size"),
+        "nod_size": size("head_gestures_nod_size"),
+        # Not everyone sits in the middle of the picture: the ring goes where the face is (on unless turned off).
+        "follow_face": config.get("head_gestures_follow_face") is not False,
     }
 
 
@@ -270,9 +294,10 @@ def camera_hint(error_name: str, platform: str = sys.platform) -> str:
 
 try:
     from aqt import gui_hooks, mw
-    from aqt.qt import (QAction, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
-                        QHBoxLayout, QKeySequence, QKeySequenceEdit, QLabel, QMessageBox, QShortcut, QUrl,
-                        QVBoxLayout, QWidget, Qt)
+    from aqt.qt import (QAction, QApplication, QCheckBox, QColor, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+                        QGridLayout, QGroupBox, QHBoxLayout, QKeySequence, QKeySequenceEdit, QLabel, QMessageBox,
+                        QPainter, QPen, QPointF, QRectF, QShortcut, QSizePolicy, QSlider, QUrl, QVBoxLayout,
+                        QWidget, Qt)
     from aqt.qt import QWebEnginePage, QWebEngineView
     from aqt.utils import showWarning, tooltip
 except ImportError:  # the Detector above is tested without Anki
@@ -343,7 +368,7 @@ if mw is not None:
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
             self.setWindowTitle(MENU_TITLE)
             self.settings = settings(_config())
-            self.detector = Detector(self.settings["sensitivity"])
+            self.detector = Detector(self.settings["turn_size"], self.settings["nod_size"])
             self.last_face = 0.0
             self.messages: list[dict] = []   # recent messages from the page (for tests and troubleshooting)
             self.gestures: list[tuple[str, str]] = []
@@ -367,7 +392,14 @@ if mw is not None:
 
         def apply_settings(self) -> None:
             self.settings = settings(_config())
-            self.detector.set_sensitivity(self.settings["sensitivity"])
+            self.detector.set_sizes(self.settings["turn_size"], self.settings["nod_size"])
+            self.show_ring()
+
+        def show_ring(self) -> None:
+            """Draw the ring the size set: the dot reaching it is a gesture."""
+            rx, ry = ring_radii(self.settings["turn_size"], self.settings["nod_size"])
+            follow = "true" if self.settings["follow_face"] else "false"
+            self.js(f"hg.ring({rx:.2f}, {ry:.2f}, {follow})")
 
         def on_message(self, msg: dict) -> None:
             self.messages = (self.messages + [msg])[-50:]
@@ -386,8 +418,10 @@ if mw is not None:
                 self.detector.reset()
                 self.status("Look straight at the screen…")
             elif kind == "camera":
+                self.show_ring()
                 self.status("Loading head tracking…")
             elif kind == "ready":
+                self.show_ring()
                 self.status("Look straight at the screen…")
             elif kind == "error":
                 self.on_error(msg)
@@ -606,6 +640,124 @@ if mw is not None:
             keys = self.keys.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
             return KEY_PREFIX + keys if keys else "none"
 
+    class RingPicker(QWidget):
+        """The camera window's ring, to set how big a movement counts: drag its side to change how far a turn must
+        go, its top or bottom for a nod. It snaps to the same ticks as the sliders beside it, and the camera window
+        draws the ring at exactly this size."""
+
+        ASPECT = 3 / 4
+        GRAB = 14          # pixels: how near the ring a press grabs it
+
+        def __init__(self, parent, turn: int, nod: int, on_change=None) -> None:
+            super().__init__(parent)
+            self.turn, self.nod = turn, nod
+            self.on_change = on_change
+            self._dragging: str | None = None
+            self.setMinimumSize(240, 180)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            self.setMouseTracking(True)
+            self.setToolTip("Drag the ring's side to set how far you turn, its top or bottom to set how far you nod. "
+                            "Smaller ring: a small movement counts. Bigger ring: you have to move further.")
+
+        def set_sizes(self, turn: int, nod: int) -> None:
+            if (turn, nod) != (self.turn, self.nod):
+                self.turn, self.nod = turn, nod
+                self.update()
+                if self.on_change:
+                    self.on_change(turn, nod)
+
+        def frame(self) -> QRectF:
+            """The 4:3 picture, centred in the widget."""
+            w = min(self.width(), self.height() / self.ASPECT)
+            h = w * self.ASPECT
+            return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+        def radii(self, turn: int, nod: int) -> tuple[float, float]:
+            rx, ry = ring_radii(turn, nod)
+            w = self.frame().width()
+            return rx * w / 100, ry * w / 100     # both radii are a percent of the picture's width
+
+        def paintEvent(self, event) -> None:  # noqa: N802 - Qt's name
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            f = self.frame()
+            c = f.center()
+            p.fillRect(f, QColor("#000"))
+            # a face, roughly, so it reads as the camera window
+            p.setPen(QPen(QColor(255, 255, 255, 40), 2))
+            p.drawEllipse(c, f.width() * 0.16, f.height() * 0.3)
+            # the ticks: where the ring's side (turns) and top/bottom (nods) can go
+            for i in range(1, len(SIZE_TICKS) + 1):
+                tx, ty = self.radii(i, i)
+                for sign in (-1, 1):
+                    p.setPen(QPen(QColor("#4caf50") if i == self.turn else QColor(255, 255, 255, 110), 2))
+                    p.drawLine(QPointF(c.x() + sign * tx, c.y() - 5), QPointF(c.x() + sign * tx, c.y() + 5))
+                    p.setPen(QPen(QColor("#4caf50") if i == self.nod else QColor(255, 255, 255, 110), 2))
+                    p.drawLine(QPointF(c.x() - 5, c.y() + sign * ty), QPointF(c.x() + 5, c.y() + sign * ty))
+            rx, ry = self.radii(self.turn, self.nod)
+            pen = QPen(QColor(255, 255, 255, 200), 2, Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.drawEllipse(c, rx, ry)
+            # handles on the ring, where it can be dragged
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#4caf50"))
+            for x, y in ((rx, 0), (-rx, 0), (0, ry), (0, -ry)):
+                p.drawEllipse(QPointF(c.x() + x, c.y() + y), 5, 5)
+            p.setPen(QColor(255, 255, 255, 170))
+            p.drawText(f.adjusted(6, 4, -6, -4), Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
+                       "Drag the ring")
+            p.end()
+
+        def _axis_at(self, pos) -> str | None:
+            """Which part of the ring a point is on: its side ("turn"), its top or bottom ("nod"), or neither."""
+            c = self.frame().center()
+            rx, ry = self.radii(self.turn, self.nod)
+            dx, dy = pos.x() - c.x(), pos.y() - c.y()
+            side = abs(abs(dx) - rx) if abs(dy) < ry * 0.6 else float("inf")
+            top = abs(abs(dy) - ry) if abs(dx) < rx * 0.6 else float("inf")
+            best = min(side, top)
+            if best > self.GRAB:
+                return None
+            return "turn" if side <= top else "nod"
+
+        def _nearest_tick(self, distance: float, axis: str) -> int:
+            def gap(i):
+                tx, ty = self.radii(i, i)
+                return abs((tx if axis == "turn" else ty) - distance)
+            return min(range(1, len(SIZE_TICKS) + 1), key=gap)
+
+        def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt's name
+            self._dragging = self._axis_at(event.position())
+
+        def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt's name
+            pos = event.position()
+            if not self._dragging:
+                axis = self._axis_at(pos)
+                self.setCursor(Qt.CursorShape.SizeHorCursor if axis == "turn" else Qt.CursorShape.SizeVerCursor
+                               if axis == "nod" else Qt.CursorShape.ArrowCursor)
+                return
+            c = self.frame().center()
+            if self._dragging == "turn":
+                self.set_sizes(self._nearest_tick(abs(pos.x() - c.x()), "turn"), self.nod)
+            else:
+                self.set_sizes(self.turn, self._nearest_tick(abs(pos.y() - c.y()), "nod"))
+
+        def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt's name
+            self._dragging = None
+
+    def _size_slider(parent, orientation, value: int, name: str, tip: str):
+        slider = QSlider(orientation, parent)
+        slider.setObjectName(name)
+        slider.setRange(1, len(SIZE_TICKS))
+        slider.setSingleStep(1)
+        slider.setPageStep(1)
+        slider.setTickInterval(1)
+        slider.setTickPosition(QSlider.TickPosition.TicksBelow if orientation == Qt.Orientation.Horizontal
+                               else QSlider.TickPosition.TicksRight)
+        slider.setValue(value)
+        slider.setToolTip(tip)
+        return slider
+
 
 def show_settings() -> None:
     s = settings(_config())
@@ -624,15 +776,37 @@ def show_settings() -> None:
             form.addRow(DIRECTION_NAMES[direction], choice)
             choices[(side, direction)] = choice
         layout.addWidget(group)
-    sensitivity = QComboBox(d)
-    sensitivity.setObjectName("sensitivity")
-    for key, (name, _threshold) in SENSITIVITIES.items():
-        sensitivity.addItem(name, key)
-    sensitivity.setCurrentIndex(sensitivity.findData(s["sensitivity"]))
-    sensitivity.setToolTip("Less sensitive: only bigger head movements count. More sensitive: smaller ones count too.")
-    form = QFormLayout()
-    form.addRow("How big a movement counts", sensitivity)
-    layout.addLayout(form)
+    size_group = QGroupBox("How big a movement counts", d)
+    grid = QGridLayout(size_group)
+    grid.addWidget(QLabel("A gesture counts when the dot in the camera window reaches this ring. Make it narrower or "
+                          "wider for turns and shorter or taller for nods: drag the ring, or use the sliders. A "
+                          "smaller ring counts small movements; a bigger one needs you to move further."), 0, 0, 1, 2)
+    grid.itemAtPosition(0, 0).widget().setWordWrap(True)
+    turn = _size_slider(size_group, Qt.Orientation.Horizontal, s["turn_size"], "turn_size",
+                        "How far you turn left or right: the ring's width")
+    nod = _size_slider(size_group, Qt.Orientation.Vertical, s["nod_size"], "nod_size",
+                       "How far you nod up or down: the ring's height")
+    ring = RingPicker(size_group, s["turn_size"], s["nod_size"])
+    ring.setObjectName("ring")
+    ring.on_change = lambda t, n: (turn.setValue(t), nod.setValue(n))
+    turn.valueChanged.connect(lambda v: ring.set_sizes(v, ring.nod))
+    nod.valueChanged.connect(lambda v: ring.set_sizes(ring.turn, v))
+    grid.addWidget(ring, 1, 0)
+    nod_box = QVBoxLayout()
+    nod_box.addWidget(QLabel("Nod"), 0, Qt.AlignmentFlag.AlignHCenter)
+    nod_box.addWidget(nod, 1, Qt.AlignmentFlag.AlignHCenter)
+    grid.addLayout(nod_box, 1, 1)
+    turn_box = QHBoxLayout()
+    turn_box.addWidget(QLabel("Turn"))
+    turn_box.addWidget(turn, 1)
+    grid.addLayout(turn_box, 2, 0)
+    follow = QCheckBox("Keep the ring on my face, wherever I sit in the picture", size_group)
+    follow.setObjectName("follow_face")
+    follow.setChecked(s["follow_face"])
+    follow.setToolTip("On: the camera window's ring moves, slowly, to where your face is, so you don't have to sit "
+                      "in the middle of the picture. Off: the ring stays in the middle.")
+    grid.addWidget(follow, 3, 0, 1, 2)
+    layout.addWidget(size_group)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
                                | QDialogButtonBox.StandardButton.RestoreDefaults, d)
     buttons.accepted.connect(d.accept)
@@ -641,7 +815,9 @@ def show_settings() -> None:
     def restore() -> None:
         for (side, direction), choice in choices.items():
             choice.set((DEFAULT_QUESTION if side == "question" else DEFAULT_ANSWER)[direction])
-        sensitivity.setCurrentIndex(sensitivity.findData(DEFAULT_SENSITIVITY))
+        turn.setValue(DEFAULT_SIZE)
+        nod.setValue(DEFAULT_SIZE)
+        follow.setChecked(True)
     buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(restore)
     layout.addWidget(buttons)
     if d.exec() != QDialog.DialogCode.Accepted:
@@ -649,7 +825,10 @@ def show_settings() -> None:
     config = _config()
     for side in ("question", "answer"):
         config[f"head_gestures_{side}"] = {dn: choices[(side, dn)].value() for dn in DIRECTIONS}
-    config["head_gestures_sensitivity"] = sensitivity.currentData()
+    config["head_gestures_turn_size"] = turn.value()
+    config["head_gestures_nod_size"] = nod.value()
+    config["head_gestures_follow_face"] = follow.isChecked()
+    config.pop("head_gestures_sensitivity", None)
     mw.addonManager.writeConfig(ADDON_KEY, config)
     apply_config()
 

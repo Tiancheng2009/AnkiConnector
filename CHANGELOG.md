@@ -4,6 +4,11 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **Head gestures: set how big a movement counts with the ring.** The Less / More sensitive choice is gone: **Head
+  gesture settings...** now shows the camera window's ring, and a gesture counts when the dot reaches it. Drag its
+  sides for how far you turn and its top or bottom for how far you nod, or use the tick sliders beside it; turns and
+  nods are set separately, and the camera window draws the ring at the size you chose. A saved Less / Regular / More
+  carries over.
 - **AI sidebar: Anki keeps the keyboard after Explain.** Once the card is sent, Space, 1–4 and the other review keys
   work right away, and the next key or click on the review screen closes the sidebar. Clicking in the sidebar to read
   doesn't take the keyboard (clicking its chat box does, for follow-up questions). A new setting, **Keep the sidebar

@@ -432,8 +432,10 @@ macOS and Linux.
    or note, Edit note, Card info, Nothing, or **Keyboard shortcut...**: press any shortcut, so anything that has one
    (in Anki or another add-on) can go on a gesture. **Restore defaults** puts the table above back.
 
-   **How big a movement counts:** **Less sensitive** (only clear nods and turns), **Regular** (default) or
-   **More sensitive** (small movements count too).
+   **How big a movement counts:** the settings show the camera window's ring. A gesture counts when the dot (your
+   head) reaches it, so drag the ring's sides to set how far you turn, and its top or bottom to set how far you nod.
+   The sliders under and beside it do the same in ticks (1 to 7): a smaller ring counts small movements, a bigger one
+   needs you to move further.
 
 - The camera is only on while that window is open, which is only while you review. Closing it turns head gestures
   off; leaving the reviewer just closes it.
