@@ -117,6 +117,7 @@ def window_one():
     d = None
     try:
         d, table, buttons = open_and_find()
+        seen["intro_shown"] = any(l.text() == af.INTRO and l.wordWrap() for l in d.findChildren(QLabel))
         seen["headers"] = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
         seen["header_tip"] = table.horizontalHeaderItem(0).toolTip()
         seen["boxes"] = keep_boxes(table)
@@ -167,6 +168,13 @@ print("== the first window: clicking Your card to keep a note unsuspended")
 QTimer.singleShot(50, window_one)
 af.show_window()
 path_key = os.path.abspath(col.path)
+check("the window's intro is INTRO (wrapped), shown above the results", seen.get("intro_shown") is True)
+check("INTRO gives numbered steps: Find matches, click matches (green), Move to subdeck",
+      all(s in af.INTRO for s in ("1. ", "Find matches", "2. ", "turns green", "3. ", "Move to subdeck"))
+      and af.INTRO.index("1. ") < af.INTRO.index("2. ") < af.INTRO.index("3. "))
+check("INTRO says nothing starts selected and how to keep your own card unsuspended",
+      "Nothing starts selected" in af.INTRO and "unsuspended" in af.INTRO and "click it too" in af.INTRO)
+check("INTRO mentions no tick boxes", "tick" not in af.INTRO.lower())
 check("no Keep unsuspended column: the Your card header says to click it to keep it unsuspended",
       "Keep unsuspended" not in seen.get("headers", []) and len(seen.get("headers", [])) == len(af.COLUMNS)
       and "keep it unsuspended" in seen.get("header_tip", ""))
