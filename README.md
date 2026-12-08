@@ -4,6 +4,21 @@ Lets **ChatGPT** and **Claude** chats read and change your Anki cards, safely. A
 cards" or "fix the typos in tomorrow's cards". Works on Windows, macOS and Linux, with the chats on your computer,
 in the browser, or on your phone, as long as Anki is open.
 
+## What's in it
+
+Once the add-on is installed (Parts 1 and 2 below), you have:
+
+| Feature | Where | What it does |
+| --- | --- | --- |
+| **Chat with your cards** | **AIConnector > Connect to AI...** | ChatGPT and Claude read and change your cards. Needs Parts 3 and 4 below. |
+| [**AI sidebar: Explain**](#ai-sidebar-explain) | **Explain** button while reviewing | Asks ChatGPT, Claude or Gemini about the card you're on, in a panel beside it. No API key. |
+| [**Match your deck with AnKing**](#match-your-deck-with-anking-optional) | **AIConnector > Find matching AnKing cards...** | Finds the AnKing Step 1 cards that cover your own deck's facts and moves them into a subdeck. |
+| [**Filter an AnKing subdeck by your lectures**](#filter-an-anking-subdeck-by-your-lectures) | **AIConnector > Filter AnKing subdeck by lectures...** | Finds the cards in an AnKing subdeck that your lecture PDFs don't cover. |
+| [**Head gestures**](#head-gestures) | **AIConnector > Head gestures** | Answer cards by nodding or turning your head in front of the camera. |
+| [**Deck list buttons**](#deck-list-buttons) | Hover over a deck in the deck list | Copy the deck's name, or suspend or unsuspend all its cards, in one click. |
+
+Everything except the first works without Parts 3 and 4.
+
 ## Install
 
 It takes about 5 minutes. You need Anki on a computer (Windows, Mac or Linux) and a Claude or ChatGPT account.
@@ -447,6 +462,17 @@ macOS and Linux.
   time).
 - Head tracking needs graphics acceleration; if the window says so, try another **Video driver** in
   **Tools > Preferences**.
+
+## Deck list buttons
+
+Hover over a deck in Anki's deck list and three small buttons appear just to the right of the list:
+
+- **📋** copies the deck's full name (for example `Medicine::Cardio::Week 3`), ready to paste into a search or a chat.
+- **▶️** unsuspends every suspended card in the deck and its subdecks.
+- **⏸️** suspends every card in the deck and its subdecks.
+
+Buried cards are left alone either way. A small message says how many cards changed, and **Edit > Undo** puts them
+back.
 
 ## Is it safe?
 
