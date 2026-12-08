@@ -340,8 +340,8 @@ text (Text field) and the passages read from the PDFs; nothing is stored there, 
 
 Ask ChatGPT, Claude or Gemini about the card you're studying without typing it out, and without an API key.
 
-Like the AnkiTerminator add-on, it has its own submenu, **Tools > 🤖 AI sidebar**, and an **AI** link in Anki's top
-toolbar (after Sync) that opens the sidebar. The AIConnector menu has one shortcut to it, **🤖 AI sidebar settings...**.
+Find it in three places: the **AI** link in Anki's top toolbar (after Sync) opens the sidebar, its menu is **Tools >
+🤖 AI sidebar**, and **AIConnector > 🤖 AI sidebar settings...** opens its settings.
 
 1. **Pick your AI:** tick **Use Claude**, **Use Gemini** or **Use ChatGPT** in **Tools > 🤖 AI sidebar** (it switches
    at once), or choose it in **AI sidebar settings...**. Settings is also where you add your lecture PDFs and change what Explain asks (see below).
@@ -363,11 +363,11 @@ follow-up question. To keep the panel open instead, tick **Keep the sidebar open
 **What Explain asks for** (you can change it in the settings):
 
 - An explanation of the card in **at most 3 big main points**.
-- **Histology mode** (off by default; tick it in the settings): for a histology image or diagram, also the **3 main
+- **Histology mode** (off by default; tick it in the settings, under **What Explain asks**): for a histology image or diagram, also the **3 main
   things to look for** to recognise it, and if the card's deck or tags mention histology, the AI is told so.
 
 **Your lecture PDFs:** upload them once to a ChatGPT project, a Claude project or a Gemini Gem, then paste its
-address into **AI sidebar settings...** under that AI. Explain then opens your project, so every card is answered
+address into **AI sidebar settings...** (under **Sidebar**, with that AI chosen). Explain then opens your project, so every card is answered
 with your lectures at hand. Only that exact address is used: someone else's custom GPT or Gem is still kept out.
 
 Good to know:
@@ -379,10 +379,9 @@ Good to know:
 - The card only goes into your own chats with the AI: never someone else's custom GPT, Gem or shared chat.
 - Your clipboard is put back the way it was afterwards.
 - Google sometimes refuses to sign in inside apps. If Gemini won't let you sign in, try ChatGPT or Claude.
-- **When a chat site changes its page:** a check runs every day (`.github/workflows/watch-sidebar-sites.yml`). If
-  the AI's page changed, it finds the new message box and opens a pull request; the fix reaches users in the next
-  add-on release (the add-on never downloads anything itself). Until then, the sidebar uses the most likely text
-  box on the page.
+- **If a chat site changes its page,** the sidebar uses the most likely text box on it until the next add-on release
+  fixes it. A daily check (`.github/workflows/watch-sidebar-sites.yml`) spots such changes and proposes the fix; the
+  add-on never downloads anything itself.
 
 **Signing in safely.** Your password goes only to the AI company or its sign-in partner (Google, Apple, Microsoft),
 never to this add-on:

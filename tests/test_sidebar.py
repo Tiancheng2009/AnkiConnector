@@ -953,8 +953,49 @@ def settings_dialog():
                 and w.windowTitle() == "AI sidebar settings")
 def save_button(d):
     return d.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save)
+def _group_of(w):
+    from aqt.qt import QGroupBox
+    while w is not None and not isinstance(w, QGroupBox):
+        w = w.parentWidget()
+    return w.title() if w is not None else None
+def check_settings_layout(d):
+    from aqt.qt import QGroupBox
+    seen["groups"] = [g.title() for g in d.findChildren(QGroupBox)]
+    labels = {l.text(): l for l in d.findChildren(QLabel)}
+    boxes = {b.text(): b for b in d.findChildren(QCheckBox)}
+    edits = [b for b in d.findChildren(QPlainTextEdit)]
+    seen["in_group"] = {
+        "AI to use": _group_of(labels.get("AI to use:")),
+        "AI choice": _group_of(d.findChild(QComboBox)),
+        "project": _group_of(d.findChild(QLineEdit)),
+        "Open when I start reviewing": _group_of(boxes.get("Open when I start reviewing")),
+        "Keep the sidebar open after Explain": _group_of(boxes.get("Keep the sidebar open after Explain")),
+        "Stay signed in": _group_of(boxes.get("Stay signed in")),
+        "Histology mode": _group_of(boxes.get("Histology mode")),
+        "Instructions label": _group_of(labels.get("Instructions to the AI:")),
+        "Reset to default": _group_of(next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")),
+        "instructions box": _group_of(next(b for b in edits if not b.isReadOnly())),
+        "sent label": _group_of(labels.get("What Explain sends to the AI:")),
+        "sent preview": _group_of(next(b for b in edits if b.isReadOnly())),
+        "shortcut tip": _group_of(next((l for t, l in labels.items() if t.startswith("Explain: ")), None)),
+        "Save/Cancel": _group_of(d.findChild(QDialogButtonBox)),
+    }
+    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
+    seen["reset_default"] = (reset.autoDefault(), reset.isDefault())
+    seen["save_default"] = save_button(d).isDefault() or save_button(d).autoDefault()
+    # Reset sits on the same row as its label: both in one horizontal layout.
+    lab = labels.get("Instructions to the AI:")
+    seen["reset_row"] = lab is not None and abs(lab.geometry().center().y() - reset.geometry().center().y()) < 12 \
+        and lab.parentWidget() is reset.parentWidget()
+    # Order: Sidebar group above the What Explain asks group, tip and buttons below both.
+    g = {x.title(): x for x in d.findChildren(QGroupBox)}
+    tip = next((l for t, l in labels.items() if t.startswith("Explain: ")), None)
+    if len(g) == 2 and tip is not None:
+        y = lambda w: w.mapTo(d, w.rect().topLeft()).y()
+        seen["order"] = y(g["Sidebar"]) < y(g["What Explain asks"]) < y(tip) < y(d.findChild(QDialogButtonBox))
 def fill_settings():
     d = settings_dialog()
+    check_settings_layout(d)
     d.findChild(QComboBox).setCurrentIndex(1)  # Claude
     d.findChild(QCheckBox).setChecked(True)
     seen["keep_open_box"] = [b for b in d.findChildren(QCheckBox) if b.text().startswith("Keep the sidebar open")]
@@ -988,6 +1029,22 @@ def fill_settings():
     save_button(d).click()
 QTimer.singleShot(300, fill_settings)
 sidebar.show_settings()
+check("settings has two groups: Sidebar and What Explain asks",
+      sorted(seen.get("groups", [])) == ["Sidebar", "What Explain asks"], seen.get("groups"))
+_want_group = {"AI to use": "Sidebar", "AI choice": "Sidebar", "project": "Sidebar",
+               "Open when I start reviewing": "Sidebar", "Keep the sidebar open after Explain": "Sidebar",
+               "Stay signed in": "Sidebar", "Histology mode": "What Explain asks",
+               "Instructions label": "What Explain asks", "Reset to default": "What Explain asks",
+               "instructions box": "What Explain asks", "sent label": "What Explain asks",
+               "sent preview": "What Explain asks", "shortcut tip": None, "Save/Cancel": None}
+for _what, _group in _want_group.items():
+    check(f"settings: {_what} is " + (f"in the {_group} group" if _group else "below both groups"),
+          seen.get("in_group", {}).get(_what, "missing") == _group, seen.get("in_group", {}).get(_what, "missing"))
+check("the groups come in order, with the tip and Save/Cancel below both", seen.get("order") is True, seen.get("order"))
+check("Reset to default is on the same row as the Instructions label", seen.get("reset_row") is True)
+check("Reset to default is not an auto-default button, so Enter doesn't reset the instructions",
+      seen.get("reset_default") == (False, False) and seen.get("save_default") is True,
+      (seen.get("reset_default"), seen.get("save_default")))
 check("a wrong project address is refused, with a reason", seen.get("refused") is True, seen)
 check("the project address is saved for that AI",
       config["sidebar_projects"] == {"claude": "https://claude.ai/project/0193-histology"}, config["sidebar_projects"])
