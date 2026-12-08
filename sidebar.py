@@ -1082,11 +1082,15 @@ def _shortcut() -> str:
 # ---------------------------------------------------------------- settings window
 
 def show_settings() -> None:
-    from aqt.qt import QPlainTextEdit, QPushButton
+    from aqt.qt import QGroupBox, QHBoxLayout, QPlainTextEdit, QPushButton
 
     dialog = QDialog(mw)
     dialog.setWindowTitle("AI sidebar settings")
-    layout = QVBoxLayout(dialog)
+    outer = QVBoxLayout(dialog)
+    # Two groups: the panel itself (which AI, when it opens, sign-in), then what Explain asks.
+    panel_box = QGroupBox("Sidebar", dialog)
+    layout = QVBoxLayout(panel_box)
+    outer.addWidget(panel_box)
     layout.addWidget(QLabel("AI to use:"))
     choice = QComboBox(dialog)
     for key, site in sidebar_sites.SITES.items():
@@ -1126,10 +1130,6 @@ def show_settings() -> None:
     auto = QCheckBox("Open when I start reviewing", dialog)
     auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
     layout.addWidget(auto)
-    histology = QCheckBox("Histology mode", dialog)
-    histology.setToolTip("Asks what to look for on slides.")
-    histology.setChecked(histology_mode())
-    layout.addWidget(histology)
     stay_open = QCheckBox("Keep the sidebar open after Explain", dialog)
     stay_open.setToolTip("Off: your next key or click closes it.")
     stay_open.setChecked(keep_open())
@@ -1138,21 +1138,33 @@ def show_settings() -> None:
     keep.setToolTip("Off: closing Anki signs you out.")
     keep.setChecked(stay_signed_in())
     layout.addWidget(keep)
-    layout.addWidget(QLabel("Instructions to the AI:"))
-    prompt = QPlainTextEdit(prompt_text(), dialog)
-    prompt.setMinimumHeight(110)
-    layout.addWidget(prompt)
+
+    explain_box = QGroupBox("What Explain asks", dialog)
+    layout = QVBoxLayout(explain_box)
+    outer.addWidget(explain_box)
+    histology = QCheckBox("Histology mode", dialog)
+    histology.setToolTip("Also asks what to look for on a histology image or slide.")
+    histology.setChecked(histology_mode())
+    layout.addWidget(histology)
+    heading = QHBoxLayout()
+    heading.addWidget(QLabel("Instructions to the AI:"))
+    heading.addStretch()
     reset = QPushButton("Reset to default", dialog)
     reset.setToolTip("Restore the built-in instructions.")
+    reset.setAutoDefault(False)
     reset.clicked.connect(lambda: prompt.setPlainText(standard_prompt(histology.isChecked())))
-    layout.addWidget(reset)
+    heading.addWidget(reset)
+    layout.addLayout(heading)
+    prompt = QPlainTextEdit(prompt_text(), dialog)
+    prompt.setMinimumHeight(90)
+    layout.addWidget(prompt)
 
     # Exactly what Explain sends: the instructions above, then (Histology mode) the note about the card, then the
     # card. The card you're on when reviewing, else a stand-in.
     layout.addWidget(QLabel("What Explain sends to the AI:"))
     sent = QPlainTextEdit(dialog)
     sent.setReadOnly(True)
-    sent.setMinimumHeight(190)
+    sent.setMinimumHeight(150)
     sent.setStyleSheet("QPlainTextEdit { background: palette(window); }")
     layout.addWidget(sent)
     card_now: dict = {"text": SAMPLE_CARD, "images": 0, "card": None}
@@ -1184,9 +1196,9 @@ def show_settings() -> None:
         read_front(got_card)
     tip = QLabel(f"Explain: {_shortcut()} or the Explain button while reviewing.")
     tip.setWordWrap(True)
-    layout.addWidget(tip)
+    outer.addWidget(tip)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-    layout.addWidget(buttons)
+    outer.addWidget(buttons)
     dialog.setMinimumWidth(520)
 
     def save() -> None:
