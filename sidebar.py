@@ -52,6 +52,8 @@ HISTOLOGY_PROMPT = (
     "- Give at most 3 big main points."
 )
 STANDARD_PROMPTS = (DEFAULT_PROMPT, HISTOLOGY_PROMPT)
+# Stands in for the card in the settings window's "What Explain sends" when you aren't reviewing.
+SAMPLE_CARD = "(the front of the card you're on, as you see it)"
 OLD_DEFAULT_PROMPTS = {  # saved by earlier versions: upgraded
     "Help me understand this Anki flashcard:",
     "Explain this Anki flashcard.\n"
@@ -121,10 +123,10 @@ def prompt_text() -> str:
     return saved
 
 
-def _card_context(card: Any) -> str:
+def _card_context(card: Any, histology: bool | None = None) -> str:
     """A note for the AI from the card's deck and tags (that it's histology, in Histology mode); empty if there's
-    nothing to say."""
-    if not histology_mode():
+    nothing to say. `histology` overrides the saved mode (the settings window, before saving)."""
+    if not (histology_mode() if histology is None else histology):
         return ""
     try:
         deck = mw.col.decks.name(getattr(card, "odid", 0) or card.did)
@@ -901,7 +903,9 @@ class _FocusKeeper(QObject):
         try:
             if self.armed and _dock is not None and _dock.isVisible():
                 kind = event.type()
-                if kind == QEvent.Type.KeyPress:
+                # Anki's review keys (Space, 1-4, ...) are shortcuts: Qt asks first (ShortcutOverride), runs the
+                # shortcut and never sends a KeyPress. Keys from a phone remote are the same keys.
+                if kind in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
                     self._key(event)
                 elif kind == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget):
                     self._click(obj)
@@ -959,6 +963,14 @@ class _FocusKeeper(QObject):
 
 
 _keeper = _FocusKeeper()
+
+
+def _review_moved_on(*_args: Any) -> None:
+    """The answer was shown or the card answered, by any means: a phone remote, another add-on, the MCP tools, as well
+    as Anki's own keys and buttons. None of the first ones press a key or click in Anki, so the keeper never sees
+    them; this closes the panel after an Explain all the same (unless "Keep the sidebar open" is on)."""
+    if _keeper.armed and _dock is not None and _dock.isVisible():
+        _keeper._close_soon()
 
 
 # ---------------------------------------------------------------- signing out
@@ -1075,7 +1087,7 @@ def show_settings() -> None:
     dialog = QDialog(mw)
     dialog.setWindowTitle("AI sidebar settings")
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel("Which AI should the sidebar use?"))
+    layout.addWidget(QLabel("AI to use:"))
     choice = QComboBox(dialog)
     for key, site in sidebar_sites.SITES.items():
         choice.addItem(site["name"], key)
@@ -1103,8 +1115,7 @@ def show_settings() -> None:
         typed[current["key"]] = project.text().strip()
         key = current["key"] = choice.currentData()
         what, example = examples[key]
-        project_label.setText(f"Your lecture PDFs (optional): upload them to {what}, then paste its address here. "
-                              "Explain will open it, so answers can use your lectures.")
+        project_label.setText(f"Lecture PDFs (optional): address of {what} holding them.")
         project.setPlaceholderText(example)
         project.setText(typed.get(key, ""))
         project_error.hide()
@@ -1112,45 +1123,71 @@ def show_settings() -> None:
     show_project()
     choice.currentIndexChanged.connect(show_project)
 
-    auto = QCheckBox("Also open the sidebar whenever I start reviewing", dialog)
+    auto = QCheckBox("Open when I start reviewing", dialog)
     auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
     layout.addWidget(auto)
-    histology = QCheckBox("Histology mode: ask histology questions (what to look for on a slide)", dialog)
-    histology.setToolTip("Off: Explain uses general instructions for any card. On: it asks for the 3 main things to "
-                         "look for on histology images, and tells the AI when a card's deck or tags say histology.")
+    histology = QCheckBox("Histology mode", dialog)
+    histology.setToolTip("Asks what to look for on slides.")
     histology.setChecked(histology_mode())
     layout.addWidget(histology)
-    stay_open = QCheckBox("Keep the sidebar open after Explain (don't close it at the next key or click)", dialog)
-    stay_open.setToolTip("Off: after Explain, the next key or click on the review screen (e.g. Space for the answer, "
-                         "or moving to the next card) closes the sidebar. On: it stays open until you close it.")
+    stay_open = QCheckBox("Keep the sidebar open after Explain", dialog)
+    stay_open.setToolTip("Off: your next key or click closes it.")
     stay_open.setChecked(keep_open())
     layout.addWidget(stay_open)
-    keep = QCheckBox("Keep me signed in after closing Anki", dialog)
-    keep.setToolTip("Off: nothing about your sign-in is saved on this computer, and closing Anki signs you out.")
+    keep = QCheckBox("Stay signed in", dialog)
+    keep.setToolTip("Off: closing Anki signs you out.")
     keep.setChecked(stay_signed_in())
     layout.addWidget(keep)
-    layout.addWidget(QLabel("What Explain asks the AI (the card goes after it):"))
+    layout.addWidget(QLabel("Instructions to the AI:"))
     prompt = QPlainTextEdit(prompt_text(), dialog)
     prompt.setMinimumHeight(110)
     layout.addWidget(prompt)
-    reset = QPushButton("Use the standard instructions", dialog)
+    reset = QPushButton("Reset to default", dialog)
+    reset.setToolTip("Restore the built-in instructions.")
     reset.clicked.connect(lambda: prompt.setPlainText(standard_prompt(histology.isChecked())))
+    layout.addWidget(reset)
+
+    # Exactly what Explain sends: the instructions above, then (Histology mode) the note about the card, then the
+    # card. The card you're on when reviewing, else a stand-in.
+    layout.addWidget(QLabel("What Explain sends to the AI:"))
+    sent = QPlainTextEdit(dialog)
+    sent.setReadOnly(True)
+    sent.setMinimumHeight(190)
+    sent.setStyleSheet("QPlainTextEdit { background: palette(window); }")
+    layout.addWidget(sent)
+    card_now: dict = {"text": SAMPLE_CARD, "images": 0, "card": None}
+
+    def show_sent() -> None:
+        context = _card_context(card_now["card"], histology.isChecked()) if card_now["card"] is not None else ""
+        sent.setPlainText(card_front.message(prompt.toPlainText(), card_now["text"], card_now["images"], context))
 
     def mode_switched(on: bool) -> None:
         # Standard instructions follow the mode; instructions the user wrote are left alone.
         if prompt.toPlainText().strip() in STANDARD_PROMPTS:
             prompt.setPlainText(standard_prompt(on))
+        show_sent()
 
     histology.toggled.connect(mode_switched)
-    layout.addWidget(reset)
-    tip = QLabel(f"Explain ({_shortcut()}, or the button at the bottom of the review screen) opens the "
-                 "sidebar and asks the AI about the front of the card you're on. Sign in to the AI inside the "
-                 "sidebar the first time; it remembers you.")
+    prompt.textChanged.connect(show_sent)
+    show_sent()
+
+    def got_card(front: tuple[str, list[str]] | None, _why: str) -> None:
+        if front is None:
+            return
+        try:
+            card_now.update(text=front[0], images=len(front[1]), card=getattr(mw.reviewer, "card", None))
+            show_sent()
+        except RuntimeError:  # the window was closed first
+            pass
+
+    if mw.state == "review":
+        read_front(got_card)
+    tip = QLabel(f"Explain: {_shortcut()} or the Explain button while reviewing.")
     tip.setWordWrap(True)
     layout.addWidget(tip)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
     layout.addWidget(buttons)
-    dialog.setMinimumWidth(460)
+    dialog.setMinimumWidth(520)
 
     def save() -> None:
         typed[current["key"]] = project.text().strip()
@@ -1165,6 +1202,7 @@ def show_settings() -> None:
 
     buttons.accepted.connect(save)
     buttons.rejected.connect(dialog.reject)
+    dialog.resize(dialog.sizeHint())  # tall enough for every line of the wrapped text
     if dialog.exec() == QDialog.DialogCode.Accepted:
         if keep.isChecked() != stay_signed_in():
             # Switching starts a fresh browser; switching off also deletes what was saved.
@@ -1438,3 +1476,6 @@ def init() -> None:
         gui_hooks.reviewer_will_show_context_menu.append(_more_menu_item)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)
     gui_hooks.reviewer_did_show_question.append(_remember_front)
+    for hook in (gui_hooks.reviewer_did_show_answer, gui_hooks.reviewer_did_answer_card):
+        if _review_moved_on not in hook._hooks:
+            hook.append(_review_moved_on)

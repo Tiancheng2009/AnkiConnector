@@ -502,14 +502,21 @@ check("user's clipboard put back", QApplication.clipboard().text() == "the user'
       QApplication.clipboard().text())
 
 print("explain: afterwards the review screen keeps the keyboard, and the next key or click there closes the panel")
-from aqt.qt import QEvent, QKeyEvent, QMouseEvent, QPoint, QPointF
+from aqt.qt import QEvent, QKeyEvent, QKeySequence, QMouseEvent, QPoint, QPointF, QShortcut
 def focus_in_reviewer():
     f = QApplication.focusWidget()
     return f is not None and (f is reviewer_web or reviewer_web.isAncestorOf(f))
+from PyQt6.QtTest import QTest
+# Anki binds its review keys as shortcuts on the main window, so a real key press of one of them runs the shortcut
+# and never arrives as a KeyPress. Do the same here, and press keys the way the OS does (through the window), so
+# the shortcut path is tested, not just plain key presses. A phone remote sends these same keys.
+review_keys = []
+for _k in ("Space", "1", "2", "3", "4"):
+    QShortcut(QKeySequence(_k), mw, activated=lambda k=_k: review_keys.append(k))
 def press_key(key=Qt.Key.Key_Space, text=" ", mods=Qt.KeyboardModifier.NoModifier):
-    target = QApplication.focusWidget() or mw
-    for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
-        QApplication.sendEvent(target, QKeyEvent(kind, key, mods, text))
+    w = QApplication.focusWidget()
+    QTest.keyClick((w.window() if w else mw).windowHandle(), key, mods)
+    app.processEvents()
 def click(widget, pos=None):
     pos = QPointF(pos or QPoint(5, 5))
     for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
@@ -543,12 +550,22 @@ pump(0.5)
 check("typing in the chat box doesn't close the panel", dock.isVisible())
 js("(function(){var b=document.getElementById('prompt-textarea'); b.innerHTML=''; b.blur(); return 1})()")
 reviewer_web.setFocus(); pump(0.2)
+review_keys.clear()
 press_key()
 wait_until(lambda: not dock.isVisible(), 3)
 check("the next key on the review screen closes the panel", not dock.isVisible())
 check("and the review screen still has the keyboard", focus_in_reviewer(), QApplication.focusWidget())
+check("Space still did its job (Anki's show-answer shortcut ran)", review_keys == ["Space"], review_keys)
+# A phone remote types Space, 1, 2, 3, 4 into Anki: each is an Anki shortcut, so no plain key press ever arrives.
+for _key, _name in ((Qt.Key.Key_1, "1"), (Qt.Key.Key_2, "2"), (Qt.Key.Key_3, "3"), (Qt.Key.Key_4, "4")):
+    search(); mw.activateWindow(); reviewer_web.setFocus(); pump(0.2)
+    review_keys.clear()
+    press_key(_key, _name)
+    wait_until(lambda: not dock.isVisible(), 3)
+    check(f"answer key {_name} (as a remote sends it) closes the panel and still answers",
+          not dock.isVisible() and review_keys == [_name], (dock.isVisible(), review_keys))
 search()
-check("Explain opens the panel again", dock.isVisible() and len(js("window.sent")) == 2, js("window.sent"))
+check("Explain opens the panel again", dock.isVisible() and len(js("window.sent")) == 6, js("window.sent"))
 click(view_target(reviewer_web))
 wait_until(lambda: not dock.isVisible(), 3)
 check("a click on the review screen closes the panel too", not dock.isVisible())
@@ -628,6 +645,53 @@ sidebar._toolbar_clicked(); pump(0.3)
 check("and opens it again", dock.isVisible())
 mw.state = "review"
 mw.removeToolBar(_top_bar); _top_bar.deleteLater(); reviewer_web.setFocus(); pump(0.1)
+
+print("explain: answering without a key or click (phone remote, another add-on, MCP) closes the panel too")
+_moved_on = getattr(sidebar, "_review_moved_on", None)   # a FAIL, not a crash, without it
+check("the answer being shown is watched",
+      _moved_on is not None and _moved_on in gui_hooks.reviewer_did_show_answer._hooks)
+check("a card being answered is watched",
+      _moved_on is not None and _moved_on in gui_hooks.reviewer_did_answer_card._hooks)
+_close_wait = sidebar.CLOSE_CHECK_MS / 1000 + 0.5
+def _focus_in_dock():
+    """As if the user had clicked into the panel: no key or click will reach the review screen."""
+    dock.view.setFocus(); pump(0.1)
+for _hook_name, _fire in [
+        ("reviewer_did_answer_card", lambda: gui_hooks.reviewer_did_answer_card(mw.reviewer, mw.reviewer.card, 3)),
+        ("reviewer_did_show_answer", lambda: gui_hooks.reviewer_did_show_answer(mw.reviewer.card))]:
+    search()
+    check(f"({_hook_name}) armed and open after Explain", sidebar._keeper.armed and dock.isVisible())
+    _focus_in_dock()
+    check(f"({_hook_name}) the keyboard is in the panel, not the review screen", not focus_in_reviewer(),
+          QApplication.focusWidget())
+    _fire()   # no key press, no click: Anki's reviewer was driven from code
+    wait_until(lambda: not dock.isVisible(), _close_wait)
+    check(f"{_hook_name} fired from code closes the panel within CLOSE_CHECK_MS", not dock.isVisible())
+    check(f"... and stops the watch ({_hook_name})", not sidebar._keeper.armed)
+    dock.show(); pump(0.2)
+config["sidebar_keep_open"] = True
+search()
+_focus_in_dock()
+gui_hooks.reviewer_did_answer_card(mw.reviewer, mw.reviewer.card, 3)
+gui_hooks.reviewer_did_show_answer(mw.reviewer.card)
+pump(_close_wait)
+check("with Keep the sidebar open on, answering from code leaves it open", dock.isVisible())
+config["sidebar_keep_open"] = False
+sidebar._keeper.armed = False; sidebar._keeper.close_pending = False
+dock.show(); pump(0.2)
+check("(opened by hand: not watching)", not sidebar._keeper.armed and dock.isVisible())
+gui_hooks.reviewer_did_answer_card(mw.reviewer, mw.reviewer.card, 3)
+gui_hooks.reviewer_did_show_answer(mw.reviewer.card)
+pump(_close_wait)
+check("without an Explain, answering from code leaves an open panel alone", dock.isVisible())
+search()
+sidebar._keeper.armed = True
+dock.sender = "reading the card"   # an Explain is in progress
+gui_hooks.reviewer_did_answer_card(mw.reviewer, mw.reviewer.card, 3)
+pump(_close_wait)
+check("while an Explain is in progress, answering from code doesn't close the panel", dock.isVisible())
+dock.sender = None; sidebar._keeper.armed = False; sidebar._keeper.close_pending = False
+dock.show(); reviewer_web.setFocus(); pump(0.2)
 
 print("explain: images wait for upload")
 open_page(chat_page())
@@ -911,7 +975,7 @@ def fill_settings():
     for b in histo_box:
         b.setChecked(True)
     seen["prompt_own"] = box.toPlainText()
-    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Use the standard instructions")
+    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
     reset.click()
     seen["prompt_reset"] = box.toPlainText()
     d.findChild(QLineEdit).setText("https://claude.ai.evil.example/project/abc")  # not Claude's own site
@@ -979,6 +1043,159 @@ check("and a third click opens it again", dock.isVisible())
 check("the add-on never downloads its site list (fixes ship in releases)",
       not hasattr(sidebar_sites, "fetch_latest") and "urlopen" not in open(sidebar_sites.__file__).read()
       and "urlopen" not in open(sidebar.__file__).read())
+
+# ---------------------------------------------------------------- settings: what Explain sends
+
+print("settings: what Explain sends to the AI")
+from PyQt6.QtTest import QTest as _QTest
+def instructions_box(d):
+    return next(b for b in d.findChildren(QPlainTextEdit) if not b.isReadOnly())
+def sent_boxes(d):
+    return [b for b in d.findChildren(QPlainTextEdit) if b.isReadOnly()]
+def sent_text(d):
+    boxes = sent_boxes(d)
+    return boxes[0].toPlainText() if len(boxes) == 1 else None
+def with_settings(look):
+    """Open the settings window, run look(dialog, out) inside it, then close it with Cancel (nothing saved)."""
+    out = {}
+    def run():
+        d = settings_dialog()
+        try:
+            look(d, out)
+        except Exception as e:  # noqa: BLE001 - reported by the checks, and the window still closes
+            out["error"] = repr(e)
+        finally:
+            d.reject()
+    QTimer.singleShot(300, run)
+    sidebar.show_settings()
+    return out
+_saved = {k: config.get(k) for k in ("sidebar_prompt", "sidebar_histology_mode")}
+_read_front = sidebar.read_front
+_front_reads = []
+def _counting_read_front(cb):
+    _front_reads.append(1)
+    return _read_front(cb)
+sidebar.read_front = _counting_read_front
+_col_decks = getattr(mw.col, "decks", None)
+mw.col.decks = types.SimpleNamespace(name=lambda did: "Med::Block 2")
+_note = "This card is from my histology studies."
+_msg = card_front.message
+SAMPLE = getattr(sidebar, "SAMPLE_CARD", None)
+check("sidebar has a stand-in card for when you aren't reviewing", isinstance(SAMPLE, str) and bool(SAMPLE.strip()))
+SAMPLE = SAMPLE or "(no SAMPLE_CARD)"
+
+# Not reviewing: the add-on's instructions, then the stand-in card.
+config["sidebar_prompt"] = ""; config["sidebar_histology_mode"] = False
+mw.state = "deckBrowser"
+def look_not_reviewing(d, out):
+    out["boxes"] = len(sent_boxes(d))
+    out["read_only"] = [b.isReadOnly() for b in sent_boxes(d)]
+    out["label"] = any(l.text() == "What Explain sends to the AI:" for l in d.findChildren(QLabel))
+    pump(0.5)  # nothing read from a card arrives later
+    out["start"] = sent_text(d)
+    box = instructions_box(d)
+    box.setPlainText("Quiz me")
+    out["set"] = sent_text(d)
+    box.moveCursor(QTextCursor.MoveOperation.End)
+    _QTest.keyClicks(box, " now")
+    out["typed"] = (box.toPlainText(), sent_text(d))
+    box.setPlainText("")
+    out["empty"] = sent_text(d)
+    box.setPlainText("My own words")
+    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
+    reset.click()
+    out["reset"] = (box.toPlainText(), sent_text(d))
+    histo = next(b for b in d.findChildren(QCheckBox) if b.text().startswith("Histology mode"))
+    histo.setChecked(True)
+    out["histo_on"] = (box.toPlainText(), sent_text(d))
+    reset.click()
+    out["histo_reset"] = (box.toPlainText(), sent_text(d))
+    histo.setChecked(False)
+    out["histo_off"] = (box.toPlainText(), sent_text(d))
+from aqt.qt import QTextCursor
+_front_reads.clear()
+seen2 = with_settings(look_not_reviewing)
+check("settings window opened and closed cleanly", "error" not in seen2, seen2.get("error"))
+check("settings has one 'What Explain sends to the AI' box, read-only", seen2.get("boxes") == 1
+      and seen2.get("read_only") == [True] and seen2.get("label") is True, seen2)
+check("not reviewing: it shows the instructions, then 'The card:', then the stand-in card",
+      seen2.get("start") == sidebar.DEFAULT_PROMPT + "\n\nThe card:\n" + SAMPLE, repr(seen2.get("start")))
+check("... exactly what card_front.message makes of them", seen2.get("start") == _msg(sidebar.DEFAULT_PROMPT, SAMPLE, 0))
+check("... and no card is read when not reviewing", _front_reads == [], _front_reads)
+check("editing the instructions updates it at once", seen2.get("set") == _msg("Quiz me", SAMPLE, 0), seen2.get("set"))
+check("typing in the instructions updates it as you type",
+      seen2.get("typed") == ("Quiz me now", _msg("Quiz me now", SAMPLE, 0)), seen2.get("typed"))
+check("empty instructions: just the card", seen2.get("empty") == _msg("", SAMPLE, 0) == SAMPLE, seen2.get("empty"))
+check("Reset to default puts the default back in both boxes",
+      seen2.get("reset") == (sidebar.DEFAULT_PROMPT, _msg(sidebar.DEFAULT_PROMPT, SAMPLE, 0)), seen2.get("reset"))
+check("ticking Histology mode with the default text switches both to the histology instructions",
+      seen2.get("histo_on") == (sidebar.HISTOLOGY_PROMPT, _msg(sidebar.HISTOLOGY_PROMPT, SAMPLE, 0)), seen2.get("histo_on"))
+check("Reset to default in Histology mode keeps the histology instructions in both",
+      seen2.get("histo_reset") == (sidebar.HISTOLOGY_PROMPT, _msg(sidebar.HISTOLOGY_PROMPT, SAMPLE, 0)))
+check("unticking it switches both back", seen2.get("histo_off") == (sidebar.DEFAULT_PROMPT, _msg(sidebar.DEFAULT_PROMPT, SAMPLE, 0)),
+      seen2.get("histo_off"))
+check("Cancel saves nothing", config.get("sidebar_prompt") == "" and config.get("sidebar_histology_mode") is False)
+
+# Histology override of _card_context (the settings window shows the note before Histology mode is saved).
+_plain_card = types.SimpleNamespace(odid=0, did=7, note=lambda: types.SimpleNamespace(tags=["cardio"]))
+config["sidebar_histology_mode"] = False
+check("_card_context(histology=True) gives the note for a histology card even with the mode saved off",
+      sidebar._card_context(_histo_card, True) == _note and sidebar._card_context(_histo_card) == "")
+check("... but not for a card that isn't histology", sidebar._card_context(_plain_card, True) == "")
+config["sidebar_histology_mode"] = True
+check("_card_context(histology=False) gives nothing even with the mode saved on",
+      sidebar._card_context(_histo_card, False) == "" and sidebar._card_context(_histo_card) == _note)
+
+# Reviewing: the card you're on, exactly as Explain then sends it.
+set_site("chatgpt")
+open_page(chat_page())
+mw.state = "review"
+show_card("<div>Which <b>layer</b> of the&nbsp;epidermis is this?<br>Look: <img src=\"heart%20diagram.png\"></div>")
+mw.reviewer.card = types.SimpleNamespace(id=mw.reviewer.card.id, odid=0, did=7,
+                                         note=lambda: types.SimpleNamespace(tags=["histology"]))
+config["sidebar_prompt"] = "Quiz me on this:"; config["sidebar_histology_mode"] = True
+_real = {}
+_read_front(lambda f, why: _real.update(f=f))
+wait_until(lambda: _real, 10)
+_real_text, _real_files = _real.get("f") or ("", [])
+_want = _msg("Quiz me on this:", _real_text, len(_real_files), _note)
+def look_reviewing(d, out):
+    out["start"] = sent_text(d)
+    wait_until(lambda: sent_text(d) != out["start"], 10)
+    out["card"] = sent_text(d)
+    histo = next(b for b in d.findChildren(QCheckBox) if b.text().startswith("Histology mode"))
+    histo.setChecked(False)
+    out["histo_off"] = sent_text(d)
+    histo.setChecked(True)
+    out["histo_on"] = sent_text(d)
+_front_reads.clear()
+seen3 = with_settings(look_reviewing)
+check("reviewing: settings window opened and closed cleanly", "error" not in seen3, seen3.get("error"))
+check("reviewing: the card's front is read once", _front_reads == [1], _front_reads)
+check("reviewing: the box shows the real front of the card you're on (not the stand-in)",
+      _real_text.startswith("Which layer of the epidermis is this?") and _real_text in (seen3.get("card") or "")
+      and SAMPLE not in (seen3.get("card") or ""), (repr(_real_text), seen3.get("card")))
+check("... with the instructions, the histology note and the card, exactly as card_front.message makes them",
+      seen3.get("card") == _want, (seen3.get("card"), _want))
+check("unticking Histology mode drops the note at once, ticking it brings it back",
+      seen3.get("histo_off") == _msg("Quiz me on this:", _real_text, len(_real_files), "")
+      and seen3.get("histo_on") == _want, seen3)
+_front_reads.clear()
+mw.activateWindow(); reviewer_web.setFocus(); pump(0.3)  # back in Anki after the settings window
+search()
+sent = js("window.sent")
+_norm = lambda s: " ".join((s or "").split())
+check("what the box showed is what Explain sends to the chat",
+      len(sent) == 1 and _norm(sent[0]["text"]) == _norm(seen3.get("card")) and sent[0]["files"] == len(_real_files) == 1,
+      (sent, seen3.get("card"), dock.status.text(), dock.isVisible(), dock.site_key, dock.view.url().toString()))
+
+sidebar.read_front = _read_front
+config.update(_saved)
+if _col_decks is None:
+    del mw.col.decks
+else:
+    mw.col.decks = _col_decks
+
 
 check("no errors inside Qt handlers", not slot_errors, slot_errors)
 print(f"\n{ok} passed, {fail} failed")
