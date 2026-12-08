@@ -179,6 +179,15 @@ check("a subdeck cutoff above the main one hides nothing, and never changes what
       af.apply_cutoffs(found, in_sub, 0.15, 0.99)["selection"]["per_card"] == per)
 col.close()
 
+print("== config.md describes the menu item the way it behaves")
+config_md = open(os.path.join(ROOT, "config.md"), encoding="utf-8").read()
+sapbert_doc = config_md.split("**sapbert_url**", 1)[1].split("\n\n", 1)[0]
+check("config.md's sapbert_url says the menu item is greyed out, marked (needs internet), while unreachable",
+      "greyed out" in sapbert_doc and "**(needs internet)**" in sapbert_doc
+      and "(needs internet)" in open(os.path.join(ROOT, "setup.py"), encoding="utf-8").read())
+check("config.md no longer says the item is left out of the menu, and says it's clickable offline (empty)",
+      "left out of the" not in sapbert_doc and "always clickable" in sapbert_doc)
+
 print("== plain words")
 for mode in ("online", "offline", "fallback"):
     text, _ = af.banner(mode, "timed out")

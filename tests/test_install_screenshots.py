@@ -65,6 +65,25 @@ theirs = anking_part(notes, "## Is it safe?").replace("https://github.com/Tianch
 check("the README and the release text have the same AnKing steps, word for word", mine.strip() == theirs.strip())
 check("every AnKing picture the script makes is in those steps",
       all(f"<PIC>/{n}.png" in mine for n in expected if n.startswith("anking-")))
+for name, part in (("README", mine), ("release text", theirs)):
+    low = part.lower()
+    check(f"{name}'s AnKing steps mention no tick box and no unticking (matches are clicked to select)",
+          "tick" not in low and "untick" not in low)
+    check(f"{name}'s AnKing steps say nothing starts selected and a clicked match turns green",
+          "Nothing is selected at the start" in part and "it turns green" in part)
+    check(f"{name}'s AnKing steps say only cards whose selected match moves are suspended",
+          "whose AnKing match you selected" in " ".join(part.split()))
+how = readme.split("## How AnKing matching works", 1)[-1].split("\n## ", 1)[0] if "## How AnKing matching works" in readme else ""
+check("the README's \"How AnKing matching works\" section exists, is linked, and mentions no tick boxes",
+      bool(how) and "(#how-anking-matching-works)" in readme and "tick" not in how.lower()
+      and "## Find matching AnKing cards" not in readme)
+marks = {m[0]: m for m in shots.MARKS["anking-4-move"]}
+check("the anking-4-move picture marks the picked matches first, then Move to subdeck",
+      [m[0] for m in shots.MARKS["anking-4-move"]] == ["pick", "move"]
+      and marks["pick"][1] == "1" and marks["move"][1] == "2" and "green" in marks["pick"][2])
+driver = open(os.path.join(ROOT, "scripts", "screenshot_driver", "__init__.py"), encoding="utf-8").read()
+check("the screenshot driver gives the anking-4-move picture a pick rectangle",
+      '"anking-4-move"' in driver and '"pick":' in driver.split('"anking-4-move"', 1)[1].split("\n", 1)[0])
 check("the screenshot driver uses made-up sample cards only",
       "SAMPLE = [" in open(os.path.join(ROOT, "scripts", "screenshot_driver", "__init__.py"), encoding="utf-8").read())
 check("the add-on wasn't left built in dist/", had_dist or not os.path.exists(os.path.join(ROOT, "dist")))

@@ -188,14 +188,16 @@ The pictures use made-up sample cards. Yours will show your own.
 
 Nothing has changed yet: finding matches only looks at your cards. If you like the results:
 
-6. Each matched AnKing card has a tick box in the **Move to subdeck** column. Untick any card you want to leave
-   where it is. Then click **Move to subdeck** at the bottom.
+6. Nothing is selected at the start. Click each AnKing card you want to move: it turns green. (Purple means that
+   AnKing card matches several of your cards, so it turns purple on all their rows.) Click it again to unselect it.
+   Then click **Move to subdeck** at the bottom.
 
-![Click Move to subdeck](docs/install/anking-4-move.png)
+![Click the AnKing matches you want to move (they turn green), then click Move to subdeck](docs/install/anking-4-move.png)
 
 7. Anki asks what it is about to do, in plain words. It moves the matching AnKing cards into a new **subdeck** (a
-   deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards that AnKing
-   already covers, so they stop coming up when you study. And it un-pauses your cards that AnKing doesn't cover, so
+   deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards whose AnKing
+   match you selected, so they stop coming up when you study. (To keep one of them un-paused anyway, click it in the
+   **Your card** column before you move: it turns green.) And it un-pauses your cards that AnKing doesn't cover, so
    you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
    accident.)
 
@@ -218,83 +220,77 @@ Good to know:
 - Only the cards in the deck you pick (paused or un-paused) and the matching AnKing cards (moved) change. If you had
   paused some of your own cards on purpose and AnKing has no match for them, they are un-paused.
 
-More about it, for the curious: [Find matching AnKing cards](#find-matching-anking-cards) below.
+More about it, for the curious: [How AnKing matching works](#how-anking-matching-works) below.
 
-## Find matching AnKing cards
+## How AnKing matching works
 
-**AIConnector > Find matching AnKing cards...** compares one of your own decks with **AnKing Step 1 v12**. It
-needs an internet connection: while Anki can't reach the matching service the menu item is greyed out and says
-**(needs internet)**.
+This is the detail behind **AIConnector > Find matching AnKing cards...** (the steps are in
+[Match your deck with AnKing](#match-your-deck-with-anking-optional) above). It compares one of your own decks with
+**AnKing Step 1 v12**.
 
-1. Pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as
-   (**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't listed.
-2. Click **Find matches**. A banner at the top of the window always says which way it matches:
-   - **Online (green):** each of your cards is compared with *all* of AnKing by SapBERT, a biomedical meaning
-     model, on the add-on's own service (always used; there's no switch). There MedCPT, a second medical model,
-     then reads each card together with its top AnKing matches, and the Score column is the **match chance**: how
-     likely (0 to 1) the AnKing card tests the same fact as yours (about a minute for a 2,400-card deck). If the
-     service can't run MedCPT, the match chance comes from SapBERT alone and the window says so. Your deck's card
-     text is sent to that service, which keeps nothing.
-     To tune the match chance, each try is also logged on your computer (the matches' scores, the card and AnKing
-     text, and which matches you left ticked when you clicked Move to subdeck). On Sundays the log is sent to your
-     relay, which holds it only until the weekly tuning job collects and deletes it.
-     Every match with a match chance of **0.15** and up is kept (no limit per card). AnKing cards already in another AnKing subdeck are shown too, with a box in the **Move to
-     subdeck** column: ticked from **0.50**, unticked below. Move to subdeck moves the ticked ones too; change the
-     ticks as you like.
-   - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so these
-     results come from the offline matcher. Click Find matches again once you're back online.
-   - **Offline (grey):** only when SapBERT isn't set up (`sapbert_url` empty); nothing leaves your computer.
+**Which decks.** You pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as
+(**AnKing Step Deck**, **AnKingMed** or **AnKing**); that deck and its subdecks aren't in the list.
 
-   **Advanced** (bottom right, folded away) lets you change both numbers for this window (the results update at
-   once; the next window starts at 0.15 / 0.50 again). They only steer online matching, so offline they're greyed
-   out with a note saying so.
+**The banner** at the top of the window says how it matched:
 
-   Offline, matching runs in two passes:
-   - **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords
-     and medical terms anywhere on the card).
-   - **Concept:** the concept check (`anking_concept.py`) then scores each pair with two medical text-embedding
-     models that ship with the add-on: PubMedBERT embeddings (trained on PubMed) and SapBERT (trained to put
-     names of the same medical concept together and different ones apart), plus the topic score. Pairs that
-     share a topic but test something else are dropped, and the best 3 left per card are kept, best first.
-     The models are "static" versions (a word-vector lookup), so they run in plain Python inside Anki,
-     offline, in about a second for a deck of 1,500 notes.
+- **Online (green, the normal case):** SapBERT, a biomedical meaning model, compares each of your cards with *all*
+  of AnKing on the add-on's own service. MedCPT, a second medical model, then reads each card with its top matches
+  and gives the **Score**, the match chance: how likely (0 to 1) the AnKing card tests the same fact as yours. About a
+  minute for a 2,400-card deck. If MedCPT can't run, the score comes from SapBERT alone and the window says so. Your
+  deck's card text is sent to the service, which keeps nothing.
+- **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so the results come
+  from the offline matcher below. Click Find matches again once you're back online.
+- **Offline (grey):** only when SapBERT is switched off (`sapbert_url` empty in the config); nothing leaves your
+  computer.
 
-   You get the AnKing systems that fit the deck best and, for each of your cards, the closest AnKing card with
-   its topic **Score** and **Concept match** (0-1, the chance they test the same concept). Hover over a column
-   header for what it means. Counts are of notes ("8 notes (9 cards)" next to the deck); row numbers count your
-   notes, and a row with a blank card cell is another match for the note above.
-3. Click **Move to subdeck** (it shows up once you click Find matches). It moves the matched AnKing cards into a
-   new subdeck of the AnKing deck with the same name as your deck: matches for `Pharm` go to
-   `AnKing Step Deck::Pharm`. It asks first (the question defaults to **No**), and it's one **Edit > Undo** step. It moves the matches sitting directly
-   in the AnKing deck plus the ticked ones from other subdecks; an unticked card already in a subdeck stays there.
-   Cards in a filtered deck at the time are left alone.
-   The same click tidies **your** deck: your cards that have a matching AnKing card are **suspended** (AnKing covers
-   them), and your cards with no matching AnKing card are **unsuspended** (you study those yourself). Only cards in
-   the deck you picked change, and a buried card stays buried.
-   If something went wrong, **AIConnector > Revert last AnKing subdeck move...** (greyed out, "nothing to revert
-   yet", until there's a move) puts the cards from the most recent
-   Move to subdeck back where they were, undoes its suspending/unsuspending, and removes the subdeck it created (if
-   it's empty), even after other edits.
-   Only that one move is remembered (a few KB in the add-on's `user_files`); each new move replaces it.
+While the service is set up but can't be reached, the menu item is greyed out and says **(needs internet)**.
 
-If the connection drops partway, matching falls back to the offline passes on bundled data, and moving always happens in Anki.
+**The results.** Each row is one of your notes with an AnKing match; a row with a blank **Your card** cell is another
+match for the note above. Every match with a match chance of **0.15** and up is shown, including AnKing cards
+already in another subdeck. **Advanced** (bottom right, online matching only, this window only) changes that cutoff,
+and can show subdeck matches from a lower match chance than new ones. Hover over a column header for what it means.
 
-Finding matches only reads your collection; moving changes nothing but the moved cards'
-deck. `tests/test_anking_isolation.py`
-checks that the collection (byte for byte, apart from the moved cards' deck), Anki's hooks and menus, the config,
-the add-on's other tools and other add-ons' modules are untouched, and that undo restores everything. It runs offline on the bundled index in `anking_bundle/` (from the
-AnKing_Step1_v12 matcher; ~0.4 s to load, ~5 ms a card) plus the concept check (~1 ms a pair). Topic scores
-below 0.35 count as "no close match" (an untuned default).
+**Selecting.** Nothing starts selected. Click an AnKing match to select it to move (green; purple when it matches
+several of your notes). Click one of your own cards to keep it unsuspended even though it has a match (green; this is
+remembered for later moves). The text above the table counts what's selected.
 
-The concept check's weights and cutoff were fitted on 246 hand-labelled pairs from real decks (SFoM) and tested
-once on 262 held-out pairs from another deck (IIH), each pair judged "studying the AnKing card covers this card's
-fact". On the held-out pairs, ranking quality (average precision) went from 0.28 with the topic score alone to
-0.62, the same as running the full SapBERT transformer. End to end, the matches to review fell from 152 to 85 and
-the share that really match rose from 24% to 42%, while as many cards (23 of 27) still had their true match.
-Comparing whole cards beat comparing answers alone, and beat word and synonym tables, which did no better than the
-topic score on real cards. Embeddings rate related but different findings (hyperkalemia vs hypokalemia) as close,
-so some related matches get through. Refit with `scripts/fit_concept_match.py`; the model files are made
-by `scripts/build_concept_embeddings.py` (licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
+**Move to subdeck** moves the selected AnKing cards into a subdeck of the AnKing deck named after your deck (matches
+for `Pharm` go to `AnKing Step Deck::Pharm`). The same click tidies your deck: your cards whose selected match lands
+in that subdeck are **suspended**, and your other cards are **unsuspended**. Only cards in the deck you picked change,
+a buried card stays buried, and cards in a filtered deck are left alone. It asks first (the question defaults to
+**No**) and is one **Edit > Undo** step.
+
+**Revert.** **AIConnector > Revert last AnKing subdeck move...** puts the cards from the most recent move back,
+undoes its suspending and unsuspending, and removes the subdeck it created if it's empty, even after other edits.
+Only that one move is remembered (a few KB in the add-on's `user_files`). Greyed out until there's a move.
+
+**Tuning log.** Each online try is logged on your computer (the scores, the card and AnKing text, and which matches
+you selected when you moved). On Sundays the log is sent to your relay, which holds it only until the weekly tuning
+job collects and deletes it.
+
+<details>
+<summary>The offline matcher, and how it was tested</summary>
+
+Offline, matching runs in two passes on data that ships with the add-on (`anking_bundle/`):
+
+- **Topic:** the bundled index finds up to 8 AnKing cards on the same topic as each of your cards (keywords and
+  medical terms anywhere on the card). Topic scores below 0.35 count as "no close match".
+- **Concept:** `anking_concept.py` scores each pair with two static medical text-embedding models (PubMedBERT and
+  SapBERT word vectors) plus the topic score, drops pairs that share a topic but test something else, and keeps the
+  best 3 per card. It runs in plain Python inside Anki, in about a second for 1,500 notes. Offline, the table shows
+  this as the **Concept match** column.
+
+The concept check's weights and cutoff were fitted on 246 hand-labelled pairs from real decks (SFoM) and tested once
+on 262 held-out pairs from another deck (IIH). Ranking quality (average precision) went from 0.28 with the topic
+score alone to 0.62, the same as the full SapBERT transformer. End to end, the matches to review fell from 152 to 85
+and the share that really match rose from 24% to 42%, while as many cards (23 of 27) still had their true match.
+Refit with `scripts/fit_concept_match.py`; the model files are made by `scripts/build_concept_embeddings.py`
+(licences in `anking_bundle/EMBEDDINGS_NOTICE.txt`).
+
+Finding matches only reads your collection. `tests/test_anking_isolation.py` checks that the collection (byte for
+byte, apart from the moved cards' deck), Anki's hooks and menus, the config, the add-on's other tools and other
+add-ons' modules are untouched, and that undo restores everything.
+</details>
 
 ## Filter an AnKing subdeck by your lectures
 

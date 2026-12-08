@@ -493,6 +493,9 @@ def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
     """The AnKing notes matched by 2 or more of your notes: {AnKing note id: how many of your notes it matches}."""
     count: collections.Counter = collections.Counter(n for picks in per_card for n in set(picks))
     return {n: k for n, k in count.items() if k >= 2}
+INTRO = ("1. Pick your deck and click Find matches.  2. Click each AnKing match you want to move (it turns green).  "
+         "3. Click Move to subdeck.\nNothing starts selected. To keep one of your own matched cards unsuspended, "
+         "click it too.")
 SAME_CARD_TIP = "Another AnKing match for the note above."
 IN_TARGET_TIP = "Already in the subdeck it would move to: nothing to do."
 CUTOFFS_OFFLINE_NOTE = "These cut-offs apply to online matching only; offline matches use their own checks."
@@ -1208,9 +1211,7 @@ def show_window() -> None:
     dialog.setWindowTitle("AIConnector: Find matching AnKing cards")
     layout = QVBoxLayout(dialog)
 
-    intro = QLabel("Pick your deck and click Find matches. Click an AnKing match to select it to move (green; purple "
-                   "if it matches several of your notes). Click one of your notes to keep it unsuspended (green). "
-                   "Then click Move to subdeck.")
+    intro = QLabel(INTRO)
     intro.setWordWrap(True)
     layout.addWidget(intro)
     mode_banner = QLabel()
