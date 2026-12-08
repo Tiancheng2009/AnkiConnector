@@ -629,6 +629,53 @@ check("and opens it again", dock.isVisible())
 mw.state = "review"
 mw.removeToolBar(_top_bar); _top_bar.deleteLater(); reviewer_web.setFocus(); pump(0.1)
 
+print("explain: answering without a key or click (phone remote, another add-on, MCP) closes the panel too")
+_moved_on = getattr(sidebar, "_review_moved_on", None)   # a FAIL, not a crash, without it
+check("the answer being shown is watched",
+      _moved_on is not None and _moved_on in gui_hooks.reviewer_did_show_answer._hooks)
+check("a card being answered is watched",
+      _moved_on is not None and _moved_on in gui_hooks.reviewer_did_answer_card._hooks)
+_close_wait = sidebar.CLOSE_CHECK_MS / 1000 + 0.5
+def _focus_in_dock():
+    """As if the user had clicked into the panel: no key or click will reach the review screen."""
+    dock.view.setFocus(); pump(0.1)
+for _hook_name, _fire in [
+        ("reviewer_did_answer_card", lambda: gui_hooks.reviewer_did_answer_card(mw.reviewer, mw.reviewer.card, 3)),
+        ("reviewer_did_show_answer", lambda: gui_hooks.reviewer_did_show_answer(mw.reviewer.card))]:
+    search()
+    check(f"({_hook_name}) armed and open after Explain", sidebar._keeper.armed and dock.isVisible())
+    _focus_in_dock()
+    check(f"({_hook_name}) the keyboard is in the panel, not the review screen", not focus_in_reviewer(),
+          QApplication.focusWidget())
+    _fire()   # no key press, no click: Anki's reviewer was driven from code
+    wait_until(lambda: not dock.isVisible(), _close_wait)
+    check(f"{_hook_name} fired from code closes the panel within CLOSE_CHECK_MS", not dock.isVisible())
+    check(f"... and stops the watch ({_hook_name})", not sidebar._keeper.armed)
+    dock.show(); pump(0.2)
+config["sidebar_keep_open"] = True
+search()
+_focus_in_dock()
+gui_hooks.reviewer_did_answer_card(mw.reviewer, mw.reviewer.card, 3)
+gui_hooks.reviewer_did_show_answer(mw.reviewer.card)
+pump(_close_wait)
+check("with Keep the sidebar open on, answering from code leaves it open", dock.isVisible())
+config["sidebar_keep_open"] = False
+sidebar._keeper.armed = False; sidebar._keeper.close_pending = False
+dock.show(); pump(0.2)
+check("(opened by hand: not watching)", not sidebar._keeper.armed and dock.isVisible())
+gui_hooks.reviewer_did_answer_card(mw.reviewer, mw.reviewer.card, 3)
+gui_hooks.reviewer_did_show_answer(mw.reviewer.card)
+pump(_close_wait)
+check("without an Explain, answering from code leaves an open panel alone", dock.isVisible())
+search()
+sidebar._keeper.armed = True
+dock.sender = "reading the card"   # an Explain is in progress
+gui_hooks.reviewer_did_answer_card(mw.reviewer, mw.reviewer.card, 3)
+pump(_close_wait)
+check("while an Explain is in progress, answering from code doesn't close the panel", dock.isVisible())
+dock.sender = None; sidebar._keeper.armed = False; sidebar._keeper.close_pending = False
+dock.show(); reviewer_web.setFocus(); pump(0.2)
+
 print("explain: images wait for upload")
 open_page(chat_page())
 show_card('Name this: <img src="heart%20diagram.png"><img src="second.jpg">')

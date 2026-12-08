@@ -1446,5 +1446,6 @@ def init() -> None:
         gui_hooks.reviewer_will_show_context_menu.append(_more_menu_item)
     gui_hooks.webview_did_receive_js_message.append(_on_js_message)
     gui_hooks.reviewer_did_show_question.append(_remember_front)
-    gui_hooks.reviewer_did_show_answer.append(_review_moved_on)
-    gui_hooks.reviewer_did_answer_card.append(_review_moved_on)
+    for hook in (gui_hooks.reviewer_did_show_answer, gui_hooks.reviewer_did_answer_card):
+        if _review_moved_on not in hook._hooks:
+            hook.append(_review_moved_on)
