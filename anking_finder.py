@@ -493,6 +493,9 @@ def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
     """The AnKing notes matched by 2 or more of your notes: {AnKing note id: how many of your notes it matches}."""
     count: collections.Counter = collections.Counter(n for picks in per_card for n in set(picks))
     return {n: k for n, k in count.items() if k >= 2}
+INTRO = ("1. Pick your deck and click Find matches.  2. Click each AnKing match you want to move (it turns green).  "
+         "3. Click Move to subdeck.\nNothing starts selected. To keep one of your own matched cards unsuspended, "
+         "click it too.")
 SAME_CARD_TIP = "Another AnKing match for the note above."
 IN_TARGET_TIP = "Already in the subdeck it would move to: nothing to do."
 CUTOFFS_OFFLINE_NOTE = "These cut-offs apply to online matching only; offline matches use their own checks."
@@ -773,7 +776,7 @@ def move_text(plan: dict) -> str:
     n = sum(len(c) for c in plan["move"].values())
     lines = []
     if plan["move"]:
-        lines.append(f"Move {n} AnKing card{'s' if n != 1 else ''} (the cards of the matched AnKing notes) into "
+        lines.append(f"Move {n} AnKing card{'s' if n != 1 else ''} (the cards of the AnKing notes you selected) into "
                      + ", ".join(f'"{t}"' for t in plan["move"]) + "?")
         lines += _deck_note(plan)
     lines += _suspend_note(plan, ask=not plan["move"])
@@ -797,7 +800,8 @@ def _deck_note(plan: dict) -> list[str]:
 
 
 def _suspend_note(plan: dict, ask: bool = False, done: bool = False) -> list[str]:
-    """What happens to your own cards: suspended (they have a matching AnKing card) / unsuspended (they don't)."""
+    """What happens to your own cards: suspended (a match of theirs is in the subdeck afterwards) / unsuspended (every
+    other card of yours in the deck)."""
     kept = set(plan.get("kept", []))
     s = len(plan.get("suspend", []))
     u = len([c for c in plan.get("unsuspend", []) if c not in kept])
@@ -806,7 +810,8 @@ def _suspend_note(plan: dict, ask: bool = False, done: bool = False) -> list[str
     if s:
         parts.append(f"{'suspended' if done else 'suspend'} {s} matched card{'s' if s != 1 else ''} of yours")
     if u:
-        parts.append(f"{'unsuspended' if done else 'unsuspend'} {u} unmatched card{'s' if u != 1 else ''} of yours")
+        # "other", not "unmatched": a card whose matches you left unselected is un-paused too
+        parts.append(f"{'unsuspended' if done else 'unsuspend'} {u} other card{'s' if u != 1 else ''} of yours")
     if k:   # matched, but ticked in the Keep unsuspended column
         parts.append(f"{'kept' if done else 'keep'} {k} matched card{'s' if k != 1 else ''} of yours unsuspended "
                      f"({KEEP_NOTE})")
@@ -1208,9 +1213,7 @@ def show_window() -> None:
     dialog.setWindowTitle("AIConnector: Find matching AnKing cards")
     layout = QVBoxLayout(dialog)
 
-    intro = QLabel("Pick your deck and click Find matches. Click an AnKing match to select it to move (green; purple "
-                   "if it matches several of your notes). Click one of your notes to keep it unsuspended (green). "
-                   "Then click Move to subdeck.")
+    intro = QLabel(INTRO)
     intro.setWordWrap(True)
     layout.addWidget(intro)
     mode_banner = QLabel()

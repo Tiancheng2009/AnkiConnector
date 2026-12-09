@@ -117,6 +117,7 @@ def window_one():
     d = None
     try:
         d, table, buttons = open_and_find()
+        seen["intro_shown"] = any(l.text() == af.INTRO and l.wordWrap() for l in d.findChildren(QLabel))
         seen["headers"] = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
         seen["header_tip"] = table.horizontalHeaderItem(0).toolTip()
         seen["boxes"] = keep_boxes(table)
@@ -167,6 +168,13 @@ print("== the first window: clicking Your card to keep a note unsuspended")
 QTimer.singleShot(50, window_one)
 af.show_window()
 path_key = os.path.abspath(col.path)
+check("the window's intro is INTRO (wrapped), shown above the results", seen.get("intro_shown") is True)
+check("INTRO gives numbered steps: Find matches, click matches (green), Move to subdeck",
+      all(s in af.INTRO for s in ("1. ", "Find matches", "2. ", "turns green", "3. ", "Move to subdeck"))
+      and af.INTRO.index("1. ") < af.INTRO.index("2. ") < af.INTRO.index("3. "))
+check("INTRO says nothing starts selected and how to keep your own card unsuspended",
+      "Nothing starts selected" in af.INTRO and "unsuspended" in af.INTRO and "click it too" in af.INTRO)
+check("INTRO mentions no tick boxes", "tick" not in af.INTRO.lower())
 check("no Keep unsuspended column: the Your card header says to click it to keep it unsuspended",
       "Keep unsuspended" not in seen.get("headers", []) and len(seen.get("headers", [])) == len(af.COLUMNS)
       and "keep it unsuspended" in seen.get("header_tip", ""))
@@ -208,8 +216,8 @@ check("the saved note is green again in the next window (load_keep on Find)",
       [(b, c) for m, _t, b, c in boxes2 if m.startswith("mine one")] == [(True, True)]
       and [(b, c) for m, _t, b, c in boxes2 if m.startswith("mine zero")] == [(True, False)])
 asked = seen.get("asked", "")
-check("the question says 2 matched cards stay unsuspended and counts only the real unmatched card",
-      "Also suspend 1 matched card of yours, unsuspend 1 unmatched card of yours and keep 2 matched cards of yours "
+check("the question says 2 matched cards stay unsuspended and counts only the real other card",
+      "Also suspend 1 matched card of yours, unsuspend 1 other card of yours and keep 2 matched cards of yours "
       f"unsuspended ({af.KEEP_NOTE})." in asked and af.KEEP_NOTE == "your green notes")
 check("the kept note's cards are unsuspended (they were suspended)", all(queue(c) >= 0 for c in cids(M1)))
 check("your other matched note is suspended", all(queue(c) == -1 for c in cids(M0)))

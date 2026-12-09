@@ -205,7 +205,7 @@ def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
     sidebar closes (seconds on a slow machine): a delete can fail half way, or the folder can come back right after
     it. So keep trying every half second until it's gone and stays gone, for up to 30 seconds. If that runs out, the
     marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again with
-    "Keep me signed in" on (opening it already deleted the folder, and its new browser now owns it). A sidebar opened
+    "Stay signed in" on (opening it already deleted the folder, and its new browser now owns it). A sidebar opened
     with it off keeps nothing on disk and doesn't own the folder, so the deleting goes on: otherwise the closed
     browser's last writes would leave the saved sign-in behind."""
     if _dock is not None and not _dock.profile.isOffTheRecord():
@@ -237,7 +237,7 @@ def stay_signed_in() -> bool:
 def _make_profile(parent: Any) -> Any:
     """The sidebar's own browser profile, kept apart from Anki's (whose pages run card templates' scripts), so
     nothing else in Anki can see the sign-in. It stores no passwords (Qt WebEngine has no password saving).
-    With "Keep me signed in" (the default) it keeps the site's sign-in cookie in a private folder between Anki
+    With "Stay signed in" (the default) it keeps the site's sign-in cookie in a private folder between Anki
     sessions; without it, nothing is written to disk at all and closing Anki signs out."""
     from aqt.qt import QWebEngineProfile
 
@@ -753,6 +753,10 @@ class _Sender:
         self.dock.sender = None
         if not error:
             _after_explain()
+        else:
+            # The card was going into the page, so the keyboard is there: give it back, or Anki's review keys (Space,
+            # 1-4, a phone remote) would go to the chat page and do nothing in Anki. The message stays in view.
+            _focus_reviewer()
 
 
 # ---------------------------------------------------------------- the front of the card, as the user sees it
@@ -1082,11 +1086,15 @@ def _shortcut() -> str:
 # ---------------------------------------------------------------- settings window
 
 def show_settings() -> None:
-    from aqt.qt import QPlainTextEdit, QPushButton
+    from aqt.qt import QGroupBox, QHBoxLayout, QPlainTextEdit, QPushButton
 
     dialog = QDialog(mw)
     dialog.setWindowTitle("AI sidebar settings")
-    layout = QVBoxLayout(dialog)
+    outer = QVBoxLayout(dialog)
+    # Two groups: the panel itself (which AI, when it opens, sign-in), then what Explain asks.
+    panel_box = QGroupBox("Sidebar", dialog)
+    layout = QVBoxLayout(panel_box)
+    outer.addWidget(panel_box)
     layout.addWidget(QLabel("AI to use:"))
     choice = QComboBox(dialog)
     for key, site in sidebar_sites.SITES.items():
@@ -1126,10 +1134,6 @@ def show_settings() -> None:
     auto = QCheckBox("Open when I start reviewing", dialog)
     auto.setChecked(_config().get("sidebar_show_when_reviewing", False) is True)
     layout.addWidget(auto)
-    histology = QCheckBox("Histology mode", dialog)
-    histology.setToolTip("Asks what to look for on slides.")
-    histology.setChecked(histology_mode())
-    layout.addWidget(histology)
     stay_open = QCheckBox("Keep the sidebar open after Explain", dialog)
     stay_open.setToolTip("Off: your next key or click closes it.")
     stay_open.setChecked(keep_open())
@@ -1138,21 +1142,33 @@ def show_settings() -> None:
     keep.setToolTip("Off: closing Anki signs you out.")
     keep.setChecked(stay_signed_in())
     layout.addWidget(keep)
-    layout.addWidget(QLabel("Instructions to the AI:"))
-    prompt = QPlainTextEdit(prompt_text(), dialog)
-    prompt.setMinimumHeight(110)
-    layout.addWidget(prompt)
+
+    explain_box = QGroupBox("What Explain asks", dialog)
+    layout = QVBoxLayout(explain_box)
+    outer.addWidget(explain_box)
+    histology = QCheckBox("Histology mode", dialog)
+    histology.setToolTip("Also asks what to look for on a histology image or slide.")
+    histology.setChecked(histology_mode())
+    layout.addWidget(histology)
+    heading = QHBoxLayout()
+    heading.addWidget(QLabel("Instructions to the AI:"))
+    heading.addStretch()
     reset = QPushButton("Reset to default", dialog)
     reset.setToolTip("Restore the built-in instructions.")
+    reset.setAutoDefault(False)
     reset.clicked.connect(lambda: prompt.setPlainText(standard_prompt(histology.isChecked())))
-    layout.addWidget(reset)
+    heading.addWidget(reset)
+    layout.addLayout(heading)
+    prompt = QPlainTextEdit(prompt_text(), dialog)
+    prompt.setMinimumHeight(90)
+    layout.addWidget(prompt)
 
     # Exactly what Explain sends: the instructions above, then (Histology mode) the note about the card, then the
     # card. The card you're on when reviewing, else a stand-in.
     layout.addWidget(QLabel("What Explain sends to the AI:"))
     sent = QPlainTextEdit(dialog)
     sent.setReadOnly(True)
-    sent.setMinimumHeight(190)
+    sent.setMinimumHeight(150)
     sent.setStyleSheet("QPlainTextEdit { background: palette(window); }")
     layout.addWidget(sent)
     card_now: dict = {"text": SAMPLE_CARD, "images": 0, "card": None}
@@ -1184,9 +1200,9 @@ def show_settings() -> None:
         read_front(got_card)
     tip = QLabel(f"Explain: {_shortcut()} or the Explain button while reviewing.")
     tip.setWordWrap(True)
-    layout.addWidget(tip)
+    outer.addWidget(tip)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-    layout.addWidget(buttons)
+    outer.addWidget(buttons)
     dialog.setMinimumWidth(520)
 
     def save() -> None:

@@ -738,8 +738,44 @@ search()
 check("explains to sign in", "sign in" in dock.status.text().lower() and "Gemini" in dock.status.text(),
       dock.status.text())
 check("a failed Explain doesn't start watching for the next key", not sidebar._keeper.armed)
+check("and still gives the keyboard back to the review screen (it was in the page while looking for the box)",
+      focus_in_reviewer(), QApplication.focusWidget())
+review_keys.clear()
+press_key(Qt.Key.Key_3, "3"); pump(0.3)
+check("so 3 (as a remote sends it) still reaches Anki", review_keys == ["3"], review_keys)
 reviewer_web.setFocus(); press_key(); pump(0.6)
 check("so the panel stays open to show what went wrong", dock.isVisible())
+
+print("explain: stops on a page that isn't the user's own chat, and gives the keyboard back to Anki")
+# Someone else's shared chat on the chat site, its message box focused in the page (as ChatGPT's own page does):
+# Explain focuses the page before it notices and stops, so without handing the keyboard back, Anki's review keys
+# (Space, 1-4, what a phone remote types) would go into the chat page's box and Anki would do nothing.
+set_site("chatgpt")
+mw.activateWindow()
+open_page(chat_page(), "https://chatgpt.com/share/abc")
+dock.view.setFocus(); pump(0.1)
+js("(document.getElementById('prompt-textarea').focus(), 1)")
+reviewer_web.setFocus(); pump(0.1)
+show_card("Someone else's chat question")
+dock.say("")
+search()
+check("(the stand-in chat page is still at the shared-chat address)",
+      dock.view.url().toString() == "https://chatgpt.com/share/abc", dock.view.url().toString())
+check("the error is shown", "isn't one of your own ChatGPT chats" in dock.status.text()
+      and dock.status.styleSheet().find("#c0392b") >= 0, (dock.status.text(), dock.status.styleSheet()))
+check("nothing was put into or sent from the page", js("window.pastes") == 0 and js("window.sent") == [],
+      (js("window.pastes"), js("window.sent")))
+check("the keyboard is back on the review screen, not in the chat page", focus_in_reviewer(), QApplication.focusWidget())
+review_keys.clear()
+press_key(Qt.Key.Key_Space, " "); pump(0.3)
+press_key(Qt.Key.Key_3, "3"); pump(0.3)
+check("Space and 3 (as a remote sends them) reach Anki's review shortcuts", review_keys == ["Space", "3"], review_keys)
+check("and nothing was typed into the chat page's box",
+      js("document.getElementById('prompt-textarea').innerText.trim()") == "",
+      js("document.getElementById('prompt-textarea').innerText"))
+check("the panel stays open with the message in view", dock.isVisible() and dock.status.isVisible()
+      and "isn't one of your own" in dock.status.text())
+check("a failed Explain on someone else's page doesn't start watching for the next key", not sidebar._keeper.armed)
 
 
 # ---------------------------------------------------------------- signing in safely
@@ -953,8 +989,49 @@ def settings_dialog():
                 and w.windowTitle() == "AI sidebar settings")
 def save_button(d):
     return d.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save)
+def _group_of(w):
+    from aqt.qt import QGroupBox
+    while w is not None and not isinstance(w, QGroupBox):
+        w = w.parentWidget()
+    return w.title() if w is not None else None
+def check_settings_layout(d):
+    from aqt.qt import QGroupBox
+    seen["groups"] = [g.title() for g in d.findChildren(QGroupBox)]
+    labels = {l.text(): l for l in d.findChildren(QLabel)}
+    boxes = {b.text(): b for b in d.findChildren(QCheckBox)}
+    edits = [b for b in d.findChildren(QPlainTextEdit)]
+    seen["in_group"] = {
+        "AI to use": _group_of(labels.get("AI to use:")),
+        "AI choice": _group_of(d.findChild(QComboBox)),
+        "project": _group_of(d.findChild(QLineEdit)),
+        "Open when I start reviewing": _group_of(boxes.get("Open when I start reviewing")),
+        "Keep the sidebar open after Explain": _group_of(boxes.get("Keep the sidebar open after Explain")),
+        "Stay signed in": _group_of(boxes.get("Stay signed in")),
+        "Histology mode": _group_of(boxes.get("Histology mode")),
+        "Instructions label": _group_of(labels.get("Instructions to the AI:")),
+        "Reset to default": _group_of(next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")),
+        "instructions box": _group_of(next(b for b in edits if not b.isReadOnly())),
+        "sent label": _group_of(labels.get("What Explain sends to the AI:")),
+        "sent preview": _group_of(next(b for b in edits if b.isReadOnly())),
+        "shortcut tip": _group_of(next((l for t, l in labels.items() if t.startswith("Explain: ")), None)),
+        "Save/Cancel": _group_of(d.findChild(QDialogButtonBox)),
+    }
+    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
+    seen["reset_default"] = (reset.autoDefault(), reset.isDefault())
+    seen["save_default"] = save_button(d).isDefault() or save_button(d).autoDefault()
+    # Reset sits on the same row as its label: both in one horizontal layout.
+    lab = labels.get("Instructions to the AI:")
+    seen["reset_row"] = lab is not None and abs(lab.geometry().center().y() - reset.geometry().center().y()) < 12 \
+        and lab.parentWidget() is reset.parentWidget()
+    # Order: Sidebar group above the What Explain asks group, tip and buttons below both.
+    g = {x.title(): x for x in d.findChildren(QGroupBox)}
+    tip = next((l for t, l in labels.items() if t.startswith("Explain: ")), None)
+    if len(g) == 2 and tip is not None:
+        y = lambda w: w.mapTo(d, w.rect().topLeft()).y()
+        seen["order"] = y(g["Sidebar"]) < y(g["What Explain asks"]) < y(tip) < y(d.findChild(QDialogButtonBox))
 def fill_settings():
     d = settings_dialog()
+    check_settings_layout(d)
     d.findChild(QComboBox).setCurrentIndex(1)  # Claude
     d.findChild(QCheckBox).setChecked(True)
     seen["keep_open_box"] = [b for b in d.findChildren(QCheckBox) if b.text().startswith("Keep the sidebar open")]
@@ -988,6 +1065,22 @@ def fill_settings():
     save_button(d).click()
 QTimer.singleShot(300, fill_settings)
 sidebar.show_settings()
+check("settings has two groups: Sidebar and What Explain asks",
+      sorted(seen.get("groups", [])) == ["Sidebar", "What Explain asks"], seen.get("groups"))
+_want_group = {"AI to use": "Sidebar", "AI choice": "Sidebar", "project": "Sidebar",
+               "Open when I start reviewing": "Sidebar", "Keep the sidebar open after Explain": "Sidebar",
+               "Stay signed in": "Sidebar", "Histology mode": "What Explain asks",
+               "Instructions label": "What Explain asks", "Reset to default": "What Explain asks",
+               "instructions box": "What Explain asks", "sent label": "What Explain asks",
+               "sent preview": "What Explain asks", "shortcut tip": None, "Save/Cancel": None}
+for _what, _group in _want_group.items():
+    check(f"settings: {_what} is " + (f"in the {_group} group" if _group else "below both groups"),
+          seen.get("in_group", {}).get(_what, "missing") == _group, seen.get("in_group", {}).get(_what, "missing"))
+check("the groups come in order, with the tip and Save/Cancel below both", seen.get("order") is True, seen.get("order"))
+check("Reset to default is on the same row as the Instructions label", seen.get("reset_row") is True)
+check("Reset to default is not an auto-default button, so Enter doesn't reset the instructions",
+      seen.get("reset_default") == (False, False) and seen.get("save_default") is True,
+      (seen.get("reset_default"), seen.get("save_default")))
 check("a wrong project address is refused, with a reason", seen.get("refused") is True, seen)
 check("the project address is saved for that AI",
       config["sidebar_projects"] == {"claude": "https://claude.ai/project/0193-histology"}, config["sidebar_projects"])
@@ -1197,6 +1290,17 @@ else:
     mw.col.decks = _col_decks
 
 
+# The README names the settings window's boxes exactly as the window labels them, and never says the add-on downloads
+# its site list (sidebar_sites.json ships with it).
+import re as _re_doc
+readme_text = " ".join(open(os.path.join(ROOT, "README.md"), encoding="utf-8").read().split())
+sidebar_src = open(os.path.join(ROOT, "sidebar.py"), encoding="utf-8").read()
+boxes = _re_doc.findall(r'QCheckBox\("([^"]+)"', sidebar_src)
+for label in ("Stay signed in", "Open when I start reviewing", "Keep the sidebar open after Explain", "Histology mode"):
+    check(f"README names the settings box '{label}' as the window does", label in boxes and f"**{label}**" in readme_text)
+check("README doesn't use the old 'Keep me signed in after closing Anki' label", "Keep me signed in" not in readme_text)
+check("README doesn't say sidebar_sites fetches anything", "fetches newer copies" not in readme_text
+      and "never downloaded" in readme_text)
 check("no errors inside Qt handlers", not slot_errors, slot_errors)
 print(f"\n{ok} passed, {fail} failed")
 dock.close()

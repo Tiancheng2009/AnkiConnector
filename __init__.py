@@ -6,7 +6,7 @@
   about it. Like AnkiTerminator, it's in Tools > 🤖 AI sidebar and an "AI" link in the top toolbar, not in the
   AIConnector menu. See sidebar.py.
 - Head gestures (off by default; AIConnector > Head gestures): nod or turn your head in front of the camera to
-  press the reviewer's buttons. Head tracking is MediaPipe, downloaded on first use. See head_gestures.py.
+  press the reviewer's buttons. Head tracking is MediaPipe, which ships with the add-on (works offline). See head_gestures.py.
 - Claude desktop app: the anki-plus.mcpb extension runs bridge.ps1 / bridge.sh, which talk to the local server
   on 127.0.0.1 with the token in user_files/token.txt. No internet involved.
 """

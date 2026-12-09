@@ -43,6 +43,8 @@ check("a requirements file is code, not documentation (sapbert_server/requiremen
       "test_sapbert" in st.select(["sapbert_server/" + "requirements.txt"]))
 check("a data file runs the suites of its same-named module (sidebar_sites.json -> sidebar_sites.py)",
       "test_sidebar" in st.select(["sidebar_sites.json"]))
+for f in ("head_gestures.py", "head_gestures.html", "config.json"):
+    check(f"a change to {f} runs the head gestures suite", "test_head_gestures" in st.select([f]), st.select([f]))
 sap = st.select(["sapbert_server/app.py"])
 check("a module in a folder isn't confused with a same-named import elsewhere (`from aqt import app`)",
       "test_head_gestures" not in sap and "test_real_anki" not in sap and "test_confirm" not in sap, sap)

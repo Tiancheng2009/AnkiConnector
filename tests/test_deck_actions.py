@@ -100,6 +100,15 @@ w2 = WC(); da._inject(w2, object()); check("script not added elsewhere", w2.body
 check("foreign message passes through", da._on_js_message((False, None), "opts:1", object.__new__(DeckBrowser)) == (False, None))
 check("our message from other page ignored", da._on_js_message((False, None), "aiconnector:deck:suspend:1", object()) == (False, None))
 
+# the README documents the buttons (they're easy to miss: they only appear on hover), with the symbols they show
+readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+section = readme.split("## Deck list buttons", 1)[1].split("\n## ", 1)[0] if "## Deck list buttons" in readme else ""
+check("README has a Deck list buttons section, linked from the overview",
+      bool(section) and "(#deck-list-buttons)" in readme.split("## Install", 1)[0])
+check("README shows each button's symbol", all(f"**{sym}**" in section for _a, sym, _t in da.BUTTONS))
+check("README says buried cards are left alone and Undo works", "Buried cards are left alone" in section
+      and "Edit > Undo" in section)
+
 col.close()
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

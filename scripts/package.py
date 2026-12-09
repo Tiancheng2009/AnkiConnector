@@ -369,15 +369,17 @@ The pictures use made-up sample cards. Yours will show your own.
 
 Nothing has changed yet: finding matches only looks at your cards. If you like the results:
 
-6. Each matched AnKing card has a tick box in the **Move to subdeck** column. Untick any card you want to leave
-   where it is. Then click **Move to subdeck** at the bottom.
+6. Nothing is selected at the start. Click each AnKing card you want to move: it turns green. (Purple means that
+   AnKing card matches several of your cards, so it turns purple on all their rows.) Click it again to unselect it.
+   Then click **Move to subdeck** at the bottom.
 
-![Click Move to subdeck](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-4-move.png)
+![Click the AnKing matches you want to move (they turn green), then click Move to subdeck](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-4-move.png)
 
-7. Anki asks what it is about to do, in plain words. It moves the matching AnKing cards into a new **subdeck** (a
-   deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards that AnKing
-   already covers, so they stop coming up when you study. And it un-pauses your cards that AnKing doesn't cover, so
-   you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
+7. Anki asks what it is about to do, in plain words. It moves the AnKing cards you selected into a **subdeck** (a
+   deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards whose AnKing
+   match is now in that subdeck, so they stop coming up when you study. (To keep one of them un-paused anyway, click
+   it in the **Your card** column before you move: it turns green.) All your other cards in the deck are un-paused,
+   so you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
    accident.)
 
 ![Anki asks what it will do; click Yes](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-5-confirm.png)
@@ -396,8 +398,8 @@ Good to know:
 
 - To find matches, the text of the cards in the deck you pick is sent over the internet to a matching service, which
   doesn't keep it.
-- Only the cards in the deck you pick (paused or un-paused) and the matching AnKing cards (moved) change. If you had
-  paused some of your own cards on purpose and AnKing has no match for them, they are un-paused.
+- Only the cards in the deck you pick (paused or un-paused) and the AnKing cards you selected (moved) change. If you
+  had paused some of your own cards on purpose and none of their matches ends up in the subdeck, they are un-paused.
 
 ## Is it safe?
 

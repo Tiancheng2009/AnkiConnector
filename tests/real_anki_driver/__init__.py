@@ -480,9 +480,55 @@ def decks_scenario():
     finish()
 
 
+def failed_explain_check():
+    """An Explain that stops with a message (here: a ChatGPT page that isn't the user's own chat) still gives the
+    keyboard back to Anki, so the review keys (Space, 1-4, what a phone remote types) keep working."""
+    from anki.collection import ImportAnkiPackageRequest, ImportAnkiPackageOptions
+    from PyQt6.QtTest import QTest
+    m = sb()
+    patch_sites()
+    URLS["chatgpt"] = "https://chatgpt.com/share/0193-someone-elses-chat"
+    mw.col.import_anki_package(ImportAnkiPackageRequest(package_path=DECK, options=ImportAnkiPackageOptions(with_scheduling=False)))
+    mw.col.decks.select(mw.col.decks.id_for_name("AI sidebar - try it"))
+    mw.moveToState("overview"); yield ("sleep", 1)
+    mw.moveToState("review")
+    yield ("until", lambda: mw.state == "review" and mw.reviewer.card is not None, 15)
+    yield ("sleep", 1.5)
+    m.show(True)
+    m._dock.site_key = None
+    m._dock.open_site("chatgpt")
+    yield ("until", lambda: m._dock.loaded, 10)
+    # Like ChatGPT's own page, signed in or not: its message box has the page's focus, so keys that reach the page
+    # are typed into it.
+    yield ("js", m._dock.view, "(document.getElementById('prompt-textarea').focus(), 1)")
+    yield ("sleep", 1)
+
+    def state(tag):
+        f = QApplication.focusWidget()
+        results.append({"step": tag, "open": bool(m._dock and m._dock.isVisible()), "side": mw.reviewer.state,
+                        "card": mw.reviewer.card.id if mw.reviewer.card else None,
+                        "focus": "dock" if f is not None and m._in_dock(f) else "mw" if f is not None and f.window() is mw else str(f),
+                        "status": m._dock.status.text(), "url": m._dock.view.url().toString()})
+
+    mw.reviewer.bottom.web.eval("document.getElementById('aic-search-card').click()")
+    yield ("until", lambda: m._dock.sender is not None, 10)
+    yield ("until", lambda: m._dock.sender is None, 70)
+    yield ("sleep", 1)
+    state("after the failed Explain")
+    QTest.keyClick(mw.windowHandle(), Qt.Key.Key_Space)   # the remote: show the answer
+    yield ("sleep", 1.5)
+    state("after Space")
+    QTest.keyClick(mw.windowHandle(), Qt.Key.Key_3)       # the remote: Good
+    yield ("sleep", 1.5)
+    state("after 3")
+    results.append({"step": "typed into the chat box", "text": (yield ("js", m._dock.view,
+                    "document.getElementById('prompt-textarea').innerText"))})
+    finish()
+
+
 def start():
     mode = os.environ.get("DRIVER_MODE")
-    run(decks_scenario() if mode == "decks" else overlap_check() if mode == "overlap" else spacing_check() if mode == "spacing" else narrow_check() if mode == "size" else scenario())
+    run(failed_explain_check() if mode == "failed_explain" else decks_scenario() if mode == "decks" else overlap_check() if mode == "overlap" else spacing_check() if mode == "spacing" else narrow_check() if mode == "size" else scenario())
 
 
 gui_hooks.profile_did_open.append(lambda: QTimer.singleShot(1500, start))
