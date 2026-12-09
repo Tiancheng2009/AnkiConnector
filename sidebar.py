@@ -753,6 +753,10 @@ class _Sender:
         self.dock.sender = None
         if not error:
             _after_explain()
+        else:
+            # The card was going into the page, so the keyboard is there: give it back, or Anki's review keys (Space,
+            # 1-4, a phone remote) would go to the chat page and do nothing in Anki. The message stays in view.
+            _focus_reviewer()
 
 
 # ---------------------------------------------------------------- the front of the card, as the user sees it
