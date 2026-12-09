@@ -248,6 +248,8 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
                 + ("\n…" if len(nids) > 3 else ""), True)
     if name == "delete_decks":
         from anki.collection import SearchNode
+        if not a.get("decks"):   # the tool refuses an empty list: don't ask the person to "delete 0 decks" first
+            return None
         names = [col.decks.name(_deck_id(col, d)) for d in a.get("decks") or []]
         # SearchNode escapes the names: a raw "deck:Hall \"x\"" crashed, and "A_B" also counted deck AxB's cards.
         cards = len(col.find_cards(col.build_search_string(*(SearchNode(deck=n) for n in names), joiner="OR"))) \

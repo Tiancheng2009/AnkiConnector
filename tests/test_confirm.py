@@ -142,6 +142,12 @@ answers.append(False)
 r = call_as("Claude", "update_note_type", {"name": "Basic", "sort_field": "Back", "confirm_full_sync": True})
 check("a new sort field with confirm_full_sync asks, and says it needs a full upload",
       len(asked) == n_asked + 1 and "upload your whole collection" in asked[-1]["details"])
+n_asked = len(asked)
+answers.append(True)
+r = call_as("Claude", "delete_decks", {"decks": []})
+answers.clear()
+check("delete_decks [] is refused without asking the person to \"delete 0 decks\"",
+      len(asked) == n_asked and r["result"]["isError"] and "at least one deck" in result_text(r))
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
