@@ -209,11 +209,11 @@ Nothing has changed yet: finding matches only looks at your cards. If you like t
 
 ![Click the AnKing matches you want to move (they turn green), then click Move to subdeck](docs/install/anking-4-move.png)
 
-7. Anki asks what it is about to do, in plain words. It moves the matching AnKing cards into a new **subdeck** (a
+7. Anki asks what it is about to do, in plain words. It moves the AnKing cards you selected into a **subdeck** (a
    deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards whose AnKing
-   match you selected, so they stop coming up when you study. (To keep one of them un-paused anyway, click it in the
-   **Your card** column before you move: it turns green.) And it un-pauses your cards that AnKing doesn't cover, so
-   you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
+   match is now in that subdeck, so they stop coming up when you study. (To keep one of them un-paused anyway, click
+   it in the **Your card** column before you move: it turns green.) All your other cards in the deck are un-paused,
+   so you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
    accident.)
 
 ![Anki asks what it will do; click Yes](docs/install/anking-5-confirm.png)
@@ -232,8 +232,8 @@ Good to know:
 
 - To find matches, the text of the cards in the deck you pick is sent over the internet to a matching service, which
   doesn't keep it.
-- Only the cards in the deck you pick (paused or un-paused) and the matching AnKing cards (moved) change. If you had
-  paused some of your own cards on purpose and AnKing has no match for them, they are un-paused.
+- Only the cards in the deck you pick (paused or un-paused) and the AnKing cards you selected (moved) change. If you
+  had paused some of your own cards on purpose and none of their matches ends up in the subdeck, they are un-paused.
 
 More about it, for the curious: [How AnKing matching works](#how-anking-matching-works) below.
 
@@ -270,8 +270,8 @@ several of your notes). Click one of your own cards to keep it unsuspended even 
 remembered for later moves). The text above the table counts what's selected.
 
 **Move to subdeck** moves the selected AnKing cards into a subdeck of the AnKing deck named after your deck (matches
-for `Pharm` go to `AnKing Step Deck::Pharm`). The same click tidies your deck: your cards whose selected match lands
-in that subdeck are **suspended**, and your other cards are **unsuspended**. Only cards in the deck you picked change,
+for `Pharm` go to `AnKing Step Deck::Pharm`). The same click tidies your deck: your cards with a match in that
+subdeck afterwards (moved now, or already there) are **suspended**, and your other cards are **unsuspended**. Only cards in the deck you picked change,
 a buried card stays buried, and cards in a filtered deck are left alone. It asks first (the question defaults to
 **No**) and is one **Edit > Undo** step.
 

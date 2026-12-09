@@ -71,8 +71,15 @@ for name, part in (("README", mine), ("release text", theirs)):
           "tick" not in low and "untick" not in low)
     check(f"{name}'s AnKing steps say nothing starts selected and a clicked match turns green",
           "Nothing is selected at the start" in part and "it turns green" in part)
-    check(f"{name}'s AnKing steps say only cards whose selected match moves are suspended",
-          "whose AnKing match you selected" in " ".join(part.split()))
+    flat = " ".join(part.split())
+    # Move to subdeck moves only the selected AnKing cards; it suspends your cards with a match in the subdeck
+    # afterwards (anking_finder.matched_after_move: moved now or already there) and un-pauses every other card of
+    # yours, including ones whose matches you left unselected (not only cards "AnKing doesn't cover").
+    check(f"{name}'s AnKing steps say only the selected AnKing cards move",
+          "moves the AnKing cards you selected" in flat and "moves the matching AnKing cards" not in flat)
+    check(f"{name}'s AnKing steps say which of your cards are suspended and that all the others are un-paused",
+          "whose AnKing match is now in that subdeck" in flat and "All your other cards in the deck are un-paused" in flat
+          and "AnKing doesn't cover" not in flat)
 how = readme.split("## How AnKing matching works", 1)[-1].split("\n## ", 1)[0] if "## How AnKing matching works" in readme else ""
 check("the README's \"How AnKing matching works\" section exists, is linked, and mentions no tick boxes",
       bool(how) and "(#how-anking-matching-works)" in readme and "tick" not in how.lower()
