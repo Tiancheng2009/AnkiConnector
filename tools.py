@@ -1142,15 +1142,17 @@ def study_stats(col, a):
     if days < 0:
         raise ToolError("days must be 1 or more.")
     since = max(0, col.sched.day_cutoff - 86400 * min(days, 10**6)) * 1000   # a huge window overflowed SQLite's integers
+    # A blank query (" ") is the whole collection, as in count/search_*; wrapped as "( )" it was a raw SearchError.
+    query = a["query"] if a.get("query") and str(a["query"]).strip() else ""
     where = ""
-    if a.get("query"):
-        where = f" and cid in ({','.join(map(str, col.find_cards(a['query']))) or '0'})"
+    if query:
+        where = f" and cid in ({','.join(map(str, col.find_cards(query))) or '0'})"
     rows = col.db.all(f"select ease, type, time, lastIvl from revlog where id > ? and type < 4{where}", since)
     by = {r: sum(1 for x in rows if x[0] == r) for r in (1, 2, 3, 4)}
     mature = [x for x in rows if x[1] == 1 and x[3] >= 21]
     young = [x for x in rows if x[1] == 1 and x[3] < 21]
     ret = lambda xs: round(sum(1 for x in xs if x[0] > 1) / len(xs), 4) if xs else None  # noqa: E731
-    cq = f"({a['query']})" if a.get("query") else ""
+    cq = f"({query})" if query else ""
     return {
         "days": days, "reviews": len(rows), "minutes": round(sum(x[2] for x in rows) / 60000, 1),
         "ratings": {"again": by[1], "hard": by[2], "good": by[3], "easy": by[4]},

@@ -513,6 +513,8 @@ rv = mk("rv", deck=1); rvc = rv.cards()[0].id; col.db.execute("update cards set 
 check("cards_reposition counts only the new cards it moved", lambda: call("cards_reposition", {"card_ids": [rvc, e1c], "start": 5}) == {"repositioned": 1} or 1/0)
 col.db.execute("update cards set type=2, queue=2, due=?, ivl=10, reps=1 where id=?", col.sched.today, rvc)
 check("study_stats days '0' (a string) means the default 1 day, like 0", lambda: call("study_stats", {"days": "0"})["reviews"] == call("study_stats", {"days": 0})["reviews"] >= 1 or 1/0)
+check("study_stats query \" \" (blank) is the whole collection, no raw SearchError",
+      lambda: call("study_stats", {"query": " "})["card_counts"] == call("study_stats", {})["card_counts"] or 1/0)
 check("study_stats refuses negative days", lambda: call("study_stats", {"days": -3}), "days must be 1 or more")
 check("study_stats with a huge window (10**12 days) works, no raw TypeError", lambda: call("study_stats", {"days": 10**12})["reviews"] >= 0 or 1/0)
 check("review_history with a limit beyond 64 bits works, no raw DBError", lambda: isinstance(call("review_history", {"query": "deck:*", "limit": 2**63}), list) or 1/0)
