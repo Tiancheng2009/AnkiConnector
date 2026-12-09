@@ -759,6 +759,9 @@ if mw is not None:
         return slider
 
 
+SIZE_HINT = "A gesture counts when the dot reaches the ring. Drag it, or use the sliders: smaller = smaller movements."
+
+
 def show_settings() -> None:
     s = settings(_config())
     d = QDialog(mw)
@@ -778,10 +781,9 @@ def show_settings() -> None:
         layout.addWidget(group)
     size_group = QGroupBox("How big a movement counts", d)
     grid = QGridLayout(size_group)
-    grid.addWidget(QLabel("A gesture counts when the dot in the camera window reaches this ring. Make it narrower or "
-                          "wider for turns and shorter or taller for nods: drag the ring, or use the sliders. A "
-                          "smaller ring counts small movements; a bigger one needs you to move further."), 0, 0, 1, 2)
-    grid.itemAtPosition(0, 0).widget().setWordWrap(True)
+    # One line, not wrapped: Qt counts a word-wrapped label as one line when it sizes the window, which squeezed the
+    # ring under the Turn slider. The ring's tooltip has the longer explanation.
+    grid.addWidget(QLabel(SIZE_HINT), 0, 0, 1, 2)
     turn = _size_slider(size_group, Qt.Orientation.Horizontal, s["turn_size"], "turn_size",
                         "How far you turn left or right: the ring's width")
     nod = _size_slider(size_group, Qt.Orientation.Vertical, s["nod_size"], "nod_size",
