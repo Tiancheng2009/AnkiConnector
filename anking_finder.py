@@ -776,7 +776,7 @@ def move_text(plan: dict) -> str:
     n = sum(len(c) for c in plan["move"].values())
     lines = []
     if plan["move"]:
-        lines.append(f"Move {n} AnKing card{'s' if n != 1 else ''} (the cards of the matched AnKing notes) into "
+        lines.append(f"Move {n} AnKing card{'s' if n != 1 else ''} (the cards of the AnKing notes you selected) into "
                      + ", ".join(f'"{t}"' for t in plan["move"]) + "?")
         lines += _deck_note(plan)
     lines += _suspend_note(plan, ask=not plan["move"])
@@ -800,7 +800,8 @@ def _deck_note(plan: dict) -> list[str]:
 
 
 def _suspend_note(plan: dict, ask: bool = False, done: bool = False) -> list[str]:
-    """What happens to your own cards: suspended (they have a matching AnKing card) / unsuspended (they don't)."""
+    """What happens to your own cards: suspended (a match of theirs is in the subdeck afterwards) / unsuspended (every
+    other card of yours in the deck)."""
     kept = set(plan.get("kept", []))
     s = len(plan.get("suspend", []))
     u = len([c for c in plan.get("unsuspend", []) if c not in kept])
@@ -809,7 +810,8 @@ def _suspend_note(plan: dict, ask: bool = False, done: bool = False) -> list[str
     if s:
         parts.append(f"{'suspended' if done else 'suspend'} {s} matched card{'s' if s != 1 else ''} of yours")
     if u:
-        parts.append(f"{'unsuspended' if done else 'unsuspend'} {u} unmatched card{'s' if u != 1 else ''} of yours")
+        # "other", not "unmatched": a card whose matches you left unselected is un-paused too
+        parts.append(f"{'unsuspended' if done else 'unsuspend'} {u} other card{'s' if u != 1 else ''} of yours")
     if k:   # matched, but ticked in the Keep unsuspended column
         parts.append(f"{'kept' if done else 'keep'} {k} matched card{'s' if k != 1 else ''} of yours unsuspended "
                      f"({KEEP_NOTE})")

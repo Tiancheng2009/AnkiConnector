@@ -73,8 +73,8 @@ print("== the confirmation and the result")
 full = af.plan_move(col, "Pharm", ["AnKing Step Deck"], [ank.id]); full.update(plan)
 text = af.move_text(full)
 check("asks about the move and the suspensions",
-      'Move 1 AnKing card (the cards of the matched AnKing notes) into "AnKing Step Deck::Pharm"?' in text
-      and "Also suspend 3 matched cards of yours and unsuspend 2 unmatched cards of yours." in text)
+      'Move 1 AnKing card (the cards of the AnKing notes you selected) into "AnKing Step Deck::Pharm"?' in text
+      and "Also suspend 3 matched cards of yours and unsuspend 2 other cards of yours." in text)
 only = {"move": {}, "already": [], "filtered": [], "existing": [], **plan}
 check("with nothing to move, it asks only about the suspensions",
       af.move_text(only).startswith("Suspend 3 matched cards of yours and unsuspend 2"))
@@ -92,7 +92,7 @@ check("a buried card stays buried, an active one stays active",
 check("cards outside the picked deck are untouched", after[split_out] == start[split_out]
       and all(after[c] == -1 for c in cids(elsewhere)))
 check("done text says what happened", "Suspended 3 matched cards of yours" in af.done_text(moved, full)
-      and "unsuspended 2 unmatched cards of yours" in af.done_text(moved, full))
+      and "unsuspended 2 other cards of yours" in af.done_text(moved, full))
 check("a single Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
 snap = af.load_snapshot(col)
 check("the snapshot remembers what was suspended / unsuspended", snap is not None
@@ -151,6 +151,10 @@ check("your cards whose match lands in the subdeck are suspended",
       sorted(sus["suspend"]) == sorted(cids(m_move) + cids(m_there)))
 check("your cards with nothing moving to the subdeck are unsuspended (stay unsuspended)",
       sorted(sus["unsuspend"]) == sorted(cids(m_untick) + cids(m_side) + cids(m_none)))
+utext = af.move_text({**plan_n, **sus})
+check("the question calls a card whose match you left unselected an 'other card', never 'unmatched'",
+      m_untick.id in picks and picks[m_untick.id] and cids(m_untick)[0] in sus["unsuspend"]
+      and "unsuspend 3 other cards of yours" in utext and "unmatched" not in utext)
 af.add_ticked(col, plan_n, [boxes[a_side.id]])                     # ticking the side match moves it after all
 check("ticking a match in another subdeck makes it count",
       af.matched_after_move(col, plan_n, anking, "Neuro", picks) == {m_move.id, m_there.id, m_side.id})
@@ -178,18 +182,18 @@ print("== kept unsuspended (green): the confirmation and the result say so")
 kfull = af.plan_move(col, "Pharm", ["AnKing Step Deck"], [ank.id]); kfull.update(kp)
 ktext = af.move_text(kfull)
 check("asks to keep the kept cards unsuspended, and doesn't count them as unmatched",
-      "Also suspend 1 matched card of yours, unsuspend 2 unmatched cards of yours and keep 3 matched cards of yours "
+      "Also suspend 1 matched card of yours, unsuspend 2 other cards of yours and keep 3 matched cards of yours "
       "unsuspended (your green notes)." in ktext)
 konly = {"move": {}, "already": [], "filtered": [], "existing": [], **kp}
 check("with nothing to move, the question starts with the suspensions",
-      af.move_text(konly).startswith("Suspend 1 matched card of yours, unsuspend 2 unmatched cards of yours and keep 3"))
+      af.move_text(konly).startswith("Suspend 1 matched card of yours, unsuspend 2 other cards of yours and keep 3"))
 check("only kept cards (nothing else changes): just the keep part, singular",
       af._suspend_note({"suspend": [], "unsuspend": [], "kept": [1]}) ==
       ["Also keep 1 matched card of yours unsuspended (your green notes)."])
 check("... asked on its own", af._suspend_note({"suspend": [], "unsuspend": [], "kept": [1, 2]}, ask=True) ==
       ["Keep 2 matched cards of yours unsuspended (your green notes)?"])
 check("two parts still read 'X and Y'", af._suspend_note({"suspend": [5], "unsuspend": [6], "kept": []}) ==
-      ["Also suspend 1 matched card of yours and unsuspend 1 unmatched card of yours."])
+      ["Also suspend 1 matched card of yours and unsuspend 1 other card of yours."])
 check("a kept card being unsuspended counts only under keep",
       af._suspend_note({"suspend": [], "unsuspend": [7], "kept": [7]}, done=True) ==
       ["Kept 1 matched card of yours unsuspended (your green notes)."])
@@ -207,7 +211,7 @@ check("the other matched card is suspended", after[split.cards()[0].id] == -1)
 check("unmatched suspended cards are unsuspended", all(after[c] >= 0 for c in cids(unmatched_susp)))
 kdone = af.done_text(moved, kfull)
 check("done text says the kept cards were kept unsuspended",
-      "Suspended 1 matched card of yours, unsuspended 2 unmatched cards of yours and kept 3 matched cards of yours "
+      "Suspended 1 matched card of yours, unsuspended 2 other cards of yours and kept 3 matched cards of yours "
       "unsuspended (your green notes)." in kdone)
 asked.clear(); shown.clear()
 af.ask_move = lambda text: (asked.append(text), True)[1]
