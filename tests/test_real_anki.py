@@ -7,7 +7,8 @@ offline.
 Checked: the button next to Edit; a plain card; the front only while the answer shows (Basic and Cloze); a picture;
 a cloze; a draft in the box is never sent; hidden text never sent; code-looking text arrives as text and runs
 nothing; switching to Claude from the Tools menu; the keyboard shortcut; the user's clipboard put back; signing out; and at a narrow
-window (where Anki hides the bottom bar's side buttons) the small Explain button.
+window (where Anki hides the bottom bar's side buttons) the small Explain button; and after an Explain that
+stops with a message, the review keys still reach Anki.
 
 Needs `pip install aqt==<Anki version>` and, on Linux, libegl1, libnss3 and libxkbfile1. Run from the repo root."""
 import glob, json, os, shutil, subprocess, sys, tempfile, zipfile
@@ -245,6 +246,20 @@ check("even spacing: Anki's own gap after Edit, and past another add-on's button
 check("the full Explain button shows in windows 1000px and wider", not missing, missing)
 check("when room runs short it shortens to AI before hiding", any(
     b["t"] == "AI" for r in raw_s if "result" in r for b in r["result"].get("buttons", [])), "never shortened")
+
+print("an Explain that stops with a message gives the keyboard back to Anki (Space, 1-4, a phone remote)")
+fsteps, fraw, flog = run_anki("failed_explain")
+after_fail = fsteps.get("after the failed Explain") or {}
+check("the Explain on someone else's ChatGPT page stops with its message",
+      "isn't one of your own ChatGPT chats" in after_fail.get("status", ""), (after_fail, flog[-800:]))
+check("and the keyboard is back on the review screen, not in the chat page", after_fail.get("focus") == "mw", after_fail)
+check("Space (as a remote sends it) still shows the answer",
+      (fsteps.get("after Space") or {}).get("side") == "answer", fsteps.get("after Space"))
+check("3 (as a remote sends it) still answers Good and moves to the next card",
+      (fsteps.get("after 3") or {}).get("card") not in (None, after_fail.get("card")), fsteps.get("after 3"))
+check("nothing the remote sent was typed into the chat box",
+      (fsteps.get("typed into the chat box") or {}).get("text", "x").strip() == "", fsteps.get("typed into the chat box"))
+check("the message stays in view to read", (fsteps.get("after 3") or {}).get("open") is True)
 
 shutil.rmtree(work, ignore_errors=True)
 print(f"\n{ok} passed, {fail} failed")

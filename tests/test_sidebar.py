@@ -738,8 +738,44 @@ search()
 check("explains to sign in", "sign in" in dock.status.text().lower() and "Gemini" in dock.status.text(),
       dock.status.text())
 check("a failed Explain doesn't start watching for the next key", not sidebar._keeper.armed)
+check("and still gives the keyboard back to the review screen (it was in the page while looking for the box)",
+      focus_in_reviewer(), QApplication.focusWidget())
+review_keys.clear()
+press_key(Qt.Key.Key_3, "3"); pump(0.3)
+check("so 3 (as a remote sends it) still reaches Anki", review_keys == ["3"], review_keys)
 reviewer_web.setFocus(); press_key(); pump(0.6)
 check("so the panel stays open to show what went wrong", dock.isVisible())
+
+print("explain: stops on a page that isn't the user's own chat, and gives the keyboard back to Anki")
+# Someone else's shared chat on the chat site, its message box focused in the page (as ChatGPT's own page does):
+# Explain focuses the page before it notices and stops, so without handing the keyboard back, Anki's review keys
+# (Space, 1-4, what a phone remote types) would go into the chat page's box and Anki would do nothing.
+set_site("chatgpt")
+mw.activateWindow()
+open_page(chat_page(), "https://chatgpt.com/share/abc")
+dock.view.setFocus(); pump(0.1)
+js("(document.getElementById('prompt-textarea').focus(), 1)")
+reviewer_web.setFocus(); pump(0.1)
+show_card("Someone else's chat question")
+dock.say("")
+search()
+check("(the stand-in chat page is still at the shared-chat address)",
+      dock.view.url().toString() == "https://chatgpt.com/share/abc", dock.view.url().toString())
+check("the error is shown", "isn't one of your own ChatGPT chats" in dock.status.text()
+      and dock.status.styleSheet().find("#c0392b") >= 0, (dock.status.text(), dock.status.styleSheet()))
+check("nothing was put into or sent from the page", js("window.pastes") == 0 and js("window.sent") == [],
+      (js("window.pastes"), js("window.sent")))
+check("the keyboard is back on the review screen, not in the chat page", focus_in_reviewer(), QApplication.focusWidget())
+review_keys.clear()
+press_key(Qt.Key.Key_Space, " "); pump(0.3)
+press_key(Qt.Key.Key_3, "3"); pump(0.3)
+check("Space and 3 (as a remote sends them) reach Anki's review shortcuts", review_keys == ["Space", "3"], review_keys)
+check("and nothing was typed into the chat page's box",
+      js("document.getElementById('prompt-textarea').innerText.trim()") == "",
+      js("document.getElementById('prompt-textarea').innerText"))
+check("the panel stays open with the message in view", dock.isVisible() and dock.status.isVisible()
+      and "isn't one of your own" in dock.status.text())
+check("a failed Explain on someone else's page doesn't start watching for the next key", not sidebar._keeper.armed)
 
 
 # ---------------------------------------------------------------- signing in safely
