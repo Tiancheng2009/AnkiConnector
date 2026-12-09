@@ -353,8 +353,8 @@ Find it in three places: the **AI** link in Anki's top toolbar (after Sync) open
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
 press Explain. Close it with its **×**, by clicking the **AI** link in the top toolbar again, or by unticking
-**Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you start reviewing, tick that box in the
-settings.
+**Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you start reviewing, tick **Open when I start
+reviewing** in the settings.
 
 After Explain, your keyboard stays on the card: Space, 1–4 and Anki's other keys keep working. The next key or click
 on the review screen (showing the answer, answering, moving to the next card) closes the panel. Clicking in the panel
@@ -398,8 +398,8 @@ never to this add-on:
   cookie, kept in a separate browser profile apart from Anki's own pages (where card templates run their own
   scripts). It's stored in `user_files/sidebar_browser`, a folder only your computer account can open.
 - **Sign out any time:** **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in from this computer.
-  Or untick **Keep me signed in after closing Anki** in the settings: then nothing about your sign-in is ever written
-  to disk, and closing Anki signs you out.
+  Or untick **Stay signed in** in the settings: then nothing about your sign-in is ever written to disk, and closing
+  Anki signs you out.
 - **Card text is only ever text:** it's never built into code that runs on the AI's page, and never inserted as HTML,
   so a card can't run anything on the AI's site with your sign-in.
 - **Pages in the panel can't** read your clipboard, paste by script, open pop-ups without a click, use your camera,
@@ -587,7 +587,8 @@ The setting is ignored on Windows and Linux.
 - `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
-  button and attachments are; `sidebar_sites.py` loads it and fetches newer copies from this repository's `main`.
+  button and attachments are; `sidebar_sites.py` loads it (it ships with the add-on and is never downloaded; the
+  site addresses and sign-in pages the panel may show are fixed in its code).
 - `head_gestures.py` – AIConnector > Head gestures: the camera window and turning head movements into reviewer
   buttons. `head_gestures.html` is the window's page, served by Anki's own web server; MediaPipe's Face Landmarker
   tracks the head there. `head_gestures_bundle/` holds MediaPipe itself (Apache 2.0, unchanged; pinned SHA-256s in
