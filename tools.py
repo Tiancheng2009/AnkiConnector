@@ -294,8 +294,17 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
         if not changes:
             return None
         structural = removed or any(_template(nt, t.get("name", "")) is None for t in a.get("templates") or [])
+        names = [f["name"] for f in nt["flds"]]
+        sf = a.get("sort_field")
+        if isinstance(sf, int) and not isinstance(sf, bool) and 0 <= sf < len(names):
+            sf = names[sf]
+        new_sort = sf in names and names.index(sf) != nt["sortf"]
+        # As for the other full-sync tools (_confirm): don't ask the person about a change the tool then refuses.
+        if structural or new_sort:
+            _require_full_sync_ok(a, "adding or removing card templates" if structural else "changing the sort field")
         return (f"change the note type \"{nt['name']}\"", "It would: " + "; ".join(changes) + "."
-                + ("\nYour next AnkiWeb sync will need to upload your whole collection." if structural else ""), True)
+                + ("\nYour next AnkiWeb sync will need to upload your whole collection."
+                   if structural or new_sort else ""), True)
     if name == "note_type_fields":
         nt = _notetype(col, a["name"])
         n = col.models.use_count(nt)

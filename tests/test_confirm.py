@@ -127,6 +127,21 @@ answers.append(False)
 r = call_as("Claude", "update_note_type", {"name": "T_1", "remove_templates": ["C_1"], "confirm_full_sync": True})
 check("removing card type C_1 of T_1 counts only its 2 cards (not TX1's CX1 cards too)",
       "deleting 2 cards" in asked[-1]["details"])
+
+print("== a change that needs confirm_full_sync is refused before asking")
+for args, what in (({"name": "T_1", "remove_templates": ["Other"]}, "removing a card type"),
+                   ({"name": "T_1", "templates": [{"name": "Third", "front": "{{F}}3", "back": "a"}]}, "adding a card type"),
+                   ({"name": "Basic", "sort_field": "Back"}, "a new sort field")):
+    n_asked = len(asked)
+    answers.append(True)
+    r = call_as("Claude", "update_note_type", args)
+    answers.clear()
+    check(f"update_note_type {what} without confirm_full_sync: refused without asking the person",
+          len(asked) == n_asked and r["result"]["isError"] and "confirm_full_sync" in result_text(r))
+answers.append(False)
+r = call_as("Claude", "update_note_type", {"name": "Basic", "sort_field": "Back", "confirm_full_sync": True})
+check("a new sort field with confirm_full_sync asks, and says it needs a full upload",
+      len(asked) == n_asked + 1 and "upload your whole collection" in asked[-1]["details"])
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
