@@ -95,6 +95,7 @@ as a query; empty `fields`/`tags`/`card_ids` lists.
   - 2026-11-27: Deepest Grandchild Limits -> nothing (perDay -1/10**6 refused clearly; filtered limit 1/99999 work, 100000 refused).
   - 2026-11-30: Receipt for the Zero Day, Edge-of-the-Map Deck With a Wobbly Slash -> nothing (set_due "0"/"0!", reposition start 0 step 0, perDay 0, filtered limit 0, 1- and 300-letter deck names all behave).
   - 2026-12-06: The Honest Till for Doubled Ids -> nothing on counts; the single-space query came out of C33 (found `delete_notes` query " " deleted all notes, fix `0aee7bc`).
+  - 2026-12-09: The Page-Turner With a Blank Bookmark -> found `study_stats` query " " failed with a raw SearchError (its card counts searched "( )"), fix `95b8591`. The Stranger's Passport at the Zero Gate -> nothing.
 
 ### S6. Repeat and reverse
 Call a write twice in a row (idempotence: the second call should change nothing or say so), and call its opposite
@@ -319,6 +320,7 @@ Give every numeric knob that is not an id or a limit (`seconds`, `days`, `start`
   - 2026-11-20: Countdown Bakery -> found `update_deck_options` learning steps [-1, 0] stored and reported "updated" (Anki's dialog refuses steps <= 0), fix `3f6a228`. (`cards_reposition` start -1/10**12 and `get_due_cards` limit -1 still give Anki's bare "Value out of range": left, minor.)
   - 2026-11-25: Stopwatch Archaeology -> nothing (negative/huge limits refused or ignored; `get_due_cards` limit -1 fails with Anki's "Value out of range": clear enough).
   - 2026-11-26: Giant Calendar Window, Reboot After the Edge of the Map, Rotten Item Roulette -> found `study_stats` days 10**12 / `review_history` limit 2**63 crashed with a raw SQLite integer error; now clamped (see C23). (`get_due_cards`/`cards_flag`/`cards_reposition` at 10**30 give Anki's bare "Value out of range": left.)
+  - 2026-12-09: The Zero-Second Speed Reader -> found `answer_card` seconds 0 logged 10 s (`or 10` read 0 as missing; "0" logged 0 s), fix `4fb3f22`. (3600 is logged as 60 s: Anki caps at the preset's maximum answer time; left.)
 
 ### S20. Python index semantics leaking out (was C17, new 2026-11-21, found on its first try)
 Find every integer argument that ends up as a Python slice bound or list position (`rows[:limit]`, `names[:limit]`,
@@ -362,6 +364,7 @@ plainly ("Pass at least one ...") or do nothing, and never leave an empty "AI as
 - How to apply: loop over all list-taking tools with `[]`; check the result and `undo_status().undo` equals the probe.
 - Found: 2026-11-28: Empty Suitcase Parade, Wrong Key Right Door -> `update_notes` [], `delete_decks` [] and `delete_media` [] reported success and left an empty undo step; the sibling tools refuse an empty list; fix `cc06555`. (Tools given a *query* that matches nothing still leave one: Anki's own; left.)
   - 2026-12-02: The Empty Toolbox Tune-Up -> found `cards_edit` set {} rewrote the cards (mod/usn, so they sync) and said "edited", and `update_deck_options` changes {} re-saved the preset; both left an empty undo step, fix `e8c1a00`. (Empty object arguments count too.)
+  - 2026-12-09: The Permit Office That Asks About Nothing (with S35) -> found `delete_decks` [] asked the person to "delete 0 decks" before refusing, fix `8ac89ee`.
 
 ### S25. Blip the connection (was C28, new 2026-11-30, found on its first try)
 Remote access: while one step is under way (a paused second Anki, an in-flight call, a sign-in), drop the connection of
@@ -428,6 +431,9 @@ next to look-alikes) and compare the prompt's title and counts with what the too
 - Found: 2026-12-08: The Demolition Permit With Quotation Marks -> `delete_decks` of a deck named `Hall "quoted"` or `Hall\back`
   crashed with a raw SearchError (the deck couldn't be deleted at all), and for `A_B`/`Lab*` the prompt counted AxB's/Labrador's
   cards too; `update_note_type` remove_templates "C_1" of "T_1" also counted TX1's CX1 cards. Fix `7afaedf`.
+  - 2026-12-09: The Permit Office That Asks About Nothing (with S24) -> found `update_note_type` adding/removing templates or a new sort
+    field without confirm_full_sync showed the Allow/Deny prompt and was then refused (the other full-sync tools check first), fix
+    `f64472b`; and `delete_decks` [] (see S24). (A `remove_templates` name that doesn't exist is still asked about, then refused: left.)
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -615,6 +621,19 @@ can still be read by an engine: `$0`, `$1`, `${0}`, `$&`, `\1`, `$$` in a Rust/P
 - How to apply: plain-mode `find_replace` with each token as the replacement; read the stored field (it must hold the token literally).
 - Tried: 2026-12-08: (side check for The Demolition Permit) -> nothing (Anki escapes plain-mode replacements; grammar replacements are letters only).
 
+### C38. Page walk (new 2026-12-09)
+Read a paged tool one page at a time (`limit` 5, `offset` 0, 5, 10, ...) in every sort order it offers, join the pages and compare with
+one unpaged call: every item exactly once, `total` the same on every page. Catches unstable orders (ties) and off-by-one offsets.
+- How to apply: loop over `search_notes`, `search_cards` (default, `c.due`, `n.sfld desc`), `sql_query`, `review_history`, `list_media`.
+- Tried: 2026-12-09: The Page-Turner With a Blank Bookmark -> nothing (12 notes with tied sort fields: each page walk returns all 12 once, total constant).
+
+### 2026-12-09 log of the picks
+- S33 The Understudy Who Never Gets a Line: nothing (bad second update/key/deck/id/section is refused whole, undo kept). S20 The Negative
+  Ruler Archive: nothing. S10+S20 The Rotten Apple at the End of the Shelf: nothing.
+- C26+S30 The Menu Board in the Wrong Alphabet: nothing new (`field_map`/`changes`/`rename`/`reposition` given a list or string still give a
+  raw AttributeError, nothing changed: left, as S15). S30+S26 The Seismograph at the Enum Kiosk: nothing (scm never moved).
+- S4 The Telegram Typed in Quotation Marks: showed seconds "0" vs 0 (see S19); everything else accepted.
+
 ### 2026-12-08 log of the picks
 - S10+S14 The Field Desk's Rotten Apple Relay: nothing (bad item first/middle/last in `note_type_fields` refused whole, undo kept; "front" refused by note type tools, matched by search tools: as before).
 - S17+S22 Blank Tickets at the Undo Counter: nothing (15 blank-name writes: one undo step each, or refused with the probe kept; `delete_media` [" "] keeps its step like every media write: by design).
@@ -707,6 +726,9 @@ can still be read by an engine: `$0`, `$1`, `${0}`, `$&`, `\1`, `$$` in a Rust/P
 - 2026-12-08: Anki's deck lookup equates "fish" and "ﬁsh" but its `deck:fish` search doesn't (Anki's own). `rename_tag` T -> u
   while another note has "U" leaves that note with both "u" and "U" (Anki's own `tags.rename`). A test that adds notes in the
   middle of `tests/test_confirm.py` breaks its later `count() == before - 1` checks: append new checks at the end.
+
+- 2026-12-09: a `tests/test_confirm.py` check that leaves an Allow in `answers` (because the call is now refused before asking) makes
+  the next prompt say yes: clear `answers` after such a check.
 
 ## How to update this file (each daily run)
 
