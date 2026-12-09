@@ -7,7 +7,7 @@ How it works (the methods are from document parsing and fact-checking research):
    Tesseract OCR reads the text inside each picture (a labelled diagram, a table pasted as an image), both running
    in a hidden page inside Anki. Headings come from font size, list items from bullets, wrapped lines are joined,
    page numbers and repeated logos dropped. No PDF and no picture leaves the computer; the result is kept here
-   (user_files/scope_cache/) so the same PDF isn't read twice.
+   (user_files/scope_cache/) until the profile closes, so the same PDF isn't read twice in a session.
 2. Not assessed: lines such as "not tested", "not examinable", "FYI", "for your interest only", "beyond the scope".
    One in a section header marks that whole section (until the next header at its level or above); one anywhere
    else marks its page (a slide). The pages found are shown per PDF and can be edited, for labels the reader can't see

@@ -317,7 +317,8 @@ It needs an internet connection.
 1. Pick the **AnKing subdeck** (any deck under your AnKing deck).
 2. Click **Add PDFs...** and choose your lecture PDFs (slides or notes). Each PDF is read once, on your computer:
    its text, and the text inside its pictures (labelled diagrams, tables pasted as images) with OCR. No PDF or picture
-   leaves your computer, and the result is kept so the same PDF isn't read again. A long lecture full of pictures can
+   leaves your computer. Add the same PDF again before you close Anki and it isn't read a second time; the saved
+   reading is deleted when you close Anki or switch profiles. A long lecture full of pictures can
    take a few minutes on an older laptop; the window shows which page it's on. The list shows each PDF's pages and the not-assessed labels found:
    a label in a heading covers that section, a label standing alone on a slide covers the slide, a label inside a
    sentence covers that sentence. If a PDF marks material another way (a red box, a strikethrough), type those pages
@@ -428,7 +429,9 @@ macOS and Linux.
 1. **AIConnector > Head gestures** turns it on. Head tracking (Google's MediaPipe) comes with the add-on and runs
    on your computer, so it works offline; no picture leaves it.
 2. Start reviewing. A small camera window opens in the corner; look straight at the screen for a moment until it
-   says **Ready**. A dot shows where your head points; past the dashed circle is a gesture.
+   says **Ready**. A dot shows where your head points; when it reaches the dashed ring, that's a gesture. The ring
+   slowly follows your face, so you don't have to sit in the middle of the picture (untick **Keep the ring on my
+   face** in the settings to keep it in the middle).
 3. What each gesture does is up to you, in **AIConnector > Head gesture settings...**. The defaults (left and
    right are *your* left and right):
 
@@ -575,6 +578,12 @@ The setting is ignored on Windows and Linux.
   concept check, and `anking_embed.py` runs the two bundled embedding models (stdlib only, no Anki). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
+- `sapbert_client.py` – talks to the matching service (`sapbert_server/`, reached through the relay) for Find
+  matching AnKing cards and Filter AnKing subdeck by lectures. `anking_feedback.py` keeps the finder's tuning log
+  (`user_files/anking_feedback.jsonl`).
+- `anking_scope.py` – AIConnector > Filter AnKing subdeck by lectures. `anking_pdf.py` reads the lecture PDFs on this
+  computer, in a hidden page (`pdf_read.html`) with PDF.js and Tesseract OCR from `pdf_bundle/`.
+- `deck_actions.py` – the deck list's hover buttons (copy name, unsuspend all, suspend all).
 - `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
@@ -626,7 +635,9 @@ The "Find matching AnKing cards" feature is developed on its own branch, `matchA
 something stays off `main`. Every other Sunday at 15:37 New York time `.github/workflows/biweekly-merge-anking.yml`
 merges it into `main`, but only if every test suite still passes after the merge (the run fails, and main is left
 alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
-request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary).
+request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary). The AI sidebar's branch,
+`AISideBar`, is merged the same way half an hour later (`.github/workflows/biweekly-merge-sidebar.yml`), and every
+Sunday at 13:23 `.github/workflows/weekly-merge.yml` merges the daily "weird workflow fixes" branch.
 
 ## Credits
 
