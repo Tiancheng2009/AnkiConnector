@@ -216,8 +216,8 @@ check("the saved note is green again in the next window (load_keep on Find)",
       [(b, c) for m, _t, b, c in boxes2 if m.startswith("mine one")] == [(True, True)]
       and [(b, c) for m, _t, b, c in boxes2 if m.startswith("mine zero")] == [(True, False)])
 asked = seen.get("asked", "")
-check("the question says 2 matched cards stay unsuspended and counts only the real unmatched card",
-      "Also suspend 1 matched card of yours, unsuspend 1 unmatched card of yours and keep 2 matched cards of yours "
+check("the question says 2 matched cards stay unsuspended and counts only the real other card",
+      "Also suspend 1 matched card of yours, unsuspend 1 other card of yours and keep 2 matched cards of yours "
       f"unsuspended ({af.KEEP_NOTE})." in asked and af.KEEP_NOTE == "your green notes")
 check("the kept note's cards are unsuspended (they were suspended)", all(queue(c) >= 0 for c in cids(M1)))
 check("your other matched note is suspended", all(queue(c) == -1 for c in cids(M0)))
