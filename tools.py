@@ -1123,7 +1123,8 @@ def answer_card(col, a):
         raise ToolError("rating must be 1-4")
     card = _card(col, a["card_id"])
     card.start_timer()
-    seconds = float(a.get("seconds") or 10)
+    # 0 seconds is 0 (as "0" already was), not the default 10.
+    seconds = 10.0 if a.get("seconds") in (None, "") else float(a["seconds"])
     if not 0 <= seconds <= 3600:  # Anki would fail with "Value out of range: -999"
         raise ToolError("seconds must be between 0 and 3600.")
     card.timer_started -= seconds
