@@ -1254,6 +1254,17 @@ else:
     mw.col.decks = _col_decks
 
 
+# The README names the settings window's boxes exactly as the window labels them, and never says the add-on downloads
+# its site list (sidebar_sites.json ships with it).
+import re as _re_doc
+readme_text = " ".join(open(os.path.join(ROOT, "README.md"), encoding="utf-8").read().split())
+sidebar_src = open(os.path.join(ROOT, "sidebar.py"), encoding="utf-8").read()
+boxes = _re_doc.findall(r'QCheckBox\("([^"]+)"', sidebar_src)
+for label in ("Stay signed in", "Open when I start reviewing", "Keep the sidebar open after Explain", "Histology mode"):
+    check(f"README names the settings box '{label}' as the window does", label in boxes and f"**{label}**" in readme_text)
+check("README doesn't use the old 'Keep me signed in after closing Anki' label", "Keep me signed in" not in readme_text)
+check("README doesn't say sidebar_sites fetches anything", "fetches newer copies" not in readme_text
+      and "never downloaded" in readme_text)
 check("no errors inside Qt handlers", not slot_errors, slot_errors)
 print(f"\n{ok} passed, {fail} failed")
 dock.close()

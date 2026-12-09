@@ -205,7 +205,7 @@ def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
     sidebar closes (seconds on a slow machine): a delete can fail half way, or the folder can come back right after
     it. So keep trying every half second until it's gone and stays gone, for up to 30 seconds. If that runs out, the
     marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again with
-    "Keep me signed in" on (opening it already deleted the folder, and its new browser now owns it). A sidebar opened
+    "Stay signed in" on (opening it already deleted the folder, and its new browser now owns it). A sidebar opened
     with it off keeps nothing on disk and doesn't own the folder, so the deleting goes on: otherwise the closed
     browser's last writes would leave the saved sign-in behind."""
     if _dock is not None and not _dock.profile.isOffTheRecord():
@@ -237,7 +237,7 @@ def stay_signed_in() -> bool:
 def _make_profile(parent: Any) -> Any:
     """The sidebar's own browser profile, kept apart from Anki's (whose pages run card templates' scripts), so
     nothing else in Anki can see the sign-in. It stores no passwords (Qt WebEngine has no password saving).
-    With "Keep me signed in" (the default) it keeps the site's sign-in cookie in a private folder between Anki
+    With "Stay signed in" (the default) it keeps the site's sign-in cookie in a private folder between Anki
     sessions; without it, nothing is written to disk at all and closing Anki signs out."""
     from aqt.qt import QWebEngineProfile
 
