@@ -148,6 +148,29 @@ r = call_as("Claude", "delete_decks", {"decks": []})
 answers.clear()
 check("delete_decks [] is refused without asking the person to \"delete 0 decks\"",
       len(asked) == n_asked and r["result"]["isError"] and "at least one deck" in result_text(r))
+
+print("== change_note_type: the prompt lists the fields the conversion really empties")
+opt = note("Opt front", nt="Basic (optional reversed card)")
+opt["Back"] = "Opt back"; col.update_note(opt)
+to = "Basic (and reversed card)"
+answers.append(False)
+call_as("Claude", "change_note_type", {"note_ids": [opt.id], "new_note_type": to, "confirm_full_sync": True,
+                                       "field_map": {"front": "Front", "back": "Back"}})
+check("field_map in other case ({'front': 'Front'}): the prompt doesn't say Front and Back would be emptied",
+      "Front" not in asked[-1]["details"] and "Back" not in asked[-1]["details"].split("emptied:")[-1].split("\n")[0]
+      and "Add Reverse" in asked[-1]["details"])
+for empty in (None, ""):
+    answers.append(False)
+    call_as("Claude", "change_note_type", {"note_ids": [opt.id], "new_note_type": to, "confirm_full_sync": True,
+                                           "field_map": {"Front": "Front", "Back": empty}})
+    check(f"field_map Back -> {empty!r}: the prompt says Back would be emptied",
+          "emptied" in asked[-1]["details"] and "Back" in asked[-1]["details"].split("emptied:")[-1].split("\n")[0])
+answers.append(True)
+call_as("Claude", "change_note_type", {"note_ids": [opt.id], "new_note_type": to, "confirm_full_sync": True,
+                                       "field_map": {"Front": "Front", "Back": None}})
+check("... and Allow does empty Back (what the prompt said)", col.get_note(opt.id)["Back"] == ""
+      and col.get_note(opt.id)["Front"] == "Opt front")
+answers.clear()
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

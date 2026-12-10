@@ -268,8 +268,10 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
         _require_one_note_type(col, nids)
         old = col.get_note(nids[0]).note_type()
         new = _notetype(col, a["new_note_type"])
-        fmap = a.get("field_map") or {f["name"]: f["name"] for f in old["flds"] if f["name"] in {g["name"] for g in new["flds"]}}
-        dropped = [f["name"] for f in old["flds"] if f["name"] not in fmap]
+        # Mapped as the tool maps them: {"front": "Front"} keeps Front, {"Back": None} or "" empties Back.
+        source = _field_sources(old, new, a.get("field_map"))
+        kept = {source.get(f["name"]) for f in new["flds"]}
+        dropped = [f["name"] for f in old["flds"] if f["name"] not in kept]
         return (f"change {_plural(len(nids), 'note')} from \"{old['name']}\" to \"{new['name']}\"",
                 (f"These fields would be emptied: {', '.join(dropped)}\n" if dropped else "")
                 + "Your next AnkiWeb sync will need to upload your whole collection.", True)
@@ -943,6 +945,21 @@ def change_note_type(col, a):
     old = col.get_note(nids[0]).note_type()
     new = _notetype(col, a["new_note_type"])
     old_names = [f["name"] for f in old["flds"]]
+    source = _field_sources(old, new, a.get("field_map"))
+    info = col.models.change_notetype_info(old_notetype_id=old["id"], new_notetype_id=new["id"])
+    req = info.input
+    req.note_ids.extend(nids)
+    del req.new_fields[:]
+    req.new_fields.extend(
+        old_names.index(source[f["name"]]) if source.get(f["name"]) in old_names else -1 for f in new["flds"])
+    col.models.change_notetype_of_notes(req)
+    return {"converted": len(nids), "to": new["name"]}
+
+
+def _field_sources(old: dict, new: dict, field_map: Any) -> dict[str, str]:
+    """{new field: old field whose content it takes}, as change_note_type maps them (its confirmation prompt uses
+    this too, so the fields it says would be emptied are the ones that are)."""
+    old_names = [f["name"] for f in old["flds"]]
     new_names = [f["name"] for f in new["flds"]]
 
     def real(name: Any, names: list[str], nt: str) -> str:
@@ -955,7 +972,7 @@ def change_note_type(col, a):
         return hit
 
     fmap: dict[str, str] = {}
-    for o, n in (a.get("field_map") or {}).items():
+    for o, n in (field_map or {}).items():
         if n in (None, ""):
             continue
         o, n = real(o, old_names, old["name"]), real(n, new_names, new["name"])
@@ -968,15 +985,7 @@ def change_note_type(col, a):
             raise ToolError(f"field_map maps both {other} and {o} into {n}; a field can take only one. "
                             "Nothing was changed.")
         fmap[o] = n
-    source = {n: o for o, n in fmap.items()} if fmap else {n: n for n in old_names}
-    info = col.models.change_notetype_info(old_notetype_id=old["id"], new_notetype_id=new["id"])
-    req = info.input
-    req.note_ids.extend(nids)
-    del req.new_fields[:]
-    req.new_fields.extend(
-        old_names.index(source[f["name"]]) if source.get(f["name"]) in old_names else -1 for f in new["flds"])
-    col.models.change_notetype_of_notes(req)
-    return {"converted": len(nids), "to": new["name"]}
+    return {n: o for o, n in fmap.items()} if fmap else {n: n for n in old_names}
 
 
 # ================================================================ cards
