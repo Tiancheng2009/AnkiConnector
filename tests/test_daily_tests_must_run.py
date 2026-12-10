@@ -76,6 +76,14 @@ out = run([SUSP + "\nbest_score = {}", "anking_concept.py"], ALL_SUSP)
 check("the old shared-tick code (best_score, removed) no longer demands it", "test_anking_shared" not in out)
 check("the must-run loop names no symbol the finder removed (Lock / Keep / Move columns, ticked_*, best_score)",
       not re.search(r":(KEEP_COLUMN|LOCK_\w*|MOVE_COLUMN|LOCKED_\w*|ticked_by_default|ticked_selection|best_score)\b", loop))
+# Cram picks (one surest AnKing match per card): demanded only where anking_finder.py has cram_picks.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without Cram picks: test_anking_cram isn't demanded", "status=0" in out and "test_anking_cram" not in out)
+out = run([SUSP + "\ndef cram_picks(found, movable): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with Cram picks: test_anking_cram must run",
+      "status=1" in out and "test_anking_cram.py did not run" in out)
+out = run([SUSP + "\ndef cram_picks(found, movable): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cram")
+check("... and when it ran: ok", "status=0" in out)
 # The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
 out = run(["sapbert_server/app.py=def match(): pass"], "")
 check("SapBERT service without the container split: its suite isn't demanded",
