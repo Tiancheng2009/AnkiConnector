@@ -132,6 +132,7 @@ Read a tool's description and check each promise in it on purpose: return fields
   - 2026-11-26: Honest Receipt From the Tag Shelf -> nothing.
   - 2026-11-30: Reading the Manual to the Grammar Desk -> nothing (clear_unused_tags, list_tags counts, find_duplicates, count, study_stats do what they say).
   - 2026-12-02: The Fine-Print Deck Census -> nothing (`list_decks` total_cards counts children). The Quiet Sync Detector -> found `update_note_type` sort_field forced a full sync without confirm_full_sync (the description lists it as a normal edit), fix `7012737`; see S26.
+  - 2026-12-10: The Moving Company's Inventory Slip (with C31) -> found `change_note_type`'s Allow/Deny prompt listed the wrong fields as "emptied": field_map {"front": "Front", "back": "Back"} said Front and Back would be emptied (nothing was), and {"Back": null} or "" didn't mention Back (which was emptied). The prompt now maps fields exactly as the tool does, fix `63309c4`.
 
 ### S8. Count versus reality (was C6)
 Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `deleted_notes`) with what actually changed, using inputs that match nothing, duplicates and nonexistent names.
@@ -434,6 +435,7 @@ next to look-alikes) and compare the prompt's title and counts with what the too
   - 2026-12-09: The Permit Office That Asks About Nothing (with S24) -> found `update_note_type` adding/removing templates or a new sort
     field without confirm_full_sync showed the Allow/Deny prompt and was then refused (the other full-sync tools check first), fix
     `f64472b`; and `delete_decks` [] (see S24). (A `remove_templates` name that doesn't exist is still asked about, then refused: left.)
+  - 2026-12-10: (via S7, The Moving Company's Inventory Slip) -> `change_note_type`'s prompt named the wrong emptied fields; see S7.
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -627,6 +629,17 @@ one unpaged call: every item exactly once, `total` the same on every page. Catch
 - How to apply: loop over `search_notes`, `search_cards` (default, `c.due`, `n.sfld desc`), `sql_query`, `review_history`, `list_media`.
 - Tried: 2026-12-09: The Page-Turner With a Blank Bookmark -> nothing (12 notes with tied sort fields: each page walk returns all 12 once, total constant).
 
+### C39. Deny leaves no trace (new 2026-12-10)
+Code on the way to the Allow/Deny prompt (`describe_change`, deck/note type lookups) runs before the tool's undo step opens, so
+anything it writes (a deck created by a lookup, a cached note type edit) would stay behind after a Deny and outside undo.
+- How to apply: probe write, `time.sleep(1.1)`, snapshot col `mod`/`scm`, undo top, deck and note type names, notes' and cards' mod sums; Deny every ASK_FIRST tool (with a not-yet-existing deck too) and compare.
+- Tried: 2026-12-10: (extra check after The Moving Company's Inventory Slip) -> nothing (7 denied calls, incl. `delete_decks` with a missing child deck, leave every value as it was).
+
+### 2026-12-10 log of the picks
+- S3+C26 The Recital at the Crooked Post Office: nothing new (examples work; a malformed `updates`/`templates` entry still gives a raw TypeError/AttributeError, nothing changed: left, as S15). C16+S25 The Family Tree Read Over a Crackling Line: nothing (a resent rename/delete is "not found", a resent preset changes nothing, `Parallel` untouched).
+- S32 Typos Fed to the Engines: nothing (16 parser refusals keep undo). S29 The Clerk Who Names the Wrong Form: nothing. S25+C2 Answer the Card That Was Moved Mid-Call: nothing (a resent `answer_card` logs another review: no idempotency key, by design; forget/move send a borrowed card home).
+- C33+S18 Blank Search Into the Study Room: nothing (blank queries refused; a blank `filtered_deck` search is the whole collection, as documented). S13 The Cloze Blueprint Photocopy: nothing (the copy is a cloze type with 2 cards per two-cloze note). S9 The Café With a Capital Sign: nothing (see false alarms). S14+S4 One Note Type, Four Badges: nothing.
+
 ### 2026-12-09 log of the picks
 - S33 The Understudy Who Never Gets a Line: nothing (bad second update/key/deck/id/section is refused whole, undo kept). S20 The Negative
   Ruler Archive: nothing. S10+S20 The Rotten Apple at the End of the Shelf: nothing.
@@ -729,6 +742,9 @@ one unpaged call: every item exactly once, `total` the same on every page. Catch
 
 - 2026-12-09: a `tests/test_confirm.py` check that leaves an Allow in `answers` (because the call is now refused before asking) makes
   the next prompt say yes: clear `answers` after such a check.
+
+- 2026-12-10: `store_media` "Café.txt" is stored as "café.txt" (Anki lower-cases media names), so `delete_media`/`get_media` of the
+  capitalised name are "not found": use the returned name, as for `*`.
 
 ## How to update this file (each daily run)
 
