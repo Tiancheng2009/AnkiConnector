@@ -21,7 +21,10 @@ collection:
      lexicon entities across the whole card);
   2. the concept check (anking_concept.py) scores each pair with two medical text-embedding models (PubMedBERT and
      SapBERT, static, bundled) plus the index score, drops pairs that test something else, and keeps the best TOP_K
-     per card. Without the embedding files it falls back to the index alone.
+     per card (2). Without the embedding files it falls back to the index alone.
+"Cram picks" (shows up with the results) is for a first-year cramming a deck: one click selects each card's single
+surest AnKing match (online: match chance CRAM_MIN_CHANCE or more; offline: the best concept match) and unselects the
+rest, so the fewest AnKing cards stand in for yours; cards with no sure match stay unsuspended (cram_picks).
 "Move to subdeck" (shows up once Find matches has been clicked) can move the matches straight away, so AnKing
 subdecks can be made with no internet. It asks first and is one Edit > Undo step, and moves the matched AnKing cards
 into a new subdeck of the AnKing deck with the same name as your deck: matches for "Pharm" go to
@@ -63,10 +66,14 @@ BUNDLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anking_bu
 INDEX_FILE = os.path.join(BUNDLE_DIR, "anking_index.bin.gz")
 # The AnKing deck is always downloaded under one of these top-level names; matches always resolve into it.
 ANKING_DECK_NAMES = ("AnKing Step Deck", "AnKingMed", "AnKing")
-MIN_SCORE = 0.35   # the bundle's own (untuned) default for "this AnKing note fits"
+# Offline settings, from first-year test decks judged card by card (reports/anking-cram-eval.md): every one of the index's
+# top CANDIDATES goes to the concept check, whatever its index score (a floor of 0.35 within 0.25 of the best kept true
+# matches such as digoxin -> Na+/K+ ATPase from ever being checked), and the best TOP_K per card are kept.
+MIN_SCORE = 0.0    # lowest index score handed to the concept check (the concept check does the filtering)
 CANDIDATES = 8     # AnKing notes the index pass hands to the concept check per card of yours
-CANDIDATE_MARGIN = 0.25  # ... within this much of that card's best index score
-TOP_K = 3          # AnKing notes kept per card of yours, after the concept check
+CANDIDATE_MARGIN = 1.0  # ... within this much of that card's best index score (1.0: no margin)
+TOP_K = 2          # AnKing notes kept per card of yours, after the concept check
+UNSCORED_MIN = 0.35  # a candidate the concept check can't score (no AnKing text, or no model files) needs this index score
 TEXT_FIELDS = ("text", "front", "question")  # preferred field names, else the first two fields
 UNDO_LABEL = "Move matched AnKing cards"
 ask_move: Callable[[str], bool] | None = None    # confirmation prompt; set by show_window (tests replace it)
@@ -194,6 +201,46 @@ def best_systems(results: list[dict], selection: dict) -> list[tuple[str, int]]:
     return collections.Counter(s for s in system_of.values() if s).most_common()
 
 
+CRAM_MIN_CHANCE = 0.50   # Cram picks online: a card's best match is picked only from this match chance (8 in 10 right)
+
+
+def cram_picks(found: dict, movable: set[int], done: set[int] | None = None, mine: list[int] | None = None,
+               keep: set[int] | None = None, min_chance: float = CRAM_MIN_CHANCE) -> tuple[set[int], int]:
+    """Cram picks: for a first-year cramming a deck, the fewest AnKing cards that safely stand in for theirs. For each
+    card of yours, its single surest AnKing match (the first in its per_card list, which is best first): offline, the
+    best concept match the check kept; online, the best match if its match chance reaches min_chance. A match that
+    can't move (not in movable) gives way to the card's next one; a match already in the target subdeck (done) covers
+    the card with nothing to select. Cards of yours kept unsuspended (mine[i] in keep) get no pick: you study those.
+    Returns (AnKing notes to select, how many of your cards they cover, those in done included)."""
+    done, keep = done or set(), keep or set()
+    online = found.get("engine") == "sapbert"
+    picks: set[int] = set()
+    covered = 0
+    for i, ranked in enumerate(found["selection"]["per_card"]):
+        if mine is not None and i < len(mine) and mine[i] in keep:
+            continue
+        chance = {m["note_id"]: float(m.get("score") or 0) for m in found["results"][i]["matches"]} if online else {}
+        for n in ranked:
+            if online and chance.get(n, 0.0) < min_chance:
+                break                            # best first: the rest are less sure still
+            if n in done:
+                covered += 1
+                break
+            if n in movable:
+                picks.add(n)
+                covered += 1
+                break
+    return picks, covered
+
+
+def cram_text(n_picks: int, covered: int, n_cards: int, online: bool) -> str:
+    """The headline line after Cram picks."""
+    sure = f"match chance {CRAM_MIN_CHANCE:.2f} or more" if online else "its best concept match"
+    rest = n_cards - covered
+    return (f"Cram picks: {n_picks} AnKing note{'s' if n_picks != 1 else ''} selected, one per card ({sure}), covering "
+            f"{covered} of your {n_cards} cards. The other {rest} stay unsuspended for you to study.")
+
+
 def concept_matcher() -> Any:
     """The concept check (both embedding models loaded), or None when the add-on lacks their files."""
     return anking_concept.ConceptMatcher() if anking_embed.available() else None
@@ -205,7 +252,7 @@ def refine_by_concept(found: dict, texts: list[str], lookup: dict[int, str], mat
     """Pass 2, the concept check, on the index's candidates (found from find_matches). lookup = {AnKing note id: its
     Text field}. A candidate is dropped when its concept score is below minimum, and the rest are ranked by it, best
     top_k kept. A candidate with no text to compare (not in the AnKing deck), or every candidate when matcher is
-    None, keeps its place by index score after the scored ones. Returns found with "selection" replaced,
+    None, keeps its place by index score after the scored ones, if that index score reaches UNSCORED_MIN. Returns found with "selection" replaced,
     "best_systems" recounted, and "concept_scores": {(card index, note id): score dict or None}, "concept_dropped":
     pairs dropped, "concept_unmatched": cards left with nothing only because of the concept check."""
     results, old = found["results"], found["selection"]
@@ -217,7 +264,7 @@ def refine_by_concept(found: dict, texts: list[str], lookup: dict[int, str], mat
             idx_score = float(info.get(n, {}).get("score") or 0)
             sc = matcher.score(texts[i], lookup[n], idx_score) if matcher is not None and n in lookup else None
             scores[(i, n)] = sc
-            if not anking_concept.keep(sc, minimum):
+            if not anking_concept.keep(sc, minimum) or (sc is None and idx_score < UNSCORED_MIN):
                 dropped += 1
                 continue
             # Scored pairs first, by concept score; unscored ones after, by index score.
@@ -496,6 +543,9 @@ def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
 INTRO = ("1. Pick your deck and click Find matches.  2. Click each AnKing match you want to move (it turns green).  "
          "3. Click Move to subdeck.\nNothing starts selected. To keep one of your own matched cards unsuspended, "
          "click it too.")
+CRAM_TIP = ("Cramming? Selects one AnKing match per card of yours, its surest one (online: match chance 0.50 or more; "
+            "offline: its best concept match), and unselects the rest. Cards with no sure match stay unsuspended for "
+            "you to study. Click matches afterwards to change it. Nothing moves until Move to subdeck.")
 SAME_CARD_TIP = "Another AnKing match for the note above."
 IN_TARGET_TIP = "Already in the subdeck it would move to: nothing to do."
 CUTOFFS_OFFLINE_NOTE = "These cut-offs apply to online matching only; offline matches use their own checks."
@@ -1277,6 +1327,10 @@ def show_window() -> None:
     move = QPushButton("Move to subdeck")
     move.setToolTip("Move the matches into an AnKing subdeck named after your deck")
     move.hide()      # shows up once Find matches has been clicked
+    cram = QPushButton("Cram picks")
+    cram.setObjectName("cram")
+    cram.setToolTip(CRAM_TIP)
+    cram.hide()      # shows up with the results
     close = QPushButton("Close")
     move.setEnabled(False)
     advanced = QToolButton()
@@ -1288,6 +1342,7 @@ def show_window() -> None:
     advanced.setAutoRaise(True)
     buttons.addWidget(find)
     buttons.addWidget(move)
+    buttons.addWidget(cram)
     buttons.addStretch()
     buttons.addWidget(advanced)
     buttons.addWidget(close)
@@ -1506,8 +1561,11 @@ def show_window() -> None:
         state["last_sapbert"] = (nids, texts, answers, raw, lookup) if found.get("engine") == "sapbert" else None
         state["shown"] = (texts, found, lookup)
         state["unrecorded"] = (texts, found, lookup) if found.get("engine") == "sapbert" else None
+        state["cram_line"] = ""
         update_headline()
         move.setEnabled(bool(state["present"]) or bool(texts))
+        cram.setVisible(True)
+        cram.setEnabled(any(state["row_moves"]))
 
     def record_try(judged: bool) -> None:
         """Log this try for the weekly feedback batch (anking_feedback.py): once, with the boxes as they are now when
@@ -1548,6 +1606,8 @@ def show_window() -> None:
         kept = len(set(state["keep"]) & {m for m in state["row_mine"] if m is not None})
         if kept:
             text += f"\nKept unsuspended: {kept} note{'s' if kept != 1 else ''} of yours."
+        if state.get("cram_line"):
+            text += "\n" + state["cram_line"]
         if state["present"]:
             target_name = f"{anking[0]}::{state['deck']}" if anking else state["deck"]
             text += (f'\nMove to subdeck → "{target_name.split("::")[-1]}"'
@@ -1572,6 +1632,7 @@ def show_window() -> None:
         state["keep"] = load_keep(mw.col)       # notes kept unsuspended (green) are remembered between windows
         move.show()
         move.setEnabled(False)
+        cram.hide()
         if not texts:
             headline.setText(summary_text([], 0, 0, 0, 0))
             return
@@ -1671,11 +1732,30 @@ def show_window() -> None:
             if note is None or not state["row_moves"][r]:
                 return
             (state["picked"].discard if note in state["picked"] else state["picked"].add)(note)
+            state["cram_line"] = ""          # the selection is the user's own again
             for other, other_note in enumerate(state["row_notes"]):
                 if other_note == note:
                     paint_row(other)
         move.setEnabled(bool(state["present"]) or bool(state.get("nids")))   # back on after "Nothing to move."
         update_headline()   # the counts at the top follow the clicks
+
+    def cram_select() -> None:
+        """Cram picks: select only each card's surest AnKing match (cram_picks), replacing the clicks so far."""
+        if state["running"] or not state.get("shown"):
+            return
+        texts_, found_, _lookup = state["shown"]
+        movable = {note for r, note in enumerate(state["row_notes"]) if note is not None and state["row_moves"][r]}
+        try:
+            done = notes_in_target(mw.col, state["deck"], anking, state["present"]) if mw.col is not None else set()
+        except Exception:  # noqa: BLE001 - nothing counts as already there
+            done = set()
+        picks, covered = cram_picks(found_, movable, done, state.get("nids"), state.get("keep", set()))
+        state["picked"] = picks
+        for r in range(len(state["row_notes"])):
+            paint_row(r)
+        state["cram_line"] = cram_text(len(picks), covered, len(texts_), found_.get("engine") == "sapbert")
+        move.setEnabled(bool(state["present"]) or bool(state.get("nids")))
+        update_headline()
 
     def checked_entries(picked: bool = True) -> list[dict]:
         """The move entries of the selected AnKing notes (or of the unselected ones, when asked), no repeats."""
@@ -1714,10 +1794,12 @@ def show_window() -> None:
         state["shown"] = None   # keep saying what was moved, even if something is clicked afterwards
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
+        cram.setEnabled(False)
 
     deck_box.currentIndexChanged.connect(lambda _i: deck_changed())
     find.clicked.connect(run)
     move.clicked.connect(move_to_subdeck)
+    cram.clicked.connect(cram_select)
     table.cellClicked.connect(cell_clicked)
 
     # Load the index in the background so the window opens at once.
