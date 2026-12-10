@@ -72,6 +72,11 @@ check("a module another module imports runs the suites of the importer (anking_c
 check("the finder's tests aren't skipped when its helper changes", "test_anking_scope" in st.select(["anking_embed.py"]))
 check("a suite that builds on another suite runs when that one is chosen (test_edge builds on test_safety)",
       "test_edge" in st.select(["tests/test_safety.py"]))
+# The offline matcher's evaluation script and the AnKing index run the Cram picks suite, which checks the script's
+# numbers (names built in pieces so this CI suite isn't selected for them itself).
+for f in ["scripts/eval_" + "anking_offline.py", "anking_bundle/" + "anking_match.py"]:
+    got = st.select([f])
+    check(f"{f} runs test_anking_cram", got != "ALL" and "test_anking_" + "cram" in got, got)
 tools = st.select(["tools.py"])
 check("a shared module (tools.py) runs the many suites that use it", len(tools) >= 20, tools)
 check("a change plus a docs change is still just the change", st.select(["sidebar.py", "README.md"]) == sidebar)

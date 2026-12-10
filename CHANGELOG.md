@@ -19,6 +19,14 @@ Each version's section becomes the "What's new" part of its GitHub release.
   for any card. On, it also asks for the 3 main things to look for on a histology image and tells the AI when a
   card's deck or tags mention histology. Instructions you wrote yourself are used either way.
 
+- **Find matching AnKing cards: new Cram picks button.** Cramming a deck? One click selects each of your cards' single
+  surest AnKing match and unselects the rest, so the fewest AnKing cards stand in for yours. Cards with no sure match stay
+  unsuspended for you to study. Online, a match needs a match chance of 0.50 or more; offline, it's the best concept match.
+  On two judged first-year test decks it picked the right AnKing card for 64 of 67 facts (reports/anking-cram-eval.md).
+- **Find matching AnKing cards offline: more right matches, fewer wrong ones.** Every likely AnKing card is now checked
+  for the same concept (some right ones, such as digoxin → Na+/K+ ATPase, were skipped before), each card keeps its best
+  2 matches instead of 3, and an AnKing card no longer shows twice for one card of yours.
+
 - **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
   text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job
   collects it, reports how many shown matches were wrong and what cutoff would fix it, refits the match chance, and
