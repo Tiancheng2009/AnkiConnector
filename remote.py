@@ -536,7 +536,8 @@ def handle_request(state: dict, item: dict) -> tuple[int, dict, bytes]:
             out = handle_mcp(msg, app)
         if out is None:
             return 202, {}, b""
-        return 200, {"content-type": "application/json"}, json.dumps(out, ensure_ascii=False, default=str).encode()
+        return 200, {"content-type": "application/json"}, json.dumps(out, ensure_ascii=False, default=str).encode(
+            "utf-8", "backslashreplace")   # an echoed unpaired surrogate becomes \ud800, not a failed reply
     return _json({"error": "not found"}, 404)
 
 

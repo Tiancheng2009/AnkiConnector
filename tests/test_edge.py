@@ -735,6 +735,24 @@ check("notification -> 202", lambda: post({"jsonrpc": "2.0", "method": "notifica
 check("batch -> list of replies", lambda: len(post([{"id": 1, "method": "ping"}, {"method": "x"}, {"id": 2, "method": "ping"}])[1]) == 2 or 1/0)
 check("trailing slash path works", lambda: post({"id": 1, "method": "ping"}, path="/mcp/")[1]["result"] == {} or 1/0)
 check("tool call over HTTP", lambda: "notes" in json.loads(post({"id": 1, "method": "tools/call", "params": {"name": "count", "arguments": {"query": ""}}})[1]["result"]["content"][0]["text"]) or 1/0)
+# Half an emoji (an unpaired surrogate, valid JSON escape "\ud83d"): Anki can't encode it, and a reply echoing it
+# couldn't be encoded at all, so the app got no answer.
+half = lambda name, args: post({"id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})
+r = half("get_media", {"filename": "pic\ud83d.png"})
+check("half-emoji file name: a reply, refused plainly", lambda: r[0] == 200 and r[1]["result"]["isError"] and "broken character" in r[1]["result"]["content"][0]["text"] or 1/0)
+r = half("search_notes", {"query": "heart \ud83d"})
+check("half-emoji query: a plain refusal, not a raw UnicodeEncodeError", lambda: "query contains a broken character" in r[1]["result"]["content"][0]["text"] or 1/0)
+r = half("add_notes", {"notes": [{"deck": "Default", "note_type": "Basic", "fields": {"Front": "ok", "Back": "x\udc00"}}]})
+check("half-emoji inside a note: refused naming where it is", lambda: "notes[0].fields.Back contains a broken character" in r[1]["result"]["content"][0]["text"] or 1/0)
+check("... and nothing was added", lambda: col.find_notes("Front:ok") == [] or 1/0)
+check("half-emoji tool name still gets a reply", lambda: half("nope\ud83d", {})[1]["result"]["isError"] or 1/0)
+check("half-emoji method name still gets -32601", lambda: post({"id": 1, "method": "x\ud83d"})[1]["error"]["code"] == -32601 or 1/0)
+remote = load("remote")
+va, remote._valid_access, remote.handle_mcp = remote._valid_access, (lambda auth: "An app"), server.handle
+r = remote.handle_request({"base": "https://r/u/i", "relay": "https://r", "id": "i"}, {"path": "/mcp", "method": "POST", "headers": {"Authorization": "Bearer x"},
+                          "body": base64.b64encode(json.dumps({"id": 1, "method": "x\ud83d"}).encode()).decode()})
+remote._valid_access = va
+check("relay path: half-emoji method name still gets a JSON reply", lambda: r[0] == 200 and json.loads(r[2])["error"]["code"] == -32601 or 1/0)
 httpd.shutdown(); httpd.server_close()
 
 print(f"\n{ok} passed, {fail} failed")

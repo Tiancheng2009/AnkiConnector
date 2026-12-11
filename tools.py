@@ -346,10 +346,34 @@ def _confirm(col, name: str, args: dict, app: str) -> None:
                         "change another way; ask the user what they'd like instead.")
 
 
+SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _broken_text(value: Any, path: str) -> str | None:
+    """Where an unpaired UTF-16 surrogate (half an emoji, e.g. from text cut short) sits in the arguments. Anki can't
+    encode such text (a raw UnicodeEncodeError), and a reply that echoes it can't be sent at all."""
+    if isinstance(value, str):
+        return path if SURROGATE.search(value) else None
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for k, v in items:
+        if isinstance(k, str) and _broken_text(k, path) is not None:
+            return f"{path} (a key)"
+        found = _broken_text(v, f"{path}[{k}]" if isinstance(k, int) else f"{path}.{k}")
+        if found:
+            return found
+    return None
+
+
 def call(name: str, args: dict, app: str = "An AI app") -> Any:
     t = TOOLS.get(name)
     if t is None:
         raise ToolError(f"Unknown tool: {name}")
+    if isinstance(args, dict):
+        for key, value in args.items():
+            where = _broken_text(value, str(key)) if _broken_text(str(key), "") is None else "an argument name"
+            if where:
+                raise ToolError(f"{where} contains a broken character (half of an emoji or other character outside "
+                                "the basic plane, often from text cut short). Send the text whole. Nothing was changed.")
     reason = _blocked_reason(t)
     if reason:
         raise ToolError(reason)
