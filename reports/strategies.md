@@ -408,6 +408,9 @@ schema, so the handler must. Try other case, spaces, "", null, a number and a ma
 ### S31. Make Anki say no (was C18, moved 2026-12-07)
 See C18 below. Found: 2026-12-07: Overdue First, Please -> `filtered_deck` order 8 (described as "relative overdueness") is Anki's
 FSRS-only "ascending retrievability": without FSRS a raw SQL error that wiped the undo history, fix `bb0d4dd` (8 is sent as Anki's 10).
+  - 2026-12-11: The Hollow Ballot Anki Throws Back (with S24) -> found `update_note_type` removing a note type's only template failed with
+    Anki's bare `Exception: must have 1 template` (undo kept); now a plain refusal, fix `4c36938`. The Clockmaker's Rejected Settings (with S19) -> nothing
+    (20 out-of-range deck options refused before saving, undo kept; `secondsToShowQuestion` -2 and `newMix` 7 are stored: Anki's own, left).
 
 ### S32. Engine-parsed strings (was C22, moved 2026-12-07)
 See C22 below (found `find_replace` invalid regex on 2026-11-25). 2026-12-07: Two-Lane Cram Highway -> the bad `search2` (see S16, `998137d`).
@@ -436,6 +439,15 @@ next to look-alikes) and compare the prompt's title and counts with what the too
     field without confirm_full_sync showed the Allow/Deny prompt and was then refused (the other full-sync tools check first), fix
     `f64472b`; and `delete_decks` [] (see S24). (A `remove_templates` name that doesn't exist is still asked about, then refused: left.)
   - 2026-12-10: (via S7, The Moving Company's Inventory Slip) -> `change_note_type`'s prompt named the wrong emptied fields; see S7.
+
+### S36. Half an emoji (was C40, new 2026-12-11, found on its first try)
+Text cut in the middle of an emoji reaches the server as an unpaired UTF-16 surrogate (`"\ud83d"` is valid JSON and Python
+accepts it), but Anki's Rust backend and any UTF-8 reply can't encode it. Put one lone surrogate in every text slot (names, queries,
+field values, tags, file names, dict keys, the tool and method name) and check each call gets a reply with a plain refusal.
+- How to apply: `"x\ud800y"` per argument; call through `server.handle` and `json.dumps(out, ensure_ascii=False).encode()` the reply.
+- Found: 2026-12-11: The Half-Emoji Telegram -> 20+ tools failed with a raw UnicodeEncodeError, and `get_media`/`delete_media`/an
+  unknown tool or method name echoed it so the reply itself couldn't be encoded (the app got no answer at all). `tools.call` now
+  refuses such arguments naming the spot; the server and relay escape any echo. Fix `e908be8`.
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -635,6 +647,18 @@ anything it writes (a deck created by a lookup, a cached note type edit) would s
 - How to apply: probe write, `time.sleep(1.1)`, snapshot col `mod`/`scm`, undo top, deck and note type names, notes' and cards' mod sums; Deny every ASK_FIRST tool (with a not-yet-existing deck too) and compare.
 - Tried: 2026-12-10: (extra check after The Moving Company's Inventory Slip) -> nothing (7 denied calls, incl. `delete_decks` with a missing child deck, leave every value as it was).
 
+### C40. Half an emoji (new 2026-12-11) -> moved to Proven as S36 on its first try.
+
+### 2026-12-11 log of the picks
+- S31+S24 The Hollow Ballot Anki Throws Back: see S31 (empty learning steps are legal; `new.ints` [] and empty field/template lists refused plainly).
+- S32 The Template Typo Tailor: nothing (11 broken template fronts refused by Anki's parser with undo kept; `{{c1::Front}}` on Basic is accepted, Anki's own).
+- S28 The Googol Bookmark: nothing new (`cards_set_due` days "10**30" is Anki's InvalidInput: left, as before; everything else refused or clamped).
+- C15 One Click, One Rewind on the Template Bench: nothing (7 note type writes are one undo step each). S2+S22 Punctuation Parade Through the
+  Undo Turnstile: nothing (14 writes with `_ * " \` and emoji names, one undo step each).
+- S21+C2 The Borrowed Cards' Home Gets a Twin: nothing (Cram -> "bio" is stored as "bio+" and reported; borrowed cards forget/set due and go home).
+- C20 The Coat Check Mix-Up: nothing new (see false alarms). S1 The Librarian Who Reads Mid-Sentence: nothing (17 reads keep undo, rows, current deck).
+- S28+S13 The Half-Emoji Telegram: preset echoes with 2**63/2**40/1e308 refused plainly, `get_note_type` -> `create_note_type` copies; see S36.
+
 ### 2026-12-10 log of the picks
 - S3+C26 The Recital at the Crooked Post Office: nothing new (examples work; a malformed `updates`/`templates` entry still gives a raw TypeError/AttributeError, nothing changed: left, as S15). C16+S25 The Family Tree Read Over a Crackling Line: nothing (a resent rename/delete is "not found", a resent preset changes nothing, `Parallel` untouched).
 - S32 Typos Fed to the Engines: nothing (16 parser refusals keep undo). S29 The Clerk Who Names the Wrong Form: nothing. S25+C2 Answer the Card That Was Moved Mid-Call: nothing (a resent `answer_card` logs another review: no idempotency key, by design; forget/move send a borrowed card home).
@@ -745,6 +769,10 @@ anything it writes (a deck created by a lookup, a cached note type edit) would s
 
 - 2026-12-10: `store_media` "Café.txt" is stored as "café.txt" (Anki lower-cases media names), so `delete_media`/`get_media` of the
   capitalised name are "not found": use the returned name, as for `*`.
+
+- 2026-12-11: `cards_move` deck given as a digit-only string of an id that doesn't exist (e.g. a note type id) creates a deck named after
+  the number (a string is read as a name, as C20's preset note says; left, ambiguous). An echoed `get_deck_options` preset is refused while it
+  still holds the FSRS keys (read-only by design: drop them first).
 
 ## How to update this file (each daily run)
 
