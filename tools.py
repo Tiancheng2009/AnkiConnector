@@ -1583,6 +1583,8 @@ def update_note_type(col, a):
         tmpl = _template(m, name)
         if tmpl is None:
             raise ToolError(f"No template named {name}")
+        if len(m["tmpls"]) == 1:   # Anki's own check is a bare Exception("must have 1 template")
+            raise ToolError(f"A note type needs at least one card template; {name} is its last. Nothing was changed.")
         mm.remove_template(m, tmpl)
     # A rename onto another template's name (in any case, NFD or with spaces): Anki would quietly rename that
     # other template to "Card 2+".
