@@ -941,6 +941,8 @@ def find_replace(col, a):
         # Anki reads an empty search as "match between every character": the replacement would be put
         # between all the letters of every field of every target note.
         raise ToolError("search must be some text to find (not empty). Nothing was changed.")
+    if not nids:   # a query that matched nothing: Anki's find_and_replace reads no note ids as "every note"
+        return {"notes_changed": 0}
     if a.get("regex"):
         # Anki discards the whole undo history when its own regex parser refuses the pattern mid-operation:
         # try the pattern on an empty string first (the same engine, but outside the operation).

@@ -154,6 +154,10 @@ for _q in (" ", "\t\n "):
     check(f"cards_suspend blank query {_q!r} refused", lambda: call("cards_suspend", {"query": _q}), "non-empty query")
 check("blank query deleted no notes", lambda: len(col.find_notes("")) == _nn or 1/0)
 check("find_replace valid regex still works", lambda: call("find_replace", {"query": "deck:*", "search": "(zzzz)", "replacement": "${1}", "regex": True})["notes_changed"] == 0 or 1/0)
+_fr_all = {i: col.get_note(i).fields[:] for i in col.find_notes("")}
+for _q in ("deck:no_such_deck_xyz", "-"):   # Anki's find_and_replace reads no note ids as "every note"
+    check(f"find_replace with a query matching nothing ({_q!r}) changes 0 notes", lambda: call("find_replace", {"query": _q, "search": "e", "replacement": "E"})["notes_changed"] == 0 or 1/0)
+check("... and no note in the collection was rewritten", lambda: {i: col.get_note(i).fields for i in col.find_notes("")} == _fr_all or 1/0)
 check("update_notes fields as a string gets a clear error", lambda: call("update_notes", {"updates": [{"note_id": _tn.id, "fields": "Front"}]}), "fields must be an object")
 check("add_notes fields as a list gets a clear error", lambda: call("add_notes", {"notes": [{"deck": "Default", "note_type": "Basic", "fields": ["x"]}]})["results"][0]["error"].startswith("fields must be an object") or 1/0)
 check("card_ids win over query", lambda: call("cards_flag", {"card_ids": [e1c], "query": "deck:*", "flag": 2})["cards"] == 1 or 1/0)
