@@ -158,6 +158,10 @@ _fr_all = {i: col.get_note(i).fields[:] for i in col.find_notes("")}
 for _q in ("deck:no_such_deck_xyz", "-"):   # Anki's find_and_replace reads no note ids as "every note"
     check(f"find_replace with a query matching nothing ({_q!r}) changes 0 notes", lambda: call("find_replace", {"query": _q, "search": "e", "replacement": "E"})["notes_changed"] == 0 or 1/0)
 check("... and no note in the collection was rewritten", lambda: {i: col.get_note(i).fields for i in col.find_notes("")} == _fr_all or 1/0)
+for _r in (None, 42, ["a"], True):   # Anki read null as "" and deleted every match
+    check(f"find_replace replacement {_r!r} refused", lambda: call("find_replace", {"query": "deck:*", "search": "e", "replacement": _r}), "replacement must be text")
+check("... and no field lost its matches", lambda: {i: col.get_note(i).fields for i in col.find_notes("")} == _fr_all or 1/0)
+check('find_replace replacement "" still deletes matches', lambda: call("find_replace", {"query": "deck:*", "search": "zzqq", "replacement": ""})["notes_changed"] == 0 or 1/0)
 check("update_notes fields as a string gets a clear error", lambda: call("update_notes", {"updates": [{"note_id": _tn.id, "fields": "Front"}]}), "fields must be an object")
 check("add_notes fields as a list gets a clear error", lambda: call("add_notes", {"notes": [{"deck": "Default", "note_type": "Basic", "fields": ["x"]}]})["results"][0]["error"].startswith("fields must be an object") or 1/0)
 check("card_ids win over query", lambda: call("cards_flag", {"card_ids": [e1c], "query": "deck:*", "flag": 2})["cards"] == 1 or 1/0)

@@ -941,6 +941,8 @@ def find_replace(col, a):
         # Anki reads an empty search as "match between every character": the replacement would be put
         # between all the letters of every field of every target note.
         raise ToolError("search must be some text to find (not empty). Nothing was changed.")
+    if not isinstance(a.get("replacement"), str):   # Anki reads null as "" and deletes every match
+        raise ToolError('replacement must be text (use "" to delete what search finds). Nothing was changed.')
     if not nids:   # a query that matched nothing: Anki's find_and_replace reads no note ids as "every note"
         return {"notes_changed": 0}
     if a.get("regex"):
