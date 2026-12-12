@@ -272,6 +272,7 @@ In the untyped note/update specs (`fields`, `tags`, `deck`) send a number, `None
   - 2026-11-30: Typed Postcards to Every Free-Form Box -> found `note_type_fields` reposition {"Back": 0.9} moved the field to 0 (true to 1, null a raw TypeError), fix `42af059`; and `add_notes`/`update_notes` wrote a field given as true as the text "True", fix `d04ff95`.
   - 2026-11-25: Typed Chaos Casino -> found `update_notes`/`add_notes` with `fields` as a string/list gave a raw "'str' object has no attribute 'items'"; clear error now, fix `b67498e`. (S9 part: nothing.)
   - 2026-12-06: Wrong-Typed Postcards to the Search Boxes -> found `find_replace` with `search` null or "" put the replacement between every character of every field of the target notes (reported success), now refused, fix `a69a688`. (Other typed-string arguments given numbers/lists still raise raw TypeErrors: client error, left.)
+  - 2026-12-12: Dollar Signs in the Typesetter's Tray -> found `find_replace` replacement null deleted every match (reported success), now refused with the other non-text replacements, fix `a779109`.
 
 ### S16. Refused calls and undo (was C12, new 2026-11-18)
 Make a real write, then a write that is refused (bad id) or changes nothing, then `undo`: the undo must undo the real write, not an empty entry the refused call left behind.
@@ -414,6 +415,9 @@ FSRS-only "ascending retrievability": without FSRS a raw SQL error that wiped th
 
 ### S32. Engine-parsed strings (was C22, moved 2026-12-07)
 See C22 below (found `find_replace` invalid regex on 2026-11-25). 2026-12-07: Two-Lane Cram Highway -> the bad `search2` (see S16, `998137d`).
+  - 2026-12-12: The Search Grammar Spelling Bee -> found `find_replace` with a query matching no notes (`-`, `deck:nope`) rewrote
+    every note in the collection (Anki's `find_and_replace` reads no note ids as "all notes"), fix `700a741`; see S37. (16 bad searches in
+    20 query tools: Anki's own plain SearchError, undo kept.)
 
 ### S33. Second slot skips the guard (was C34, new 2026-12-07, found on its first try)
 A pre-check written with `any()`, `or`, `next()` or an early `return` checks items only until one passes, so a bad value in a
@@ -449,6 +453,14 @@ field values, tags, file names, dict keys, the tool and method name) and check e
   unknown tool or method name echoed it so the reply itself couldn't be encoded (the app got no answer at all). `tools.call` now
   refuses such arguments naming the spot; the server and relay escape any echo. Fix `e908be8`.
 
+### S37. Nothing selected means everything (was C42, new 2026-12-12, found on its first try)
+Some Anki calls read an empty id list as "the whole collection" (`col.find_and_replace(note_ids=[])`). A tool that turns a query
+into ids and passes them on unchecked then acts on every note when the query matches nothing.
+- How to apply: give every query-taking write tool a query that parses but matches nothing (`deck:no_such`, `-`); snapshot all notes'
+  fields/mod and all cards before and after; anything changed is a find.
+- Found: 2026-12-12: (sweep with The Search Grammar Spelling Bee) -> `find_replace`, fix `700a741`. The 15 other query write tools
+  change nothing (card tools, tags and `delete_notes` get an empty list Anki reads as "none").
+
 ## Candidate strategies (being tried; not yet proven)
 
 Move a candidate to "Proven" when it finds a real bug. Record each day it was tried, even when it found nothing.
@@ -480,6 +492,7 @@ After every write tool, compare a snapshot of *other* card attributes (queue, du
   - 2026-11-25: Neighbour Watch, Description Auditor -> nothing (15 write tools changed only what they named).
   - 2026-11-27: Neighbour Watch for a Note Type Swap -> nothing.
   - 2026-11-29: Neighbour Watch for a Tag Rewrite -> nothing (rename_tag/add_tags/remove_tags/find_replace/update_notes/rename_deck/cards_move changed only what they name).
+  - 2026-12-12: The Ångström Neighbourhood Watch, The Time Traveller Who Undoes and Then Asks Directions -> nothing.
 
 ### C11. Blank names -> moved to Proven as S17 on 2026-11-19 (earlier tries kept here)
 - Tried:
@@ -634,6 +647,7 @@ Strings that are written, not searched (a `find_replace` replacement in plain mo
 can still be read by an engine: `$0`, `$1`, `${0}`, `$&`, `\1`, `$$` in a Rust/Python regex replacement are group references.
 - How to apply: plain-mode `find_replace` with each token as the replacement; read the stored field (it must hold the token literally).
 - Tried: 2026-12-08: (side check for The Demolition Permit) -> nothing (Anki escapes plain-mode replacements; grammar replacements are letters only).
+  - 2026-12-12: Dollar Signs in the Typesetter's Tray -> nothing on group tokens (stored literally); with S15 found the null replacement, see S15.
 
 ### C38. Page walk (new 2026-12-09)
 Read a paged tool one page at a time (`limit` 5, `offset` 0, 5, 10, ...) in every sort order it offers, join the pages and compare with
@@ -648,6 +662,23 @@ anything it writes (a deck created by a lookup, a cached note type edit) would s
 - Tried: 2026-12-10: (extra check after The Moving Company's Inventory Slip) -> nothing (7 denied calls, incl. `delete_decks` with a missing child deck, leave every value as it was).
 
 ### C40. Half an emoji (new 2026-12-11) -> moved to Proven as S36 on its first try.
+
+### C41. Undo, then ask for directions (new 2026-12-12)
+After `undo` of a rename, field add, template rename, preset, note type delete or filtered deck, every read and follow-up write must
+see the old world (old names found, new ones "not found"), never a stale Python-side cache.
+- How to apply: write, `undo`, then call the read tools and one write that depends on the undone change; snapshot cards before/after.
+- Tried: 2026-12-12: The Time Traveller Who Undoes and Then Asks Directions -> nothing (8 undone changes: reads and follow-up writes see the old names, fields, presets; cards unchanged).
+
+### C42. Nothing selected means everything (new 2026-12-12) -> moved to Proven as S37 on its first try.
+
+### 2026-12-12 log of the picks
+- C5+S9 The Ångström Neighbourhood Watch: nothing (NFD/case/space twins of "Ångström" in suspend/flag/move/rename/remove_tags touch only its own cards; "Angstrom" untouched).
+- C37+S15 Dollar Signs in the Typesetter's Tray: found `find_replace` replacement null deleted every match and reported success (numbers/lists/bools gave a raw TypeError); now refused plainly, fix `a779109`. (`$1`, `${0}`, `\1`, `$$`, `$&` are stored literally in plain mode.)
+- S28 The Barcode Too Long for the Scanner: nothing (10**30, 2**64, -2**63-1 ids in 20 card/note tools: "not found", undo kept).
+- S27+S21 The Name Tag Misprint Inquiry: nothing (every refusal names its argument; renames onto twins refused or get Anki's "+").
+- S32 The Search Grammar Spelling Bee: see S32/S37. S25+S17 The Blank Envelope Through a Crackling Line: nothing (resent blank-name calls refused or reported as before).
+- S18 The Study Room Asked to Hold a Wedding: nothing. S13 The Note Type Blueprint Sent Back to the Factory: nothing (Cloze, reversed and Image Occlusion echoes change nothing, scm kept; copies identical).
+- C16+S24 The Empty Family Album: nothing new (29 empty-list calls refuse or do nothing; `add_tags` tags [] does nothing while `remove_tags` refuses: harmless, left). C5 The Time Traveller: see C41.
 
 ### 2026-12-11 log of the picks
 - S31+S24 The Hollow Ballot Anki Throws Back: see S31 (empty learning steps are legal; `new.ints` [] and empty field/template lists refused plainly).
