@@ -174,6 +174,8 @@ check("INTRO gives numbered steps: Find matches, click matches (green), Move to 
       and af.INTRO.index("1. ") < af.INTRO.index("2. ") < af.INTRO.index("3. "))
 check("INTRO says nothing starts selected and how to keep your own card unsuspended",
       "Nothing starts selected" in af.INTRO and "unsuspended" in af.INTRO and "click it too" in af.INTRO)
+check("INTRO briefly explains purple: an AnKing card matching 2 or more of your cards",
+      "Purple" in af.INTRO and "2 or more of your cards" in af.INTRO and len(af.INTRO) < 330)
 check("INTRO mentions no tick boxes", "tick" not in af.INTRO.lower())
 check("no Keep unsuspended column: the Your card header says to click it to keep it unsuspended",
       "Keep unsuspended" not in seen.get("headers", []) and len(seen.get("headers", [])) == len(af.COLUMNS)

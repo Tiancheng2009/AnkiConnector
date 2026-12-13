@@ -541,7 +541,8 @@ def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
     count: collections.Counter = collections.Counter(n for picks in per_card for n in set(picks))
     return {n: k for n, k in count.items() if k >= 2}
 INTRO = ("1. Pick your deck and click Find matches.  2. Click each AnKing match you want to move (it turns green).  "
-         "3. Click Move to subdeck.\nNothing starts selected. To keep one of your own matched cards unsuspended, "
+         "3. Click Move to subdeck.\nPurple instead of green: that AnKing card matches 2 or more of your cards.  "
+         "Nothing starts selected. To keep one of your own matched cards unsuspended, "
          "click it too.")
 CRAM_TIP = ("Cramming? Selects one AnKing match per card of yours, its surest one (online: match chance 0.50 or more; "
             "offline: its best concept match), and unselects the rest. Cards with no sure match stay unsuspended for "
