@@ -10,7 +10,7 @@ Each version's section becomes the "What's new" part of its GitHub release.
   the Connect to AI window). The Claude and ChatGPT steps now match the current menus, and Anki 26.9 or newer is
   stated as the minimum.
 - **Two instruction PDFs with clickable contents:** every release now carries a two-page quick start for busy
-  students and the full step-by-step guide with pictures. Both leave out the "Is it safe?" and "What's new" sections.
+  students and the full step-by-step guide with pictures. Both leave out the "Is it safe?" and "What's new" sections. The full guide now also describes every feature (the menu, what the assistant can do, settings, AI sidebar, lecture filter, head gestures, deck buttons).
 - **Head gestures: set how big a movement counts with the ring.** The Less / More sensitive choice is gone: **Head
   gesture settings...** now shows the camera window's ring, and a gesture counts when the dot reaches it. Drag its
   sides for how far you turn and its top or bottom for how far you nod, or use the tick sliders beside it; turns and
