@@ -14,7 +14,7 @@ picture by picture. You do not change features, tests, workflows or anything els
 Every release on GitHub (built by `.github/workflows/release.yml` from `scripts/package.py`) carries:
 
 1. **The release text** – `RELEASE_NOTES` in `scripts/package.py`: the `## Download` install steps, the
-   `## Match your deck with AnKing (optional)` part, "Is it safe?" and `## What's new in {version}` (filled from that
+   `## Match your deck with AnKing (optional)` part and `## What's new in {version}` (the instructions PDFs leave both "Is it safe?" and "What's new" out; the release text has no "Is it safe?" section: people don't read it, so don't add it back) (filled from that
    version's section of `CHANGELOG.md`).
 2. **The add-on's README** – `README.md` is packed into `ai_assistant_connector.ankiaddon`; its `## Install`
    section is the same steps as the release's `## Download` section, and its `## Match your deck with AnKing
@@ -42,7 +42,7 @@ Every release on GitHub (built by `.github/workflows/release.yml` from `scripts/
    `python scripts/package.py --pdf` (`render_pdf` in `scripts/package.py`); nothing in them is edited by hand:
    - `AI-Assistant-Connector-quick-start.pdf` – **the short version for busy med students**: `QUICK_START` in
      `scripts/package.py`. Two pages at most, no pictures, one line per action: install (4 steps), connect Claude,
-     connect ChatGPT, match your deck with AnKing, "If it doesn't work", "Is it safe?". It is the same steps and the
+     connect ChatGPT, match your deck with AnKing, "If it doesn't work" (no "Is it safe?" section). It is the same steps and the
      same button names as the full guide, only shorter, and it points to the full guide.
    - `AI-Assistant-Connector-instructions.pdf` – **the full, descriptive version**: everything in `RELEASE_NOTES`
      before "What's new", with the pictures taken from `docs/install/`.
@@ -125,16 +125,14 @@ build.py, bridge.sh, bridge.ps1).
    Keep the two copies of each part in step: same steps, same pictures, same wording. The only intended differences are the
    heading levels (`####` in the README, `###` in the release), the picture links (relative vs. tag-pinned), the
    README saying "(from the latest release)", the release's one-line intro under `## Download`, and the release's
-   "Source code" note. Update `EXT_README` (plain text, no pictures) the same way in words. Don't change "Is it
-   safe?" or other sections unless step 3 found something there that's no longer true. In `RELEASE_NOTES`, keep the
+   "Source code" note. Update `EXT_README` (plain text, no pictures) the same way in words. Don't change other sections unless step 3 found something there that's no longer true. In `RELEASE_NOTES`, keep the
    `{version}` and `{changes}` placeholders and the `## What's new in {version}` heading, and escape any other
    literal `{`/`}` as `{{`/`}}`.
 
 5b. **Rewrite the quick start (`QUICK_START`) in step with the full text.** Same steps, same button names, same
    numbers (minutes, Anki version) as the Download section, but short: one line per action, no pictures, no
    explanations of what an add-on is, two pages at most when built. Keep its headings (`### Install the add-on`,
-   `### Connect Claude`, `### Connect ChatGPT`, `### Match your deck with AnKing`, `### If it doesn't work`,
-   `### Is it safe?`) so the contents list stays the same from release to release. Keep `{version}` as it is and don't
+   `### Connect Claude`, `### Connect ChatGPT`, `### Match your deck with AnKing`, `### If it doesn't work`) so the contents list stays the same from release to release. Keep `{version}` as it is and don't
    put other `{`/`}` in it. It is for people who skim: lead with the action, put the time it takes in the heading.
 
 6. **Check your work.**
@@ -148,7 +146,7 @@ build.py, bridge.sh, bridge.ps1).
    - Compare the two install texts:
      `diff <(sed -n '/^## Install/,/^## /p' README.md) <(sed -n '/^## Download/,/^## Match your deck/p' "$TMPDIR/notes.md")`
      and confirm only the intended differences from step 5 remain. Then the two AnKing parts:
-     `diff <(sed -n '/^## Match your deck/,/^More about it/p' README.md) <(sed -n '/^## Match your deck/,/^## Is it safe/p' "$TMPDIR/notes.md")`
+     `diff <(sed -n '/^## Match your deck/,/^More about it/p' README.md) <(sed -n '/^## Match your deck/,/^## What's new/p' "$TMPDIR/notes.md")`
      (only the picture links and the README's last "More about it" line differ).
    - Run `python tests/test_install_screenshots.py` (it also checks the README and the release text use every
      picture, and that their AnKing parts match), `python tests/test_safety.py` and `python tests/test_grammar.py`
