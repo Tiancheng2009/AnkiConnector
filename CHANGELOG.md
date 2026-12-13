@@ -4,6 +4,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+## 0.4.0
+
 - **Head gestures: set how big a movement counts with the ring.** The Less / More sensitive choice is gone: **Head
   gesture settings...** now shows the camera window's ring, and a gesture counts when the dot reaches it. Drag its
   sides for how far you turn and its top or bottom for how far you nod, or use the tick sliders beside it; turns and
