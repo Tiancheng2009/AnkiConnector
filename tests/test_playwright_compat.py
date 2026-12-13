@@ -1,4 +1,4 @@
-"""scripts/playwright_compat.py and the daily "Playwright compatibility" workflow: the pinned Playwright must still
+"""scripts/playwright_compat.py and the weekly "Playwright compatibility" workflow: the pinned Playwright must still
 install and start Chromium on GitHub's current runner, and the workflows must agree on one pin. On a problem the last
 line is a HANDOFF for the workflow-fixer agent (.claude/agents/playwright-compat-checker.md)."""
 import glob, json, os, re, subprocess, sys, tempfile
@@ -110,19 +110,18 @@ else:
 
 # --- the workflow
 wf = open(os.path.join(ROOT, ".github", "workflows", "playwright-compat.yml"), encoding="utf-8").read()
-check("the check runs every day and on demand", "schedule:" in wf and "workflow_dispatch:" in wf)
+check("the check runs every Sunday and on demand", 'cron: "41 11 * * 0"' in wf and "workflow_dispatch:" in wf)
+check("it never runs on a push (so it never shows as a skipped check)", "\n  push:" not in wf and "pull_request" not in wf)
 check("it runs the script on the same runner and Python as the Playwright workflows",
       "runs-on: ubuntu-latest" in wf and 'python-version: "3.13"' in wf and "scripts/playwright_compat.py" in wf)
 check("its install isn't softened with `|| echo` (a failure must be red)", "|| echo" not in wf)
-for f in pins:
-    check(f"a push changing {f}'s pin runs the check", f".github/workflows/{f}" in wf)
 for f in pins:
     other = open(os.path.join(ROOT, ".github", "workflows", f), encoding="utf-8").read()
     py = re.findall(r'python-version:\s*"([^"]+)"', other)
     check(f"{f} uses the Python the check runs on", not py or set(py) == {"3.13"}, py)
 
 agent = open(os.path.join(ROOT, ".claude", "agents", "playwright-compat-checker.md"), encoding="utf-8").read()
-check("the agent starts from the daily check and hands off to workflow-fixer",
+check("the agent starts from the weekly check and hands off to workflow-fixer",
       "playwright-compat.yml" in agent and "HANDOFF: workflow-fixer" in agent)
 check("the agent only uses tools this repo's sessions have (gh api, not mcp__github)", "mcp__github" not in agent)
 claude_md = open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8").read()
