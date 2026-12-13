@@ -86,18 +86,24 @@ lookup = {11: "Lithium can cause {{c1::hypothyroidism}} and goiter",            
           13: "Nephrogenic diabetes insipidus can be caused by {{c1::lithium}}",        # the same fact: kept
           21: "{{c1::Valproate}} can cause neural tube defects in pregnancy"}           # other drug, other fact: dropped
 # 14 is not in the AnKing deck: no text, so no score; kept on its index score, after the scored ones
-refined = af.refine_by_concept(found, texts, lookup, M)
+refined = af.refine_by_concept(found, texts, lookup, M, top_k=3)   # room for all three, to test the order
 sel = refined["selection"]
 check("pairs that test something else are dropped, the same concept kept, best first",
       sel["per_card"][0][:2] in ([12, 13], [13, 12]) and 11 not in sel["per_card"][0])
 check("a candidate with no text to compare is kept, after the scored ones", sel["per_card"][0][-1] == 14)
-check("at most TOP_K per card", all(len(p) <= af.TOP_K for p in sel["per_card"]))
+check("at most top_k per card", all(len(p) <= 3 for p in sel["per_card"]))
+check("by default the best TOP_K (2) per card are kept", af.TOP_K == 2 and all(
+      len(p) <= 2 for p in af.refine_by_concept(found, texts, lookup, M)["selection"]["per_card"]))
+_low = {**found, "results": [{"matches": [{**m, "score": 0.2} if m["note_id"] == 14 else m for m in results[0]["matches"]]},
+                             *results[1:]]}
+check("a candidate with no text to compare needs the old index floor (UNSCORED_MIN) to be kept",
+      14 not in af.refine_by_concept(_low, texts, lookup, M, top_k=3)["selection"]["per_card"][0])
 check("a card whose candidates all test something else ends up unmatched, and says why",
       sel["unmatched"] == [1, 2] and refined["concept_unmatched"] == [1] and refined["concept_dropped"] == 2)
 check("the fitting systems are recounted from what's kept, each AnKing note once",
       dict(refined["best_systems"]) == {"Cardio": 1, "Renal": 2})
 check("scores are kept per pair", refined["concept_scores"][(0, 12)]["score"] > 0.9 and refined["concept_scores"][(0, 14)] is None)
-fallback = af.refine_by_concept(found, texts, lookup, None)
+fallback = af.refine_by_concept(found, texts, lookup, None, top_k=3)
 check("without the model files: the index order is kept, nothing dropped",
       fallback["selection"]["per_card"][0] == [11, 12, 13] and fallback["concept_dropped"] == 0)
 check("the summary says how many the concept check removed",

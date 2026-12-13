@@ -29,9 +29,10 @@ Development happens off `main`, but a feature's tests move with it:
 
 Whenever the version changes (`python scripts/package.py --set-version X.Y.Z`, or any edit to `human_version` in
 `manifest.json`), run the `release-instructions-updater` agent before committing or pushing the bump. It brings the
-release's Download text (`RELEASE_NOTES` in `scripts/package.py`), the README's Install section, the `.mcpb` README
-and the CHANGELOG section in line with the new version, written step by step for beginners with an annotated
-screenshot for each step (retaken in `docs/install/` by `scripts/make_install_screenshots.py`), then records the version in
+release's Download text (`RELEASE_NOTES` in `scripts/package.py`), the short quick start (`QUICK_START`, for busy med
+students), the README's Install section, the `.mcpb` README and the CHANGELOG section in line with the new version.
+Every release carries two PDFs, both with a clickable contents list: the quick start (two pages, no pictures) and the
+full guide (which also describes every feature; `tests/test_release_pdf.py` fails when a menu item or tool isn't covered), written step by step for beginners with an annotated screenshot for each step (retaken in `docs/install/` by `scripts/make_install_screenshots.py`), then records the version in
 `.claude/release-instructions-version`. This runs by itself: a Stop hook (`.claude/settings.json`) has Claude run the
 agent before a session ends whenever `manifest.json`'s version and that file disagree, and a daily scheduled Claude
 session does the same for bumps made outside Claude. The Release workflow enforces it too: it won't publish a new
@@ -73,7 +74,7 @@ Durable Objects, which get no preview URLs), so there is no cheap "test environm
 ## Playwright ↔ GitHub Actions compatibility
 
 The **Playwright compatibility** workflow (`.github/workflows/playwright-compat.yml`, `scripts/playwright_compat.py`)
-checks every day that the pinned Playwright still installs and starts Chromium on GitHub's current runner.
+checks every Sunday that the pinned Playwright still installs and starts Chromium on GitHub's current runner.
 
 - When that workflow is red, a change touches Playwright (a `playwright==` pin in `.github/workflows/`,
   `scripts/watch_sidebar_sites.py`, `tests/test_site_check.py`), or a workflow run warns that Playwright's Chromium
@@ -81,4 +82,4 @@ checks every day that the pinned Playwright still installs and starts Chromium o
 - If its report ends with `HANDOFF: workflow-fixer "<Workflow>" — <reason>`, immediately run the `workflow-fixer`
   agent with that workflow name and the reason/evidence from the report. After workflow-fixer pushes, run
   `playwright-compat-checker` once more to confirm `VERDICT: COMPATIBLE`.
-- Keep every workflow on the same `playwright==` pin; the daily check fails when they differ.
+- Keep every workflow on the same `playwright==` pin; the weekly check fails when they differ.

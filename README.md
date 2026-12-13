@@ -12,7 +12,7 @@ Once the add-on is installed (Parts 1 and 2 below), you have:
 | --- | --- | --- |
 | **Chat with your cards** | **AIConnector > Connect to AI...** | ChatGPT and Claude read and change your cards. Needs Parts 3 and 4 below. |
 | [**AI sidebar: Explain**](#ai-sidebar-explain) | **Explain** button while reviewing | Asks ChatGPT, Claude or Gemini about the card you're on, in a panel beside it. No API key. |
-| [**Match your deck with AnKing**](#match-your-deck-with-anking-optional) | **AIConnector > Find matching AnKing cards...** | Finds the AnKing Step 1 cards that cover your own deck's facts and moves them into a subdeck. |
+| [**Match your deck with AnKing**](#match-your-deck-with-anking) | **AIConnector > Find matching AnKing cards...** | Finds the AnKing Step 1 cards that cover your own deck's facts and moves them into a subdeck. |
 | [**Filter an AnKing subdeck by your lectures**](#filter-an-anking-subdeck-by-your-lectures) | **AIConnector > Filter AnKing subdeck by lectures...** | Finds the cards in an AnKing subdeck that your lecture PDFs don't cover. |
 | [**Head gestures**](#head-gestures) | **AIConnector > Head gestures** | Answer cards by nodding or turning your head in front of the camera. |
 | [**Deck list buttons**](#deck-list-buttons) | Hover over a deck in the deck list | Copy the deck's name, or suspend or unsuspend all its cards, in one click. |
@@ -21,7 +21,7 @@ Everything except the first works without Parts 3 and 4.
 
 ## Install
 
-It takes about 5 minutes. You need Anki on a computer (Windows, Mac or Linux) and a Claude or ChatGPT account.
+It takes about 5 minutes. You need Anki 26.9 or newer on a computer (Windows, Mac or Linux) and a Claude or ChatGPT account.
 
 #### Part 1: Download the add-on
 
@@ -74,25 +74,24 @@ Now follow the part for the chat you use: **Claude** or **ChatGPT**. You don't n
 
 Open Claude: the website (claude.ai), the desktop app or the phone app. Then:
 
-1. Click your name, in the bottom left corner.
-2. Click **Settings**.
-3. Click **Connectors**.
-4. Click **Add custom connector**. A small form with two boxes opens.
+1. Click **Customize**, then click **Connectors**.
+2. Click **+ Add**, then click **Add custom connector**.
 
-![In Claude, click your name, then Settings, then Connectors, then Add custom connector](docs/install/claude-1-settings.png)
+![In Claude, click Customize, then Connectors, then + Add, then Add custom connector](docs/install/claude-1-settings.png)
 
 Fill in the form:
 
-1. In the first box (**Name**), type `Anki`.
-2. Click the second box (the **URL**, which means web address). Paste your address: press **Ctrl+V** on Windows, or
-   **⌘V** on a Mac.
-3. Click **Add**.
+1. Click the box for the server **URL** (URL means web address). Paste your address: press **Ctrl+V** on Windows, or
+   **⌘V** on a Mac. Click **Continue**.
+2. Check the name Claude fills in. `Anki` is a good name.
+3. If it asks for a sign-in method, choose **OAuth** and leave the other options as they are.
+4. Click **Add**.
 
-![Type Anki as the name, paste your address as the URL, then click Add](docs/install/claude-2-add.png)
+![Paste your address as the URL, click Continue, check the name Anki, then click Add](docs/install/claude-2-add.png)
 
 Let Claude in:
 
-1. Claude opens a new page and waits. If no page opens, click **Connect** next to **Anki** in **Settings >
+1. Claude opens a new page and waits. If no page opens, click **Connect** next to **Anki** in **Customize >
    Connectors**.
 2. Go back to Anki. A box asks if Claude may use your Anki. Click **Allow**. (No answer within 2 minutes counts as
    **Deny**. Then just click **Connect** in Claude again.)
@@ -100,27 +99,26 @@ Let Claude in:
 ![In Anki, the box says Claude is asking to use your Anki; click Allow](docs/install/6-allow-claude.png)
 
 Done! In a Claude chat, try "Quiz me on 5 cards from my Biology deck". If Claude doesn't use Anki in a chat, click
-**+** in that chat and turn on **Anki**.
+**+** in that chat, click **Connectors**, and turn on **Anki**.
 
 <details>
 <summary>More about Claude</summary>
 
 - Using the Claude desktop app and want it to work without the internet? Skip Part 3 and Part 4: download
   **anki-plus.mcpb** from the same release page and double-click it.
+- Free Claude accounts can add one custom connector.
 - Work or school account? Your admin may have to allow custom connectors first.
 </details>
 
 #### Part 4 for ChatGPT: add Anki to ChatGPT
 
-This needs a paid ChatGPT plan. Open ChatGPT. Then:
+Open ChatGPT. Then:
 
-1. Click your name, in the bottom left corner.
-2. Click **Settings**.
-3. Click **Apps**. (In some versions it's called **Connectors**.)
-4. Click **Create**. No **Create** button? In **Settings > Apps**, open **Advanced settings**, turn on
-   **Developer mode**, and look again.
+1. Open **Settings**, then look for **Apps**. (In some versions it's called **Connectors**.)
+2. Click **Create**. No **Create** button? Look for **Developer mode** in the same area (often under **Advanced
+   settings**), turn it on, and look again.
 
-![In ChatGPT, click your name, then Settings, then Apps, then Create](docs/install/chatgpt-1-settings.png)
+![In ChatGPT, open Settings, then Apps, then click Create](docs/install/chatgpt-1-settings.png)
 
 Fill in the form:
 
@@ -142,10 +140,10 @@ Let ChatGPT in:
 
 Turn Anki on in your chat (do this in each new chat where you want Anki):
 
-1. Click **+**, next to where you type.
+1. Open the tools menu next to where you type (often a **+**).
 2. Turn on **Anki**.
 
-![In a ChatGPT chat, click +, then turn on Anki](docs/install/chatgpt-3-chat.png)
+![In a ChatGPT chat, open the tools menu, then turn on Anki](docs/install/chatgpt-3-chat.png)
 
 Done! Try "Quiz me on 5 cards from my Biology deck".
 
@@ -174,7 +172,7 @@ in it.
   "connector", "app" or "custom MCP server" (all mean the same thing here).
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
 
-## Match your deck with AnKing (optional)
+## Match your deck with AnKing
 
 This is for medical students who use the **AnKing Step 1** deck. If you have a deck of your own (for example cards
 from a lecture), this finds the AnKing cards that cover the same facts. It takes about 2 minutes. You need the AnKing
@@ -205,7 +203,8 @@ Nothing has changed yet: finding matches only looks at your cards. If you like t
 
 6. Nothing is selected at the start. Click each AnKing card you want to move: it turns green. (Purple means that
    AnKing card matches several of your cards, so it turns purple on all their rows.) Click it again to unselect it.
-   Then click **Move to subdeck** at the bottom.
+   Cramming a deck? Click **Cram picks** instead: it selects the single surest AnKing match for each of your cards,
+   and you can still click matches to change it. Then click **Move to subdeck** at the bottom.
 
 ![Click the AnKing matches you want to move (they turn green), then click Move to subdeck](docs/install/anking-4-move.png)
 
@@ -240,7 +239,7 @@ More about it, for the curious: [How AnKing matching works](#how-anking-matching
 ## How AnKing matching works
 
 This is the detail behind **AIConnector > Find matching AnKing cards...** (the steps are in
-[Match your deck with AnKing](#match-your-deck-with-anking-optional) above). It compares one of your own decks with
+[Match your deck with AnKing](#match-your-deck-with-anking) above). It compares one of your own decks with
 **AnKing Step 1 v12**.
 
 **Which decks.** You pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as

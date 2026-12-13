@@ -44,24 +44,24 @@ for name in expected:
 
 print("== the instructions use the pictures")
 readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
-notes = package.RELEASE_NOTES.format(version="9.9.9", changes="x")
+notes = package.RELEASE_NOTES.format(version="9.9.9")
 for name in expected:
     check(f"README shows {name}", f"(docs/install/{name}.png)" in readme)
     check(f"the release text shows {name}, pinned to the version's tag",
           f"(https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/{name}.png)" in notes)
 for name, text in (("README", readme), ("release text", notes)):
-    check(f"{name} has the AnKing part", "## Match your deck with AnKing (optional)" in text)
+    check(f"{name} has the AnKing part", "## Match your deck with AnKing" in text)
     check(f"{name} says the AnKing pictures are made-up samples", "made-up sample cards" in text)
     check(f"{name} says Enter means No on the Move question", "Pressing Enter means **No**" in text)
     check(f"{name} says matched text is sent to a service that doesn't keep it", "doesn't keep it" in text)
 
 
 def anking_part(text, stop):
-    return text.split("## Match your deck with AnKing (optional)", 1)[1].split(stop, 1)[0]
+    return text.split("## Match your deck with AnKing", 1)[1].split(stop, 1)[0]
 
 
 mine = anking_part(readme, "More about it, for the curious").replace("docs/install/", "<PIC>/")
-theirs = anking_part(notes, "## Is it safe?").replace("https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/", "<PIC>/")
+theirs = notes.split("## Match your deck with AnKing", 1)[1].replace("https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/", "<PIC>/")
 check("the README and the release text have the same AnKing steps, word for word", mine.strip() == theirs.strip())
 check("every AnKing picture the script makes is in those steps",
       all(f"<PIC>/{n}.png" in mine for n in expected if n.startswith("anking-")))
@@ -94,6 +94,9 @@ check("the screenshot driver gives the anking-4-move picture a pick rectangle",
 check("the screenshot driver uses made-up sample cards only",
       "SAMPLE = [" in open(os.path.join(ROOT, "scripts", "screenshot_driver", "__init__.py"), encoding="utf-8").read())
 check("the add-on wasn't left built in dist/", had_dist or not os.path.exists(os.path.join(ROOT, "dist")))
+setup_src = open(os.path.join(ROOT, "setup.py"), encoding="utf-8").read()
+for name, text in (("README", readme), ("release text", notes), ("Connect to AI window", setup_src)):
+    check(f"{name}: doesn't say ChatGPT needs a paid plan (it doesn't)", "paid ChatGPT" not in text and "needs a paid plan" not in text)
 check("nothing was written into the repository's docs/ by the test",
       not subprocess.run(["git", "status", "--porcelain", "docs"], capture_output=True, text=True, cwd=ROOT).stdout)
 

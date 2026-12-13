@@ -61,7 +61,14 @@ t = time.time(); systems = af.load_index().list_systems(); load_s = time.time() 
 check(f"index loads quickly ({load_s:.2f}s) and lists the 14 systems", len(systems) == 14 and load_s < 5)
 found = af.find_matches(cards)
 sel = found["selection"]
-check("auto mode: the nonsense card has no match, the others do", sel["unmatched"] == [3] and all(sel["per_card"][:3]))
+check("auto mode: the index hands every card's candidates on (no index floor), the medical cards find some",
+      all(sel["per_card"][:3]) and len(sel["per_card"]) == 4)
+check("the index lists each AnKing note at most once per card (a few notes are indexed twice)",
+      all(len(r["matches"]) == len({m["note_id"] for m in r["matches"]}) for r in found["results"])
+      and all(len(p) == len(set(p)) for p in sel["per_card"]))
+_ref = af.refine_by_concept(found, cards, {}, None)
+check("with nothing to score, the old index floor still leaves the nonsense card unmatched",
+      3 in _ref["selection"]["unmatched"])
 _sys = {}
 for _i, _p in enumerate(sel["per_card"]):
     for _n in _p:
@@ -214,7 +221,8 @@ check("every card of the deck has a row (a card with several matches has one row
       sum(1 for r in seen["rows"] if r[0]) == 4 and len(seen["rows"]) >= 4)
 check("rows with a blank card cell are extra matches of the card above, each with its own AnKing note",
       all(r[1] and r[1] != "No close match" for r in seen["rows"] if not r[0]) and seen["rows"][0][0] != "")
-check("the nonsense card says no close match", any(r[1] == "No close match" for r in seen["rows"]))
+check("the nonsense card says it has no match",
+      any(r[1] in ("No close match", "No AnKing match for the same concept") for r in seen["rows"] if r[0].startswith("The best way")))
 check("the matched AnKing note's text is shown when it's in the AnKing deck",
       any(r[1].startswith("Minimal change disease is the top cause") for r in seen["rows"]))
 check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing note {digoxin_best} (not in your AnKing deck)"

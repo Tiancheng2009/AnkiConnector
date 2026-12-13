@@ -1,11 +1,19 @@
 # Changelog
 
-Each version's section becomes the "What's new" part of its GitHub release.
+Each version's section is kept here; the GitHub release page carries only the install instructions.
 
 ## Unreleased
 
 - **AI sidebar: Explain always uses the same chat.** It keeps posting into the chat the panel was last in (also after
   restarting Anki), and **Tools > 🤖 AI sidebar > Always use this chat for Explain** pins the chat you choose.
+
+## 0.4.0
+
+- **Fixed the install instructions:** they no longer say ChatGPT needs a paid plan (the README, the release's Download text and
+  the Connect to AI window). The Claude and ChatGPT steps now match the current menus, and Anki 26.9 or newer is
+  stated as the minimum.
+- **Two instruction PDFs with clickable contents:** every release now carries a two-page quick start for busy
+  students and the full step-by-step guide with pictures. The release page and both PDFs leave out the "Is it safe?" and "What's new" sections. The full guide now also describes every feature (the menu, what the assistant can do, settings, AI sidebar, lecture filter, head gestures, deck buttons), and the quick start has a short part on the high-yield ones. The Explain steps now say to sign in to the AI first. Both PDFs are styled, with a title banner, tappable section buttons, section bars and numbered steps.
 - **Head gestures: set how big a movement counts with the ring.** The Less / More sensitive choice is gone: **Head
   gesture settings...** now shows the camera window's ring, and a gesture counts when the dot reaches it. Drag its
   sides for how far you turn and its top or bottom for how far you nod, or use the tick sliders beside it; turns and
@@ -20,6 +28,14 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **AI sidebar: new Histology mode** (off by default, in AI sidebar settings). Off, Explain uses general instructions
   for any card. On, it also asks for the 3 main things to look for on a histology image and tells the AI when a
   card's deck or tags mention histology. Instructions you wrote yourself are used either way.
+
+- **Find matching AnKing cards: new Cram picks button.** Cramming a deck? One click selects each of your cards' single
+  surest AnKing match and unselects the rest, so the fewest AnKing cards stand in for yours. Cards with no sure match stay
+  unsuspended for you to study. Online, a match needs a match chance of 0.50 or more; offline, it's the best concept match.
+  On two judged first-year test decks it picked the right AnKing card for 64 of 67 facts (reports/anking-cram-eval.md).
+- **Find matching AnKing cards offline: more right matches, fewer wrong ones.** Every likely AnKing card is now checked
+  for the same concept (some right ones, such as digoxin → Na+/K+ ATPase, were skipped before), each card keeps its best
+  2 matches instead of 3, and an AnKing card no longer shows twice for one card of yours.
 
 - **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
   text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job
