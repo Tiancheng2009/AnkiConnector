@@ -129,11 +129,21 @@ build.py, bridge.sh, bridge.ps1).
    `{version}` and `{changes}` placeholders and the `## What's new in {version}` heading, and escape any other
    literal `{`/`}` as `{{`/`}}`.
 
+5a. **Keep the full guide covering EVERY feature (`FEATURES` in `scripts/package.py`).** The full guide's last part,
+   `## Everything else it can do`, describes each feature in beginner words: the AIConnector menu, what the assistant can
+   do with cards (by group), the safety settings in the add-on's Config, the AI sidebar, filtering by lectures, head
+   gestures, deck list buttons. Every release, audit the code against it: each `QAction` menu label in `setup.py`,
+   `sidebar.py` and `head_gestures.py`, each `@tool` in `tools.py`, each key in `config.json`/`config.md`, and each
+   feature section of the README plus the CHANGELOG entries since the last release. Add or fix whatever is missing or no
+   longer true (new menu items go in the guide and in `menu_items` in `tests/test_release_pdf.py`; a new tool goes in the
+   guide's text and in `GROUPS` there; the test fails until both are done). The guide may not state a number or label
+   the code doesn't have. The quick start stays short: it needs no feature part.
+
 5b. **Rewrite the quick start (`QUICK_START`) in step with the full text.** Same steps, same button names, same
    numbers (minutes, Anki version) as the Download section, but short: one line per action, no pictures, no
    explanations of what an add-on is, two pages at most when built. Keep its headings (`### Install the add-on`,
    `### Connect Claude`, `### Connect ChatGPT`, `### Match your deck with AnKing`, `### If it doesn't work`) so the contents list stays the same from release to release. Keep `{version}` as it is and don't
-   put other `{`/`}` in it. It is for people who skim: lead with the action, put the time it takes in the heading.
+   put other `{`/`}` in it. It must also cover the **high-yield features** in its `### Study faster: the other features` part (asking the AI in plain words, the Explain sidebar button, the lecture filter, head gestures, deck list buttons) plus matching with AnKing and Connection Status; each release, check it against the feature list in step 5a and add any new feature that busy students would use daily (`tests/test_release_pdf.py` checks the current ones), while keeping it at two pages. It is for people who skim: lead with the action, put the time it takes in the heading.
 
 6. **Check your work.**
    - `python scripts/package.py --expect <ver> --release-notes "$TMPDIR/notes.md"` must succeed; read the

@@ -32,7 +32,7 @@ Whenever the version changes (`python scripts/package.py --set-version X.Y.Z`, o
 release's Download text (`RELEASE_NOTES` in `scripts/package.py`), the short quick start (`QUICK_START`, for busy med
 students), the README's Install section, the `.mcpb` README and the CHANGELOG section in line with the new version.
 Every release carries two PDFs, both with a clickable contents list: the quick start (two pages, no pictures) and the
-full guide, written step by step for beginners with an annotated screenshot for each step (retaken in `docs/install/` by `scripts/make_install_screenshots.py`), then records the version in
+full guide (which also describes every feature; `tests/test_release_pdf.py` fails when a menu item or tool isn't covered), written step by step for beginners with an annotated screenshot for each step (retaken in `docs/install/` by `scripts/make_install_screenshots.py`), then records the version in
 `.claude/release-instructions-version`. This runs by itself: a Stop hook (`.claude/settings.json`) has Claude run the
 agent before a session ends whenever `manifest.json`'s version and that file disagree, and a daily scheduled Claude
 session does the same for bumps made outside Claude. The Release workflow enforces it too: it won't publish a new
