@@ -633,12 +633,14 @@ finder's `test_anking.py`, `test_anking_isolation.py` and `test_anking_concept.p
 the Actions tab.
 
 The "Find matching AnKing cards" feature is developed on its own branch, `matchAnKingDeck`, so a change that breaks
-something stays off `main`. Every other Sunday at 04:37 New York time (03:37 Chicago) `.github/workflows/biweekly-merge-anking.yml`
-merges it into `main`, but only if every test suite still passes after the merge (the run fails, and main is left
-alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
-request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary). The AI sidebar's branch,
-`AISideBar`, is merged the same way an hour later (05:37) (`.github/workflows/biweekly-merge-sidebar.yml`), and every
-Sunday at 03:23 New York time `.github/workflows/weekly-merge.yml` merges the daily "weird workflow fixes" branch.
+something stays off `main`. Every Saturday at 06:23 UTC (00:23 Chicago) `.github/workflows/weekly-merge.yml` merges the daily "weird workflow fixes"
+branch; GitHub starts scheduled runs hours late, so that leaves the whole of Saturday to finish before Sunday. When it
+finishes, `.github/workflows/biweekly-merge-anking.yml` starts by itself and (every other week) merges `matchAnKingDeck`
+into `main`, but only if every test suite still passes after the merge (the run fails, and main is left alone, otherwise).
+Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull request. Undo a merge with
+`git revert -m 1 <commit>` (the commit is in the run summary). The AI sidebar's branch, `AISideBar`, is merged the same
+way right after it (`.github/workflows/biweekly-merge-sidebar.yml`). Each can also be started by hand from the Actions tab
+(a manual run doesn't start the next one).
 
 ## Credits
 

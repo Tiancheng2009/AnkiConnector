@@ -1,11 +1,14 @@
-# Every other Sunday at 05:37 New York time (America/New_York), and on demand from the Actions tab, merges the
+# Every other week (on demand too, from the Actions tab), starting as soon as the AnKing merge has finished, merges the
 # AISideBar branch (the AI sidebar and its Explain button) into main. The feature is developed on its own branch
-# so that a change that breaks something stays there instead of reaching main. Same Sundays as the AnKing finder's
-# merge (biweekly-merge-anking.yml), an hour later (so the two never wait on each other in the shared "weekly-merge" queue).
+# so that a change that breaks something stays there instead of reaching main. Runs in the same weeks as the AnKing
+# finder's merge (biweekly-merge-anking.yml), right after it.
 #
-# "Every other week": GitHub cron has no fortnightly schedule, so this is scheduled every Sunday and the "when" job
-# only lets it go ahead on even weeks counted from Sunday 2026-11-15 (the first run). A run started by hand from the
-# Actions tab always goes ahead.
+# Chain: weekly-merge.yml (Saturdays 06:23 UTC) -> biweekly-merge-anking.yml -> biweekly-merge-sidebar.yml. Only the
+# first is on GitHub's scheduler, which starts runs hours late; the others start the moment the one before finishes
+# (workflow_run, whether it merged, was skipped or failed), so all three are done long before Sunday morning.
+# "Every other week": the "when" job only lets a chained run go ahead on even weeks counted from Saturday 2026-11-14,
+# by UTC date (a run that starts a few days late still counts as that week). A run started by hand from the Actions
+# tab always goes ahead, and does not start the next one in the chain.
 #
 # Safety, as in weekly-merge.yml:
 # - Every test suite (tests/test_*.py) runs on main first, then again after the merge. The merge is dropped if any
@@ -18,15 +21,13 @@
 # - The run fails if the merge was dropped, so GitHub sends a notification. The run summary says why.
 #
 # It shares the "weekly-merge" concurrency group with weekly-merge.yml, so the two never push main at the same time.
-#
-# GitHub schedules are UTC only: 05:37 New York is 09:37 UTC in daylight saving time (EDT) and 10:37 UTC in standard
-# time (EST). Both are scheduled; the "when" job lets only the one that is 05:37 in New York that day go ahead.
+
 name: Biweekly merge (AISideBar)
 
 on:
-  schedule:
-    - cron: "37 9 * * 0"  # 05:37 EDT, Sunday
-    - cron: "37 10 * * 0"  # 05:37 EST, Sunday
+  workflow_run:
+    workflows: ["Biweekly merge (matchAnKingDeck)"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +39,7 @@ concurrency:
 
 env:
   BRANCH: AISideBar
-  FIRST_SUNDAY: "2026-11-15"   # runs on this Sunday and every second Sunday after it
+  FIRST_DAY: "2026-11-14"   # a Saturday: runs that week and every second week after it (UTC)
 
 jobs:
   # Waits while the monthly code cleanup (a scheduled Claude task) holds its lock, so nothing else runs alongside it.
@@ -67,20 +68,20 @@ jobs:
     steps:
       - id: check
         env:
-          SCHEDULE: ${{ github.event.schedule }}
+          EVENT: ${{ github.event_name }}
+          PREVIOUS: ${{ github.event.workflow_run.event }}   # how the run before it in the chain was started
         run: |
-          offset=$(TZ=America/New_York date +%z)   # -0400 in EDT, -0500 in EST
-          case "$SCHEDULE|$offset" in
-            "|"*) run=true; echo "Started by hand: going ahead." ;;
-            "37 9 * * 0|-0400"|"37 10 * * 0|-0500")
-              today=$(TZ=America/New_York date +%F)
-              weeks=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$FIRST_SUNDAY" +%s)) / 604800 ))
+          case "$EVENT|$PREVIOUS" in
+            "workflow_dispatch|"*) run=true; echo "Started by hand: going ahead." ;;
+            "workflow_run|workflow_run")
+              today=$(date -u +%F)
+              weeks=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$FIRST_DAY" +%s)) / 604800 ))
               if [ "$weeks" -ge 0 ] && [ $((weeks % 2)) -eq 0 ]; then
                 run=true
               else
-                run=false; echo "Off week ($today is week $weeks after $FIRST_SUNDAY); the merge runs next Sunday."
+                run=false; echo "Off week ($today is week $weeks after $FIRST_DAY); the merge runs in two weeks."
               fi ;;
-            *) run=false; echo "Not 05:37 in New York today (UTC offset $offset); the other schedule runs instead." ;;
+            *) run=false; echo "Not part of the Saturday chain (the run before it was started by: $PREVIOUS)." ;;
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 

@@ -1,4 +1,4 @@
-# Every Sunday at 03:23 New York time (America/New_York), and on demand from the Actions tab, merges the
+# Every Saturday at 06:23 UTC (00:23 Chicago, 01:23 New York in winter), and on demand from the Actions tab, merges the
 # claude/weird-workflows-daily branch (where the daily "Weird workflow fixes" run pushes its fixes) into main.
 #
 # Only that exact branch is merged, plus claude/happy-darwin: the daily run's fallback branch, which it pushes to
@@ -12,14 +12,17 @@
 # only if at least one branch merged, and never force-pushed. Branches are never deleted. The run summary lists every
 # branch and what happened to it, and the run fails if any branch was skipped, so GitHub sends a notification.
 #
-# GitHub schedules are UTC only: 03:23 New York is 07:23 UTC in daylight saving time (EDT) and 08:23 UTC in standard
-# time (EST). Both are scheduled; the "when" job lets only the one that is 03:23 in New York that day go ahead.
+# Why Saturday night: GitHub starts scheduled runs hours after their cron time (on this repo 6-17 hours, in a window
+# that opens around 11:00 Chicago time and recently drifted into the evening). Scheduling for Sunday could not be done
+# by Sunday morning; Saturday 00:23 Chicago time leaves the whole of Saturday for that lag. The two biweekly merges
+# (biweekly-merge-anking.yml, then biweekly-merge-sidebar.yml) are not scheduled at all: each starts the moment the
+# one before finishes (workflow_run), so only this one run has to be started by GitHub's scheduler, and the three can
+# never wait on each other in the "weekly-merge" queue. UTC only, so there is no daylight-saving pair of schedules.
 name: Weekly merge
 
 on:
   schedule:
-    - cron: "23 7 * * 0"  # 03:23 EDT, Sunday
-    - cron: "23 8 * * 0"  # 03:23 EST, Sunday
+    - cron: "23 6 * * 6"  # Saturday 06:23 UTC = 00:23 CST / 01:23 CDT in Chicago
   workflow_dispatch:
 
 permissions:
@@ -48,26 +51,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/cleanup_lock.py wait --max-wait-minutes 330
 
-  when:
-    needs: cleanup-lock
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - id: check
-        env:
-          SCHEDULE: ${{ github.event.schedule }}
-        run: |
-          offset=$(TZ=America/New_York date +%z)   # -0400 in EDT, -0500 in EST
-          case "$SCHEDULE|$offset" in
-            "|"*|"23 7 * * 0|-0400"|"23 8 * * 0|-0500") run=true ;;
-            *) run=false; echo "Not 03:23 in New York today (UTC offset $offset); the other schedule runs instead." ;;
-          esac
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-
   merge:
-    needs: when
-    if: needs.when.outputs.run == 'true'
+    needs: cleanup-lock
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
