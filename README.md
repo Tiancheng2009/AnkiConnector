@@ -560,7 +560,7 @@ The setting is ignored on Windows and Linux.
 
 - `server.py` – MCP over HTTP on `127.0.0.1:8767/mcp` (port in `config.json`), bearer token in `user_files/token.txt`
   (generated per computer, never shipped in the package).
-- `tools.py` – the 64 tools (58 by default: raw access and grammar check add 2 each). Writes are merged into one Anki undo step per call; destructive tools back up the
+- `tools.py` – the 65 tools (59 by default: raw access and grammar check add 2 each). Writes are merged into one Anki undo step per call; destructive tools back up the
   collection first (at most every 10 minutes); schema changes refuse to run without `confirm_full_sync=true`.
 - `bridge.ps1` (Windows) / `bridge.sh` (macOS, Linux; needs only `/bin/sh` and `curl`) – the stdio bridge the
   Claude desktop app launches. The same scripts ship inside `anki-plus.mcpb`; from there they find this add-on in Anki's default

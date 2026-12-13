@@ -8,6 +8,7 @@ import contextlib
 import copy
 import datetime
 import fnmatch
+import json
 import io
 import mimetypes
 import os
@@ -1763,6 +1764,92 @@ def get_media(col, a):
     if mime.startswith("image/") and mime != "image/svg+xml":
         return Content([{"type": "image", "data": data, "mimeType": mime}])
     return {"filename": a["filename"], "mime": mime, "data_base64": data}
+
+
+def _outline_png(path: str, masks: list[dict]) -> bytes | None:
+    """The picture with every mask outlined and numbered by its card number (Qt, which Anki ships), as PNG bytes, or
+    None when it can't be drawn. An outline on the whole slide lets an AI see what a mask points at and what is next
+    to it; a model reads "the outlined box" far more reliably than "the box on the left"."""
+    try:
+        from aqt.qt import QBuffer, QColor, QImage, QIODevice, QPainter, QPen, QPolygonF, QPointF
+        img = QImage(path)
+        if img.isNull():
+            return None
+        painter = QPainter(img)
+        painter.setPen(QPen(QColor(255, 0, 255), max(2, img.width() // 300)))
+        font = painter.font()
+        font.setPixelSize(max(14, img.height() // 30))
+        font.setBold(True)
+        painter.setFont(font)
+        for m in masks:
+            b = m["box"]
+            if m["shape"] == "polygon":
+                w, h = img.width(), img.height()
+                frac = max(c for pt in m["points"] for c in pt) <= 1.0001
+                painter.drawPolygon(QPolygonF([QPointF(x * (w if frac else 1), y * (h if frac else 1)) for x, y in m["points"]]))
+            elif m["shape"] == "ellipse":
+                painter.drawEllipse(b["left"], b["top"], b["right"] - b["left"], b["bottom"] - b["top"])
+            else:
+                painter.drawRect(b["left"], b["top"], b["right"] - b["left"], b["bottom"] - b["top"])
+            painter.drawText(b["left"] + 3, max(b["top"] - 3, font.pixelSize()), f"c{m['cloze']}")
+        painter.end()
+        buf = QBuffer()
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        img.save(buf, "PNG")
+        return bytes(buf.data())
+    except Exception:  # noqa: BLE001 - the overlay is a convenience; the masks are still returned
+        return None
+
+
+@tool("get_image_occlusion", "Read an image occlusion note (Anki's own, or Image Occlusion Enhanced) without changing "
+      "anything: the picture, an outlined copy with every mask numbered by its card number (c1, c2...), and the masks "
+      "as data (shape, card number, box in pixels and as fractions of the picture, header, extra text). Use it to turn "
+      "an image occlusion card into text: the picture is stored without masks, so read what is under each mask, "
+      "then write text cards yourself with add_notes. Read-only.",
+      {"note_id": I("Note id of the image occlusion note."), "images": B("Include the pictures (default true).")},
+      required=("note_id",))
+def get_image_occlusion(col, a):
+    from . import io_occlusion
+    note = _note(col, a["note_id"])
+    fields = dict(note.items())
+    folder = col.media.dir()
+
+    def media_file(name: str | None):
+        if not name:
+            return None
+        path = os.path.join(folder, os.path.basename(unicodedata.normalize("NFC", name)))
+        return path if os.path.isfile(path) else None
+
+    try:
+        kind = io_occlusion.note_kind(fields)
+        if kind is None:
+            raise ValueError
+    except ValueError:
+        raise ToolError("Not an image occlusion note (no Occlusion/Image fields with masks, and not an Image "
+                        "Occlusion Enhanced note).")
+    by = {k.casefold(): v for k, v in fields.items()}
+    names = [io_occlusion.image_filename(by.get("image", ""))]
+    if kind == "enhanced":
+        names.append(io_occlusion.image_filename(by.get("original mask", "") or by.get("question mask", "")))
+    media: dict[str, bytes] = {}
+    for n in names:
+        path = media_file(n)
+        if path and os.path.getsize(path) <= 25 * 1024 * 1024:
+            with open(path, "rb") as f:
+                media[n] = f.read()
+    result = io_occlusion.read_note(fields, media)
+    result.update({"note_id": note.id, "note_type": note.note_type()["name"], "tags": list(note.tags),
+                   "deck_ids": sorted({c.did for c in note.cards()})})
+    if a.get("images") is False or not result["image"] or result["image"] not in media:
+        return result
+    items = [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]
+    mime = mimetypes.guess_type(result["image"])[0] or "image/png"
+    items.append({"type": "image", "data": base64.b64encode(media[result["image"]]).decode(), "mimeType": mime})
+    if result["masks"] and all("box" in m for m in result["masks"]):
+        out = _outline_png(media_file(result["image"]), result["masks"])
+        if out:
+            items.append({"type": "image", "data": base64.b64encode(out).decode(), "mimeType": "image/png"})
+    return Content(items)
 
 
 @tool("delete_media", "Move media files to Anki's media trash.", {"filenames": STRS("File names.")},
