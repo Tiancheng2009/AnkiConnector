@@ -80,6 +80,7 @@ check("quick start covers the high-yield features", all(w in qs for w in ("Expla
 check("quick start uses the styled layout in the real build", "render_styled_pdf(quick_start_markdown" in open(os.path.join(ROOT, "scripts", "package.py"), encoding="utf-8").read())
 check("quick start marks internet needs with the wifi symbol, not words", "[wifi]" in qs and "needs internet" not in qs.lower().replace("[wifi] means you need internet", ""))
 check("no feature is labelled optional", "optional" not in qs.lower() and "optional" not in package.release_notes("9.9.9").lower())
+check("both guides say to sign in to the sidebar AI before Explain", "sign in" in qs.lower() and "Sign in first" in md)
 check("quick start has no pictures", not package.PICTURE.findall(qs))
 check("quick start leaves out the safety section", "Is it safe" not in qs)
 check("both PDFs are named in the notes line", package.PDF_NAME in package.PDF_LINE and package.QS_PDF_NAME in package.PDF_LINE)
