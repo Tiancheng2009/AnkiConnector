@@ -205,7 +205,8 @@ Nothing has changed yet: finding matches only looks at your cards. If you like t
 
 6. Nothing is selected at the start. Click each AnKing card you want to move: it turns green. (Purple means that
    AnKing card matches several of your cards, so it turns purple on all their rows.) Click it again to unselect it.
-   Then click **Move to subdeck** at the bottom.
+   Cramming a deck? Click **Cram picks** instead: it selects the single surest AnKing match for each of your cards,
+   and you can still click matches to change it. Then click **Move to subdeck** at the bottom.
 
 ![Click the AnKing matches you want to move (they turn green), then click Move to subdeck](docs/install/anking-4-move.png)
 
@@ -633,9 +634,10 @@ finder's `test_anking.py`, `test_anking_isolation.py` and `test_anking_concept.p
 the Actions tab.
 
 The "Find matching AnKing cards" feature is developed on its own branch, `matchAnKingDeck`, so a change that breaks
-something stays off `main`. Every Saturday at 06:23 UTC (00:23 Chicago) `.github/workflows/weekly-merge.yml` merges the daily "weird workflow fixes"
-branch; GitHub starts scheduled runs hours late, so that leaves the whole of Saturday to finish before Sunday. When it
-finishes, `.github/workflows/biweekly-merge-anking.yml` starts by itself and (every other week) merges `matchAnKingDeck`
+something stays off `main`. `.github/workflows/weekly-merge.yml` merges the daily "weird workflow fixes" branch. It is scheduled three times, Friday
+12:23, Saturday 00:23 and Saturday 12:23 UTC, because GitHub starts scheduled runs hours late (or not at all): a run whose
+branch has nothing new ends in seconds, so the extra slots only catch up a late or dropped one and everything is done before
+Sunday. When it finishes, `.github/workflows/biweekly-merge-anking.yml` starts by itself and (every other week) merges `matchAnKingDeck`
 into `main`, but only if every test suite still passes after the merge (the run fails, and main is left alone, otherwise).
 Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull request. Undo a merge with
 `git revert -m 1 <commit>` (the commit is in the run summary). The AI sidebar's branch, `AISideBar`, is merged the same
