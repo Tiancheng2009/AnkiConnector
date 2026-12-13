@@ -50,18 +50,18 @@ for name in expected:
     check(f"the release text shows {name}, pinned to the version's tag",
           f"(https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/{name}.png)" in notes)
 for name, text in (("README", readme), ("release text", notes)):
-    check(f"{name} has the AnKing part", "## Match your deck with AnKing (optional)" in text)
+    check(f"{name} has the AnKing part", "## Match your deck with AnKing" in text)
     check(f"{name} says the AnKing pictures are made-up samples", "made-up sample cards" in text)
     check(f"{name} says Enter means No on the Move question", "Pressing Enter means **No**" in text)
     check(f"{name} says matched text is sent to a service that doesn't keep it", "doesn't keep it" in text)
 
 
 def anking_part(text, stop):
-    return text.split("## Match your deck with AnKing (optional)", 1)[1].split(stop, 1)[0]
+    return text.split("## Match your deck with AnKing", 1)[1].split(stop, 1)[0]
 
 
 mine = anking_part(readme, "More about it, for the curious").replace("docs/install/", "<PIC>/")
-theirs = notes.split("## Match your deck with AnKing (optional)", 1)[1].replace("https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/", "<PIC>/")
+theirs = notes.split("## Match your deck with AnKing", 1)[1].replace("https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/", "<PIC>/")
 check("the README and the release text have the same AnKing steps, word for word", mine.strip() == theirs.strip())
 check("every AnKing picture the script makes is in those steps",
       all(f"<PIC>/{n}.png" in mine for n in expected if n.startswith("anking-")))

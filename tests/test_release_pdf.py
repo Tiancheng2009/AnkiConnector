@@ -29,7 +29,7 @@ check("instructions leave out what's new", "What's new" not in md and "{changes}
 check("instructions don't mention the PDF itself", "instructions PDF" not in md and "this PDF" not in md and "AI-Assistant-Connector-" not in md)
 
 out = os.path.join(tempfile.mkdtemp(), "i.pdf")
-package.render_pdf(md, out)
+package.render_styled_pdf(md, out, callouts=False)
 data = open(out, "rb").read()
 check("render_pdf writes a PDF", data.startswith(b"%PDF-") and len(data) > 2000, f"{len(data)} bytes")
 
@@ -41,7 +41,7 @@ try:
     check("PDF has the install pictures", n_pics >= len(package.PICTURE.findall(md)) > 0, f"{n_pics} images")
     check("PDF text has the steps", "Connect to AI" in text and "Allow" in text and "Is it safe" not in text)
     flat = " ".join(text.split())
-    check("PDF numbering continues after a picture", re.search(r"\b7\. Anki asks", flat) is not None)
+    check("PDF numbering continues after a picture", re.search(r"\b7\.? +Anki asks", flat) is not None)
     check("PDF has no unsupported symbols", "\u2318" not in text and "\u25a0" not in text)
     check("PDF has no leftover markup", "**" not in text and "<details>" not in text and "<summary>" not in text)
 except ImportError:
@@ -73,10 +73,13 @@ check("release workflow installs reportlab", "reportlab" in wf)
 # the quick start: short, no pictures, clickable contents
 qs = package.quick_start_markdown("9.9.9")
 qs_out = os.path.join(tempfile.mkdtemp(), "q.pdf")
-package.render_pdf(qs, qs_out)
+package.render_styled_pdf(qs, qs_out)
 full_out = os.path.join(tempfile.mkdtemp(), "f.pdf")
-package.render_pdf(md, full_out)
+package.render_styled_pdf(md, full_out, callouts=False)
 check("quick start covers the high-yield features", all(w in qs for w in ("Explain", "Ctrl+Shift+K", "Filter AnKing subdeck by lectures", "Head gestures", "Deck shortcuts", "Find matching AnKing cards", "Connection Status", "Edit > Undo")))
+check("quick start uses the styled layout in the real build", "render_styled_pdf(quick_start_markdown" in open(os.path.join(ROOT, "scripts", "package.py"), encoding="utf-8").read())
+check("quick start marks internet needs with the wifi symbol, not words", "[wifi]" in qs and "needs internet" not in qs.lower().replace("[wifi] means you need internet", ""))
+check("no feature is labelled optional", "optional" not in qs.lower() and "optional" not in package.release_notes("9.9.9").lower())
 check("quick start has no pictures", not package.PICTURE.findall(qs))
 check("quick start leaves out the safety section", "Is it safe" not in qs)
 check("both PDFs are named in the notes line", package.PDF_NAME in package.PDF_LINE and package.QS_PDF_NAME in package.PDF_LINE)

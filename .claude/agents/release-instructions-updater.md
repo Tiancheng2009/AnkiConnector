@@ -14,11 +14,11 @@ picture by picture. You do not change features, tests, workflows or anything els
 Every release on GitHub (built by `.github/workflows/release.yml` from `scripts/package.py`) carries:
 
 1. **The release text** – `RELEASE_NOTES` in `scripts/package.py`: the `## Download` install steps, the
-   `## Match your deck with AnKing (optional)` part. Neither the release text nor the PDFs have an "Is it safe?" or "What's new" section: people don't read them, so don't add them back (the changelog lives in `CHANGELOG.md`) (filled from that
+   `## Match your deck with AnKing` part. Neither the release text nor the PDFs have an "Is it safe?" or "What's new" section: people don't read them, so don't add them back (the changelog lives in `CHANGELOG.md`) (filled from that
    version's section of `CHANGELOG.md`).
 2. **The add-on's README** – `README.md` is packed into `ai_assistant_connector.ankiaddon`; its `## Install`
-   section is the same steps as the release's `## Download` section, and its `## Match your deck with AnKing
-   (optional)` section is the same steps as the release's part of that name.
+   section is the same steps as the release's `## Download` section, and its `## Match your deck with AnKing`
+   section is the same steps as the release's part of that name.
 3. **The Claude desktop extension's README** – `EXT_README` in `scripts/package.py`, packed into `anki-plus.mcpb`
    (plain text, no pictures).
 4. **The pictures** – `docs/install/*.png`, made by `scripts/make_install_screenshots.py`:
@@ -112,7 +112,7 @@ build.py, bridge.sh, bridge.ps1).
      long web link you copied"). Say how to paste (Ctrl+V on Windows, ⌘V on a Mac). Keep each sentence short.
    - Keep the Claude and ChatGPT parts as separate sections, so people only read the one they use, and keep a short
      "Stuck?" step that points at **AIConnector > Connection Status** (picture `8-connection-status`).
-   - Keep the `## Match your deck with AnKing (optional)` part for medical students, after the install steps, written
+   - Keep the `## Match your deck with AnKing` part for medical students, after the install steps, written
      the same way, with the six `anking-*` pictures in order: open the menu item, pick your deck and Find matches,
      read the results, Move to subdeck, its question (say what it moves, suspends and un-suspends, and that Enter
      means No), and Revert. Say the pictures use made-up sample cards, that matching sends the picked deck's card text
@@ -143,7 +143,7 @@ build.py, bridge.sh, bridge.ps1).
    numbers (minutes, Anki version) as the Download section, but short: one line per action, no pictures, no
    explanations of what an add-on is, two pages at most when built. Keep its headings (`### Install the add-on`,
    `### Connect Claude`, `### Connect ChatGPT`, `### Match your deck with AnKing`, `### If it doesn't work`) so the contents list stays the same from release to release. Keep `{version}` as it is and don't
-   put other `{`/`}` in it. It must also cover the **high-yield features** in its `### Study faster: more features` part (asking the AI in plain words, the Explain sidebar button, the lecture filter, head gestures, deck list buttons) plus matching with AnKing and Connection Status; each release, check it against the feature list in step 5a and add any new feature that busy students would use daily (`tests/test_release_pdf.py` checks the current ones), while keeping it at two pages. Write it in short, plain sentences: one action per numbered line, menu paths written as **Tools > Add-ons**, no chains of "then ... then ...", no sentence longer than about 20 words. It is for people who skim: lead with the action, put the time it takes in the heading.
+   put other `{`/`}` in it. It must also cover the **high-yield features** in its `### Study faster: more features` part (asking the AI in plain words, the Explain sidebar button, the lecture filter, head gestures, deck list buttons) plus matching with AnKing and Connection Status; each release, check it against the feature list in step 5a and add any new feature that busy students would use daily (`tests/test_release_pdf.py` checks the current ones), while keeping it at two pages. Both PDFs are styled by `render_styled_pdf` (the full guide with `callouts=False`, pictures and `<details>` included): a tested look, so don't switch back to the plain renderer. The quick start's PDF is styled (`render_styled_pdf`: title banner, section buttons, step badges); keep to its Markdown subset (`##` title, `###` sections, numbered and `-` lists, plain paragraphs) and check the rendered pages by eye. Put only what the reader must DO in it: no asides, no "some versions say...", no reassurance, no explanation of what happens behind the scenes. A fallback (a missing button) goes in "If it doesn't work", not in the steps. Show requirements with symbols, not words: write `[wifi]` after anything that needs internet (the renderer draws a wifi icon; the intro line explains it once), and don't write "needs internet". Add a symbol the same way (a new token in `render_styled_pdf`) for any other requirement type that recurs. This quick-start style is the standard for every release. Nothing is labelled "optional": every feature is presented as part of the tool. Write it in short, plain sentences: one action per numbered line, menu paths written as **Tools > Add-ons**, no chains of "then ... then ...", no sentence longer than about 20 words. It is for people who skim: lead with the action, put the time it takes in the heading.
 
 6. **Check your work.**
    - `python scripts/package.py --expect <ver> --release-notes "$TMPDIR/notes.md"` must succeed; read the
