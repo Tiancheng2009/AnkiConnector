@@ -302,10 +302,10 @@ def show_connect_window() -> None:
     keeps.setStyleSheet("color: gray")
     on_layout.addWidget(keeps)
     steps = []                           # one label per app, added straight to the window so each wraps properly
-    for text in ("<b>For Claude:</b> Settings &gt; Connectors &gt; Add custom connector. Name it Anki, paste your "
-                 "address, click Add.",
-                 "<b>For ChatGPT:</b> Settings &gt; Apps &gt; Create. Name it Anki, paste your address, choose OAuth, "
-                 "click Create. Then turn Anki on from the + menu in your chat.",
+    for text in ("<b>For Claude:</b> Customize &gt; Connectors &gt; + Add &gt; Add custom connector. Paste your "
+                 "address, click Continue, name it Anki, click Add.",
+                 "<b>For ChatGPT:</b> Settings &gt; Apps (or Connectors) &gt; Create. Name it Anki, paste your address, "
+                 "choose OAuth, click Create. Then turn Anki on from the tools menu in your chat.",
                  "<b>Then:</b> when Anki asks, click <b>Allow</b>."):
         line = QLabel(text)
         line.setWordWrap(True)

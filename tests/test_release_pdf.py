@@ -68,4 +68,26 @@ check("release workflow builds with --pdf", re.search(r"package\.py .*--pdf", wf
 check("release workflow uploads the PDF", f"dist/{package.PDF_NAME}" in wf)
 check("release workflow installs reportlab", "reportlab" in wf)
 
+# the quick start: short, no pictures, clickable contents
+qs = package.quick_start_markdown("9.9.9")
+qs_out = os.path.join(tempfile.mkdtemp(), "q.pdf")
+package.render_pdf(qs, qs_out)
+full_out = os.path.join(tempfile.mkdtemp(), "f.pdf")
+package.render_pdf(md, full_out)
+check("quick start has no pictures", not package.PICTURE.findall(qs))
+check("both PDFs are named in the notes line", package.PDF_NAME in package.PDF_LINE and package.QS_PDF_NAME in package.PDF_LINE)
+check("full guide doesn't call itself a PDF", "PDF" not in md)
+try:
+    from pypdf import PdfReader
+    for label, path, maxp in (("quick start", qs_out, 2), ("full guide", full_out, 40)):
+        r = PdfReader(path)
+        check(f"{label} is short enough", len(r.pages) <= maxp, f"{len(r.pages)} pages")
+        check(f"{label} has bookmarks", len(r.outline) > 0)
+        links = [a for p in r.pages for a in (p.get("/Annots") or []) if "/Dest" in a.get_object() or "/A" in a.get_object()]
+        check(f"{label} has clickable contents links", len(links) >= 4, f"{len(links)} links")
+except ImportError:
+    print("SKIP reading the quick start (pip install pypdf)")
+check("release workflow attaches both PDFs", package.QS_PDF_NAME in wf or "dist/*.pdf" in wf)
+check("release refresh pins pictures to the commit", "--pictures-ref" in wf)
+
 sys.exit(1 if fails else 0)
