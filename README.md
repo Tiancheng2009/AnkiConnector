@@ -366,6 +366,11 @@ follow-up question. To keep the panel open instead, tick **Keep the sidebar open
 - **Histology mode** (off by default; tick it in the settings, under **What Explain asks**): for a histology image or diagram, also the **3 main
   things to look for** to recognise it, and if the card's deck or tags mention histology, the AI is told so.
 
+**One chat for every card:** Explain keeps posting into the same chat, so the AI remembers the earlier cards. It uses the
+chat the panel was last in (also after you restart Anki); to start a fresh one, click New chat in the panel. To choose
+a chat yourself, open it in the panel (it needs a message in it) and tick **Tools > 🤖 AI sidebar > Always use this chat
+for Explain**. Explain then always goes back to that chat; untick it to stop.
+
 **Your lecture PDFs:** upload them once to a ChatGPT project, a Claude project or a Gemini Gem, then paste its
 address into **AI sidebar settings...** (under **Sidebar**, with that AI chosen). Explain then opens your project, so every card is answered
 with your lectures at hand. Only that exact address is used: someone else's custom GPT or Gem is still kept out.

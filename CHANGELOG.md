@@ -4,6 +4,9 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **AI sidebar: Explain always uses the same chat.** It keeps posting into the chat the panel was last in (also after
+  restarting Anki), and **Tools > 🤖 AI sidebar > Always use this chat for Explain** pins the chat you choose.
+
 ## 0.4.0
 
 - **Fixed the install instructions:** they no longer say ChatGPT needs a paid plan (the README, the release's Download text and

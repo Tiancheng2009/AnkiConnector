@@ -79,6 +79,10 @@ bottom of the review screen that asks the AI about the front of the card you're 
 - **sidebar_projects** – your project with your lecture PDFs, per AI, e.g.
   `{"claude": "https://claude.ai/project/..."}` (a ChatGPT project, Claude project or Gemini Gem address). Explain
   opens it. Easiest to set in **AI sidebar settings...**.
+- **sidebar_pinned_chat** / **sidebar_last_chat** – the chat Explain posts into, per AI. `sidebar_last_chat` is kept
+  automatically (the chat the panel was last in), so Explain keeps using the same chat, also after Anki restarts.
+  `sidebar_pinned_chat` is set by **Tools > 🤖 AI sidebar > Always use this chat for Explain** (tick it again to
+  unpin); the pinned chat wins, and Explain goes back to it if the panel is elsewhere.
 - **sidebar_show_when_reviewing** – `false` (default): the sidebar opens only when you press Explain. `true`:
   it also opens whenever you start reviewing.
 - **sidebar_keep_open** – `false` (default): after Explain, the keyboard goes back to the review screen and the next
