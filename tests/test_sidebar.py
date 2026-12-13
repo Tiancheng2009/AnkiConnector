@@ -1372,7 +1372,7 @@ fresh_open("chatgpt")
 check("another AI doesn't get Claude's chat", _loads == [sidebar_sites.SITES["chatgpt"]["url"]], _loads)
 
 print("the panel's own address signal fires when a chat site changes the address in the page (what ChatGPT, Claude and Gemini do after the first message)")
-import http.server, threading
+import http.server, subprocess, threading
 class _Spa(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = b"<script>setTimeout(()=>history.pushState({}, '', '/chat/abc-123'),700)</script>"
@@ -1380,14 +1380,22 @@ class _Spa(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 _srv = http.server.HTTPServer(("127.0.0.1", 0), _Spa)
 threading.Thread(target=_srv.serve_forever, daemon=True).start()
-_seen = []
-_spa_view = QWebEngineView()  # the sidebar's own page only allows the chat sites; Qt's signal is the same
-_spa_view.urlChanged.connect(lambda u: _seen.append(u.toString()))
-_spa_view.setUrl(QUrl(f"http://127.0.0.1:{_srv.server_port}/"))
-wait_until(lambda: any(u.endswith("/chat/abc-123") for u in _seen), 10)
-_srv.shutdown(); _spa_view.deleteLater()
-check("urlChanged fires for an in-page address change (history.pushState)",
-      any(u.endswith("/chat/abc-123") for u in _seen), _seen)
+# In a separate process (a second web view in this one upsets Qt's shutdown): load the page, print every address
+# Qt's urlChanged reports. The sidebar's own page only allows the chat sites, but the signal is Qt's.
+_probe = (
+    "import os,sys\n"
+    "os.environ['QT_QPA_PLATFORM']='offscreen'; os.environ['QTWEBENGINE_CHROMIUM_FLAGS']='--no-sandbox'\n"
+    "from aqt.qt import *\n"
+    "from aqt.qt import QWebEngineView\n"
+    "QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)\n"
+    "app=QApplication(['probe']); v=QWebEngineView(); seen=[]\n"
+    "v.urlChanged.connect(lambda u: seen.append(u.toString()))\n"
+    "v.setUrl(QUrl(sys.argv[1])); QTimer.singleShot(3500, app.quit); app.exec(); print('SEEN', seen, flush=True)\n")
+_env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+_out = subprocess.run([sys.executable, "-c", _probe, f"http://127.0.0.1:{_srv.server_port}/"], env=_env,
+                      capture_output=True, text=True, timeout=60).stdout
+_srv.shutdown()
+check("urlChanged fires for an in-page address change (history.pushState)", "/chat/abc-123" in _out, _out)
 
 print("the panel remembers the last chat it was in")
 dock.site_key = "claude"
