@@ -143,7 +143,7 @@ build.py, bridge.sh, bridge.ps1).
    numbers (minutes, Anki version) as the Download section, but short: one line per action, no pictures, no
    explanations of what an add-on is, two pages at most when built. Keep its headings (`### Install the add-on`,
    `### Connect Claude`, `### Connect ChatGPT`, `### Match your deck with AnKing`, `### If it doesn't work`) so the contents list stays the same from release to release. Keep `{version}` as it is and don't
-   put other `{`/`}` in it. It is for people who skim: lead with the action, put the time it takes in the heading.
+   put other `{`/`}` in it. It must also cover the **high-yield features** in its `### Study faster: the other features` part (asking the AI in plain words, the Explain sidebar button, the lecture filter, head gestures, deck list buttons) plus matching with AnKing and Connection Status; each release, check it against the feature list in step 5a and add any new feature that busy students would use daily (`tests/test_release_pdf.py` checks the current ones), while keeping it at two pages. It is for people who skim: lead with the action, put the time it takes in the heading.
 
 6. **Check your work.**
    - `python scripts/package.py --expect <ver> --release-notes "$TMPDIR/notes.md"` must succeed; read the

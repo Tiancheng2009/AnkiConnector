@@ -444,6 +444,14 @@ For the **AnKing Step 1** deck. It finds the AnKing cards that cover the same fa
 
 Changed your mind? **Edit > Undo** right away, or **AIConnector > Revert last AnKing subdeck move...** later.
 
+### Study faster: the other features
+
+- **Ask your AI (after Connect Claude or ChatGPT).** Say it in plain words: "quiz me on today's cards", "fix the typos in tomorrow's cards", "suspend the cards I got wrong this week", "make cards from these notes". Every change is one **Edit > Undo** step, and deleting always asks you first.
+- **Explain button (no setup, no API key).** While reviewing, click **Explain** next to **Edit** (or press **Ctrl+Shift+K**). ChatGPT, Claude or Gemini opens beside the card and explains it in 3 main points. Pick which AI under **Tools > AI sidebar**, and sign in the first time.
+- **Only study what your lectures cover.** **AIConnector > Filter AnKing subdeck by lectures...**: pick a subdeck, **Add PDFs...** (your lecture slides), **Check scope**, then **Suspend ticked** for cards beyond your lectures.
+- **Review hands-free.** Tick **AIConnector > Head gestures**: nod or turn your head to show the answer and rate cards.
+- **Deck list shortcuts.** Hover over a deck: buttons copy its name, or suspend or unsuspend the whole deck.
+
 ### If it doesn't work
 
 - **Keep Anki open** while you chat. Your chats can only reach Anki while it is open.
