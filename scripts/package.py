@@ -472,10 +472,116 @@ def release_notes(version: str, pdf: bool = False, ref: str | None = None) -> st
     return text.replace(SOURCE_LINE, SOURCE_LINE + "\n" + PDF_LINE, 1) if pdf else text
 
 
+FEATURES = r"""
+## Everything else it can do
+
+The steps above get you connected. This part covers every other feature, one by one. You never need all of it: pick the parts you want.
+
+### The AIConnector menu at a glance
+
+Everything lives in Anki's top menu bar under **AIConnector**:
+
+- **Connect to AI...** turns the connection on or off and shows your address (Parts 3 and 4).
+- **Connection Status** checks that everything works and tells you what to fix. Its **Copy report** button copies a report you can send when you ask for help. It has no passwords in it.
+- **Find matching AnKing cards...** and **Revert last AnKing subdeck move...** (the AnKing part above).
+- **Filter AnKing subdeck by lectures...** (below).
+- **Head gestures** (a tick box) and **Head gesture settings...** (below).
+- **AI sidebar settings...** (below). The sidebar's own menu is **Tools > AI sidebar**.
+
+### What your AI can do with your cards
+
+Once connected (Parts 3 and 4), you just talk to ChatGPT or Claude in a normal chat. Anki must be open. Say what you want in plain words, for example "quiz me on today's cards" or "fix the typos in tomorrow's cards". It can:
+
+- **Find and read:** search notes and cards, count them, read their fields, review history and card details, find duplicates, list your decks, note types and tags, and show your study stats and collection info.
+- **Quiz and review:** list the cards due and answer them for you, or show the answer and rate a card on the screen you are looking at.
+- **Add and change notes:** add notes, update their fields, find and replace text across notes, and delete notes.
+- **Move and manage cards:** move cards between decks; suspend, bury or flag them; set their due date; reset them to new; move them in the new-card queue; edit them.
+- **Decks:** create, rename and delete decks, read and change deck options and presets, and build or rebuild filtered decks.
+- **Note types:** list, read, create, change and delete note types and their fields, and convert notes from one type to another.
+- **Tags:** add, remove and rename tags, and clear unused ones.
+- **Pictures and sounds:** list, add, read and delete media files, and check for missing or unused ones.
+- **Open Anki screens:** open the Browse window on a search, the editor on a note, the Add window, or the card you are reviewing now.
+- **Housekeeping:** sync, make a backup now, and undo its last change.
+
+Your study schedule is protected: the assistant can read your FSRS settings and memory states but cannot change them.
+
+### Safety and settings
+
+Anki always asks you first (an **Allow** / **Deny** box, with the exact details) before anything is deleted or any note type is changed, whatever app asks. Deny is the default: no answer in 2 minutes means Deny. Each change the assistant makes is one step in **Edit > Undo**, and Anki backs up your cards before big changes. Changes are only possible while Anki is open.
+
+You can change the rest in **Tools > Add-ons > AIConnector > Config**. Each setting is off or normal until you change it:
+
+- **Run code and edit the database directly (`enable_raw_access`):** off. Two risky tools stay hidden until you turn this on. Turn it back off after use.
+- **Grammar check (`grammar_check`):** off. When on, say "run the grammar check" and the assistant fixes misspelled single words in notes that have a card due tomorrow. One word becomes one other word; nothing is reworded, HTML, cloze markers, images, sounds and links are never touched; abbreviations are left alone; a spelling you use in 3 or more other notes is treated as intentional; medical terms are only changed automatically if your other notes already use the corrected spelling, otherwise it asks you first. Every run is one Undo step, a backup is taken first, and each change is logged in `user_files/grammar_log.jsonl`.
+- **Restrict edits (`restrict_edits` and `allowed_edit_tools`):** off. When on, the assistant can still read everything, but may only use the editing tools you list.
+- **Remote access (`remote_access`):** switched on and off in **Connect to AI...**. It lets regular ChatGPT and Claude chats (also on your phone or in the browser) reach Anki through your own private address. You approve each app in Anki first (at most 5 requests per 10 minutes). The relay in between only passes messages along and keeps nothing.
+- **Mac power saving (`macos_power_saving`, Mac only):** if the assistant's actions are slow while Anki is in the background, set it to `false`. It costs a little battery and applies at once.
+- **Port (`port`):** only for the Claude desktop app's local connection; leave it alone unless something else on your computer uses the same port (restart Anki after changing it).
+
+Limits to know about: Anki has to be open, there is no way to use it without the Anki app, and the assistant can't change the add-on's own settings.
+
+### AI sidebar: Explain
+
+Ask ChatGPT, Claude or Gemini about the card you are studying, without typing it out and without an API key.
+
+1. **Pick your AI** in **Tools > AI sidebar** (tick **Use Claude**, **Use Gemini** or **Use ChatGPT**) or in **AI sidebar settings...**.
+2. **While reviewing, click Explain** at the bottom of the screen next to **Edit**, or press **Ctrl+Shift+K**. You can also right-click and choose **Explain in AI sidebar**. The AI opens in a panel beside the card, the front of the card (text and pictures) is pasted into the chat, and it is sent.
+3. The first time, sign in to the AI inside the panel. It remembers you after that.
+
+The panel is the AI's own chat page. Open or close it with the **AI** link in Anki's top toolbar, its **x**, or **Tools > AI sidebar > Show AI sidebar**. Tick **Open when I start reviewing** in the settings to have it open every time.
+
+After Explain your keyboard stays on the card (Space, 1 to 4 and other keys keep working); the next key or click on the review screen closes the panel. Clicking in the panel's chat box lets you type a follow-up. Tick **Keep the sidebar open after Explain** to leave it open.
+
+What Explain asks, and the extras in the settings:
+
+- It asks for an explanation in at most 3 big main points. You can change that wording under **What Explain asks**.
+- **Histology mode** (off): for a histology picture it also asks for the 3 main things to look for.
+- **Your lecture PDFs:** upload them once to a ChatGPT project, Claude project or Gemini Gem, and paste its address into **AI sidebar settings...**. Explain then answers with your lectures at hand.
+- **Stay signed in:** untick it and nothing about your sign-in is saved, so closing Anki signs you out. **Tools > AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in at any time.
+
+Good to know: only what you can see on the front of the card is sent (never hidden text, never sound), if you have already typed in the chat box nothing is added, image occlusion cards are not supported, and your clipboard is put back afterwards. Your password goes only to the AI company or its sign-in partner (Google, Apple, Microsoft), never to the add-on. If Gemini won't let you sign in (Google sometimes refuses inside apps), use ChatGPT or Claude.
+
+### Filter an AnKing subdeck by your lectures
+
+**AIConnector > Filter AnKing subdeck by lectures...** finds the cards in an AnKing subdeck that go beyond what your lectures teach. It needs internet.
+
+1. Pick the **AnKing subdeck**.
+2. Click **Add PDFs...** and choose your lecture PDFs. They are read on your computer, including the text inside pictures; no PDF leaves it. If a PDF marks material another way (a red box, a strikethrough), type those page numbers in **Also not assessed** (for example `3, 7-9`).
+3. Click **Check scope**. Each card gets a verdict: **In scope**, **Beyond the PDFs** (not in your lectures) or **Not assessed** (your lectures label it "not tested", "FYI" and so on), with a **Coverage** score from 0 to 1 and the best matching passage (PDF and page). **Show** picks which cards are listed.
+4. Out-of-scope cards start ticked; change the ticks as you like. **Suspend ticked** suspends them, **Tag ticked** tags them `OutOfScope::beyond_lectures` or `OutOfScope::not_assessed`. Both ask first and are one **Edit > Undo** step.
+
+The cutoff for In scope (0.50) is under **Advanced**. Look over the cards near it and move it if the split looks wrong.
+
+### Head gestures
+
+Review without touching the keyboard: nod or turn your head in front of your camera. It works on Windows, macOS and Linux, runs on your computer and sends no picture anywhere.
+
+1. Tick **AIConnector > Head gestures**.
+2. Start reviewing. A small camera window opens; look straight at the screen until it says **Ready**. A dot shows where your head points, and a gesture counts when it reaches the dashed ring.
+3. Defaults, on the question side every gesture shows the answer. On the answer side: nod up is **Hard**, nod down is **Good**, turn left is **Again**, turn right is **Easy**. (Left and right are your own.)
+4. Change what each gesture does in **AIConnector > Head gesture settings...**: any of Show answer, Again, Hard, Good, Easy, Undo, Replay or Pause audio, Mark note, a flag, Bury or Suspend, Edit note, Card info, Nothing, or any **Keyboard shortcut...**. **Restore defaults** resets them. Drag the ring's sides to set how far you must turn, and its top or bottom for how far you must nod, or use the sliders.
+
+The camera is only on while that window is open, which is only while you review. Each gesture counts once, so look straight ahead again before the next. If you sit differently, hold still a few seconds or click **Recenter**. Nothing is pressed while a dialog is open or another app is in front.
+
+On a Mac, start Anki from Terminal the first time: **Head gestures** shows the command with a **Copy** button, and macOS then asks to let Terminal use the camera. On Windows, turn on **Camera access** and **Let desktop apps access your camera** in Settings > Privacy & security > Camera.
+
+### Deck list buttons
+
+Hover over a deck in Anki's deck list and three small buttons appear to the right:
+
+- the clipboard button copies the deck's full name (for example `Medicine::Cardio::Week 3`);
+- the play button unsuspends every suspended card in the deck and its subdecks;
+- the pause button suspends every card in the deck and its subdecks.
+
+Buried cards are left alone. A small message says how many cards changed, and **Edit > Undo** puts them back.
+"""
+
+
 def instructions_markdown(version: str) -> str:
     """The install / connect / safety part of the release notes (everything before "What's new"), as Markdown."""
     text = RELEASE_NOTES.split("## What's new")[0].format(version=version, changes="")
-    return text.replace("## Download", f"## AI Assistant Connector {version}: instructions", 1).strip() + "\n"
+    text = text.replace("## Download", f"## AI Assistant Connector {version}: instructions", 1).strip()
+    return text + "\n\n" + FEATURES.strip() + "\n"
 
 
 def quick_start_markdown(version: str) -> str:
