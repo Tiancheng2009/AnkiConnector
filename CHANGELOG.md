@@ -4,6 +4,8 @@ Each version's section becomes the "What's new" part of its GitHub release.
 
 ## Unreleased
 
+- **AI sidebar: Explain always uses the same chat.** It keeps posting into the chat the panel was last in (also after
+  restarting Anki), and **Tools > 🤖 AI sidebar > Always use this chat for Explain** pins the chat you choose.
 - **Head gestures: set how big a movement counts with the ring.** The Less / More sensitive choice is gone: **Head
   gesture settings...** now shows the camera window's ring, and a gesture counts when the dot reaches it. Drag its
   sides for how far you turn and its top or bottom for how far you nod, or use the tick sliders beside it; turns and

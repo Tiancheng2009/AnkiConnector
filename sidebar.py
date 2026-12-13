@@ -107,6 +107,31 @@ def project_path(key: str) -> str | None:
     return sidebar_sites.project_path(projects().get(key, ""), key)
 
 
+def _chat_map(name: str) -> dict[str, str]:
+    raw = _config().get(name) or {}
+    out = {}
+    for k, v in (raw.items() if isinstance(raw, dict) else []):
+        url = sidebar_sites.chat_url(v, k) if k in sidebar_sites.SITES else None
+        if url:
+            out[k] = url
+    return out
+
+
+def pinned_chat(key: str) -> str | None:
+    """The chat the user pinned for Explain on this AI (menu: Always use this chat for Explain), if any."""
+    return _chat_map("sidebar_pinned_chat").get(key)
+
+
+def last_chat(key: str) -> str | None:
+    """The chat the panel was last in on this AI. Explain keeps using it, also after Anki restarts."""
+    return _chat_map("sidebar_last_chat").get(key)
+
+
+def explain_chat(key: str) -> str | None:
+    """The one chat Explain posts into: the pinned chat, else the last one used. None: no chat yet, so a new one."""
+    return pinned_chat(key) or last_chat(key)
+
+
 def histology_mode() -> bool:
     """Histology mode (off by default): Explain asks histology questions and says when a card is from histology."""
     return _config().get("sidebar_histology_mode", False) is True
@@ -493,6 +518,9 @@ class SidebarDock(QDockWidget):
     def _url_changed(self, url: Any) -> None:
         _show_address(self.address, url.toString(), self.site_key)
         self._clear_sign_in_note()
+        chat = sidebar_sites.chat_url(url.toString(), self.site_key) if self.site_key else None
+        if chat and last_chat(self.site_key) != chat:
+            _save_config(sidebar_last_chat={**_chat_map("sidebar_last_chat"), self.site_key: chat})
 
     def _load_finished(self, _ok: bool) -> None:
         self.loaded = True
@@ -504,15 +532,29 @@ class SidebarDock(QDockWidget):
             self.say("")
 
     def open_site(self, key: str) -> None:
-        """Open the chosen AI: the user's project with their lecture PDFs if they set one, else a new chat."""
-        url = project_url(key) or sidebar_sites.SITES[key]["url"]
-        if key == self.site_key and url == getattr(self, "site_url", None):
+        """Open the chosen AI: the chat Explain uses (pinned, else the last one), else the user's project with their
+        lecture PDFs if they set one, else a new chat."""
+        base = project_url(key) or sidebar_sites.SITES[key]["url"]
+        if key == self.site_key and base == getattr(self, "site_url", None):
             return
-        self.site_key, self.site_url = key, url
+        self.site_key, self.site_url = key, base
         self.setWindowTitle(sidebar_sites.SITES[key]["name"])
+        self._load(explain_chat(key) or base)
+
+    def _load(self, url: str) -> None:
         from aqt.qt import QUrl
 
+        self.loaded = False
         self.view.setUrl(QUrl(url))
+
+    def go_to_pinned(self) -> None:
+        """Before Explain: if a chat is pinned and the panel is on another page, go back to the pinned chat."""
+        pinned = pinned_chat(self.site_key)
+        if pinned and sidebar_sites.chat_id(pinned) != sidebar_sites.chat_id(self.view.url().toString()):
+            self._load(pinned)
+
+    def current_chat(self) -> str | None:
+        return sidebar_sites.chat_url(self.view.url().toString(), self.site_key)
 
     def on_chat_page(self) -> bool:
         return sidebar_sites.is_chat_page(self.view.page().url().toString(), self.site_key, project_path(self.site_key))
@@ -616,6 +658,11 @@ class _Sender:
                 return self._finish(f"This page isn't one of your own {self.site['name']} chats (it may be someone "
                                     "else's GPT, Gem or shared page), so the card wasn't put here. Start a new "
                                     "chat, then press Explain again.", error=True)
+        pinned = pinned_chat(self.dock.site_key)
+        if pinned and sidebar_sites.chat_id(pinned) != sidebar_sites.chat_id(self.dock.view.url().toString()):
+            return self._finish(f"Couldn't open your pinned {self.site['name']} chat (it may have been deleted), so "
+                                "the card wasn't sent. Unpin it in Tools > \U0001F916 AI sidebar, then press "
+                                "Explain again.", error=True)
         self._js(f"window.__aic.focus({self.args})", self._focused)
 
     def _retry_find(self) -> None:
@@ -836,6 +883,7 @@ def send_card() -> None:
     dock = show(True)
     if dock.sender is not None:
         return
+    dock.go_to_pinned()
     _keeper.armed = False
     dock.sender = "reading the card"  # busy from the press on: a second press while reading does nothing
 
@@ -1276,7 +1324,13 @@ def add_menu_items(menu: Any = None) -> None:
     sign_out_action = QAction("Sign out of AI sidebar...", menu)
     sign_out_action.triggered.connect(lambda: sign_out(True))
     menu.addAction(sign_out_action)
-    _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action)
+    pin_action = QAction("Always use this chat for Explain", menu)
+    pin_action.setCheckable(True)
+    pin_action.setToolTip("Explain then always posts into this chat. Off: it keeps using the chat you were last in.")
+    pin_action.triggered.connect(lambda _checked=False: toggle_pin())
+    menu.insertAction(settings_action, pin_action)
+    _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action,
+                         pin=pin_action)
     # Which AI the sidebar uses, chosen right here (the same choice as in AI sidebar settings).
     menu.addSeparator()
     group = QActionGroup(menu)
@@ -1300,7 +1354,31 @@ def choose_ai(key: str) -> None:
     apply_config()
 
 
+def toggle_pin() -> None:
+    """Pin the chat the panel is showing as the one Explain always uses, or unpin it."""
+    key = chosen_site()
+    pins = _chat_map("sidebar_pinned_chat")
+    if key in pins:
+        pins.pop(key)
+        _save_config(sidebar_pinned_chat=pins)
+        _sync_ai_menu()
+        if _dock is not None:
+            _dock.say("Unpinned. Explain uses the chat you were last in.")
+        return
+    dock = show(True)
+    chat = dock.current_chat() if dock.site_key == key else None
+    if chat:
+        _save_config(sidebar_pinned_chat={**pins, key: chat})
+        dock.say("Pinned. Explain will always post into this chat.")
+    else:
+        dock.say("Open the chat you want, with a message already in it, then choose this again.", error=True)
+    _sync_ai_menu()
+
+
 def _sync_ai_menu() -> None:
+    pin = _menu_actions.get("pin")
+    if pin is not None:
+        pin.setChecked(pinned_chat(chosen_site()) is not None)
     chosen = chosen_site()
     for key in sidebar_sites.SITES:
         action = _menu_actions.get(f"ai_{key}")
