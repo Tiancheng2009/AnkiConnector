@@ -717,6 +717,184 @@ def render_pdf(markdown: str, path: str) -> None:
         title=title, author="AI Assistant Connector").build(story)
 
 
+def render_styled_pdf(markdown: str, path: str) -> None:
+    """The quick start as a styled one-glance PDF: a title banner, tappable section buttons, a coloured bar per section
+    with a link back to the top, numbered step badges and tinted notes. Same small Markdown subset as render_pdf."""
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import inch
+    from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    NAVY, BLUE, PALE, INK, GREY = (colors.HexColor(c) for c in ("#0f2a5f", "#1a56db", "#eaf1ff", "#1f2937", "#6b7280"))
+    WIDTH = letter[0] - 1.6 * inch
+
+    class Doc(SimpleDocTemplate):
+        def afterFlowable(self, flowable):
+            outline = getattr(flowable, "outline", None)
+            if outline:
+                key, text, level = outline
+                self.canv.bookmarkPage(key)
+                self.canv.addOutlineEntry(text, key, level, closed=False)
+
+    class Badge(Flowable):
+        """A blue circle with a step number."""
+        def __init__(self, n):
+            super().__init__()
+            self.n, self.width, self.height = n, 22, 20
+
+        def draw(self):
+            self.canv.setFillColor(BLUE)
+            self.canv.circle(11, 11, 10.5, stroke=0, fill=1)
+            self.canv.setFillColor(colors.white)
+            self.canv.setFont("Helvetica-Bold", 10.5 if self.n < 10 else 9)
+            self.canv.drawCentredString(11, 7.4, str(self.n))
+
+    base = getSampleStyleSheet()["BodyText"]
+    body = ParagraphStyle("body", parent=base, fontName="Helvetica", fontSize=10, leading=13, textColor=INK, alignment=TA_LEFT)
+    note = ParagraphStyle("note", parent=body, textColor=NAVY)
+    title_style = ParagraphStyle("title", parent=body, fontName="Helvetica-Bold", fontSize=24, leading=28, textColor=colors.white)
+    sub_style = ParagraphStyle("sub", parent=body, fontSize=11, leading=15, textColor=colors.HexColor("#cfe0ff"))
+    sect = ParagraphStyle("sect", parent=body, fontName="Helvetica-Bold", fontSize=14, leading=18, textColor=NAVY)
+    back = ParagraphStyle("back", parent=body, fontSize=8.5, leading=11, textColor=BLUE, alignment=2)
+    button = ParagraphStyle("button", parent=body, fontName="Helvetica-Bold", fontSize=10, leading=13, textColor=colors.white, alignment=TA_CENTER)
+
+    heads, seen = [], {}
+    for raw in markdown.splitlines():
+        if m := re.match(r"(#{2,3}) (.*)", raw.rstrip()):
+            slug = _slug(m.group(2))
+            seen[slug] = seen.get(slug, 0) + 1
+            heads.append((m.group(2), slug if seen[slug] == 1 else f"{slug}-{seen[slug]}"))
+    head_ids = iter(heads)
+    title_text = heads[0][0] if heads else "Quick start"
+
+    def label(text):
+        return re.sub(r"\s*\(.*?\)", "", text).split(":")[0].replace("Match your deck with AnKing", "AnKing match").replace("If it doesn't work", "Help").strip()
+
+    def banner(sub):
+        cells = [[Paragraph(_inline(title_text), title_style)]] + ([[Paragraph(_inline(sub), sub_style)]] if sub else [])
+        t = Table(cells, colWidths=[WIDTH])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), NAVY), ("LEFTPADDING", (0, 0), (-1, -1), 16), ("RIGHTPADDING", (0, 0), (-1, -1), 16),
+                               ("TOPPADDING", (0, 0), (0, 0), 16), ("BOTTOMPADDING", (0, -1), (-1, -1), 16), ("BOTTOMPADDING", (0, 0), (0, -2), 2),
+                               ("ROUNDEDCORNERS", [8, 8, 8, 8])]))
+        return t
+
+    def nav():
+        links = [Paragraph(f'<a href="#{slug}" color="white">{_inline(label(text))}</a>', button) for text, slug in heads[1:]]
+        cols = 3
+        rows = [links[i:i + cols] + [""] * (cols - len(links[i:i + cols])) for i in range(0, len(links), cols)]
+        t = Table(rows, colWidths=[WIDTH / cols] * cols, rowHeights=[26] * len(rows))
+        style = [("BACKGROUND", (0, 0), (-1, -1), colors.white), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]
+        for r, row in enumerate(rows):
+            for c, cell in enumerate(row):
+                if cell != "":
+                    style += [("BACKGROUND", (c, r), (c, r), BLUE), ("LINEABOVE", (c, r), (c, r), 3, colors.white), ("LINEBELOW", (c, r), (c, r), 3, colors.white),
+                              ("LINEBEFORE", (c, r), (c, r), 3, colors.white), ("LINEAFTER", (c, r), (c, r), 3, colors.white), ("ROUNDEDCORNERS", [6, 6, 6, 6])]
+        t.setStyle(TableStyle(style))
+        return t
+
+    def section(text, slug):
+        t = Table([[Paragraph(f'<a name="{slug}"/>' + _inline(text), sect), Paragraph(f'<a href="#{head_ids_first}" color="#1a56db">Back to top</a>', back)]],
+                  colWidths=[WIDTH - 80, 80])
+        t.setStyle(TableStyle([("LINEBEFORE", (0, 0), (0, 0), 5, BLUE), ("BACKGROUND", (0, 0), (-1, -1), PALE), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                               ("LEFTPADDING", (0, 0), (0, 0), 12), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        t.outline = (slug, text, 0)
+        return t
+
+    def steps(items, ordered, first):
+        rows = []
+        for i, text in enumerate(items):
+            mark = Badge(first + i) if ordered else Paragraph('<font color="#1a56db" size="14">&bull;</font>', body)
+            rows.append([mark, Paragraph(_inline(text), body)])
+        t = Table(rows, colWidths=[30, WIDTH - 30])
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+                               ("LEFTPADDING", (0, 0), (0, -1), 4), ("RIGHTPADDING", (0, 0), (0, -1), 4), ("LINEBELOW", (0, 0), (-1, -2), 0.4, colors.HexColor("#e5e7eb"))]))
+        return t
+
+    def callout(text):
+        t = Table([[Paragraph(_inline(text), note)]], colWidths=[WIDTH])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fff7e0")), ("LINEBEFORE", (0, 0), (0, 0), 4, colors.HexColor("#f59e0b")),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        return t
+
+    head_ids_first = heads[0][1] if heads else "top"
+    story, pending, items, ordered, first, before_first = [], [], [], False, 1, True
+
+    def flush():
+        nonlocal items
+        if items:
+            story.append(steps(items, ordered, first))
+            story.append(Spacer(1, 2))
+        items = []
+
+    for raw in markdown.splitlines():
+        line = raw.rstrip()
+        stripped = line.strip()
+        if m := re.match(r"(#{2,3}) (.*)", line):
+            flush()
+            text, slug = next(head_ids)
+            if before_first:
+                before_first = False
+                story.append(('<banner>', None))
+                story.append(('<anchor>', slug))
+            else:
+                story.append(Spacer(1, 7))
+                story.append(section(text, slug))
+                story.append(Spacer(1, 3))
+        elif item := re.match(r"(\d+\.|-) (.*)", line):
+            if items and ordered != item.group(1).endswith("."):
+                flush()
+            if not items:
+                ordered = item.group(1).endswith(".")
+                first = int(item.group(1)[:-1]) if ordered else 1
+            items.append(item.group(2))
+        elif stripped and items and raw.startswith(" "):
+            items[-1] += " " + stripped
+        elif stripped:
+            flush()
+            story.append(callout(stripped) if not before_first else ('<intro>', stripped))
+        else:
+            flush()
+    flush()
+    # the title banner holds the first paragraph as its subtitle; the section buttons follow it
+    out, intro = [], [s[1] for s in story if isinstance(s, tuple) and s[0] == '<intro>']
+    for s in story:
+        if isinstance(s, tuple):
+            if s[0] == '<banner>':
+                b = banner(" ".join(intro[:1]))
+                b.outline = None
+                out += [Paragraph(f'<a name="{head_ids_first}"/>', body), b, Spacer(1, 8), nav(), Spacer(1, 6)]
+        else:
+            out.append(s)
+    # keep each section's bar with its steps (a section moves to the next page whole rather than splitting)
+    from reportlab.platypus import KeepTogether
+    grouped, group = [], None
+    for f in out:
+        if getattr(f, "outline", None):
+            if group:
+                grouped.append(KeepTogether(group))
+            group = [f]
+        elif group is not None:
+            group.append(f)
+        else:
+            grouped.append(f)
+    if group:
+        grouped.append(KeepTogether(group))
+    out = grouped
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(GREY)
+        canvas.drawString(0.8 * inch, 0.5 * inch, title_text)
+        canvas.drawRightString(letter[0] - 0.8 * inch, 0.5 * inch, f"Page {doc.page}")
+        canvas.restoreState()
+
+    Doc(path, pagesize=letter, leftMargin=0.8 * inch, rightMargin=0.8 * inch, topMargin=0.45 * inch, bottomMargin=0.7 * inch,
+        title=title_text, author="AI Assistant Connector").build(out, onFirstPage=footer, onLaterPages=footer)
+
+
 def changelog_section(version: str) -> str:
     text = read("CHANGELOG.md")
     match = re.search(rf"^## {re.escape(version)}\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
@@ -777,7 +955,7 @@ def main() -> None:
         render_pdf(instructions_markdown(version), pdf)
         paths.append(pdf)
         quick = os.path.join(DIST, QS_PDF_NAME)
-        render_pdf(quick_start_markdown(version), quick)
+        render_styled_pdf(quick_start_markdown(version), quick)
         paths.append(quick)
     for path in paths:
         print(path)
