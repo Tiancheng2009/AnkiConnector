@@ -1,4 +1,4 @@
-# Every Sunday at 13:23 New York time (America/New_York), and on demand from the Actions tab, merges the
+# Every Sunday at 03:23 New York time (America/New_York), and on demand from the Actions tab, merges the
 # claude/weird-workflows-daily branch (where the daily "Weird workflow fixes" run pushes its fixes) into main.
 #
 # Only that exact branch is merged, plus claude/happy-darwin: the daily run's fallback branch, which it pushes to
@@ -12,14 +12,14 @@
 # only if at least one branch merged, and never force-pushed. Branches are never deleted. The run summary lists every
 # branch and what happened to it, and the run fails if any branch was skipped, so GitHub sends a notification.
 #
-# GitHub schedules are UTC only: 13:23 New York is 17:23 UTC in daylight saving time (EDT) and 18:23 UTC in standard
-# time (EST). Both are scheduled; the "when" job lets only the one that is 13:23 in New York that day go ahead.
+# GitHub schedules are UTC only: 03:23 New York is 07:23 UTC in daylight saving time (EDT) and 08:23 UTC in standard
+# time (EST). Both are scheduled; the "when" job lets only the one that is 03:23 in New York that day go ahead.
 name: Weekly merge
 
 on:
   schedule:
-    - cron: "23 17 * * 0"  # 13:23 EDT, Sunday
-    - cron: "23 18 * * 0"  # 13:23 EST, Sunday
+    - cron: "23 7 * * 0"  # 03:23 EDT, Sunday
+    - cron: "23 8 * * 0"  # 03:23 EST, Sunday
   workflow_dispatch:
 
 permissions:
@@ -60,8 +60,8 @@ jobs:
         run: |
           offset=$(TZ=America/New_York date +%z)   # -0400 in EDT, -0500 in EST
           case "$SCHEDULE|$offset" in
-            "|"*|"23 17 * * 0|-0400"|"23 18 * * 0|-0500") run=true ;;
-            *) run=false; echo "Not 13:23 in New York today (UTC offset $offset); the other schedule runs instead." ;;
+            "|"*|"23 7 * * 0|-0400"|"23 8 * * 0|-0500") run=true ;;
+            *) run=false; echo "Not 03:23 in New York today (UTC offset $offset); the other schedule runs instead." ;;
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 

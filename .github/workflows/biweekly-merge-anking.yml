@@ -1,4 +1,4 @@
-# Every other Sunday at 15:37 New York time (America/New_York), and on demand from the Actions tab, merges the
+# Every other Sunday at 04:37 New York time (America/New_York), and on demand from the Actions tab, merges the
 # matchAnKingDeck branch (the "Find matching AnKing cards" feature) into main. The feature is developed on its own
 # branch so that a change that breaks something stays there instead of reaching main.
 #
@@ -18,14 +18,14 @@
 #
 # It shares the "weekly-merge" concurrency group with weekly-merge.yml, so the two never push main at the same time.
 #
-# GitHub schedules are UTC only: 15:37 New York is 19:37 UTC in daylight saving time (EDT) and 20:37 UTC in standard
-# time (EST). Both are scheduled; the "when" job lets only the one that is 15:37 in New York that day go ahead.
+# GitHub schedules are UTC only: 04:37 New York is 08:37 UTC in daylight saving time (EDT) and 09:37 UTC in standard
+# time (EST). Both are scheduled; the "when" job lets only the one that is 04:37 in New York that day go ahead.
 name: Biweekly merge (matchAnKingDeck)
 
 on:
   schedule:
-    - cron: "37 19 * * 0"  # 15:37 EDT, Sunday
-    - cron: "37 20 * * 0"  # 15:37 EST, Sunday
+    - cron: "37 8 * * 0"  # 04:37 EDT, Sunday
+    - cron: "37 9 * * 0"  # 04:37 EST, Sunday
   workflow_dispatch:
 
 permissions:
@@ -71,7 +71,7 @@ jobs:
           offset=$(TZ=America/New_York date +%z)   # -0400 in EDT, -0500 in EST
           case "$SCHEDULE|$offset" in
             "|"*) run=true; echo "Started by hand: going ahead." ;;
-            "37 19 * * 0|-0400"|"37 20 * * 0|-0500")
+            "37 8 * * 0|-0400"|"37 9 * * 0|-0500")
               today=$(TZ=America/New_York date +%F)
               weeks=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$FIRST_SUNDAY" +%s)) / 604800 ))
               if [ "$weeks" -ge 0 ] && [ $((weeks % 2)) -eq 0 ]; then
@@ -79,7 +79,7 @@ jobs:
               else
                 run=false; echo "Off week ($today is week $weeks after $FIRST_SUNDAY); the merge runs next Sunday."
               fi ;;
-            *) run=false; echo "Not 15:37 in New York today (UTC offset $offset); the other schedule runs instead." ;;
+            *) run=false; echo "Not 04:37 in New York today (UTC offset $offset); the other schedule runs instead." ;;
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 

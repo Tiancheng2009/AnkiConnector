@@ -1,7 +1,7 @@
-# Every other Sunday at 16:07 New York time (America/New_York), and on demand from the Actions tab, merges the
+# Every other Sunday at 05:37 New York time (America/New_York), and on demand from the Actions tab, merges the
 # AISideBar branch (the AI sidebar and its Explain button) into main. The feature is developed on its own branch
 # so that a change that breaks something stays there instead of reaching main. Same Sundays as the AnKing finder's
-# merge (biweekly-merge-anking.yml), half an hour later.
+# merge (biweekly-merge-anking.yml), an hour later (so the two never wait on each other in the shared "weekly-merge" queue).
 #
 # "Every other week": GitHub cron has no fortnightly schedule, so this is scheduled every Sunday and the "when" job
 # only lets it go ahead on even weeks counted from Sunday 2026-11-15 (the first run). A run started by hand from the
@@ -19,14 +19,14 @@
 #
 # It shares the "weekly-merge" concurrency group with weekly-merge.yml, so the two never push main at the same time.
 #
-# GitHub schedules are UTC only: 16:07 New York is 20:07 UTC in daylight saving time (EDT) and 21:07 UTC in standard
-# time (EST). Both are scheduled; the "when" job lets only the one that is 16:07 in New York that day go ahead.
+# GitHub schedules are UTC only: 05:37 New York is 09:37 UTC in daylight saving time (EDT) and 10:37 UTC in standard
+# time (EST). Both are scheduled; the "when" job lets only the one that is 05:37 in New York that day go ahead.
 name: Biweekly merge (AISideBar)
 
 on:
   schedule:
-    - cron: "7 20 * * 0"  # 16:07 EDT, Sunday
-    - cron: "7 21 * * 0"  # 16:07 EST, Sunday
+    - cron: "37 9 * * 0"  # 05:37 EDT, Sunday
+    - cron: "37 10 * * 0"  # 05:37 EST, Sunday
   workflow_dispatch:
 
 permissions:
@@ -72,7 +72,7 @@ jobs:
           offset=$(TZ=America/New_York date +%z)   # -0400 in EDT, -0500 in EST
           case "$SCHEDULE|$offset" in
             "|"*) run=true; echo "Started by hand: going ahead." ;;
-            "7 20 * * 0|-0400"|"7 21 * * 0|-0500")
+            "37 9 * * 0|-0400"|"37 10 * * 0|-0500")
               today=$(TZ=America/New_York date +%F)
               weeks=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$FIRST_SUNDAY" +%s)) / 604800 ))
               if [ "$weeks" -ge 0 ] && [ $((weeks % 2)) -eq 0 ]; then
@@ -80,7 +80,7 @@ jobs:
               else
                 run=false; echo "Off week ($today is week $weeks after $FIRST_SUNDAY); the merge runs next Sunday."
               fi ;;
-            *) run=false; echo "Not 16:07 in New York today (UTC offset $offset); the other schedule runs instead." ;;
+            *) run=false; echo "Not 05:37 in New York today (UTC offset $offset); the other schedule runs instead." ;;
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
