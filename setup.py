@@ -317,7 +317,7 @@ def show_connect_window() -> None:
     exact.setStyleSheet("text-align: left; padding: 2px 0")
     exact_text = QLabel("<b>Claude:</b> if no sign-in page opens, click Connect next to Anki in Settings &gt; "
                         "Connectors. Works on the website, desktop and phone apps.<br><br>"
-                        "<b>ChatGPT:</b> needs a paid plan. Don't see Create? Turn on Developer mode under Settings "
+                        "<b>ChatGPT:</b> don't see Create? Turn on Developer mode under Settings "
                         "&gt; Apps &gt; Advanced settings. In some versions Apps is called Connectors.<br><br>"
                         "Menus look different? Look for \"connector\" or \"custom MCP server\".")
     exact_text.setWordWrap(True)

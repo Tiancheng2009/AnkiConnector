@@ -94,6 +94,9 @@ check("the screenshot driver gives the anking-4-move picture a pick rectangle",
 check("the screenshot driver uses made-up sample cards only",
       "SAMPLE = [" in open(os.path.join(ROOT, "scripts", "screenshot_driver", "__init__.py"), encoding="utf-8").read())
 check("the add-on wasn't left built in dist/", had_dist or not os.path.exists(os.path.join(ROOT, "dist")))
+setup_src = open(os.path.join(ROOT, "setup.py"), encoding="utf-8").read()
+for name, text in (("README", readme), ("release text", notes), ("Connect to AI window", setup_src)):
+    check(f"{name}: doesn't say ChatGPT needs a paid plan (it doesn't)", "paid ChatGPT" not in text and "needs a paid plan" not in text)
 check("nothing was written into the repository's docs/ by the test",
       not subprocess.run(["git", "status", "--porcelain", "docs"], capture_output=True, text=True, cwd=ROOT).stdout)
 

@@ -112,7 +112,7 @@ Done! In a Claude chat, try "Quiz me on 5 cards from my Biology deck". If Claude
 
 #### Part 4 for ChatGPT: add Anki to ChatGPT
 
-This needs a paid ChatGPT plan. Open ChatGPT. Then:
+Open ChatGPT. Then:
 
 1. Click your name, in the bottom left corner.
 2. Click **Settings**.
