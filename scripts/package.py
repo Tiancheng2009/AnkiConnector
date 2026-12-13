@@ -371,7 +371,8 @@ Nothing has changed yet: finding matches only looks at your cards. If you like t
 
 6. Nothing is selected at the start. Click each AnKing card you want to move: it turns green. (Purple means that
    AnKing card matches several of your cards, so it turns purple on all their rows.) Click it again to unselect it.
-   Then click **Move to subdeck** at the bottom.
+   Cramming a deck? Click **Cram picks** instead: it selects the single surest AnKing match for each of your cards,
+   and you can still click matches to change it. Then click **Move to subdeck** at the bottom.
 
 ![Click the AnKing matches you want to move (they turn green), then click Move to subdeck](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-4-move.png)
 
