@@ -405,15 +405,15 @@ Good to know:
 
 QUICK_START = """## AIConnector quick start, version {version}
 
-About 5 minutes. For every step with pictures, open the full guide on the same release page.
+About 5 minutes. Every step with pictures is in the full guide on the same release page.
 
-You need Anki 26.9 or newer. Pick Claude or ChatGPT (one is enough).
+You need Anki 26.9 or newer, and either Claude or ChatGPT.
 
 ### Install the add-on (2 minutes)
 
-1. Download **ai_assistant_connector.ankiaddon**. It is under **Assets** on the release page.
-2. In Anki, go to **Tools > Add-ons**. Click **Install from file...** and pick the file.
-3. Close Anki fully and open it again. A new **AIConnector** menu appears.
+1. Download **ai_assistant_connector.ankiaddon** from **Assets** on the release page.
+2. In Anki, go to **Tools > Add-ons** and click **Install from file...**. Pick the file.
+3. Close Anki and open it again.
 4. Go to **AIConnector > Connect to AI...**.
 5. Tick **Let my ChatGPT and Claude chats use Anki**.
 6. Click **Copy** next to your address.
@@ -423,45 +423,40 @@ You need Anki 26.9 or newer. Pick Claude or ChatGPT (one is enough).
 1. In Claude, go to **Customize > Connectors**.
 2. Click **+ Add**, then **Add custom connector**.
 3. Paste your address and click **Continue**.
-4. Name it `Anki`. Choose **OAuth** if asked. Click **Add**.
-5. In Anki, click **Allow**. (No answer in 2 minutes means Deny.)
+4. Name it `Anki` and click **Add**.
+5. In Anki, click **Allow**.
 6. In a chat, click **+ > Connectors** and turn on **Anki**.
-7. Try: "Quiz me on 5 cards from my Biology deck."
 
 ### Connect ChatGPT (1 minute)
 
-1. In ChatGPT, go to **Settings > Apps**. Some versions say **Connectors**.
-2. Click **Create**. If you don't see it, turn on **Developer mode** and look again.
-3. Name: `Anki`. URL: paste your address. Authentication: **OAuth**.
-4. Click **Create**.
-5. In Anki, click **Allow**.
-6. In each chat, open the tools menu (often a **+**) and turn on **Anki**.
+1. In ChatGPT, go to **Settings > Apps** and click **Create**.
+2. Name it `Anki` and paste your address as the URL.
+3. Choose **OAuth** and click **Create**.
+4. In Anki, click **Allow**.
+5. In a chat, turn on **Anki** from the tools menu.
 
 ### Match your deck with AnKing (optional, 2 minutes)
 
-Use this with the **AnKing Step 1** deck. It finds the AnKing cards that cover the same facts as your own deck.
+1. Go to **AIConnector > Find matching AnKing cards...**.
+2. Choose your deck and click **Find matches**.
+3. Click the AnKing cards you want, or click **Cram picks**.
+4. Click **Move to subdeck**, then **Yes**.
 
-1. Go to **AIConnector > Find matching AnKing cards...**. You need internet.
-2. Next to **Your deck**, choose your deck. Click **Find matches**.
-3. Click the AnKing cards you want. They turn green. Or click **Cram picks** to choose the best match for each card.
-4. Click **Move to subdeck**. Read the message. Click **Yes**.
-
-Changed your mind? Press **Edit > Undo** right away. Later, use **AIConnector > Revert last AnKing subdeck move...**.
+Changed your mind? Press **Edit > Undo**.
 
 ### Study faster: more features
 
-- **Ask your AI.** Use plain words: "Quiz me on today's cards." "Fix the typos in tomorrow's cards." "Suspend the cards I got wrong this week." Each change is one **Edit > Undo** step. Anki always asks before deleting.
-- **Explain button.** It needs no setup and no API key. While reviewing, click **Explain** next to **Edit**, or press **Ctrl+Shift+K**. ChatGPT, Claude or Gemini opens beside the card and explains it in 3 main points. Choose the AI in **Tools > AI sidebar**. Sign in the first time.
-- **Study only what your lectures cover.** Go to **AIConnector > Filter AnKing subdeck by lectures...**. Pick a subdeck and click **Add PDFs...** to add your slides. Click **Check scope**, then **Suspend ticked**.
-- **Review hands-free.** Tick **AIConnector > Head gestures**. Nod or turn your head to show the answer and rate cards.
-- **Deck shortcuts.** Hover over a deck. Buttons copy its name, or suspend or unsuspend the whole deck.
+- **Ask your AI.** For example: "Quiz me on today's cards."
+- **Explain button.** While reviewing, click **Explain** (or press **Ctrl+Shift+K**) to get the card explained in a side panel. Choose ChatGPT, Claude or Gemini in **Tools > AI sidebar**.
+- **Only what your lectures cover.** Go to **AIConnector > Filter AnKing subdeck by lectures...**. Add your slides and click **Check scope**.
+- **Hands-free review.** Tick **AIConnector > Head gestures**, then nod or turn your head.
+- **Deck shortcuts.** Hover over a deck for buttons to copy its name or suspend it.
 
 ### If it doesn't work
 
-- **Keep Anki open** while you chat. Your chats can only reach Anki while it is open.
-- Go to **AIConnector > Connection Status**. It checks everything and tells you what to fix.
-- To ask for help, click **Copy report** and send what it copies. It has no passwords.
-- Menu names differ? Look for "connector", "app" or "custom MCP server".
+- Keep Anki open while you chat.
+- Go to **AIConnector > Connection Status**. It tells you what to fix.
+- No **Create** button in ChatGPT? Turn on **Developer mode** in its settings.
 """
 
 
