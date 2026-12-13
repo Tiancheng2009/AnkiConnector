@@ -12,7 +12,7 @@ Once the add-on is installed (Parts 1 and 2 below), you have:
 | --- | --- | --- |
 | **Chat with your cards** | **AIConnector > Connect to AI...** | ChatGPT and Claude read and change your cards. Needs Parts 3 and 4 below. |
 | [**AI sidebar: Explain**](#ai-sidebar-explain) | **Explain** button while reviewing | Asks ChatGPT, Claude or Gemini about the card you're on, in a panel beside it. No API key. |
-| [**Match your deck with AnKing**](#match-your-deck-with-anking-optional) | **AIConnector > Find matching AnKing cards...** | Finds the AnKing Step 1 cards that cover your own deck's facts and moves them into a subdeck. |
+| [**Match your deck with AnKing**](#match-your-deck-with-anking) | **AIConnector > Find matching AnKing cards...** | Finds the AnKing Step 1 cards that cover your own deck's facts and moves them into a subdeck. |
 | [**Filter an AnKing subdeck by your lectures**](#filter-an-anking-subdeck-by-your-lectures) | **AIConnector > Filter AnKing subdeck by lectures...** | Finds the cards in an AnKing subdeck that your lecture PDFs don't cover. |
 | [**Head gestures**](#head-gestures) | **AIConnector > Head gestures** | Answer cards by nodding or turning your head in front of the camera. |
 | [**Deck list buttons**](#deck-list-buttons) | Hover over a deck in the deck list | Copy the deck's name, or suspend or unsuspend all its cards, in one click. |
@@ -172,7 +172,7 @@ in it.
   "connector", "app" or "custom MCP server" (all mean the same thing here).
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
 
-## Match your deck with AnKing (optional)
+## Match your deck with AnKing
 
 This is for medical students who use the **AnKing Step 1** deck. If you have a deck of your own (for example cards
 from a lecture), this finds the AnKing cards that cover the same facts. It takes about 2 minutes. You need the AnKing
@@ -239,7 +239,7 @@ More about it, for the curious: [How AnKing matching works](#how-anking-matching
 ## How AnKing matching works
 
 This is the detail behind **AIConnector > Find matching AnKing cards...** (the steps are in
-[Match your deck with AnKing](#match-your-deck-with-anking-optional) above). It compares one of your own decks with
+[Match your deck with AnKing](#match-your-deck-with-anking) above). It compares one of your own decks with
 **AnKing Step 1 v12**.
 
 **Which decks.** You pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as

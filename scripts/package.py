@@ -338,7 +338,7 @@ in it.
 
 You can ignore the "Source code" downloads; GitHub adds them to every release.
 
-## Match your deck with AnKing (optional)
+## Match your deck with AnKing
 
 This is for medical students who use the **AnKing Step 1** deck. If you have a deck of your own (for example cards
 from a lecture), this finds the AnKing cards that cover the same facts. It takes about 2 minutes. You need the AnKing
@@ -435,7 +435,7 @@ You need Anki 26.9 or newer, and either Claude or ChatGPT. [wifi] means you need
 4. In Anki, click **Allow**.
 5. In a chat, turn on **Anki** from the tools menu.
 
-### Match your deck with AnKing (optional, 2 minutes) [wifi]
+### Match your deck with AnKing (2 minutes) [wifi]
 
 1. Go to **AIConnector > Find matching AnKing cards...**.
 2. Choose your deck and click **Find matches**.
