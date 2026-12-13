@@ -1,13 +1,13 @@
-# Publishes a GitHub Release with the .ankiaddon, .mcpb and an instructions PDF whenever a new version lands on main.
+# Publishes a GitHub Release with the .ankiaddon, .mcpb and two instructions PDFs (quick start and full guide) whenever a new version lands on main.
 #
 #   python scripts/package.py --set-version 0.2.0
 #   git commit -am "Version 0.2.0"
 #   git push origin main
 #
 # The workflow reads the version from the files, and if there is no release for it yet, runs the tests, builds
-# the files (add-on, extension, instructions PDF) and creates the vX.Y.Z tag and release, with notes from CHANGELOG.md. Pushing a vX.Y.Z tag
+# the files (add-on, extension, the two instructions PDFs) and creates the vX.Y.Z tag and release, with notes from CHANGELOG.md. Pushing a vX.Y.Z tag
 # yourself works too (it must match the files). Nothing is published if a test fails. Editing CHANGELOG.md
-# refreshes the notes of the current version's release.
+# refreshes the notes (and the two instructions PDFs) of the current version's release.
 #
 # A new version is only published once its downloadable instructions were updated for it: the
 # release-instructions-updater agent writes the version to .claude/release-instructions-version, and
@@ -68,11 +68,16 @@ jobs:
         if: steps.version.outputs.new == 'true'
         run: python3 scripts/check_release_instructions.py
 
-      - name: Refresh the notes of the existing release
+      # Fixing the instructions after a release (CHANGELOG.md or this file changed on main) refreshes its notes and its two
+      # instructions PDFs (the add-on files are never touched). The notes' pictures are pinned to this commit, which has the
+      # fixed pictures; the PDFs are rebuilt from the same files.
+      - name: Refresh the notes and instructions PDFs of the existing release
         if: steps.version.outputs.new == 'false'
         run: |
-          python3 scripts/package.py --release-notes notes.md
+          pip install reportlab
+          python3 scripts/package.py --release-notes notes.md --pdf --pictures-ref "$GITHUB_SHA"
           gh release edit "${{ steps.version.outputs.tag }}" --notes-file notes.md
+          gh release upload "${{ steps.version.outputs.tag }}" dist/*.pdf --clobber
 
       - uses: actions/setup-python@v6
         if: steps.version.outputs.new == 'true'
@@ -120,7 +125,7 @@ jobs:
           python tests/test_remote.py
           python tests/test_release_pdf.py
 
-      - name: Build .ankiaddon, .mcpb and the instructions PDF
+      - name: Build .ankiaddon, .mcpb and the two instructions PDFs
         if: steps.version.outputs.new == 'true'
         run: |
           pip install reportlab
@@ -135,5 +140,5 @@ jobs:
           fi
           prerelease=""
           case "$tag" in v0.*) prerelease="--prerelease" ;; esac
-          gh release create "$tag" dist/ai_assistant_connector.ankiaddon dist/anki-plus.mcpb dist/AI-Assistant-Connector-instructions.pdf \
+          gh release create "$tag" dist/ai_assistant_connector.ankiaddon dist/anki-plus.mcpb dist/AI-Assistant-Connector-instructions.pdf dist/AI-Assistant-Connector-quick-start.pdf \
             --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md $prerelease

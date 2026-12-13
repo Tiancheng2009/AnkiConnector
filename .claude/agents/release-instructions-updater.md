@@ -1,6 +1,6 @@
 ---
 name: release-instructions-updater
-description: Keeps the downloadable install instructions up to date whenever the add-on's version changes, written for someone who isn't good with computers, with a screenshot (red box, arrow, numbered label) for every step, and with its own part on matching your deck with the AnKing deck. Use it every time the version is bumped (`python scripts/package.py --set-version X.Y.Z`, or any change to `human_version` in manifest.json), and before a new version is pushed toward main. It retakes the pictures in docs/install/ (scripts/make_install_screenshots.py), rewrites the "Download" and "Match your deck with AnKing" text on the GitHub release (RELEASE_NOTES in scripts/package.py), the README's Install and "Match your deck with AnKing" sections and the .mcpb's README (EXT_README) so they match what the new version actually does, and makes sure CHANGELOG.md has a section for that version. It does nothing else.
+description: Keeps the downloadable install instructions up to date whenever the add-on's version changes, in two versions (a short, skimmable quick start for busy med students, and the full step-by-step guide with a screenshot for every step), both as PDFs with a clickable contents list, written for someone who isn't good with computers, and with their own part on matching your deck with the AnKing deck. Use it every time the version is bumped (`python scripts/package.py --set-version X.Y.Z`, or any change to `human_version` in manifest.json), and before a new version is pushed toward main. It retakes the pictures in docs/install/ (scripts/make_install_screenshots.py), rewrites the "Download" and "Match your deck with AnKing" text on the GitHub release (RELEASE_NOTES in scripts/package.py), the quick start (QUICK_START in scripts/package.py), the README's Install and "Match your deck with AnKing" sections and the .mcpb's README (EXT_README) so they match what the new version actually does, and makes sure CHANGELOG.md has a section for that version. It does nothing else.
 tools: Bash, Read, Edit, Write, Glob, Grep
 model: inherit
 ---
@@ -37,11 +37,18 @@ Every release on GitHub (built by `.github/workflows/release.yml` from `scripts/
    `("at", x, y)`, puts its label there), and which window or menu it opens in
    `scripts/screenshot_driver/__init__.py`.
 
-5. **The instructions PDF** – `AI-Assistant-Connector-instructions.pdf`, attached to every release. It is built
-   by `python scripts/package.py --pdf` (`render_pdf` in `scripts/package.py`) from everything in `RELEASE_NOTES`
-   before "What's new", with the pictures taken from `docs/install/`. Nothing to edit by hand: change the release text
-   and the PDF follows. Keep to the Markdown the PDF understands (headings, lists, bold, `code`, `<details>`,
-   the picture lines) and avoid symbols outside Latin-1 (`tests/test_release_pdf.py` checks this).
+5. **Two instructions PDFs**, both attached to every release and both with a clickable contents list at the top
+   (every title links to its section) and bookmarks in the PDF viewer's side pane. They are built by
+   `python scripts/package.py --pdf` (`render_pdf` in `scripts/package.py`); nothing in them is edited by hand:
+   - `AI-Assistant-Connector-quick-start.pdf` – **the short version for busy med students**: `QUICK_START` in
+     `scripts/package.py`. Two pages at most, no pictures, one line per action: install (4 steps), connect Claude,
+     connect ChatGPT, match your deck with AnKing, "If it doesn't work", "Is it safe?". It is the same steps and the
+     same button names as the full guide, only shorter, and it points to the full guide.
+   - `AI-Assistant-Connector-instructions.pdf` – **the full, descriptive version**: everything in `RELEASE_NOTES`
+     before "What's new", with the pictures taken from `docs/install/`.
+   Keep to the Markdown the PDF builder understands (headings, lists, bold, `code`, `<details>`, the picture lines)
+   and avoid symbols outside Latin-1 (`tests/test_release_pdf.py` checks this, and that every contents link lands on
+   its heading, the quick start is two pages or fewer, and the full guide doesn't mention the PDF itself).
 
 The version itself lives in the files listed in `VERSION_SPOTS` in `scripts/package.py` (manifest.json, server.py,
 build.py, bridge.sh, bridge.ps1).
@@ -69,6 +76,14 @@ build.py, bridge.sh, bridge.ps1).
    changelog. For the AnKing part check the menu item names (`Find matching AnKing cards...`, `Revert last AnKing
    subdeck move...`), the window's buttons and wording, and the question Move to subdeck asks (`move_text` in
    `anking_finder.py`): what it moves, suspends and un-suspends, and that the default answer is No.
+   Claims about **Claude's or ChatGPT's own screens and plans** (menu paths, button names, which plans can add a
+   custom connector) can go stale: check them against the official help pages (Claude: support.claude.com, "Get
+   started with custom connectors using remote MCP"; ChatGPT: help.openai.com, developer mode and MCP apps) at
+   every release. State a plan requirement only if an official page says so (right now: Claude custom connectors are
+   on every plan, free accounts get one; ChatGPT needs no paid plan, the maintainer confirmed). Where a path can't be
+   confirmed, word it generally ("look for **Apps** or **Connectors**") rather than naming a menu that may be wrong.
+   State the minimum Anki version only from what was tested (`anki==`/`aqt==` in `.github/workflows/daily-tests.yml`;
+   older versions failed the add-on's own safety checks).
 
 4. **Retake the pictures.**
    - Install what the script needs if it's missing: `pip install anki==26.9.3 aqt==26.9.3 pillow numpy` (the Anki
@@ -115,9 +130,20 @@ build.py, bridge.sh, bridge.ps1).
    `{version}` and `{changes}` placeholders and the `## What's new in {version}` heading, and escape any other
    literal `{`/`}` as `{{`/`}}`.
 
+5b. **Rewrite the quick start (`QUICK_START`) in step with the full text.** Same steps, same button names, same
+   numbers (minutes, Anki version) as the Download section, but short: one line per action, no pictures, no
+   explanations of what an add-on is, two pages at most when built. Keep its headings (`### Install the add-on`,
+   `### Connect Claude`, `### Connect ChatGPT`, `### Match your deck with AnKing`, `### If it doesn't work`,
+   `### Is it safe?`) so the contents list stays the same from release to release. Keep `{version}` as it is and don't
+   put other `{`/`}` in it. It is for people who skim: lead with the action, put the time it takes in the heading.
+
 6. **Check your work.**
    - `python scripts/package.py --expect <ver> --release-notes "$TMPDIR/notes.md"` must succeed; read the
      generated notes once, top to bottom, as a beginner would, following the pictures.
+   - Build both PDFs (`pip install reportlab pypdf` then `python scripts/package.py --pdf`), open the pages of each
+     (render them with `pypdfium2` or `pymupdf` and look at the images): the contents list is at the top, every
+     entry is a link, the quick start fits on two pages, nothing is cut off. `python tests/test_release_pdf.py`
+     checks that every contents link lands on its heading; report it plainly if you could not run it.
    - Every picture the text links to exists in `docs/install/`, and every picture in `docs/install/` is used.
    - Compare the two install texts:
      `diff <(sed -n '/^## Install/,/^## /p' README.md) <(sed -n '/^## Download/,/^## Match your deck/p' "$TMPDIR/notes.md")`

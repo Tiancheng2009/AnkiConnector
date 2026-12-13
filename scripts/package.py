@@ -4,7 +4,7 @@
     python scripts/package.py --expect 0.2.0     # also fail unless every file says version 0.2.0
     python scripts/package.py --set-version 0.2.0  # bump the version everywhere, then build
     python scripts/package.py --release-notes notes.md  # also write the GitHub release text
-    python scripts/package.py --pdf              # also build the instructions PDF (needs: pip install reportlab)
+    python scripts/package.py --pdf              # also build the two instructions PDFs: quick start and full (needs: pip install reportlab)
 
 GitHub Actions runs this for every pushed version tag (.github/workflows/release.yml). build.py does the same
 job from inside Anki; keep the manifest text in both in step.
@@ -185,7 +185,7 @@ RELEASE_NOTES = """\
 
 Lets **ChatGPT** and **Claude** chats use your Anki cards.
 
-It takes about 5 minutes. You need Anki on a computer (Windows, Mac or Linux) and a Claude or ChatGPT account.
+It takes about 5 minutes. You need Anki 26.9 or newer on a computer (Windows, Mac or Linux) and a Claude or ChatGPT account.
 
 ### Part 1: Download the add-on
 
@@ -238,25 +238,24 @@ Now follow the part for the chat you use: **Claude** or **ChatGPT**. You don't n
 
 Open Claude: the website (claude.ai), the desktop app or the phone app. Then:
 
-1. Click your name, in the bottom left corner.
-2. Click **Settings**.
-3. Click **Connectors**.
-4. Click **Add custom connector**. A small form with two boxes opens.
+1. Click **Customize**, then click **Connectors**.
+2. Click **+ Add**, then click **Add custom connector**.
 
-![In Claude, click your name, then Settings, then Connectors, then Add custom connector](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/claude-1-settings.png)
+![In Claude, click Customize, then Connectors, then + Add, then Add custom connector](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/claude-1-settings.png)
 
 Fill in the form:
 
-1. In the first box (**Name**), type `Anki`.
-2. Click the second box (the **URL**, which means web address). Paste your address: press **Ctrl+V** on Windows, or
-   **⌘V** on a Mac.
-3. Click **Add**.
+1. Click the box for the server **URL** (URL means web address). Paste your address: press **Ctrl+V** on Windows, or
+   **⌘V** on a Mac. Click **Continue**.
+2. Check the name Claude fills in. `Anki` is a good name.
+3. If it asks for a sign-in method, choose **OAuth** and leave the other options as they are.
+4. Click **Add**.
 
-![Type Anki as the name, paste your address as the URL, then click Add](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/claude-2-add.png)
+![Paste your address as the URL, click Continue, check the name Anki, then click Add](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/claude-2-add.png)
 
 Let Claude in:
 
-1. Claude opens a new page and waits. If no page opens, click **Connect** next to **Anki** in **Settings >
+1. Claude opens a new page and waits. If no page opens, click **Connect** next to **Anki** in **Customize >
    Connectors**.
 2. Go back to Anki. A box asks if Claude may use your Anki. Click **Allow**. (No answer within 2 minutes counts as
    **Deny**. Then just click **Connect** in Claude again.)
@@ -264,27 +263,26 @@ Let Claude in:
 ![In Anki, the box says Claude is asking to use your Anki; click Allow](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/6-allow-claude.png)
 
 Done! In a Claude chat, try "Quiz me on 5 cards from my Biology deck". If Claude doesn't use Anki in a chat, click
-**+** in that chat and turn on **Anki**.
+**+** in that chat, click **Connectors**, and turn on **Anki**.
 
 <details>
 <summary>More about Claude</summary>
 
 - Using the Claude desktop app and want it to work without the internet? Skip Part 3 and Part 4: download
   **anki-plus.mcpb** from the same release page and double-click it.
+- Free Claude accounts can add one custom connector.
 - Work or school account? Your admin may have to allow custom connectors first.
 </details>
 
 ### Part 4 for ChatGPT: add Anki to ChatGPT
 
-This needs a paid ChatGPT plan. Open ChatGPT. Then:
+Open ChatGPT. Then:
 
-1. Click your name, in the bottom left corner.
-2. Click **Settings**.
-3. Click **Apps**. (In some versions it's called **Connectors**.)
-4. Click **Create**. No **Create** button? In **Settings > Apps**, open **Advanced settings**, turn on
-   **Developer mode**, and look again.
+1. Open **Settings**, then look for **Apps**. (In some versions it's called **Connectors**.)
+2. Click **Create**. No **Create** button? Look for **Developer mode** in the same area (often under **Advanced
+   settings**), turn it on, and look again.
 
-![In ChatGPT, click your name, then Settings, then Apps, then Create](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/chatgpt-1-settings.png)
+![In ChatGPT, open Settings, then Apps, then click Create](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/chatgpt-1-settings.png)
 
 Fill in the form:
 
@@ -306,10 +304,10 @@ Let ChatGPT in:
 
 Turn Anki on in your chat (do this in each new chat where you want Anki):
 
-1. Click **+**, next to where you type.
+1. Open the tools menu next to where you type (often a **+**).
 2. Turn on **Anki**.
 
-![In a ChatGPT chat, click +, then turn on Anki](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/chatgpt-3-chat.png)
+![In a ChatGPT chat, open the tools menu, then turn on Anki](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/chatgpt-3-chat.png)
 
 Done! Try "Quiz me on 5 cards from my Biology deck".
 
@@ -422,15 +420,76 @@ Good to know:
 """
 
 
+QUICK_START = """## AIConnector quick start, version {version}
+
+Short version for busy people: about 5 minutes. Want every step with pictures? Open the full guide, the other file on the same release page.
+
+### Install the add-on (2 minutes)
+
+1. On the release page, under **Assets**, click **ai_assistant_connector.ankiaddon** to download it.
+2. In Anki, click **Tools**, then **Add-ons**, then **Install from file...**, and pick the file you downloaded.
+3. Close Anki completely, then open it again. A new menu called **AIConnector** appears at the top.
+4. Click **AIConnector**, then **Connect to AI...**. Tick **Let my ChatGPT and Claude chats use Anki**, then click **Copy** next to your address.
+
+You need Anki 26.9 or newer. Use Claude or ChatGPT, not both.
+
+### Connect Claude (1 minute)
+
+1. In Claude, click **Customize**, then **Connectors**, then **+ Add**, then **Add custom connector**.
+2. Paste your address, click **Continue**, check the name (`Anki` is good), choose **OAuth** if it asks, then click **Add**.
+3. Back in Anki, click **Allow** (no answer in 2 minutes counts as Deny).
+4. In a chat, click **+**, then **Connectors**, and turn on **Anki**. Try "Quiz me on 5 cards from my Biology deck".
+
+### Connect ChatGPT (1 minute)
+
+1. In ChatGPT, open **Settings**, then **Apps** (some versions say **Connectors**), then click **Create**. No **Create**? Turn on **Developer mode** in the same area and look again.
+2. Name `Anki`. URL: paste your address. Authentication: **OAuth**. Click **Create**.
+3. Back in Anki, click **Allow**.
+4. In each chat where you want Anki, open the tools menu next to where you type (often a **+**) and turn on **Anki**.
+
+### Match your deck with AnKing (optional, 2 minutes)
+
+For the **AnKing Step 1** deck. It finds the AnKing cards that cover the same facts as your own deck.
+
+1. Click **AIConnector**, then **Find matching AnKing cards...** (it needs internet).
+2. Next to **Your deck**, choose your own deck, then click **Find matches**.
+3. Click the AnKing cards you want (they turn green), or click **Cram picks** to pick the surest match for each card.
+4. Click **Move to subdeck**, read what Anki says, then click **Yes**.
+
+Changed your mind? **Edit > Undo** right away, or **AIConnector > Revert last AnKing subdeck move...** later.
+
+### If it doesn't work
+
+- **Keep Anki open** while you chat. Your chats can only reach Anki while it is open.
+- Click **AIConnector**, then **Connection Status**. It checks everything and tells you what to do. To ask for help, click **Copy report** and send what it copies. It has no passwords in it.
+- Menus renamed? Look for the words "connector", "app" or "custom MCP server".
+
+### Is it safe?
+
+- Off until you turn it on, and it only works while Anki is open.
+- You approve every app in Anki, and deleting cards or changing note types needs your OK each time.
+- Every change is one step in **Edit > Undo**, and Anki backs up before big changes.
+- Cards the assistant reads go to OpenAI or Anthropic so it can answer you, through a relay that doesn't keep them.
+"""
+
+
 PDF_NAME = "AI-Assistant-Connector-instructions.pdf"
-PDF_LINE = f"Prefer paper or a second screen? Download **{PDF_NAME}**: these same instructions as a PDF.\n"
+QS_PDF_NAME = "AI-Assistant-Connector-quick-start.pdf"
+PDF_LINE = (f"Short on time? Download **{QS_PDF_NAME}** (2 pages). Prefer every step with pictures, on paper or a second screen? "
+            f"Download **{PDF_NAME}**. Both have a clickable contents list.\n")
 SOURCE_LINE = 'You can ignore the "Source code" downloads; GitHub adds them to every release.\n'
 PICTURE = re.compile(r"!\[([^\]]*)\]\(https://github\.com/[^/]+/[^/]+/raw/v[^/]+/(docs/install/[^)]+)\)")
 
 
-def release_notes(version: str, pdf: bool = False) -> str:
-    """The GitHub release text; with pdf=True it also points to the instructions PDF."""
+def release_notes(version: str, pdf: bool = False, ref: str | None = None) -> str:
+    """The GitHub release text; with pdf=True it also points to the two instructions PDFs.
+
+    The pictures are pinned to the version's tag, so a release always shows its own. When the notes of an existing release
+    are refreshed after the instructions were fixed, `ref` (a commit) pins them to the fixed pictures instead.
+    """
     text = RELEASE_NOTES.format(version=version, changes=changelog_section(version))
+    if ref:
+        text = text.replace(f"/raw/v{version}/docs/install/", f"/raw/{ref}/docs/install/")
     return text.replace(SOURCE_LINE, SOURCE_LINE + "\n" + PDF_LINE, 1) if pdf else text
 
 
@@ -438,6 +497,15 @@ def instructions_markdown(version: str) -> str:
     """The install / connect / safety part of the release notes (everything before "What's new"), as Markdown."""
     text = RELEASE_NOTES.split("## What's new")[0].format(version=version, changes="")
     return text.replace("## Download", f"## AI Assistant Connector {version}: instructions", 1).strip() + "\n"
+
+
+def quick_start_markdown(version: str) -> str:
+    """The short version for busy people: the same steps as the full instructions, with no pictures."""
+    return QUICK_START.format(version=version).strip() + "\n"
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
 
 
 def _inline(text: str) -> str:
@@ -460,11 +528,39 @@ def render_pdf(markdown: str, path: str) -> None:
     from reportlab.lib.utils import ImageReader
     from reportlab.platypus import Image, KeepTogether, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer
 
+    class Doc(SimpleDocTemplate):
+        """A document whose headings are also PDF bookmarks (the outline pane), next to the clickable contents list."""
+
+        def afterFlowable(self, flowable):
+            outline = getattr(flowable, "outline", None)
+            if outline:
+                key, text, level = outline
+                self.canv.bookmarkPage(key)
+                self.canv.addOutlineEntry(text, key, level, closed=False)
+
     base = getSampleStyleSheet()["BodyText"]
     body = ParagraphStyle("body", parent=base, fontSize=10.5, leading=15, alignment=TA_LEFT)
     h1 = ParagraphStyle("h1", parent=body, fontName="Helvetica-Bold", fontSize=20, leading=25, spaceAfter=10)
     h2 = ParagraphStyle("h2", parent=body, fontName="Helvetica-Bold", fontSize=14, leading=18, spaceBefore=14, spaceAfter=5)
     h3 = ParagraphStyle("h3", parent=body, fontName="Helvetica-Bold", fontSize=11.5, leading=15, spaceBefore=8, spaceAfter=3)
+
+    link = ParagraphStyle("link", parent=body, leftIndent=0, spaceAfter=2)
+
+    heads, seen = [], {}
+    for raw in markdown.splitlines():
+        if m := re.match(r"(#{1,3}) (.*)", raw.rstrip()):
+            slug = _slug(m.group(2))
+            seen[slug] = seen.get(slug, 0) + 1
+            heads.append((len(m.group(1)), m.group(2), slug if seen[slug] == 1 else f"{slug}-{seen[slug]}"))
+    head_ids = iter(heads)
+
+    def contents() -> list:
+        """The clickable contents list: every heading after the title, each linking to its place in the document."""
+        out = [Paragraph("Contents (click a title to jump to it)", h3)]
+        for level, text, slug in heads[1:]:
+            style = ParagraphStyle(f"toc{level}", parent=link, leftIndent=0 if level <= 2 else 16)
+            out.append(Paragraph(f'<a href="#{slug}" color="#1a56db">{_inline(text)}</a>', style))
+        return out + [Spacer(1, 6)]
 
     story: list = []
     items: list[str] = []
@@ -497,7 +593,12 @@ def render_pdf(markdown: str, path: str) -> None:
             story.append(Paragraph(_inline(summary.group(1)), h3))
         elif heading := re.match(r"(#{1,3}) (.*)", line):
             flush()
-            story.append(Paragraph(_inline(heading.group(2)), {1: h1, 2: h2, 3: h3}[len(heading.group(1))]))
+            level, text, slug = next(head_ids)
+            para = Paragraph(f'<a name="{slug}"/>' + _inline(text), {1: h1, 2: h2, 3: h3}[len(heading.group(1))])
+            para.outline = (slug, text, 0 if level <= 2 else 1)
+            story.append(para)
+            if len(story) == 1 and len(heads) > 2:
+                story.extend(contents())
         elif item := re.match(r"(\d+\.|-) (.*)", line):
             if items and ordered != item.group(1).endswith("."):
                 flush()
@@ -513,8 +614,9 @@ def render_pdf(markdown: str, path: str) -> None:
         else:
             flush()
     flush()
-    SimpleDocTemplate(path, pagesize=letter, leftMargin=inch, rightMargin=inch, topMargin=0.9 * inch, bottomMargin=0.9 * inch,
-                      title="AI Assistant Connector: instructions", author="AI Assistant Connector").build(story)
+    title = heads[0][1] if heads else "AI Assistant Connector"
+    Doc(path, pagesize=letter, leftMargin=inch, rightMargin=inch, topMargin=0.9 * inch, bottomMargin=0.9 * inch,
+        title=title, author="AI Assistant Connector").build(story)
 
 
 def changelog_section(version: str) -> str:
@@ -560,7 +662,8 @@ def main() -> None:
     parser.add_argument("--expect", help="Fail unless every file has this version (e.g. from the git tag).")
     parser.add_argument("--set-version", help="Write this version into every file before building.")
     parser.add_argument("--release-notes", metavar="FILE", help="Also write the GitHub release text to FILE.")
-    parser.add_argument("--pdf", action="store_true", help=f"Also build dist/{PDF_NAME} (needs reportlab) and link it in the notes.")
+    parser.add_argument("--pictures-ref", metavar="COMMIT", help="Pin the release text's pictures to this commit instead of the version's tag (used when the notes of an existing release are refreshed).")
+    parser.add_argument("--pdf", action="store_true", help=f"Also build dist/{PDF_NAME} and dist/{QS_PDF_NAME} (needs reportlab) and link them in the notes.")
     args = parser.parse_args()
     if args.set_version:
         if not SEMVER.fullmatch(args.set_version):
@@ -569,12 +672,15 @@ def main() -> None:
     version = check_version(args.expect.lstrip("v") if args.expect else None)
     if args.release_notes:
         with open(args.release_notes, "w", encoding="utf-8") as f:
-            f.write(release_notes(version, args.pdf))
+            f.write(release_notes(version, args.pdf, args.pictures_ref))
     paths = build(version)
     if args.pdf:
         pdf = os.path.join(DIST, PDF_NAME)
         render_pdf(instructions_markdown(version), pdf)
         paths.append(pdf)
+        quick = os.path.join(DIST, QS_PDF_NAME)
+        render_pdf(quick_start_markdown(version), quick)
+        paths.append(quick)
     for path in paths:
         print(path)
 
