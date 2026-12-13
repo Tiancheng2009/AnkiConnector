@@ -400,9 +400,6 @@ Good to know:
 - Only the cards in the deck you pick (paused or un-paused) and the AnKing cards you selected (moved) change. If you
   had paused some of your own cards on purpose and none of their matches ends up in the subdeck, they are un-paused.
 
-## What's new in {version}
-
-{changes}
 """
 
 
@@ -474,7 +471,7 @@ def release_notes(version: str, pdf: bool = False, ref: str | None = None) -> st
     The pictures are pinned to the version's tag, so a release always shows its own. When the notes of an existing release
     are refreshed after the instructions were fixed, `ref` (a commit) pins them to the fixed pictures instead.
     """
-    text = RELEASE_NOTES.format(version=version, changes=changelog_section(version))
+    text = RELEASE_NOTES.format(version=version)
     if ref:
         text = text.replace(f"/raw/v{version}/docs/install/", f"/raw/{ref}/docs/install/")
     return text.replace(SOURCE_LINE, SOURCE_LINE + "\n" + PDF_LINE, 1) if pdf else text
@@ -586,8 +583,8 @@ Buried cards are left alone. A small message says how many cards changed, and **
 
 
 def instructions_markdown(version: str) -> str:
-    """The install / connect / safety part of the release notes (everything before "What's new"), as Markdown."""
-    text = RELEASE_NOTES.split("## What's new")[0].format(version=version, changes="")
+    """The install / connect / safety part of the release notes (the whole release text), as Markdown."""
+    text = RELEASE_NOTES.format(version=version)
     text = text.replace("## Download", f"## AI Assistant Connector {version}: instructions", 1).strip()
     return text + "\n\n" + FEATURES.strip() + "\n"
 

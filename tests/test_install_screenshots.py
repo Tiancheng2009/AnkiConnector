@@ -44,7 +44,7 @@ for name in expected:
 
 print("== the instructions use the pictures")
 readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
-notes = package.RELEASE_NOTES.format(version="9.9.9", changes="x")
+notes = package.RELEASE_NOTES.format(version="9.9.9")
 for name in expected:
     check(f"README shows {name}", f"(docs/install/{name}.png)" in readme)
     check(f"the release text shows {name}, pinned to the version's tag",
@@ -61,7 +61,7 @@ def anking_part(text, stop):
 
 
 mine = anking_part(readme, "More about it, for the curious").replace("docs/install/", "<PIC>/")
-theirs = anking_part(notes, "## What's new").replace("https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/", "<PIC>/")
+theirs = notes.split("## Match your deck with AnKing (optional)", 1)[1].replace("https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/", "<PIC>/")
 check("the README and the release text have the same AnKing steps, word for word", mine.strip() == theirs.strip())
 check("every AnKing picture the script makes is in those steps",
       all(f"<PIC>/{n}.png" in mine for n in expected if n.startswith("anking-")))

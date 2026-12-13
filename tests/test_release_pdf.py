@@ -24,6 +24,7 @@ check("instructions have the Claude and ChatGPT steps", "for Claude:" in md and 
 check("instructions leave out the safety section", "Is it safe" not in md)
 check("instructions carry the version in the title", md.startswith("## AI Assistant Connector 9.9.9: instructions"))
 check("instructions have the AnKing steps", "Match your deck with AnKing" in md and "Revert last AnKing subdeck move" in md)
+check("the release text has no What's new or safety section", "What's new" not in package.release_notes("9.9.9") and "Is it safe" not in package.release_notes("9.9.9"))
 check("instructions leave out what's new", "What's new" not in md and "{changes}" not in md)
 check("instructions don't mention the PDF itself", "instructions PDF" not in md and "this PDF" not in md and "AI-Assistant-Connector-" not in md)
 
