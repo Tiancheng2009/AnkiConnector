@@ -407,7 +407,7 @@ QUICK_START = """## AIConnector quick start, version {version}
 
 About 5 minutes. Every step with pictures is in the full guide on the same release page.
 
-You need Anki 26.9 or newer, and either Claude or ChatGPT.
+You need Anki 26.9 or newer, and either Claude or ChatGPT. [wifi] means you need internet.
 
 ### Install the add-on (2 minutes)
 
@@ -435,7 +435,7 @@ You need Anki 26.9 or newer, and either Claude or ChatGPT.
 4. In Anki, click **Allow**.
 5. In a chat, turn on **Anki** from the tools menu.
 
-### Match your deck with AnKing (optional, 2 minutes)
+### Match your deck with AnKing (optional, 2 minutes) [wifi]
 
 1. Go to **AIConnector > Find matching AnKing cards...**.
 2. Choose your deck and click **Find matches**.
@@ -446,9 +446,9 @@ Changed your mind? Press **Edit > Undo**.
 
 ### Study faster: more features
 
-- **Ask your AI.** For example: "Quiz me on today's cards."
-- **Explain button.** While reviewing, click **Explain** (or press **Ctrl+Shift+K**) to get the card explained in a side panel. Choose ChatGPT, Claude or Gemini in **Tools > AI sidebar**.
-- **Only what your lectures cover.** Go to **AIConnector > Filter AnKing subdeck by lectures...**. Add your slides and click **Check scope**.
+- **Ask your AI** [wifi]. For example: "Quiz me on today's cards."
+- **Explain button** [wifi]. While reviewing, click **Explain** (or press **Ctrl+Shift+K**) to get the card explained in a side panel. Choose ChatGPT, Claude or Gemini in **Tools > AI sidebar**.
+- **Only what your lectures cover** [wifi]. Go to **AIConnector > Filter AnKing subdeck by lectures...**. Add your slides and click **Check scope**.
 - **Hands-free review.** Tick **AIConnector > Head gestures**, then nod or turn your head.
 - **Deck shortcuts.** Hover over a deck for buttons to copy its name or suspend it.
 
@@ -725,6 +725,27 @@ def render_styled_pdf(markdown: str, path: str) -> None:
     NAVY, BLUE, PALE, INK, GREY = (colors.HexColor(c) for c in ("#0f2a5f", "#1a56db", "#eaf1ff", "#1f2937", "#6b7280"))
     WIDTH = letter[0] - 1.6 * inch
 
+    def wifi_icon() -> str:
+        """A small wifi symbol (PNG in a temp folder) that stands in for "needs internet"."""
+        import tempfile
+        from PIL import Image, ImageDraw
+        size = 96
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        blue = (26, 86, 219, 255)
+        cx, cy = size // 2, int(size * 0.80)
+        for r in (62, 42, 22):
+            draw.arc([cx - r, cy - r, cx + r, cy + r], 225, 315, fill=blue, width=9)
+        draw.ellipse([cx - 7, cy - 7, cx + 7, cy + 7], fill=blue)
+        path = os.path.join(tempfile.mkdtemp(), "wifi.png")
+        img.save(path)
+        return path
+
+    WIFI = wifi_icon()
+
+    def inline(text: str) -> str:
+        return _inline(text).replace("[wifi]", f'<img src="{WIFI}" width="11" height="11" valign="-1"/>')
+
     class Doc(SimpleDocTemplate):
         def afterFlowable(self, flowable):
             outline = getattr(flowable, "outline", None)
@@ -765,10 +786,10 @@ def render_styled_pdf(markdown: str, path: str) -> None:
     title_text = heads[0][0] if heads else "Quick start"
 
     def label(text):
-        return re.sub(r"\s*\(.*?\)", "", text).split(":")[0].replace("Match your deck with AnKing", "AnKing match").replace("If it doesn't work", "Help").strip()
+        return re.sub(r"\s*\(.*?\)", "", text.replace("[wifi]", "")).split(":")[0].replace("Match your deck with AnKing", "AnKing match").replace("If it doesn't work", "Help").strip()
 
     def banner(sub):
-        cells = [[Paragraph(_inline(title_text), title_style)]] + ([[Paragraph(_inline(sub), sub_style)]] if sub else [])
+        cells = [[Paragraph(inline(title_text), title_style)]] + ([[Paragraph(inline(sub), sub_style)]] if sub else [])
         t = Table(cells, colWidths=[WIDTH])
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), NAVY), ("LEFTPADDING", (0, 0), (-1, -1), 16), ("RIGHTPADDING", (0, 0), (-1, -1), 16),
                                ("TOPPADDING", (0, 0), (0, 0), 16), ("BOTTOMPADDING", (0, -1), (-1, -1), 16), ("BOTTOMPADDING", (0, 0), (0, -2), 2),
@@ -776,7 +797,7 @@ def render_styled_pdf(markdown: str, path: str) -> None:
         return t
 
     def nav():
-        links = [Paragraph(f'<a href="#{slug}" color="white">{_inline(label(text))}</a>', button) for text, slug in heads[1:]]
+        links = [Paragraph(f'<a href="#{slug}" color="white">{inline(label(text))}</a>', button) for text, slug in heads[1:]]
         cols = 3
         rows = [links[i:i + cols] + [""] * (cols - len(links[i:i + cols])) for i in range(0, len(links), cols)]
         t = Table(rows, colWidths=[WIDTH / cols] * cols, rowHeights=[26] * len(rows))
@@ -790,25 +811,25 @@ def render_styled_pdf(markdown: str, path: str) -> None:
         return t
 
     def section(text, slug):
-        t = Table([[Paragraph(f'<a name="{slug}"/>' + _inline(text), sect), Paragraph(f'<a href="#{head_ids_first}" color="#1a56db">Back to top</a>', back)]],
+        t = Table([[Paragraph(f'<a name="{slug}"/>' + inline(text), sect), Paragraph(f'<a href="#{head_ids_first}" color="#1a56db">Back to top</a>', back)]],
                   colWidths=[WIDTH - 80, 80])
         t.setStyle(TableStyle([("LINEBEFORE", (0, 0), (0, 0), 5, BLUE), ("BACKGROUND", (0, 0), (-1, -1), PALE), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                                ("LEFTPADDING", (0, 0), (0, 0), 12), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
-        t.outline = (slug, text, 0)
+        t.outline = (slug, text.replace("[wifi]", "").strip(), 0)
         return t
 
     def steps(items, ordered, first):
         rows = []
         for i, text in enumerate(items):
             mark = Badge(first + i) if ordered else Paragraph('<font color="#1a56db" size="14">&bull;</font>', body)
-            rows.append([mark, Paragraph(_inline(text), body)])
+            rows.append([mark, Paragraph(inline(text), body)])
         t = Table(rows, colWidths=[30, WIDTH - 30])
         t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
                                ("LEFTPADDING", (0, 0), (0, -1), 4), ("RIGHTPADDING", (0, 0), (0, -1), 4), ("LINEBELOW", (0, 0), (-1, -2), 0.4, colors.HexColor("#e5e7eb"))]))
         return t
 
     def callout(text):
-        t = Table([[Paragraph(_inline(text), note)]], colWidths=[WIDTH])
+        t = Table([[Paragraph(inline(text), note)]], colWidths=[WIDTH])
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fff7e0")), ("LINEBEFORE", (0, 0), (0, 0), 4, colors.HexColor("#f59e0b")),
                                ("LEFTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
         return t
