@@ -1371,6 +1371,24 @@ config["sidebar_projects"] = {}
 fresh_open("chatgpt")
 check("another AI doesn't get Claude's chat", _loads == [sidebar_sites.SITES["chatgpt"]["url"]], _loads)
 
+print("the panel's own address signal fires when a chat site changes the address in the page (what ChatGPT, Claude and Gemini do after the first message)")
+import http.server, threading
+class _Spa(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"<script>setTimeout(()=>history.pushState({}, '', '/chat/abc-123'),700)</script>"
+        self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+_srv = http.server.HTTPServer(("127.0.0.1", 0), _Spa)
+threading.Thread(target=_srv.serve_forever, daemon=True).start()
+_seen = []
+_spa_view = QWebEngineView()  # the sidebar's own page only allows the chat sites; Qt's signal is the same
+_spa_view.urlChanged.connect(lambda u: _seen.append(u.toString()))
+_spa_view.setUrl(QUrl(f"http://127.0.0.1:{_srv.server_port}/"))
+wait_until(lambda: any(u.endswith("/chat/abc-123") for u in _seen), 10)
+_srv.shutdown(); _spa_view.deleteLater()
+check("urlChanged fires for an in-page address change (history.pushState)",
+      any(u.endswith("/chat/abc-123") for u in _seen), _seen)
+
 print("the panel remembers the last chat it was in")
 dock.site_key = "claude"
 dock._url_changed(QUrl("https://claude.ai/chat/seen2?x=1"))
