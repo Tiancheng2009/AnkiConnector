@@ -1,8 +1,5 @@
-# Three times a week (Friday 12:23, Saturday 00:23 and Saturday 12:23 UTC; 06:23, 18:23 and 06:23 Chicago in winter) and on
-# demand from the Actions tab, merges the claude/weird-workflows-daily branch (where the daily "Weird workflow fixes" run
-# pushes its fixes) into main. The extra slots are a safety net, not extra merges: a run first checks whether a branch has
-# anything main lacks (the "when" job, one GitHub API call per branch) and ends there if not, so once a week's merge is done
-# the later slots finish in seconds, and one that was started late or dropped by GitHub is made up by the next.
+# Every Saturday at 06:23 UTC (00:23 Chicago, 01:23 New York in winter), and on demand from the Actions tab, merges the
+# claude/weird-workflows-daily branch (where the daily "Weird workflow fixes" run pushes its fixes) into main.
 #
 # Only that exact branch is merged, plus claude/happy-darwin: the daily run's fallback branch, which it pushes to
 # (built on top of claude/weird-workflows-daily) when a push to the daily branch is refused. Other
@@ -15,19 +12,17 @@
 # only if at least one branch merged, and never force-pushed. Branches are never deleted. The run summary lists every
 # branch and what happened to it, and the run fails if any branch was skipped, so GitHub sends a notification.
 #
-# Why Friday and Saturday: GitHub starts scheduled runs hours late (on this repo 6-17 hours, in a window that opens around
-# 11:00 Chicago time and recently drifted into the evening), and sometimes may not start one. A Sunday schedule could not be
-# done by Sunday morning; three slots from Friday midday give a total of about 40 hours before Sunday morning. The two
-# biweekly merges (biweekly-merge-anking.yml, then biweekly-merge-sidebar.yml) have no schedule: each starts the moment the
-# one before finishes (workflow_run), so only this workflow needs GitHub's scheduler, and the three never wait on each other
-# in the "weekly-merge" queue. UTC only, so there is no daylight-saving pair of schedules.
+# Why Saturday night: GitHub starts scheduled runs hours after their cron time (on this repo 6-17 hours, in a window
+# that opens around 11:00 Chicago time and recently drifted into the evening). Scheduling for Sunday could not be done
+# by Sunday morning; Saturday 00:23 Chicago time leaves the whole of Saturday for that lag. The two biweekly merges
+# (biweekly-merge-anking.yml, then biweekly-merge-sidebar.yml) are not scheduled at all: each starts the moment the
+# one before finishes (workflow_run), so only this one run has to be started by GitHub's scheduler, and the three can
+# never wait on each other in the "weekly-merge" queue. UTC only, so there is no daylight-saving pair of schedules.
 name: Weekly merge
 
 on:
   schedule:
-    - cron: "23 12 * * 5"  # Friday 12:23 UTC
-    - cron: "23 0 * * 6"   # Saturday 00:23 UTC (Friday evening in the US)
-    - cron: "23 12 * * 6"  # Saturday 12:23 UTC
+    - cron: "23 6 * * 6"  # Saturday 06:23 UTC = 00:23 CST / 01:23 CDT in Chicago
   workflow_dispatch:
 
 permissions:
@@ -56,42 +51,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/cleanup_lock.py wait --max-wait-minutes 330
 
-  # Anything to merge? Ends the run here (merge skipped, run green) when neither branch has a commit main lacks.
-  when:
-    needs: cleanup-lock
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    permissions:
-      contents: read
-    steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT" = workflow_dispatch ]; then echo "run=true" >> "$GITHUB_OUTPUT"; echo "Started by hand: going ahead."; exit 0; fi
-          run=false
-          # If GitHub's API can't be read at all, go ahead: a broken check must never skip a merge.
-          gh api "repos/$GITHUB_REPOSITORY" > /dev/null 2>&1 || { echo "GitHub API unreadable: going ahead."; run=true; }
-          for b in claude/weird-workflows-daily claude/happy-darwin; do
-            # ahead_by = commits on the branch that main lacks; a missing branch (404) or an unreadable answer counts as
-            # "something may be new" only if the API itself failed, so a broken check never skips a merge.
-            if out=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$b" --jq .ahead_by 2>/dev/null); then
-              echo "$b: $out commit(s) not on main"
-              [ "$out" != 0 ] && run=true
-            elif gh api "repos/$GITHUB_REPOSITORY/branches/$b" > /dev/null 2>&1; then
-              echo "$b: couldn't compare with main; going ahead"; run=true
-            else
-              echo "$b: no such branch"
-            fi
-          done
-          [ "$run" = false ] && echo "Nothing new to merge: done."
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-
   merge:
-    needs: when
-    if: needs.when.outputs.run == 'true'
+    needs: cleanup-lock
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

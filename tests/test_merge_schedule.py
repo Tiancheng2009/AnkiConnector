@@ -3,7 +3,7 @@
 GitHub starts scheduled runs hours late (6-17 h on this repo), so only the first merge is scheduled (Saturday 06:23 UTC,
 single UTC cron: no daylight-saving pair) and the other two start from it with workflow_run, in order, so one run is
 started by GitHub's scheduler and the three can never queue behind each other. Checks the schedule, the chain, and the
-every-other-week count for each Friday/Saturday of 2026-2030, including a run that starts days late. Run from the repo root."""
+every-other-week count for each Saturday of 2026-2030, including a run that starts a few days late. Run from the repo root."""
 import datetime as dt
 import os
 import re
@@ -29,21 +29,14 @@ def wf(f):
 
 weekly, anking, sidebar = wf("weekly-merge.yml"), wf("biweekly-merge-anking.yml"), wf("biweekly-merge-sidebar.yml")
 
-print("only the weekly merge is scheduled: three UTC slots from Friday midday, all done well before Sunday morning")
-crons = [tuple(int(x) for x in c) for c in re.findall(r'^\s*- cron: "(\d+) (\d+) \* \* (\d)"', weekly, re.M)]
-check("weekly-merge: three slots", len(crons) == 3, crons)
-slots = sorted((d * 24 + h) * 60 + m for m, h, d in crons)
-check("weekly-merge: only Friday (5) and Saturday (6) UTC", {d for _, _, d in crons} <= {5, 6}, crons)
-check("weekly-merge: the last slot is before Saturday 18:00 UTC (a late start must still end before Sunday morning)",
-      slots[-1] < (6 * 24 + 18) * 60, crons)
-check("weekly-merge: the slots are at least 6 hours apart (so a late one doesn't pile onto the next)",
-      all(b - a >= 360 for a, b in zip(slots, slots[1:])), crons)
-check("weekly-merge: odd minutes (not on the hour, when GitHub is busiest)", all(m % 5 != 0 for m, _, _ in crons), crons)
-check("weekly-merge: no daylight-saving offset logic", "America/New_York" not in weekly)
-check("weekly-merge: a 'when' job ends the run when neither branch has anything main lacks (compare ahead_by)",
-      "  when:" in weekly and "compare/main" in weekly and "ahead_by" in weekly and "needs.when.outputs.run == 'true'" in weekly)
-check("weekly-merge: an unreadable API goes ahead instead of skipping", "API unreadable: going ahead" in weekly)
-check("weekly-merge: a hand-started run always goes ahead", 'workflow_dispatch ]' in weekly)
+print("only the weekly merge is scheduled: one Saturday UTC cron, before Saturday's lag can push it past Sunday")
+crons = re.findall(r'^\s*- cron: "(\d+) (\d+) \* \* (\d)"', weekly, re.M)
+check("weekly-merge: exactly one cron", len(crons) == 1, crons)
+m, h, dow = (int(x) for x in crons[0])
+check("weekly-merge: Saturday (6) UTC, in the first half of the day", dow == 6 and h < 12, crons)
+check("weekly-merge: an odd minute (not on the hour, when GitHub is busiest)", m % 5 != 0, m)
+check("weekly-merge: no when/offset job left from the daylight-saving pair", "America/New_York" not in weekly and "  when:" not in weekly)
+check("weekly-merge: the merge waits only for the cleanup lock", "merge:\n    needs: cleanup-lock\n" in weekly)
 for name, text in (("anking", anking), ("sidebar", sidebar)):
     check(f"{name}: no schedule of its own (only the first merge uses GitHub's scheduler)", "schedule:" not in text and "cron:" not in text)
     check(f"{name}: can still be started by hand", "workflow_dispatch:" in text)
@@ -60,23 +53,22 @@ check("sidebar only goes on after a chained AnKing merge", '"workflow_run|workfl
 print("the every-other-week count (same in both, by UTC date)")
 for name, text in (("anking", anking), ("sidebar", sidebar)):
     first = re.search(r'FIRST_DAY: "(\d{4}-\d\d-\d\d)"', text)
-    check(f"{name}: FIRST_DAY is a Friday (a week is Friday to Thursday, so the Friday and Saturday slots agree)",
-          first and dt.date.fromisoformat(first.group(1)).weekday() == 4, first and first.group(1))
-    check(f"{name}: a branch with nothing new ends in the 'when' job", "compare/main" in text and "Nothing new on" in text)
+    check(f"{name}: FIRST_DAY is a Saturday", first and dt.date.fromisoformat(first.group(1)).weekday() == 5, first and first.group(1))
     check(f"{name}: the count uses the UTC date, in whole weeks", "date -u +%F" in text and "/ 604800" in text)
     first_day = dt.date.fromisoformat(first.group(1))
-    # every Friday, Saturday and Sunday run (and a run up to 6 days late) counts as the week of that Friday
+    # a Saturday's run, even started up to 6 days late, counts as the same week
     bad = []
-    fri = first_day
-    while fri.year < 2031:
-        n = (fri - first_day).days // 7
-        for off in (0, 1, 2, 3, 4, 5, 6):    # started on any day of that Friday-Thursday week
-            if ((fri + dt.timedelta(days=off)) - first_day).days // 7 != n:
-                bad.append((str(fri), off))
-        fri += dt.timedelta(days=7)
-    check(f"{name}: a run started on any day of the Friday-Thursday week counts as that week", not bad, bad[:3])
-    check(f"{name}: runs the week of Friday 2026-12-25 (Saturday slots 12-26, release 12-27) and not the week of 12-18",
-          ((dt.date(2026, 12, 25) - first_day).days // 7) % 2 == 0 and ((dt.date(2026, 12, 18) - first_day).days // 7) % 2 == 1)
+    sat = first_day
+    while sat.year < 2031:
+        n = (sat - first_day).days // 7
+        for late in range(0, 7):
+            weeks = ((sat + dt.timedelta(days=late)) - first_day).days // 7
+            if weeks != n:
+                bad.append((str(sat), late))
+        sat += dt.timedelta(days=7)
+    check(f"{name}: every Saturday to 2030: a run up to 6 days late counts as its own week", not bad, bad[:3])
+    check(f"{name}: runs on the week of Saturday 2026-12-26 (the release weekend 2026-12-27) and not on 2026-12-19",
+          ((dt.date(2026, 12, 26) - first_day).days // 7) % 2 == 0 and ((dt.date(2026, 12, 19) - first_day).days // 7) % 2 == 1)
 check("both count from the same day", re.search(r'FIRST_DAY: "([\d-]+)"', anking).group(1) == re.search(r'FIRST_DAY: "([\d-]+)"', sidebar).group(1))
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
