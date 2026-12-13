@@ -1,6 +1,6 @@
 ---
 name: playwright-compat-checker
-description: Checks that the Playwright version pinned in this repo's GitHub Actions workflows still works on the runners GitHub is actually using (ubuntu-latest image, Python version, Chromium install). Read-only. If anything is incompatible it ends with a HANDOFF line naming the workflow, and the caller must then run the workflow-fixer agent on it. Use when the daily "Playwright compatibility" workflow is red, before/after touching Playwright, after a runner image change, when a site-check or daily-tests run warns about Chromium, or whenever asked to "check Playwright compatibility".
+description: Checks that the Playwright version pinned in this repo's GitHub Actions workflows still works on the runners GitHub is actually using (ubuntu-latest image, Python version, Chromium install). Read-only. If anything is incompatible it ends with a HANDOFF line naming the workflow, and the caller must then run the workflow-fixer agent on it. Use when the weekly "Playwright compatibility" workflow is red, before/after touching Playwright, after a runner image change, when a site-check or daily-tests run warns about Chromium, or whenever asked to "check Playwright compatibility".
 tools: Bash, Read, Glob, Grep
 model: inherit
 ---
@@ -14,7 +14,7 @@ Repository facts:
   `gh api "repos/tiancheng2009/ankiconnector/actions/workflows/playwright-compat.yml/runs?per_page=5"`,
   `gh api repos/tiancheng2009/ankiconnector/actions/runs/<id>/jobs`, and a job's log with
   `gh api repos/tiancheng2009/ankiconnector/actions/jobs/<job id>/logs`.
-- The mechanical checks run every day on GitHub's own runner: the **Playwright compatibility** workflow
+- The mechanical checks run every Sunday on GitHub's own runner: the **Playwright compatibility** workflow
   (`.github/workflows/playwright-compat.yml`) runs `scripts/playwright_compat.py`, which checks that the pins agree,
   installs the pin with `--with-deps chromium` (no `|| echo`), starts Chromium and prints a `VERDICT:` or `HANDOFF:`
   line. **Start from its latest run**: its log and `playwright-compat.json` artifact already answer checks 1–3 for

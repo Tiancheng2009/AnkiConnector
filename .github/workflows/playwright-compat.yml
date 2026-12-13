@@ -1,4 +1,4 @@
-# Checks every day that the Playwright pinned in the workflows (playwright==X.Y.Z in daily-tests.yml,
+# Checks every Sunday that the Playwright pinned in the workflows (playwright==X.Y.Z in daily-tests.yml,
 # watch-sidebar-sites.yml, biweekly-merge-sidebar.yml) still installs and starts Chromium on the runner GitHub is using
 # now (scripts/playwright_compat.py). The other workflows carry on with only a warning when Playwright's Chromium won't
 # install, so without this a runner image change could break the AI sidebar site check and tests/test_site_check.py
@@ -7,20 +7,14 @@
 # When it's red: run the playwright-compat-checker agent (.claude/agents/), whose report ends with
 # `HANDOFF: workflow-fixer "<Workflow>" — <reason>`; then run workflow-fixer on that workflow (CLAUDE.md).
 #
-# Also runs on a push to any branch except main that changes a Playwright pin or this check, so a pin bump is tested
-# before it's merged. Read-only: changes nothing in the repo.
+# Runs weekly (Sunday) and on demand only, never on a push, so it never shows up as a skipped check on a branch.
+# Read-only: changes nothing in the repo.
 name: Playwright compatibility
 
 on:
   schedule:
-    - cron: "41 11 * * *"   # daily, 11:41 UTC
+    - cron: "41 11 * * 0"   # Sundays, 11:41 UTC
   workflow_dispatch:
-  push:
-    branches-ignore: ["main"]
-    paths: [".github/workflows/daily-tests.yml", ".github/workflows/watch-sidebar-sites.yml",
-            ".github/workflows/biweekly-merge-sidebar.yml", ".github/workflows/playwright-compat.yml",
-            "scripts/playwright_compat.py", "scripts/watch_sidebar_sites.py", "tests/test_site_check.py",
-            "tests/test_playwright_compat.py"]
 
 permissions:
   contents: read
@@ -30,29 +24,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Runs only when what this branch changed compared with main touches the paths above: a push that merges main in
-  # isn't a reason to re-test what main already had (scripts/changed_vs_main.py). Schedules, manual runs and pushes to
-  # main are unaffected.
-  changed:
-    needs: cleanup-lock
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      run: ${{ steps.changed.outputs.run }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: changed
-        run: |
-          git fetch -q origin main || true
-          # If the script itself fails, run: a skipped check is worse than an extra one.
-          out=$(python3 scripts/changed_vs_main.py ".github/workflows/playwright-compat.yml") || out=run=true
-          echo "$out" >> "$GITHUB_OUTPUT"
-
   # Waits while the monthly code cleanup (a scheduled Claude task) holds its lock, so nothing else runs alongside it.
   # Goes ahead after 330 min, or if the lock is stale or can't be read (scripts/cleanup_lock.py).
   cleanup-lock:
@@ -72,8 +43,7 @@ jobs:
         run: python3 scripts/cleanup_lock.py wait --max-wait-minutes 330
 
   check:
-    needs: [cleanup-lock, changed]
-    if: needs.changed.outputs.run == 'true'
+    needs: cleanup-lock
     # The same runner and Python as the workflows that install Playwright.
     runs-on: ubuntu-latest
     timeout-minutes: 20
