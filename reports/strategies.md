@@ -671,6 +671,26 @@ see the old world (old names found, new ones "not found"), never a stale Python-
 
 ### C42. Nothing selected means everything (new 2026-12-12) -> moved to Proven as S37 on its first try.
 
+### C43. Cross-tool census (new 2026-12-13)
+Ask the same fact through every tool that can answer it (`count`, `search_cards`/`search_notes` totals, `list_decks` totals, `list_tags` counts,
+`study_stats` card counts, `sql_query`, Anki's own `is:` searches) on a collection with awkward data (suspended, buried, learning, a filtered deck
+holding borrowed cards, a `Hall_*` deck, tags `x`, `x::y`, `x_y`, multi-card note types). Differences must be explained by a documented definition.
+- How to apply: one script, build the awkward collection, print every tool's number side by side.
+- Tried: 2026-12-13: Census (extra check after the 10 workflows) -> nothing (all totals agree; `list_decks` total_cards counts cards currently in that deck, so a deck whose cards a filtered deck borrowed shows fewer than `deck:` search: Anki's own; `study_stats` card_counts count suspended/buried cards under their type too: left).
+
+### 2026-12-13 log of the picks
+- C26+C39 The Bouncer's Torn Clipboard: nothing (45 torn batches in 9 asking tools, Deny and Allow: nothing changes; `delete_notes`/`update_note_type` with a None/list entry still raise raw TypeError/AttributeError: left, as S15).
+- S26+C18 The Schema Stamp Meets the Slammed Door: nothing (18 refused note type/field/template calls keep scm, undo and names).
+- S27+C16 Grep the Error Texts of a Family Tree: nothing new (12 wrong-typed values x 4 family decks x 30 calls: only the known raw TypeErrors for typed strings and Anki's own SQL error for `order` "x").
+- S7 The Promise on the Back of the List Tools: nothing (default limits 50/10/500/1000, 0 = all, review ratings and rating-0 manual entries match the descriptions).
+- S4 Telegrams in a Foreign Alphabet of Numbers: nothing (ids/limits/offsets as 5.0, " 5 ", "5" agree across 25 calls; "5.0" as text is a raw ValueError: left, as before).
+- C2 The Haunted Ward Round: nothing (learning, relearning, suspended, buried, borrowed cards through find_replace/change_note_type/remove template/delete_notes/delete_note_type: states kept, Check Database clean).
+- S1+S21 Rename Into the Twin, Peek, Rewind: nothing (16 reads after each rename keep undo and rows; undo returns every rename home).
+- S5 The Mile-Long Field and the Zero-Inch Ruler: nothing (2 MB field, 3000 tags, 100k-letter deck/tag names, 40000 ids work or are refused plainly; a 100k-letter search gives Anki's "pattern too complex": left).
+- S33 The Understudy Who Gets the Second Line: nothing (second-slot limit2/order2/templates/fields/deck options refused whole with undo kept; `update_deck_options` name "  " is stored: blank preset names, left as before).
+- S22+S23 Undo Turnstile at the Straße: nothing (every write with ß/sigma/İ/Kelvin/Å twins is one undo step).
+- `update_notes` accepts an empty first field (Anki's editor does too; `add_notes` refuses it): left. See C43.
+
 ### 2026-12-12 log of the picks
 - C5+S9 The Ångström Neighbourhood Watch: nothing (NFD/case/space twins of "Ångström" in suspend/flag/move/rename/remove_tags touch only its own cards; "Angstrom" untouched).
 - C37+S15 Dollar Signs in the Typesetter's Tray: found `find_replace` replacement null deleted every match and reported success (numbers/lists/bools gave a raw TypeError); now refused plainly, fix `a779109`. (`$1`, `${0}`, `\1`, `$$`, `$&` are stored literally in plain mode.)
@@ -800,6 +820,8 @@ see the old world (old names found, new ones "not found"), never a stale Python-
 
 - 2026-12-10: `store_media` "Café.txt" is stored as "café.txt" (Anki lower-cases media names), so `delete_media`/`get_media` of the
   capitalised name are "not found": use the returned name, as for `*`.
+
+- 2026-12-13: harness: `libegl1` is needed to import `aqt` for the dialog/AnKing/sidebar suites; when `apt-get` can't fetch it they fail on import, not on code. `answer_card` called in a loop on the same card needs a fresh queue top ("not at top of queue" is Anki's own).
 
 - 2026-12-11: `cards_move` deck given as a digit-only string of an id that doesn't exist (e.g. a note type id) creates a deck named after
   the number (a string is read as a name, as C20's preset note says; left, ambiguous). An echoed `get_deck_options` preset is refused while it
