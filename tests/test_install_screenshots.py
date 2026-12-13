@@ -61,7 +61,7 @@ def anking_part(text, stop):
 
 
 mine = anking_part(readme, "More about it, for the curious").replace("docs/install/", "<PIC>/")
-theirs = anking_part(notes, "## Is it safe?").replace("https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/", "<PIC>/")
+theirs = anking_part(notes, "## What's new").replace("https://github.com/Tiancheng2009/AnkiConnector/raw/v9.9.9/docs/install/", "<PIC>/")
 check("the README and the release text have the same AnKing steps, word for word", mine.strip() == theirs.strip())
 check("every AnKing picture the script makes is in those steps",
       all(f"<PIC>/{n}.png" in mine for n in expected if n.startswith("anking-")))

@@ -400,20 +400,6 @@ Good to know:
 - Only the cards in the deck you pick (paused or un-paused) and the AnKing cards you selected (moved) change. If you
   had paused some of your own cards on purpose and none of their matches ends up in the subdeck, they are un-paused.
 
-## Is it safe?
-
-- **Off until you turn it on,** and it only works while Anki is open.
-- **You approve every app in Anki.** Anki shows the app's real web address and warns you if it isn't ChatGPT or
-  Claude. Remove an app at any time.
-- **You approve deleting cards and changing note types.** Anki shows exactly what would happen and waits for you
-  to click **Allow**.
-- **You can undo its changes.** Each change is one step in **Edit > Undo**, and Anki backs up your cards before
-  big changes.
-- **Your study schedule is protected.** The assistant can read your FSRS settings but can't change them.
-- **Risky powers are off.** Running code and editing the database directly stay off unless you turn them on.
-- **What leaves your computer:** cards the assistant reads go to OpenAI or Anthropic so it can answer you, passing
-  through the AIConnector relay, which doesn't keep them.
-
 ## What's new in {version}
 
 {changes}
@@ -463,13 +449,6 @@ Changed your mind? **Edit > Undo** right away, or **AIConnector > Revert last An
 - **Keep Anki open** while you chat. Your chats can only reach Anki while it is open.
 - Click **AIConnector**, then **Connection Status**. It checks everything and tells you what to do. To ask for help, click **Copy report** and send what it copies. It has no passwords in it.
 - Menus renamed? Look for the words "connector", "app" or "custom MCP server".
-
-### Is it safe?
-
-- Off until you turn it on, and it only works while Anki is open.
-- You approve every app in Anki, and deleting cards or changing note types needs your OK each time.
-- Every change is one step in **Edit > Undo**, and Anki backs up before big changes.
-- Cards the assistant reads go to OpenAI or Anthropic so it can answer you, through a relay that doesn't keep them.
 """
 
 
