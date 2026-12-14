@@ -531,6 +531,7 @@ check("study_stats query \" \" (blank) is the whole collection, no raw SearchErr
 check("study_stats refuses negative days", lambda: call("study_stats", {"days": -3}), "days must be 1 or more")
 check("study_stats with a huge window (10**12 days) works, no raw TypeError", lambda: call("study_stats", {"days": 10**12})["reviews"] >= 0 or 1/0)
 check("review_history with a limit beyond 64 bits works, no raw DBError", lambda: isinstance(call("review_history", {"query": "deck:*", "limit": 2**63}), list) or 1/0)
+check("review_history with a limit below -64 bits works, no raw TypeError", lambda: isinstance(call("review_history", {"query": "deck:*", "limit": -2**64}), list) or 1/0)
 check("add_notes writes a number as text", lambda: col.get_note(call("add_notes", {"notes": [{"fields": {"Front": "num", "Back": 42}}]})["results"][0]["note_id"])["Back"] == "42" or 1/0)
 check("add_notes refuses a list field clearly", lambda: call("add_notes", {"notes": [{"fields": {"Front": "lst", "Back": ["a"]}}]})["results"][0]["error"].startswith("Field 'Back' must be text") or 1/0)
 check("update_notes writes a number as text", lambda: (call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": 7.5}}]}), col.get_note(e2.id)["Back"] == "7.5")[1] or 1/0)
