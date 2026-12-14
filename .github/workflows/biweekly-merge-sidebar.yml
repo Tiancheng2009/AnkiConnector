@@ -1,11 +1,16 @@
-# Every other Sunday at 16:07 New York time (America/New_York), and on demand from the Actions tab, merges the
+# Every other week (on demand too, from the Actions tab), starting as soon as the AnKing merge has finished, merges the
 # AISideBar branch (the AI sidebar and its Explain button) into main. The feature is developed on its own branch
-# so that a change that breaks something stays there instead of reaching main. Same Sundays as the AnKing finder's
-# merge (biweekly-merge-anking.yml), half an hour later.
+# so that a change that breaks something stays there instead of reaching main. Runs in the same weeks as the AnKing
+# finder's merge (biweekly-merge-anking.yml), right after it.
 #
-# "Every other week": GitHub cron has no fortnightly schedule, so this is scheduled every Sunday and the "when" job
-# only lets it go ahead on even weeks counted from Sunday 2026-11-15 (the first run). A run started by hand from the
-# Actions tab always goes ahead.
+# Chain: weekly-merge.yml (Fri 12:23, Sat 00:23 and Sat 12:23 UTC) -> biweekly-merge-anking.yml -> biweekly-merge-sidebar.yml. Only the
+# first is on GitHub's scheduler, which starts runs hours late; the others start the moment the one before finishes
+# (workflow_run, whether it merged, was skipped or failed), so all three are done long before Sunday morning. Every slot
+# starts the chain again; a run whose branch has nothing main lacks ends in its "when" job (one API call), so once the
+# week's merge is done the repeats finish in seconds.
+# "Every other week": the "when" job only lets a chained run go ahead on even weeks counted from Friday 2026-11-13
+# (a week is Friday to Thursday, by UTC date, so the Friday and Saturday slots and a run that starts days late count as one). A run started by hand from the Actions
+# tab always goes ahead, and does not start the next one in the chain.
 #
 # Safety, as in weekly-merge.yml:
 # - Every test suite (tests/test_*.py) runs on main first, then again after the merge. The merge is dropped if any
@@ -18,15 +23,13 @@
 # - The run fails if the merge was dropped, so GitHub sends a notification. The run summary says why.
 #
 # It shares the "weekly-merge" concurrency group with weekly-merge.yml, so the two never push main at the same time.
-#
-# GitHub schedules are UTC only: 16:07 New York is 20:07 UTC in daylight saving time (EDT) and 21:07 UTC in standard
-# time (EST). Both are scheduled; the "when" job lets only the one that is 16:07 in New York that day go ahead.
+
 name: Biweekly merge (AISideBar)
 
 on:
-  schedule:
-    - cron: "7 20 * * 0"  # 16:07 EDT, Sunday
-    - cron: "7 21 * * 0"  # 16:07 EST, Sunday
+  workflow_run:
+    workflows: ["Biweekly merge (matchAnKingDeck)"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +41,7 @@ concurrency:
 
 env:
   BRANCH: AISideBar
-  FIRST_SUNDAY: "2026-11-15"   # runs on this Sunday and every second Sunday after it
+  FIRST_DAY: "2026-11-13"   # a Friday: runs the week of Friday 2026-11-13 (Fri-Thu, UTC) and every second week after it
 
 jobs:
   # Waits while the monthly code cleanup (a scheduled Claude task) holds its lock, so nothing else runs alongside it.
@@ -67,20 +70,26 @@ jobs:
     steps:
       - id: check
         env:
-          SCHEDULE: ${{ github.event.schedule }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PREVIOUS: ${{ github.event.workflow_run.event }}   # how the run before it in the chain was started
         run: |
-          offset=$(TZ=America/New_York date +%z)   # -0400 in EDT, -0500 in EST
-          case "$SCHEDULE|$offset" in
-            "|"*) run=true; echo "Started by hand: going ahead." ;;
-            "7 20 * * 0|-0400"|"7 21 * * 0|-0500")
-              today=$(TZ=America/New_York date +%F)
-              weeks=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$FIRST_SUNDAY" +%s)) / 604800 ))
+          case "$EVENT|$PREVIOUS" in
+            "workflow_dispatch|"*) run=true; echo "Started by hand: going ahead." ;;
+            "workflow_run|workflow_run")
+              today=$(date -u +%F)
+              weeks=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$FIRST_DAY" +%s)) / 604800 ))
               if [ "$weeks" -ge 0 ] && [ $((weeks % 2)) -eq 0 ]; then
-                run=true
+                ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$BRANCH" --jq .ahead_by 2>/dev/null || echo unknown)
+                if [ "$ahead" = 0 ]; then
+                  run=false; echo "Nothing new on $BRANCH (main already has it): done."
+                else
+                  run=true; echo "$BRANCH: $ahead commit(s) not on main."
+                fi
               else
-                run=false; echo "Off week ($today is week $weeks after $FIRST_SUNDAY); the merge runs next Sunday."
+                run=false; echo "Off week ($today is week $weeks after $FIRST_DAY); the merge runs in two weeks."
               fi ;;
-            *) run=false; echo "Not 16:07 in New York today (UTC offset $offset); the other schedule runs instead." ;;
+            *) run=false; echo "Not part of the Saturday chain (the run before it was started by: $PREVIOUS)." ;;
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 

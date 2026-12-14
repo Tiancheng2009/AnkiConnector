@@ -447,7 +447,7 @@ Changed your mind? Press **Edit > Undo**.
 ### Study faster: more features
 
 - **Ask your AI** [wifi]. For example: "Quiz me on today's cards."
-- **Explain button** [wifi]. While reviewing, click **Explain** (or press **Ctrl+Shift+K**) to get the card explained in a side panel. Choose ChatGPT, Claude or Gemini in **Tools > AI sidebar**.
+- **Explain button** [wifi]. First, choose ChatGPT, Claude or Gemini in **Tools > AI sidebar**. Then sign in to it in the side panel. After that, click **Explain** while reviewing (or press **Ctrl+Shift+K**) to get the card explained.
 - **Only what your lectures cover** [wifi]. Go to **AIConnector > Filter AnKing subdeck by lectures...**. Add your slides and click **Check scope**.
 - **Hands-free review.** Tick **AIConnector > Head gestures**, then nod or turn your head.
 - **Deck shortcuts.** Hover over a deck for buttons to copy its name or suspend it.
@@ -533,8 +533,8 @@ Limits to know about: Anki has to be open, there is no way to use it without the
 Ask ChatGPT, Claude or Gemini about the card you are studying, without typing it out and without an API key.
 
 1. **Pick your AI** in **Tools > AI sidebar** (tick **Use Claude**, **Use Gemini** or **Use ChatGPT**) or in **AI sidebar settings...**.
-2. **While reviewing, click Explain** at the bottom of the screen next to **Edit**, or press **Ctrl+Shift+K**. You can also right-click and choose **Explain in AI sidebar**. The AI opens in a panel beside the card, the front of the card (text and pictures) is pasted into the chat, and it is sent.
-3. The first time, sign in to the AI inside the panel. It remembers you after that.
+2. **Sign in first.** Click the **AI** link in Anki's top toolbar to open the panel, then sign in to your AI inside it. You only do this once; it remembers you after that. Explain does not work until you are signed in.
+3. **While reviewing, click Explain** at the bottom of the screen next to **Edit**, or press **Ctrl+Shift+K**. You can also right-click and choose **Explain in AI sidebar**. The AI opens in a panel beside the card, the front of the card (text and pictures) is pasted into the chat, and it is sent.
 
 The panel is the AI's own chat page. Open or close it with the **AI** link in Anki's top toolbar, its **x**, or **Tools > AI sidebar > Show AI sidebar**. Tick **Open when I start reviewing** in the settings to have it open every time.
 
