@@ -173,6 +173,7 @@ the name each tool reports back and whether it found the same object Anki would.
   - 2026-11-29: Note Type Name Twins at the Delete Desk -> nothing ("GRÖSSE karte" finds/deletes "Größe Karte" like Anki; a trailing space is a clear "not found").
   - 2026-12-02: The Pen Pal With Bad Handwriting (with C26) -> nothing (twins plus a None/list/dict deck are refused whole).
   - 2026-12-04: Café Card Look-Alike Contest -> found `find_duplicates` field "GRÖSSE"/"grösse" for "Größe" crashed with a bare KeyError (Anki's search folds ß, its `find_dupes` uses lower()), fix `4eafb38`.
+  - 2026-12-14: The Twin Deck at the Zero Gate (with S5) -> nothing (NFD/case/space twins of Café, ΟΔΟΣ, Straße::Kid give the same due/options results at limits 0, -1, 1, 10**10).
 
 ### S10. One bad apple in a batch (was C7, new 2026-11-12)
 Give a batch or multi-part call one invalid item after valid ones (an unknown id, a missing template/field after a
@@ -229,6 +230,7 @@ counts the target once.
   - 2026-11-24: Preset by Its Badge Number -> found `set_deck_preset` with a preset id from `get_deck_options` (1 or " 1 ") created a new preset named "1", fix `a8ecb4f`.
   - 2026-11-26: Same Note, Four Spellings -> nothing (`find_replace`/`review_history` count a twin once; `get_cards` lists a card twice if given twice: read tool, left).
   - 2026-11-28: Same Card, Two Passports at Review Time -> nothing (`review_history` counts a card once for [id, id], [id, "id"] and query).
+  - 2026-12-14: The Same Tag, Two Spellings, Across a Reboot (with S25) -> nothing (NFC and NFD tag in one `update_notes` call is one tag, same after closing and reopening the collection).
 
 ### S13. Write back what you read (new 2026-11-14)
 Take a read tool's output and pass it, whole or with one value changed, to the matching write tool
@@ -242,6 +244,7 @@ echo with one bookkeeping key (id, mod, usn) pointing somewhere else.
   - 2026-11-18: Echo Chamber With Numbers -> nothing (note and card echoes accepted).
   - 2026-11-20: Note Type Photocopy Return -> found `update_note_type` refused `get_note_type`'s own `sort_field` (an index: "No field named 1") and ignored 0 while reporting success, fix `7d25b48`. Echo From the Filtered Room -> nothing.
   - 2026-11-30: Photocopy the Options Back Into the Drawer, Read the Card, Write the Card -> nothing (non-FSRS preset keys and `get_cards` due/ivl/reps/lapses write back unchanged as one undo step).
+  - 2026-12-14: The Photocopier With a Unit Separator (with C30) -> nothing (note type with U+001F/tab in field, template and note type names echoes through `get_note_type` -> `create_note_type`/`update_note_type`; Check Database clean).
 
 ### S14. Sibling tools, same name rule (was C10, new 2026-11-14)
 Give the same look-alike name (other case, stray space) to every tool that takes that kind of name (fields:
@@ -261,6 +264,7 @@ each must either find the same object or refuse clearly; none may silently act o
   - 2026-11-27: Straße and STRASSE at the Deck Desk -> with C24 found `list_decks` filter missed ß/SS and final-sigma twins Anki treats as one deck, see S23. (Field "STRASSE" for "Straße" is refused clearly by `add_notes`/`note_type_fields` rename: left.)
   - 2026-11-28: Wrong Key, Right Door, Refused Telegram, Honest Undo -> found the empty-list handling differs between sibling tools, see S24.
   - 2026-11-29: Template Name Choir -> nothing (template twins by case, spaces and NFD update/remove the one template; a rename onto a sibling's NFD twin is refused).
+  - 2026-12-14: The Tag Shelf and the Search Box Quarrel -> nothing (`a_b`, `a%b`, `A::B`, `a::b::c`: rename/remove/list/filter touch only their own tags; `tag:a_b` in a search matches `axb` as Anki's `_` wildcard).
 
 ### S15. Wrong-typed values inside free-form objects (new 2026-11-17)
 In the untyped note/update specs (`fields`, `tags`, `deck`) send a number, `None`, a list or a bool where text is expected, and check the tool either stores sensible text or refuses clearly (never a raw TypeError, never a half-written batch).
@@ -323,6 +327,7 @@ Give every numeric knob that is not an id or a limit (`seconds`, `days`, `start`
   - 2026-11-25: Stopwatch Archaeology -> nothing (negative/huge limits refused or ignored; `get_due_cards` limit -1 fails with Anki's "Value out of range": clear enough).
   - 2026-11-26: Giant Calendar Window, Reboot After the Edge of the Map, Rotten Item Roulette -> found `study_stats` days 10**12 / `review_history` limit 2**63 crashed with a raw SQLite integer error; now clamped (see C23). (`get_due_cards`/`cards_flag`/`cards_reposition` at 10**30 give Anki's bare "Value out of range": left.)
   - 2026-12-09: The Zero-Second Speed Reader -> found `answer_card` seconds 0 logged 10 s (`or 10` read 0 as missing; "0" logged 0 s), fix `4fb3f22`. (3600 is logged as 60 s: Anki caps at the preset's maximum answer time; left.)
+  - 2026-12-14: The Stopwatch That Asks Permission (with C39) -> nothing (13 denied calls with fractional/negative/huge knobs leave undo, mod times, note types, presets and scm as they were).
 
 ### S20. Python index semantics leaking out (was C17, new 2026-11-21, found on its first try)
 Find every integer argument that ends up as a Python slice bound or list position (`rows[:limit]`, `names[:limit]`,
@@ -391,6 +396,7 @@ See C29 below. Found: 2026-12-01: Negative Position Parade -> `cards_reposition`
 See C23 below. Found: 2026-12-04: The Thirty-One-Digit Shelf Label -> a deck or note type id beyond 64 bits (10**30,
 2**64, as a number or digit-only text) gave Anki's bare "Value out of range" in 9 deck/note type tools, fix `bf913a8`
 (now looked up as a name only). Apply it to *id and name* arguments too, not only limits.
+  - 2026-12-14: The Zip Code Longer Than the Planet, The Media Drawer Past Its Ceiling -> found `review_history` limit -2**64 (below -64 bits) gave a raw "Integer exceeds 64-bit range" TypeError (only the upper end was clamped), fix below. (`cards_edit` raw values and `set_deck_preset` with a missing numeric preset id: left, as before.)
 
 ### S29. Refusals name only the tool's own arguments (was C32, new 2026-12-04, found on its first try)
 Call each tool with `{}`, then each argument empty (`[]`, `""`, `{}`), and read every refusal: an argument name in the
@@ -398,6 +404,7 @@ message that the tool's schema doesn't have (shared helpers saying "or a query")
 can't work.
 - How to apply: collect every property name across all tools; flag a message that names one missing from this tool's schema (ignore plain English words like "deck").
 - Found: 2026-12-04: Empty Wallet, Borrowed Badge -> `change_note_type` note_ids [] said "Pass note_ids or a non-empty query" (it has no query), fix `4fb3da0`. All other tools' empty-argument refusals name real arguments.
+  - 2026-12-14: The Sigma Complaint Desk, The Telegram With the Wrong Letterhead -> nothing (every tool with `{}` and each argument empty/blank/0/"x": no message names an argument outside the tool's schema).
 
 ### S30. Enum and range promises in the schema (new 2026-12-05, found on its first try)
 Break every rule a tool's JSON schema declares (`enum`, `minimum`, `maximum`, `required`): the server doesn't validate the
@@ -654,6 +661,7 @@ Read a paged tool one page at a time (`limit` 5, `offset` 0, 5, 10, ...) in ever
 one unpaged call: every item exactly once, `total` the same on every page. Catches unstable orders (ties) and off-by-one offsets.
 - How to apply: loop over `search_notes`, `search_cards` (default, `c.due`, `n.sfld desc`), `sql_query`, `review_history`, `list_media`.
 - Tried: 2026-12-09: The Page-Turner With a Blank Bookmark -> nothing (12 notes with tied sort fields: each page walk returns all 12 once, total constant).
+- Tried: 2026-12-14: The Page Walker Under Escort (with C39) -> nothing new (denied writes between reads leave no trace).
 
 ### C39. Deny leaves no trace (new 2026-12-10)
 Code on the way to the Allow/Deny prompt (`describe_change`, deck/note type lookups) runs before the tool's undo step opens, so
@@ -677,6 +685,16 @@ Ask the same fact through every tool that can answer it (`count`, `search_cards`
 holding borrowed cards, a `Hall_*` deck, tags `x`, `x::y`, `x_y`, multi-card note types). Differences must be explained by a documented definition.
 - How to apply: one script, build the awkward collection, print every tool's number side by side.
 - Tried: 2026-12-13: Census (extra check after the 10 workflows) -> nothing (all totals agree; `list_decks` total_cards counts cards currently in that deck, so a deck whose cards a filtered deck borrowed shows fewer than `deck:` search: Anki's own; `study_stats` card_counts count suspended/buried cards under their type too: left).
+
+### C44. Wrap the call in the transport's own envelope (new 2026-12-14)
+Send each tool call through `server.handle` as a raw JSON-RPC message with the wrong shape: `name` a list/number/null, `arguments` a string/list, `params` a list/string, `id` 0/false/list, a batch array, `protocolVersion` a list. Each must give an error reply (or a clear tool error), never an exception out of `handle` or a traceback with file paths.
+- How to apply: `server.on_main = lambda fn, timeout=None: fn()`, then `server.handle({...})` for each shape.
+- Tried: 2026-12-14: (extra check) -> nothing that breaks the server: `arguments` "x"/[1] and `name` ["count"] give a tool error holding a raw TypeError and traceback (client error, like `arguments` true: left); `params` "x" gives -32603; batches get -32600 (MCP has no batching).
+
+### 2026-12-14 log of the picks
+- S28 The Zip Code Longer Than the Planet / The Media Drawer Past Its Ceiling: found `review_history` limit -2**64 raw TypeError, fixed (see S28). 38 id-taking tool calls x 5 huge ids: "not found", undo kept.
+- S29 (+S23, S4): nothing. S19+C39: nothing. S13+C30: nothing. S9+S5: nothing. S14: nothing. S25+S12: nothing. C38+C39: nothing.
+- C44 invented and tried: nothing.
 
 ### 2026-12-13 log of the picks
 - C26+C39 The Bouncer's Torn Clipboard: nothing (45 torn batches in 9 asking tools, Deny and Allow: nothing changes; `delete_notes`/`update_note_type` with a None/list entry still raise raw TypeError/AttributeError: left, as S15).
