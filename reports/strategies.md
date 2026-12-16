@@ -854,6 +854,22 @@ Take each name a list tool returns (decks, tags, media files) and pass it unchan
 - S5+S18 The Cram Session at the Zero Line: nothing (limit/offset 0, -1, 10**9 on a filtered deck; moves, adds, presets refused clearly). S23+C31 The Kelvin Sign Parcel Check: nothing (Kelvin/ß twins agree with Anki; declared-but-unread keys are all read through helpers). C25 The Mailroom With Only Dots / The Ghost Names Registry: nothing (media names get Anki's `_` cleanup, returned name is reported; blank deck/tag names become "blank"). S15+S24 The Hollow Delivery Truck: nothing. C5 Bystander Audit / Reposition Roll Call: nothing (14 writes, no unnamed card attribute changed). S25+C31 (covered by test_remote baseline): nothing. S27 error-text sweep and S30+S26 menu-board sweep: nothing new (only missing-required-argument KeyErrors, a known client error).
 - C45 invented and tried: nothing.
 
+### C46. Everything the engine can emit survives the reply envelope (new 2026-12-16)
+Make a read tool return values JSON can't hold naturally (blobs, 1e999/NaN, 64-bit ints, lone surrogates from `char()`, NUL) and push the
+whole reply through `server.handle` and `json.dumps(..., allow_nan=False).encode()`: the app must get a valid reply, never an encoding crash.
+- How to apply: `sql_query` with `x'00ff'`, `1e999`, `5/0`, `randomblob(4)`, `char(0xD83D)`, `'a\x00b'`; dump the reply strictly.
+- Tried: 2026-12-16: SQL Smuggling Through the Read-Only Window (extra check) -> nothing (blobs are byte lists, inf/NaN/div-by-zero become null, lone surrogates become U+FFFD; `'a\x00b'` is a plain DBError text).
+
+### 2026-12-16 log of the picks
+- S4 The Lighthouse Keeper's Rating Log: nothing (rating "3", 3.0, " 3 ", "03" all grade Good; `answer_card` rating true grades Again, "good"/null/list raw errors: typed integer, left like flag true).
+- S34 The Menu With Seven Flavours of Flag: nothing (order list in the description still matches Anki's labels 0-8; flags 0-7 as before). S15 Wrong-Typed Fields on the Night Shift: nothing new.
+- S17+S37 The Blank-Query Eraser Race: nothing (14 query-taking writes x 7 blank/whitespace/nbsp/zero-width/None queries: no note or card changed).
+- S7 Promise Karaoke at the Tag Shelf: nothing. S26+S3 The Schema Stamp Meets the Documented Examples: nothing (12 writes, scm never moved).
+- S32 SQL Smuggling Through the Read-Only Window: nothing (22 smuggling variants, stacked/ATTACH/PRAGMA/EXPLAIN refused, notes and undo untouched). A `;` inside a string literal (`like '%;%'`) is refused as "takes one SELECT statement": deliberate and tested in tests/test_edge.py ("conservative"), left.
+- S35 The Permit Clerk With Punctuation Troubles: nothing (11 asking calls on `Hall_*`, `Hall "q"`, `Hall\b`, `A_B`, `Lab*`, `T_1`/`T"q`: prompt counts match, Deny leaves decks/notes/scm/undo as they were).
+- S16+S29 Refused Telegrams Between Two Funerals: nothing (26 refused writes keep the probe undo step; no refusal names a foreign argument). S33+S1 The Understudy Who Reads Mid-Scene: covered by the sweeps above, nothing.
+- C46 invented and tried: nothing.
+
 ## How to update this file (each daily run)
 
 1. For every strategy you used today, add a line under its "Tried:" or "Found:" list:
