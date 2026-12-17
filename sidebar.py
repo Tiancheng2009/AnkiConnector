@@ -63,6 +63,11 @@ OLD_DEFAULT_PROMPTS = {  # saved by earlier versions: upgraded
 }
 DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
 PYCMD = "aiconnector:search_card"
+# The "To Step Deck" button beside Explain: moves the note being reviewed (all its cards) into the AnKing Step Deck.
+STEP_DECK = "AnKing Step Deck"
+STEP_PYCMD = "aiconnector:step_deck"
+STEP_LABEL = "Move note to AnKing Step Deck"
+DEFAULT_STEP_SHORTCUT = "Ctrl+Shift+Y"  # unused by Anki, like Explain's (tests/test_sidebar.py checks)
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
 FOCUS_LOST = "The card wasn't sent: click once on the card or in Anki, then press Explain again."
 IMAGE_DELAY_MS = 900   # images take longer: the site reads and uploads them
@@ -877,6 +882,7 @@ def read_front(done: Callable[[tuple[str, list[str]] | None, str], None]) -> Non
 
 
 _last_press = 0.0
+_last_step_press = 0.0
 
 
 def send_card() -> None:
@@ -1113,22 +1119,87 @@ def apply_config() -> None:
     action = _menu_actions.get("send")
     if action is not None:
         _set_shortcut(action)
+    action = _menu_actions.get("step")
+    if action is not None:
+        _set_step_shortcut(action)
 
 
-def _set_shortcut(action: QAction) -> None:
-    """Give Explain its shortcut, unless something else in Anki (another add-on) already uses it."""
-    keys = QKeySequence(_shortcut())
+def _set_step_shortcut(action: QAction) -> None:
+    _set_shortcut(action, _step_shortcut(), "To Step Deck", "step_deck_shortcut")
+
+
+def _set_shortcut(action: QAction, shortcut: str | None = None, what: str = "Explain",
+                  key: str = "sidebar_shortcut") -> None:
+    """Give Explain (or To Step Deck) its shortcut, unless something else in Anki (another add-on) already uses it."""
+    keys = QKeySequence(shortcut if shortcut is not None else _shortcut())
     taken = [a.text() for a in mw.findChildren(QAction) if a is not action and not keys.isEmpty()
              and a.shortcut().matches(keys) == QKeySequence.SequenceMatch.ExactMatch]
     if taken:
-        print(f"AI Assistant Connector: {keys.toString()} is already used by {taken[0]!r}; Explain has no "
-              "shortcut. Change sidebar_shortcut in the add-on's config.")
+        print(f"AI Assistant Connector: {keys.toString()} is already used by {taken[0]!r}; {what} has no "
+              f"shortcut. Change {key} in the add-on's config.")
         keys = QKeySequence()
     action.setShortcut(keys)
 
 
 def _shortcut() -> str:
     return str(_config().get("sidebar_shortcut") or DEFAULT_SHORTCUT)
+
+
+def _step_shortcut() -> str:
+    return str(_config().get("step_deck_shortcut") or DEFAULT_STEP_SHORTCUT)
+
+
+# ---------------------------------------------------------------- To Step Deck: the note into the AnKing Step Deck
+
+def step_deck_cards(col: Any, note_card_ids: list[int], deck_id: int) -> list[int]:
+    """The note's cards that aren't in the AnKing Step Deck yet. A card already in it or in one of its subdecks
+    stays where it is; a card in a filtered deck counts by its home deck."""
+    inside = set(col.decks.deck_and_child_ids(deck_id))
+    out = []
+    for cid in note_card_ids:
+        card = col.get_card(cid)
+        if (card.odid or card.did) not in inside:
+            out.append(cid)
+    return out
+
+
+def move_to_step_deck() -> None:
+    """Move every card of the note being reviewed into the AnKing Step Deck (made if it doesn't exist yet), as one
+    Edit > Undo step."""
+    from aqt.utils import tooltip
+
+    card = getattr(getattr(mw, "reviewer", None), "card", None)
+    if mw.state != "review" or card is None or mw.col is None:
+        tooltip("Start reviewing a deck, then press To Step Deck to move the card you're on.")
+        return
+    col = mw.col
+    deck_id = col.decks.id_for_name(STEP_DECK)
+    if deck_id is not None and col.decks.is_filtered(deck_id):
+        tooltip(f"{STEP_DECK} is a filtered deck, so no cards can be moved into it.")
+        return
+    note_cids = list(card.note().card_ids())
+    created = deck_id is None
+    cids = note_cids if created else step_deck_cards(col, note_cids, deck_id)
+    if not cids:
+        tooltip(f"This note is already in {STEP_DECK}.")
+        return
+    made = f" (made the deck {STEP_DECK})" if created else ""
+    many = "its card" if len(cids) == 1 else f"its {len(cids)} cards"
+    done = lambda _out: tooltip(f"Moved this note ({many}) to {STEP_DECK}{made}. Edit > Undo puts it back.")
+    if not created:
+        from aqt.operations.card import set_card_deck
+
+        set_card_deck(parent=mw, card_ids=cids, deck_id=deck_id).success(done).run_in_background()
+        return
+    from aqt.operations import CollectionOp
+
+    def make_and_move(col: Any) -> Any:
+        """Make the deck and move the cards as one Edit > Undo step (undo takes the new deck away too)."""
+        pos = col.add_custom_undo_entry(f"Move to {STEP_DECK}")
+        col.set_deck(cids, col.decks.id(STEP_DECK, create=True))
+        return col.merge_undo_entries(pos)
+
+    CollectionOp(parent=mw, op=make_and_move).success(done).run_in_background()
 
 
 # ---------------------------------------------------------------- settings window
@@ -1318,6 +1389,10 @@ def add_menu_items(menu: Any = None) -> None:
     _set_shortcut(send_action)
     send_action.triggered.connect(send_card)
     menu.addAction(send_action)
+    step_action = QAction("Move note to AnKing Step Deck", menu)
+    _set_step_shortcut(step_action)
+    step_action.triggered.connect(move_to_step_deck)
+    menu.addAction(step_action)
     settings_action = QAction("AI sidebar settings...", menu)
     settings_action.triggered.connect(show_settings)
     menu.addAction(settings_action)
@@ -1329,7 +1404,7 @@ def add_menu_items(menu: Any = None) -> None:
     pin_action.setToolTip("Explain then always posts into this chat. Off: it keeps using the chat you were last in.")
     pin_action.triggered.connect(lambda _checked=False: toggle_pin())
     menu.insertAction(settings_action, pin_action)
-    _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action,
+    _menu_actions.update(show=show_action, send=send_action, step=step_action, settings=settings_action, sign_out=sign_out_action,
                          pin=pin_action)
     # Which AI the sidebar uses, chosen right here (the same choice as in AI sidebar settings).
     menu.addSeparator()
@@ -1403,7 +1478,7 @@ def _toolbar_link(links: list, toolbar: Any) -> None:
         print(f"AI Assistant Connector: could not add the AI link to the toolbar: {e}")
 
 
-# The "Explain" button, put next to Edit in the review screen's bottom bar.
+# The "Explain" button, put next to Edit in the review screen's bottom bar, and "To Step Deck" just right of it.
 BUTTON_JS = """
 <script>
 (function () {
@@ -1413,6 +1488,12 @@ BUTTON_JS = """
   b.textContent = "Explain";
   b.title = %(title)s;
   b.onclick = function () { pycmd(%(cmd)s); return false; };
+  // "To Step Deck", just right of Explain: moves the note into the AnKing Step Deck.
+  var s = document.createElement("button");
+  s.id = "aic-step-deck";
+  s.textContent = "To Step Deck";
+  s.title = %(step_title)s;
+  s.onclick = function () { pycmd(%(step_cmd)s); return false; };
   var edit = document.querySelector("button[onclick*=\\"pycmd('edit')\\"]");
   var cell = edit ? edit.parentNode : document.querySelector("td.stat");
   if (!cell) return;
@@ -1422,18 +1503,36 @@ BUTTON_JS = """
   wrap.id = "aic-search-wrap";
   wrap.style.cssText = "display:inline-block;position:relative;width:0;height:0;vertical-align:top;white-space:nowrap";
   b.style.cssText = "position:absolute;left:4px;top:0";
+  s.style.cssText = "position:absolute;left:4px;top:0";
   wrap.appendChild(b);
+  wrap.appendChild(s);
   if (edit) cell.insertBefore(wrap, edit.nextSibling); else cell.appendChild(wrap);
+  if (!edit) s.style.left = (8 + b.offsetWidth) + "px";
   // Below 584px Anki hides the bar's side cells (Edit, More, and this button with them): then a small copy shows
   // at the bottom left instead, so Explain stays reachable when the sidebar makes the review area narrow.
   var small = b.cloneNode(true);
   small.id = "aic-search-card-small";
   small.onclick = b.onclick;
   document.body.appendChild(small);
+  var smallS = s.cloneNode(true);
+  smallS.id = "aic-step-deck-small";
+  smallS.textContent = "Step";
+  smallS.style.cssText = "";
+  smallS.onclick = s.onclick;
+  document.body.appendChild(smallS);
   var css = document.createElement("style");
   css.textContent = "#aic-search-card-small{display:none;position:fixed;left:6px;bottom:6px;z-index:5}" +
-                    "@media(max-width:583px){#aic-search-card-small{display:inline-block}}";
+                    "#aic-step-deck-small{display:none;position:fixed;left:80px;bottom:6px;z-index:5}" +
+                    "@media(max-width:583px){#aic-search-card-small,#aic-step-deck-small{display:inline-block}}";
   document.head.appendChild(css);
+  var placeSmall = function () {   // the small Step button sits just right of the small Explain
+    var r = small.getBoundingClientRect();
+    if (r.width) smallS.style.left = (r.right + 4) + "px";
+  };
+  placeSmall();
+  window.addEventListener("resize", placeSmall);
+  window.addEventListener("load", placeSmall);
+  [300, 1000].forEach(function (t) { setTimeout(placeSmall, t); });
   // The side cells are narrow table cells with the answer buttons centred between them. A button added in the
   // flow widens the left cell, which pushes the answer buttons to the right. So take it out of the flow: it sits
   // just right of Edit, over the empty space, and takes no width from the cell.
@@ -1454,13 +1553,13 @@ BUTTON_JS = """
     //  - when the answer buttons leave too little room for "Explain", a short "AI" label is used; with no room even
     //    for that, the bar button is hidden rather than laid over Again or Show Answer (Explain stays in the More
     //    menu and on the shortcut).
-    var FULL = b.textContent, SHORT = "AI";
+    var FULL = b.textContent, SHORT = "AI", SFULL = s.textContent, SSHORT = "Step";
     var px = function (v) { return parseFloat(v) || 0; };
     var place = function () {
       var cr = cell.getBoundingClientRect(), er = edit.getBoundingClientRect(), cs = getComputedStyle(edit);
       var gap = Math.min(24, Math.max(4, Math.round(px(cs.marginLeft) + px(cs.marginRight))));
       var row = [].filter.call(document.querySelectorAll("button, a.btn, input[type=button]"), function (el) {
-        return el !== b && el !== small && el !== edit && el.offsetWidth > 0 &&
+        return el !== b && el !== small && el !== s && el !== smallS && el !== edit && el.offsetWidth > 0 &&
                getComputedStyle(el).visibility !== "hidden" &&
                Math.abs(el.getBoundingClientRect().top - er.top) < er.height;
       });
@@ -1494,11 +1593,27 @@ BUTTON_JS = """
       b.style.visibility = b.getBoundingClientRect().width <= room + 0.5 ? "visible" : "hidden";
       b.style.left = (x - cr.left) + "px";
       b.style.top = (er.top - cr.top) + "px";
+      // To Step Deck goes right after Explain, with the same gap. Explain keeps its room first: when space runs
+      // short, To Step Deck shortens to "Step", then hides (it stays in the More menu and on its shortcut).
+      var sx = b.getBoundingClientRect().right + gap;
+      s.style.margin = "0";
+      s.textContent = SFULL;
+      s.style.minWidth = "";
+      var sFull = s.getBoundingClientRect().width, sroom = limit - gap - sx;
+      var sShort = sFull > sroom + 0.5;
+      s.textContent = sShort ? SSHORT : SFULL;
+      s.style.minWidth = sShort ? "0" : "";
+      s.style.visibility = b.style.visibility === "visible" && s.getBoundingClientRect().width <= sroom + 0.5
+        ? "visible" : "hidden";
+      s.style.left = (sx - cr.left) + "px";
+      s.style.top = b.style.top;
     };
     place();
     // Our own label changes are mutations too: only changes elsewhere in the bar need it placed again.
     if (window.MutationObserver) new MutationObserver(function (recs) {
-      if (recs.some(function (r) { return r.target !== b && !b.contains(r.target); })) place();
+      if (recs.some(function (r) {
+        return r.target !== b && !b.contains(r.target) && r.target !== s && !s.contains(r.target);
+      })) place();
     }).observe(document.body, {childList: true, subtree: true, characterData: true});
     [300, 1000, 2500, 5000].forEach(function (t) { setTimeout(place, t); });
     window.addEventListener("resize", place);
@@ -1515,7 +1630,9 @@ def _bottom_bar_button(web_content: Any, context: Any) -> None:
 
     if isinstance(context, ReviewerBottomBar):
         title = f"Ask the AI about this card ({_shortcut()})"
-        web_content.body += BUTTON_JS % {"title": json.dumps(title), "cmd": json.dumps(PYCMD)}
+        step_title = f"Move this note to {STEP_DECK} ({_step_shortcut()})"
+        web_content.body += BUTTON_JS % {"title": json.dumps(title), "cmd": json.dumps(PYCMD),
+                                         "step_title": json.dumps(step_title), "step_cmd": json.dumps(STEP_PYCMD)}
 
 
 def _more_menu_item(reviewer: Any, menu: Any) -> None:
@@ -1523,16 +1640,23 @@ def _more_menu_item(reviewer: Any, menu: Any) -> None:
     # The shortcut is shown after a tab, not registered again: Tools > 🤖 AI sidebar already owns it.
     action = menu.addAction(f"Explain in AI sidebar\t{_shortcut()}")
     action.triggered.connect(lambda: send_card())
+    step = menu.addAction(f"{STEP_LABEL}\t{_step_shortcut()}")
+    step.triggered.connect(lambda: move_to_step_deck())
 
 
 def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tuple[bool, Any]:
-    """Only the Explain button in the reviewer's bottom bar may start a search. A card's own scripts can call
+    """Only the Explain (or To Step Deck) button in the reviewer's bottom bar may start a search (or move a note). A card's own scripts can call
     pycmd() too, but from the reviewer itself, so they can't press it."""
-    if message != PYCMD:
+    if message not in (PYCMD, STEP_PYCMD):
         return handled
     from aqt.reviewer import ReviewerBottomBar
 
-    global _last_press
+    global _last_press, _last_step_press
+    if message == STEP_PYCMD:
+        if isinstance(context, ReviewerBottomBar) and time.monotonic() - _last_step_press >= PRESS_GAP_S:
+            _last_step_press = time.monotonic()
+            move_to_step_deck()
+        return True, None
     if isinstance(context, ReviewerBottomBar) and time.monotonic() - _last_press >= PRESS_GAP_S:
         _last_press = time.monotonic()
         send_card()

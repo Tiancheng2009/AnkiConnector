@@ -92,6 +92,8 @@ bottom of the review screen that asks the AI about the front of the card you're 
   stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
   **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).
+- **step_deck_shortcut** – keyboard shortcut for **To Step Deck**, the button beside Explain that moves the note
+  you are reviewing (all its cards) into the `AnKing Step Deck` (default `"Ctrl+Shift+Y"`).
 
 **sapbert_url** – where **Find matching AnKing cards** runs SapBERT, and where **Filter AnKing subdeck by lectures**
 reads PDFs and checks cards (only those windows use it; ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay

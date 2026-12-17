@@ -248,8 +248,8 @@ check("the AIConnector menu doesn't end with a separator", not mw.form.menuAICon
 subs = [a.menu() for a in mw.form.menuTools.actions() if a.menu() is not None]
 check("Tools has one submenu, 🤖 AI sidebar", [m.title() for m in subs] == ["🤖 AI sidebar"], [m.title() for m in subs])
 labels = [a.text() for a in subs[0].actions() if not a.isSeparator()] if subs else []
-check("it has the sidebar, Explain, pin, settings, sign out, then which AI: Claude, Gemini, ChatGPT",
-      labels == ["Show AI sidebar", "Explain in AI sidebar", "Always use this chat for Explain", "AI sidebar settings...", "Sign out of AI sidebar...",
+check("it has the sidebar, Explain, To Step Deck, pin, settings, sign out, then which AI: Claude, Gemini, ChatGPT",
+      labels == ["Show AI sidebar", "Explain in AI sidebar", "Move note to AnKing Step Deck", "Always use this chat for Explain", "AI sidebar settings...", "Sign out of AI sidebar...",
                  "Use Claude", "Use Gemini", "Use ChatGPT"], labels)
 ai_actions = {k: sidebar._menu_actions[f"ai_{k}"] for k in ("claude", "gemini", "chatgpt")}
 check("the AI choices are a single choice, ticking the one in use",
@@ -284,6 +284,10 @@ check("clicking it opens the sidebar",
       fake_toolbar.link_handlers.get(sidebar.TOOLBAR_CMD) is sidebar._toolbar_clicked)
 send_action = next(a for a in subs[0].actions() if a.text() == "Explain in AI sidebar")
 check("Explain has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+K")
+step_action = next(a for a in subs[0].actions() if a.text() == sidebar.STEP_LABEL)
+check("Move note to AnKing Step Deck has its shortcut",
+      step_action.shortcut().toString() == sidebar.DEFAULT_STEP_SHORTCUT == "Ctrl+Shift+Y", step_action.shortcut().toString())
+check("the menu item is the one apply_config re-applies", sidebar._menu_actions.get("step") is step_action)
 
 
 # ---------------------------------------------------------------- the Explain button in the bottom bar
@@ -302,7 +306,8 @@ check("only the reviewer's bottom bar gets the button", other.body == "x")
 # BUTTON_JS is a plain (non-raw) Python string: a JS "\b" written with one backslash became a backspace (\x08), so
 # the answer-button exclusion never matched Show Answer and Explain hid itself beside AnkiHub's button.
 import re as _re
-_page_js = sidebar.BUTTON_JS % {"title": json.dumps("t"), "cmd": json.dumps(sidebar.PYCMD)}
+_page_js = sidebar.BUTTON_JS % {"title": json.dumps("t"), "cmd": json.dumps(sidebar.PYCMD),
+                                "step_title": json.dumps("s"), "step_cmd": json.dumps(sidebar.STEP_PYCMD)}
 _ctrl = sorted({hex(ord(c)) for c in _page_js if ord(c) < 32 and c not in "\n\r\t"})
 check("the button script the page receives has no control characters (a lost \\b becomes \\x08)", not _ctrl, _ctrl)
 _m = _re.search(r"!/((?:[^/\\\n]|\\.)*)/i\.test\(", _page_js)
@@ -354,7 +359,14 @@ _FIT_JS = ("var b=document.getElementById('aic-search-card'), r=b.getBoundingCli
            "JSON.stringify({w:innerWidth, text:b.textContent, shown:getComputedStyle(b).visibility!=='hidden',"
            " l:r.left, r:r.right, others:[...document.querySelectorAll('button')].filter(e=>!e.id.startsWith('aic-')"
            " && e.offsetWidth>0 && !/edit/i.test(e.getAttribute('onclick')||'')).map(e=>{var q=e.getBoundingClientRect();"
-           " return [q.left,q.right,q.top,q.bottom]}), top:r.top, bottom:r.bottom})")
+           " return [q.left,q.right,q.top,q.bottom]}), top:r.top, bottom:r.bottom,"
+           # To Step Deck, just right of Explain, and the small copies shown when Anki hides the side cells
+           " s:(function(s){var q=s.getBoundingClientRect(); return {text:s.textContent,"
+           "   shown:getComputedStyle(s).visibility!=='hidden' && q.width>0, l:q.left, r:q.right, t:q.top, b:q.bottom}})"
+           "  (document.getElementById('aic-step-deck')),"
+           " small:['aic-search-card-small','aic-step-deck-small'].map(id=>{var e=document.getElementById(id),"
+           "   q=e.getBoundingClientRect(); return {text:e.textContent, shown:getComputedStyle(e).display!=='none',"
+           "   l:q.left, r:q.right, t:q.top, b:q.bottom}})})")
 def _fit_at(width):
     bottom.resize(width, 200)
     out = {}
@@ -380,6 +392,48 @@ check("shortens to AI when room runs short, then hides, as the bar narrows",
 _over = [(w, o) for w, f in fits.items() if f["shown"] for o in f["others"]
          if o[0] < f["r"] and o[1] > f["l"] and o[2] < f["bottom"] and o[3] > f["top"]]
 check("shown or shortened, it never overlaps Show Answer or More", not _over, _over)
+# To Step Deck sits just right of Explain: it gives way first (shortens to "Step", then hides) and never overlaps
+# Explain, the answer buttons or More.
+_slabels = {w: (f["s"]["text"] if f["s"]["shown"] else None) for w, f in fits.items()}
+_rank = {"Explain": 0, "AI": 1, "To Step Deck": 0, "Step": 1, None: 2}
+check("To Step Deck has its full label in a normal-width bar", _slabels[900] == "To Step Deck", _slabels)
+check("To Step Deck shortens to Step, then hides, as the bar narrows",
+      None in _slabels.values() and list(_slabels.values()) == sorted(_slabels.values(), key=lambda v: _rank[v]),
+      _slabels)
+check("To Step Deck gives way before Explain: shown only while Explain has its full label",
+      all(_slabels[w] is None or labels[w] == "Explain" for w in fits), (labels, _slabels))
+check("there's a width where Explain is still full but To Step Deck has shortened or hidden",
+      any(labels[w] == "Explain" and _slabels[w] != "To Step Deck" for w in fits), (labels, _slabels))
+_sover = []
+for w, f in fits.items():
+    sb = f["s"]
+    if not sb["shown"]:
+        continue
+    for o in f["others"] + ([[f["l"], f["r"], f["top"], f["bottom"]]] if f["shown"] else []):
+        if o[0] < sb["r"] and o[1] > sb["l"] and o[2] < sb["b"] and o[3] > sb["t"]:
+            _sover.append((w, sb, o))
+check("shown or shortened, To Step Deck never overlaps Explain, Show Answer or More", not _sover, _sover)
+check("To Step Deck sits right of Explain, on the same row",
+      all(f["s"]["l"] >= f["r"] and abs(f["s"]["t"] - f["top"]) < 1 for f in fits.values() if f["s"]["shown"]),
+      {w: (f["r"], f["s"]) for w, f in fits.items()})
+# Below 584px Anki hides the side cells: the small Explain and Step copies show at the bottom left, side by side.
+_small = fits[340]["small"]
+check("in a narrow bar the small Explain and Step copies show", _small[0]["shown"] and _small[1]["shown"]
+      and _small[1]["text"] == "Step", _small)
+check("the small Step sits right of the small Explain without overlapping it", _small[1]["l"] >= _small[0]["r"], _small)
+check("in a wide bar the small copies stay hidden", not any(x["shown"] for x in fits[900]["small"]), fits[900]["small"])
+bottom.resize(900, 200)
+_clicks = {}
+bottom.page().runJavaScript(
+    "window.calls=[]; document.getElementById('aic-step-deck').click(); var a=calls.slice();"
+    " window.calls=[]; document.getElementById('aic-step-deck-small').click();"
+    " JSON.stringify({big:a, small:calls.slice(), title:document.getElementById('aic-step-deck').title})",
+    lambda r: _clicks.update(json.loads(r)))
+wait_until(lambda: _clicks)
+check("clicking To Step Deck (or its small copy) asks the add-on to move the note",
+      _clicks.get("big") == [sidebar.STEP_PYCMD] and _clicks.get("small") == [sidebar.STEP_PYCMD], _clicks)
+check("its tooltip names the Step Deck and its shortcut",
+      sidebar.STEP_DECK in _clicks.get("title", "") and sidebar._step_shortcut() in _clicks.get("title", ""), _clicks)
 bottom.close()
 # Explain is in the reviewer's More menu too, for when a narrow window leaves the bar no room for the button.
 from aqt.qt import QMenu
@@ -388,8 +442,9 @@ sidebar._more_menu_item(None, more)
 more_items = [a.text() for a in more.actions()]
 check("the More-menu entry is hooked in once (init ran twice)",
       gui_hooks.reviewer_will_show_context_menu._hooks.count(sidebar._more_menu_item) == 1)
-check("the More menu has Explain in AI sidebar, with the shortcut shown",
-      more_items == [f"Explain in AI sidebar\t{sidebar._shortcut()}"], more_items)
+check("the More menu has Explain in AI sidebar and Move note to AnKing Step Deck, with their shortcuts shown",
+      more_items == [f"Explain in AI sidebar\t{sidebar._shortcut()}",
+                     f"Move note to AnKing Step Deck\t{sidebar._step_shortcut()}"], more_items)
 _sent_from_more = []
 _orig_send = sidebar.send_card
 sidebar.send_card = lambda: _sent_from_more.append(1)
@@ -398,6 +453,14 @@ try:
 finally:
     sidebar.send_card = _orig_send
 check("choosing it explains the card", _sent_from_more == [1])
+_moved_from_more = []
+_orig_move = sidebar.move_to_step_deck
+sidebar.move_to_step_deck = lambda: _moved_from_more.append(1)
+try:
+    more = QMenu(); sidebar._more_menu_item(None, more); more.actions()[1].trigger()
+finally:
+    sidebar.move_to_step_deck = _orig_move
+check("choosing Move note to AnKing Step Deck moves the note", _moved_from_more == [1])
 handled = sidebar._on_js_message((False, None), "something else", None)
 check("other bottom-bar commands are left to Anki", handled == (False, None))
 
@@ -936,6 +999,181 @@ check("if another add-on already uses it, Explain leaves it alone",
 mw.removeAction(clash); clash.setParent(None)
 sidebar.apply_config()
 check("and takes it back once free", sidebar._menu_actions["send"].shortcut().toString() == "Ctrl+Shift+K")
+check(f"To Step Deck's {sidebar.DEFAULT_STEP_SHORTCUT} isn't used anywhere in Anki",
+      sidebar.DEFAULT_STEP_SHORTCUT.lower() not in used, sorted(used))
+check("the two shortcuts differ", sidebar.DEFAULT_STEP_SHORTCUT != sidebar.DEFAULT_SHORTCUT)
+check("config.json ships the To Step Deck shortcut", config.get("step_deck_shortcut") == sidebar.DEFAULT_STEP_SHORTCUT,
+      config.get("step_deck_shortcut"))
+clash = QAction("Another add-on", mw); clash.setShortcut("Ctrl+Shift+Y"); mw.addAction(clash)
+sidebar.apply_config()
+check("if another add-on already uses it, To Step Deck leaves it alone",
+      sidebar._menu_actions["step"].shortcut().isEmpty())
+check("and Explain keeps its own", sidebar._menu_actions["send"].shortcut().toString() == "Ctrl+Shift+K")
+mw.removeAction(clash); clash.setParent(None)
+sidebar.apply_config()
+check("To Step Deck takes it back once free", sidebar._menu_actions["step"].shortcut().toString() == "Ctrl+Shift+Y")
+_saved_step_key = config.get("step_deck_shortcut")
+config["step_deck_shortcut"] = "Ctrl+Alt+J"; sidebar.apply_config()
+check("a shortcut set in the add-on's config is used", sidebar._menu_actions["step"].shortcut().toString() == "Ctrl+Alt+J")
+config["step_deck_shortcut"] = ""; sidebar.apply_config()
+check("an empty one falls back to the default",
+      sidebar._menu_actions["step"].shortcut().toString() == sidebar.DEFAULT_STEP_SHORTCUT)
+config["step_deck_shortcut"] = _saved_step_key; sidebar.apply_config()
+
+
+# ---------------------------------------------------------------- To Step Deck, on a real collection
+
+print("To Step Deck on a real Anki collection")
+import concurrent.futures
+import aqt.operations.card as _op_card
+import aqt.utils as _aqt_utils
+from anki.collection import Collection
+_col_dir = tempfile.mkdtemp()
+real_col = Collection(os.path.join(_col_dir, "collection.anki2"))
+_two = real_col.models.by_name("Basic (and reversed card)")
+def _note(deck_id, front):
+    n = real_col.new_note(_two); n["Front"] = front; n["Back"] = "b"; real_col.add_note(n, deck_id); return n
+home = real_col.decks.id("Home", create=True)
+note1 = _note(home, "one")
+check("the test note has two cards", len(note1.card_ids()) == 2, note1.card_ids())
+check("with no AnKing Step Deck yet", real_col.decks.id_for_name(sidebar.STEP_DECK) is None)
+
+# What Anki's CollectionOp needs from the main window, run synchronously; Anki's tooltips are recorded.
+_tips = []
+def _with_progress(op, on_done, parent=None, **_k):
+    fut = concurrent.futures.Future()
+    try:
+        fut.set_result(op())
+    except Exception as e:  # noqa: BLE001 - CollectionOp shows it
+        fut.set_exception(e)
+    on_done(fut)
+_saved_mw = {k: getattr(mw, k, None) for k in ("col", "state", "reviewer", "taskman", "_increase_background_ops",
+                                               "_decrease_background_ops", "update_undo_actions")}
+_saved_tips = (_aqt_utils.tooltip, _op_card.tooltip)
+_aqt_utils.tooltip = lambda msg, *a, **k: _tips.append(msg)
+_op_card.tooltip = lambda msg, *a, **k: None
+mw.col = real_col
+mw.taskman = types.SimpleNamespace(run_on_main=_saved_mw["taskman"].run_on_main, with_progress=_with_progress,
+                                   run_in_background=_saved_mw["taskman"].run_in_background)
+mw._increase_background_ops = mw._decrease_background_ops = mw.update_undo_actions = lambda: None
+def _review(note, card_index=0):
+    mw.state = "review"
+    mw.reviewer = types.SimpleNamespace(web=reviewer_web, state="question", card=real_col.get_card(note.card_ids()[card_index]))
+def _decks(note):
+    return [real_col.get_card(c).did for c in note.card_ids()]
+try:
+    # step_deck_cards: which of the note's cards still need moving
+    step_probe = real_col.decks.id("Probe step", create=True)
+    sub = real_col.decks.id("Probe step::Sub", create=True)
+    other = _note(home, "probe")
+    c0, c1 = other.card_ids()
+    check("step_deck_cards: cards elsewhere all need moving",
+          sidebar.step_deck_cards(real_col, [c0, c1], step_probe) == [c0, c1])
+    check("step_deck_cards: no cards, nothing to move", sidebar.step_deck_cards(real_col, [], step_probe) == [])
+    real_col.set_deck([c0], sub)
+    check("step_deck_cards: a card in a subdeck of the Step Deck stays",
+          sidebar.step_deck_cards(real_col, [c0, c1], step_probe) == [c1])
+    real_col.set_deck([c0, c1], step_probe)
+    check("step_deck_cards: cards already in it stay", sidebar.step_deck_cards(real_col, [c0, c1], step_probe) == [])
+    _fd = real_col.sched.get_or_create_filtered_deck(0)
+    _fd.name = "Probe filtered"; _fd.config.search_terms[0].search = f"cid:{c0}"; _fd.config.search_terms[0].limit = 10
+    filt = real_col.sched.add_or_update_filtered_deck(_fd).id
+    _fc = real_col.get_card(c0)
+    check("(the filtered deck took the card, keeping its home deck)", _fc.did == filt and _fc.odid == step_probe,
+          (_fc.did, _fc.odid))
+    check("step_deck_cards: a card pulled into a filtered deck counts by its home deck (Step Deck: stays)",
+          sidebar.step_deck_cards(real_col, [c0, c1], step_probe) == [])
+    check("step_deck_cards: ... and a home deck elsewhere still needs moving",
+          sidebar.step_deck_cards(real_col, [c0, c1], home) == [c0, c1])
+    real_col.sched.empty_filtered_deck(filt)
+
+    # not reviewing: nothing moves
+    _review(note1); mw.state = "deckBrowser"
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("not reviewing: nothing is moved and a tooltip says why",
+          _decks(note1) == [home, home] and real_col.decks.id_for_name(sidebar.STEP_DECK) is None
+          and len(_tips) == 1 and "review" in _tips[0].lower(), _tips)
+    mw.state = "review"; mw.reviewer.card = None
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("no card on screen: nothing is moved", _decks(note1) == [home, home] and len(_tips) == 1, _tips)
+
+    # the deck is missing: it is made, and both cards of the note move
+    _review(note1)
+    _undo_before = real_col.undo_status()
+    _tips.clear(); sidebar.move_to_step_deck()
+    step_id = real_col.decks.id_for_name(sidebar.STEP_DECK)
+    check("a missing AnKing Step Deck is made", step_id is not None and not real_col.decks.is_filtered(step_id))
+    check("both cards of the note move into it (not just the one on screen)", _decks(note1) == [step_id, step_id],
+          _decks(note1))
+    check("the tooltip says it moved the note's 2 cards and made the deck",
+          len(_tips) == 1 and "2 cards" in _tips[0] and "made the deck" in _tips[0] and "Undo" in _tips[0], _tips)
+    _undo_after = real_col.undo_status()
+    check("making the deck and moving the cards is exactly one Edit > Undo step",
+          _undo_after.last_step == _undo_before.last_step + 1
+          and _undo_after.undo == f"Move to {sidebar.STEP_DECK}", (_undo_before, _undo_after))
+    real_col.undo()
+    check("undo puts both cards back", _decks(note1) == [home, home], _decks(note1))
+    check("and takes the deck it made away again", real_col.decks.id_for_name(sidebar.STEP_DECK) is None)
+    _tips.clear(); sidebar.move_to_step_deck()   # made again, for the steps below
+    step_id = real_col.decks.id_for_name(sidebar.STEP_DECK)
+    check("pressed again after the undo, the deck is made again and the note moves",
+          step_id is not None and _decks(note1) == [step_id, step_id], _decks(note1))
+    real_col.undo()
+    real_col.decks.id(sidebar.STEP_DECK, create=True)
+    step_id = real_col.decks.id_for_name(sidebar.STEP_DECK)
+
+    # pressing it again: the deck exists now
+    _undo_before = real_col.undo_status()
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("with the deck there, the note moves into it", _decks(note1) == [step_id, step_id] and len(_tips) == 1
+          and "made the deck" not in _tips[0], _tips)
+    _undo_after = real_col.undo_status()
+    check("as exactly one Edit > Undo step", _undo_after.last_step == _undo_before.last_step + 1
+          and _undo_after.undo == "Change Deck", (_undo_before, _undo_after))
+    _undo_before = real_col.undo_status()
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("pressed again: nothing to move, a tooltip says it's already there",
+          _decks(note1) == [step_id, step_id] and len(_tips) == 1 and "already" in _tips[0], _tips)
+    check("and adds no undo step", real_col.undo_status().last_step == _undo_before.last_step)
+    check("and no second Step Deck is made",
+          [d.name for d in real_col.decks.all_names_and_ids()].count(sidebar.STEP_DECK) == 1)
+
+    # one card already in a subdeck of it: only the other one moves
+    step_sub = real_col.decks.id(f"{sidebar.STEP_DECK}::Cardio", create=True)
+    note2 = _note(home, "two"); a, b_ = note2.card_ids()
+    real_col.set_deck([a], step_sub)
+    _review(note2, 1)
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("a card already in a subdeck of the Step Deck stays there; the other moves",
+          _decks(note2) == [step_sub, step_id], _decks(note2))
+    check("the tooltip counts the one card moved", len(_tips) == 1 and "its card" in _tips[0], _tips)
+
+    # a card in a filtered deck whose home is elsewhere: moved into the Step Deck (out of the filtered deck)
+    note3 = _note(home, "three"); f0, f1 = note3.card_ids()
+    _fd = real_col.sched.get_or_create_filtered_deck(0)
+    _fd.name = "Cram"; _fd.config.search_terms[0].search = f"cid:{f0}"; _fd.config.search_terms[0].limit = 10
+    cram = real_col.sched.add_or_update_filtered_deck(_fd).id
+    _review(note3, 0)
+    _tips.clear(); sidebar.move_to_step_deck()
+    _f0 = real_col.get_card(f0)
+    check("a card reviewed from a filtered deck moves too, with its sibling",
+          _f0.did == step_id and _f0.odid == 0 and real_col.get_card(f1).did == step_id, (_f0.did, _f0.odid, _decks(note3)))
+
+    # the Step Deck is a filtered deck: refused, nothing moves
+    real_col.decks.rename(step_id, "Old step deck")
+    _fd = real_col.sched.get_or_create_filtered_deck(0)
+    _fd.name = sidebar.STEP_DECK; _fd.config.search_terms[0].search = "deck:nothing-here"
+    real_col.sched.add_or_update_filtered_deck(_fd)
+    note4 = _note(home, "four")
+    _review(note4)
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("a filtered AnKing Step Deck is refused: nothing moves, a tooltip says why",
+          _decks(note4) == [home, home] and len(_tips) == 1 and "filtered" in _tips[0], _tips)
+finally:
+    for k, v in _saved_mw.items():
+        setattr(mw, k, v)
+    _aqt_utils.tooltip, _op_card.tooltip = _saved_tips
+    real_col.close()
 
 
 # ---------------------------------------------------------------- settings window

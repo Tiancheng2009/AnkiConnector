@@ -4,6 +4,10 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **To Step Deck button beside Explain.** While reviewing, **To Step Deck** (or **Ctrl+Shift+Y**, or right-click >
+  **Move note to AnKing Step Deck**) moves the note you're on, all its cards, into your **AnKing Step Deck** (made if
+  it doesn't exist). Cards already in it or its subdecks stay put; one **Edit > Undo** puts it back. Change the
+  shortcut with `step_deck_shortcut`.
 - **AI sidebar: Explain always uses the same chat.** It keeps posting into the chat the panel was last in (also after
   restarting Anki), and **Tools > 🤖 AI sidebar > Always use this chat for Explain** pins the chat you choose.
 

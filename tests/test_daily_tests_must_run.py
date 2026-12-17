@@ -159,5 +159,20 @@ out = run(["sidebar.py=def go_to_pinned(self): pass"], "")
 check("sidebar with the pinned chat: test_sidebar must run", "status=1" in out and "test_sidebar" in out)
 out = run(["sidebar.py=def go_to_pinned(self): pass"], "test_sidebar")
 check("... and when it ran: ok", "status=0" in out)
+# To Step Deck (the note into the AnKing Step Deck): its sidebar suite and the attacks suite (a card's script
+# pressing it) are demanded only where sidebar.py has the feature.
+out = run(["sidebar.py=def send_card(): pass"], "")
+check("sidebar without To Step Deck: test_sidebar_attacks isn't demanded", "status=0" in out
+      and "test_sidebar_attacks" not in out)
+STEP = "sidebar.py=STEP_PYCMD = 'aiconnector:step_deck'\ndef move_to_step_deck(): pass"
+out = run([STEP], "")
+check("sidebar with To Step Deck: test_sidebar and test_sidebar_attacks must run",
+      "status=1" in out and "test_sidebar.py did not run" in out and "test_sidebar_attacks.py did not run" in out)
+out = run([STEP], "test_sidebar")
+check("... the attacks suite too", "status=1" in out and "test_sidebar_attacks.py did not run" in out)
+out = run([STEP], "test_sidebar test_sidebar_attacks")
+check("... and when both ran: ok", "status=0" in out)
+out = run(["sidebar.py=STEP_PYCMD_OLD = 1\ndef move_to_step_deck_old(): pass"], "")
+check("To Step Deck's symbols are matched as whole words only", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
