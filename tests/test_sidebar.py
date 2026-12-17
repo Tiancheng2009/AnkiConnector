@@ -249,7 +249,7 @@ subs = [a.menu() for a in mw.form.menuTools.actions() if a.menu() is not None]
 check("Tools has one submenu, 🤖 AI sidebar", [m.title() for m in subs] == ["🤖 AI sidebar"], [m.title() for m in subs])
 labels = [a.text() for a in subs[0].actions() if not a.isSeparator()] if subs else []
 check("it has the sidebar, Explain, To Step Deck, pin, settings, sign out, then which AI: Claude, Gemini, ChatGPT",
-      labels == ["Show AI sidebar", "Explain in AI sidebar", "Move note to AnKing Step Deck", "Always use this chat for Explain", "AI sidebar settings...", "Sign out of AI sidebar...",
+      labels == ["Show AI sidebar", "Explain in AI sidebar", "Move card to AnKing Step Deck", "Always use this chat for Explain", "AI sidebar settings...", "Sign out of AI sidebar...",
                  "Use Claude", "Use Gemini", "Use ChatGPT"], labels)
 ai_actions = {k: sidebar._menu_actions[f"ai_{k}"] for k in ("claude", "gemini", "chatgpt")}
 check("the AI choices are a single choice, ticking the one in use",
@@ -285,7 +285,7 @@ check("clicking it opens the sidebar",
 send_action = next(a for a in subs[0].actions() if a.text() == "Explain in AI sidebar")
 check("Explain has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+K")
 step_action = next(a for a in subs[0].actions() if a.text() == sidebar.STEP_LABEL)
-check("Move note to AnKing Step Deck has its shortcut",
+check("Move card to AnKing Step Deck has its shortcut",
       step_action.shortcut().toString() == sidebar.DEFAULT_STEP_SHORTCUT == "Ctrl+Shift+Y", step_action.shortcut().toString())
 check("the menu item is the one apply_config re-applies", sidebar._menu_actions.get("step") is step_action)
 
@@ -430,7 +430,7 @@ bottom.page().runJavaScript(
     " JSON.stringify({big:a, small:calls.slice(), title:document.getElementById('aic-step-deck').title})",
     lambda r: _clicks.update(json.loads(r)))
 wait_until(lambda: _clicks)
-check("clicking To Step Deck (or its small copy) asks the add-on to move the note",
+check("clicking To Step Deck (or its small copy) asks the add-on to move the card",
       _clicks.get("big") == [sidebar.STEP_PYCMD] and _clicks.get("small") == [sidebar.STEP_PYCMD], _clicks)
 check("its tooltip names the Step Deck and its shortcut",
       sidebar.STEP_DECK in _clicks.get("title", "") and sidebar._step_shortcut() in _clicks.get("title", ""), _clicks)
@@ -442,9 +442,9 @@ sidebar._more_menu_item(None, more)
 more_items = [a.text() for a in more.actions()]
 check("the More-menu entry is hooked in once (init ran twice)",
       gui_hooks.reviewer_will_show_context_menu._hooks.count(sidebar._more_menu_item) == 1)
-check("the More menu has Explain in AI sidebar and Move note to AnKing Step Deck, with their shortcuts shown",
+check("the More menu has Explain in AI sidebar and Move card to AnKing Step Deck, with their shortcuts shown",
       more_items == [f"Explain in AI sidebar\t{sidebar._shortcut()}",
-                     f"Move note to AnKing Step Deck\t{sidebar._step_shortcut()}"], more_items)
+                     f"Move card to AnKing Step Deck\t{sidebar._step_shortcut()}"], more_items)
 _sent_from_more = []
 _orig_send = sidebar.send_card
 sidebar.send_card = lambda: _sent_from_more.append(1)
@@ -460,7 +460,7 @@ try:
     more = QMenu(); sidebar._more_menu_item(None, more); more.actions()[1].trigger()
 finally:
     sidebar.move_to_step_deck = _orig_move
-check("choosing Move note to AnKing Step Deck moves the note", _moved_from_more == [1])
+check("choosing Move card to AnKing Step Deck moves the card", _moved_from_more == [1])
 handled = sidebar._on_js_message((False, None), "something else", None)
 check("other bottom-bar commands are left to Anki", handled == (False, None))
 
@@ -1062,7 +1062,7 @@ def _review(note, card_index=0):
 def _decks(note):
     return [real_col.get_card(c).did for c in note.card_ids()]
 try:
-    # step_deck_cards: which of the note's cards still need moving
+    # step_deck_cards: which of the given cards still need moving
     step_probe = real_col.decks.id("Probe step", create=True)
     sub = real_col.decks.id("Probe step::Sub", create=True)
     other = _note(home, "probe")
@@ -1097,56 +1097,64 @@ try:
     _tips.clear(); sidebar.move_to_step_deck()
     check("no card on screen: nothing is moved", _decks(note1) == [home, home] and len(_tips) == 1, _tips)
 
-    # the deck is missing: it is made, and both cards of the note move
+    # the deck is missing: it is made, and only the card on screen moves (its sibling stays)
     _review(note1)
     _undo_before = real_col.undo_status()
     _tips.clear(); sidebar.move_to_step_deck()
     step_id = real_col.decks.id_for_name(sidebar.STEP_DECK)
     check("a missing AnKing Step Deck is made", step_id is not None and not real_col.decks.is_filtered(step_id))
-    check("both cards of the note move into it (not just the one on screen)", _decks(note1) == [step_id, step_id],
+    check("only the card on screen moves into it; the note's other card stays", _decks(note1) == [step_id, home],
           _decks(note1))
-    check("the tooltip says it moved the note's 2 cards and made the deck",
-          len(_tips) == 1 and "2 cards" in _tips[0] and "made the deck" in _tips[0] and "Undo" in _tips[0], _tips)
+    check("the tooltip says it moved this card and made the deck",
+          len(_tips) == 1 and "this card" in _tips[0] and "made the deck" in _tips[0] and "Undo" in _tips[0], _tips)
     _undo_after = real_col.undo_status()
-    check("making the deck and moving the cards is exactly one Edit > Undo step",
+    check("making the deck and moving the card is exactly one Edit > Undo step",
           _undo_after.last_step == _undo_before.last_step + 1
           and _undo_after.undo == f"Move to {sidebar.STEP_DECK}", (_undo_before, _undo_after))
     real_col.undo()
-    check("undo puts both cards back", _decks(note1) == [home, home], _decks(note1))
+    check("undo puts the card back", _decks(note1) == [home, home], _decks(note1))
     check("and takes the deck it made away again", real_col.decks.id_for_name(sidebar.STEP_DECK) is None)
-    _tips.clear(); sidebar.move_to_step_deck()   # made again, for the steps below
-    step_id = real_col.decks.id_for_name(sidebar.STEP_DECK)
-    check("pressed again after the undo, the deck is made again and the note moves",
-          step_id is not None and _decks(note1) == [step_id, step_id], _decks(note1))
-    real_col.undo()
     real_col.decks.id(sidebar.STEP_DECK, create=True)
     step_id = real_col.decks.id_for_name(sidebar.STEP_DECK)
 
-    # pressing it again: the deck exists now
+    # the deck exists: one Change Deck step, only the card on screen (here the note's second card)
+    _review(note1, 1)
     _undo_before = real_col.undo_status()
     _tips.clear(); sidebar.move_to_step_deck()
-    check("with the deck there, the note moves into it", _decks(note1) == [step_id, step_id] and len(_tips) == 1
-          and "made the deck" not in _tips[0], _tips)
+    check("with the deck there, the card on screen moves into it, its sibling stays",
+          _decks(note1) == [home, step_id] and len(_tips) == 1 and "made the deck" not in _tips[0], (_decks(note1), _tips))
     _undo_after = real_col.undo_status()
     check("as exactly one Edit > Undo step", _undo_after.last_step == _undo_before.last_step + 1
           and _undo_after.undo == "Change Deck", (_undo_before, _undo_after))
     _undo_before = real_col.undo_status()
     _tips.clear(); sidebar.move_to_step_deck()
     check("pressed again: nothing to move, a tooltip says it's already there",
-          _decks(note1) == [step_id, step_id] and len(_tips) == 1 and "already" in _tips[0], _tips)
+          _decks(note1) == [home, step_id] and len(_tips) == 1 and "already" in _tips[0], _tips)
     check("and adds no undo step", real_col.undo_status().last_step == _undo_before.last_step)
     check("and no second Step Deck is made",
           [d.name for d in real_col.decks.all_names_and_ids()].count(sidebar.STEP_DECK) == 1)
 
-    # one card already in a subdeck of it: only the other one moves
+    # a cloze note with three clozes: only the cloze on screen moves
+    cloze = real_col.new_note(real_col.models.by_name("Cloze"))
+    cloze["Text"] = "{{c1::Lithium}} treats {{c2::bipolar}} and causes {{c3::diabetes insipidus}}"
+    real_col.add_note(cloze, home)
+    _cids = sorted(cloze.card_ids(), key=lambda c: real_col.get_card(c).ord)
+    check("(the cloze note has three cards)", len(_cids) == 3, _cids)
+    mw.state = "review"
+    mw.reviewer = types.SimpleNamespace(web=reviewer_web, state="question", card=real_col.get_card(_cids[1]))
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("a cloze with several children: only the one on screen (c2) moves, c1 and c3 stay",
+          [real_col.get_card(c).did for c in _cids] == [home, step_id, home],
+          [real_col.get_card(c).did for c in _cids])
+
+    # the card on screen already in a subdeck of it: stays there
     step_sub = real_col.decks.id(f"{sidebar.STEP_DECK}::Cardio", create=True)
     note2 = _note(home, "two"); a, b_ = note2.card_ids()
     real_col.set_deck([a], step_sub)
-    _review(note2, 1)
+    _review(note2, 0)
     _tips.clear(); sidebar.move_to_step_deck()
-    check("a card already in a subdeck of the Step Deck stays there; the other moves",
-          _decks(note2) == [step_sub, step_id], _decks(note2))
-    check("the tooltip counts the one card moved", len(_tips) == 1 and "its card" in _tips[0], _tips)
+    check("a card already in a subdeck of the Step Deck stays there (and its sibling isn't touched)",
+          _decks(note2) == [step_sub, home] and len(_tips) == 1 and "already" in _tips[0], (_decks(note2), _tips))
 
     # a card in a filtered deck whose home is elsewhere: moved into the Step Deck (out of the filtered deck)
     note3 = _note(home, "three"); f0, f1 = note3.card_ids()
@@ -1156,8 +1164,9 @@ try:
     _review(note3, 0)
     _tips.clear(); sidebar.move_to_step_deck()
     _f0 = real_col.get_card(f0)
-    check("a card reviewed from a filtered deck moves too, with its sibling",
-          _f0.did == step_id and _f0.odid == 0 and real_col.get_card(f1).did == step_id, (_f0.did, _f0.odid, _decks(note3)))
+    check("a card reviewed from a filtered deck moves out of it into the Step Deck; its sibling stays home",
+          _f0.did == step_id and _f0.odid == 0 and (real_col.get_card(f1).odid or real_col.get_card(f1).did) == home,
+          (_f0.did, _f0.odid, [(real_col.decks.name(d), real_col.get_card(c).odid) for c, d in zip(note3.card_ids(), _decks(note3))], step_id, home))
 
     # the Step Deck is a filtered deck: refused, nothing moves
     real_col.decks.rename(step_id, "Old step deck")

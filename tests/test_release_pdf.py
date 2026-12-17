@@ -104,7 +104,7 @@ def _src(name):
 
 menu_items = ["Connect to AI...", "Connection Status", "Find matching AnKing cards...", "Revert last AnKing subdeck move...",
               "Filter AnKing subdeck by lectures...", "Head gestures", "Head gesture settings...", "AI sidebar settings...",
-              "Show AI sidebar", "Explain in AI sidebar", "Move note to AnKing Step Deck", "Always use this chat for Explain", "Sign out of AI sidebar...", "Use ChatGPT", "Use Claude", "Use Gemini"]
+              "Show AI sidebar", "Explain in AI sidebar", "Move card to AnKing Step Deck", "Always use this chat for Explain", "Sign out of AI sidebar...", "Use ChatGPT", "Use Claude", "Use Gemini"]
 for item in menu_items:
     check(f"full guide names the menu item {item!r}", item in md or item in package.FEATURES, "")
 # every QAction label in the code is one of those (a new menu item must be added to the guide and to this list)

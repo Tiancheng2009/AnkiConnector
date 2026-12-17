@@ -159,7 +159,7 @@ out = run(["sidebar.py=def go_to_pinned(self): pass"], "")
 check("sidebar with the pinned chat: test_sidebar must run", "status=1" in out and "test_sidebar" in out)
 out = run(["sidebar.py=def go_to_pinned(self): pass"], "test_sidebar")
 check("... and when it ran: ok", "status=0" in out)
-# To Step Deck (the note into the AnKing Step Deck): its sidebar suite and the attacks suite (a card's script
+# To Step Deck (the card into the AnKing Step Deck): its sidebar suite and the attacks suite (a card's script
 # pressing it) are demanded only where sidebar.py has the feature.
 out = run(["sidebar.py=def send_card(): pass"], "")
 check("sidebar without To Step Deck: test_sidebar_attacks isn't demanded", "status=0" in out

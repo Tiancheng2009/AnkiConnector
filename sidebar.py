@@ -63,10 +63,11 @@ OLD_DEFAULT_PROMPTS = {  # saved by earlier versions: upgraded
 }
 DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
 PYCMD = "aiconnector:search_card"
-# The "To Step Deck" button beside Explain: moves the note being reviewed (all its cards) into the AnKing Step Deck.
+# The "To Step Deck" button beside Explain: moves the card being reviewed (only that card, not its siblings: one
+# cloze of a note with several) into the AnKing Step Deck.
 STEP_DECK = "AnKing Step Deck"
 STEP_PYCMD = "aiconnector:step_deck"
-STEP_LABEL = "Move note to AnKing Step Deck"
+STEP_LABEL = "Move card to AnKing Step Deck"
 DEFAULT_STEP_SHORTCUT = "Ctrl+Shift+Y"  # unused by Anki, like Explain's (tests/test_sidebar.py checks)
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
 FOCUS_LOST = "The card wasn't sent: click once on the card or in Anki, then press Explain again."
@@ -1149,14 +1150,14 @@ def _step_shortcut() -> str:
     return str(_config().get("step_deck_shortcut") or DEFAULT_STEP_SHORTCUT)
 
 
-# ---------------------------------------------------------------- To Step Deck: the note into the AnKing Step Deck
+# ---------------------------------------------------------------- To Step Deck: the card into the AnKing Step Deck
 
-def step_deck_cards(col: Any, note_card_ids: list[int], deck_id: int) -> list[int]:
-    """The note's cards that aren't in the AnKing Step Deck yet. A card already in it or in one of its subdecks
+def step_deck_cards(col: Any, card_ids: list[int], deck_id: int) -> list[int]:
+    """The cards that aren't in the AnKing Step Deck yet. A card already in it or in one of its subdecks
     stays where it is; a card in a filtered deck counts by its home deck."""
     inside = set(col.decks.deck_and_child_ids(deck_id))
     out = []
-    for cid in note_card_ids:
+    for cid in card_ids:
         card = col.get_card(cid)
         if (card.odid or card.did) not in inside:
             out.append(cid)
@@ -1164,7 +1165,8 @@ def step_deck_cards(col: Any, note_card_ids: list[int], deck_id: int) -> list[in
 
 
 def move_to_step_deck() -> None:
-    """Move every card of the note being reviewed into the AnKing Step Deck (made if it doesn't exist yet), as one
+    """Move the card being reviewed, and only that card (its siblings, such as the note's other clozes, stay put),
+    into the AnKing Step Deck (made if it doesn't exist yet), as one
     Edit > Undo step."""
     from aqt.utils import tooltip
 
@@ -1177,15 +1179,13 @@ def move_to_step_deck() -> None:
     if deck_id is not None and col.decks.is_filtered(deck_id):
         tooltip(f"{STEP_DECK} is a filtered deck, so no cards can be moved into it.")
         return
-    note_cids = list(card.note().card_ids())
     created = deck_id is None
-    cids = note_cids if created else step_deck_cards(col, note_cids, deck_id)
+    cids = [card.id] if created else step_deck_cards(col, [card.id], deck_id)
     if not cids:
-        tooltip(f"This note is already in {STEP_DECK}.")
+        tooltip(f"This card is already in {STEP_DECK}.")
         return
     made = f" (made the deck {STEP_DECK})" if created else ""
-    many = "its card" if len(cids) == 1 else f"its {len(cids)} cards"
-    done = lambda _out: tooltip(f"Moved this note ({many}) to {STEP_DECK}{made}. Edit > Undo puts it back.")
+    done = lambda _out: tooltip(f"Moved this card to {STEP_DECK}{made}. Edit > Undo puts it back.")
     if not created:
         from aqt.operations.card import set_card_deck
 
@@ -1389,7 +1389,7 @@ def add_menu_items(menu: Any = None) -> None:
     _set_shortcut(send_action)
     send_action.triggered.connect(send_card)
     menu.addAction(send_action)
-    step_action = QAction("Move note to AnKing Step Deck", menu)
+    step_action = QAction("Move card to AnKing Step Deck", menu)
     _set_step_shortcut(step_action)
     step_action.triggered.connect(move_to_step_deck)
     menu.addAction(step_action)
@@ -1630,7 +1630,7 @@ def _bottom_bar_button(web_content: Any, context: Any) -> None:
 
     if isinstance(context, ReviewerBottomBar):
         title = f"Ask the AI about this card ({_shortcut()})"
-        step_title = f"Move this note to {STEP_DECK} ({_step_shortcut()})"
+        step_title = f"Move this card to {STEP_DECK} ({_step_shortcut()})"
         web_content.body += BUTTON_JS % {"title": json.dumps(title), "cmd": json.dumps(PYCMD),
                                          "step_title": json.dumps(step_title), "step_cmd": json.dumps(STEP_PYCMD)}
 
