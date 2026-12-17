@@ -468,6 +468,15 @@ into ids and passes them on unchecked then acts on every note when the query mat
 - Found: 2026-12-12: (sweep with The Search Grammar Spelling Bee) -> `find_replace`, fix `700a741`. The 15 other query write tools
   change nothing (card tools, tags and `delete_notes` get an empty list Anki reads as "none").
 
+### S38. Characters the engine drops (was C47, new 2026-12-17, found on its first try)
+Python's `str.strip()`/`isspace()` and Anki's parser disagree on what counts as "nothing": Anki drops NUL (`"\x00"`), so a guard that
+checks `query.strip()` lets a NUL-only query through and Anki reads it as an empty search, i.e. every card or note.
+- How to apply: sweep `chr(0..0x3100)` as one-character searches/names, keep those Anki treats like "" while `ch.strip()` is non-empty
+  (here only NUL; `*` and `_` are real wildcards), then feed each to every blank guard and snapshot notes/cards before and after.
+- Found: 2026-12-17: The Error That Couldn't Be Mailed (NUL from C46's list) -> `delete_notes` query "\x00" deleted every note, and
+  `cards_*`, `add_tags`, `find_replace` acted on the whole collection; `_note_ids`/`_card_ids` now treat NUL as blank, fix `487584e`.
+  (`rename_tag`/`add_tags` to "\x00" store Anki's "blank" tag, `set_deck_preset` "\x00" a NUL-named preset: Anki's own cleanup, left.)
+
 ## Candidate strategies (being tried; not yet proven)
 
 Move a candidate to "Proven" when it finds a real bug. Record each day it was tried, even when it found nothing.
@@ -869,6 +878,23 @@ whole reply through `server.handle` and `json.dumps(..., allow_nan=False).encode
 - S35 The Permit Clerk With Punctuation Troubles: nothing (11 asking calls on `Hall_*`, `Hall "q"`, `Hall\b`, `A_B`, `Lab*`, `T_1`/`T"q`: prompt counts match, Deny leaves decks/notes/scm/undo as they were).
 - S16+S29 Refused Telegrams Between Two Funerals: nothing (26 refused writes keep the probe undo step; no refusal names a foreign argument). S33+S1 The Understudy Who Reads Mid-Scene: covered by the sweeps above, nothing.
 - C46 invented and tried: nothing.
+
+### C47. Characters the engine drops (new 2026-12-17) -> moved to Proven as S38 on its first try.
+
+### 2026-12-17 log of the picks
+- S33+S5 The Second Cram Lane at the Zero Line: found `filtered_deck` order2 8 gave a raw "ambiguous column name: data" and wiped the undo
+  history; the cause is wider: order 8 (Anki's relative overdueness) with any search that reads notes (text, `tag:`, field, `note:`) in
+  either slot. Now refused before Anki with a plain message, fix `f2a1ce9`. (limit2 0 -> 100 default, 1.5 -> 1: left, as limit.)
+- S27+C46 The Error That Couldn't Be Mailed: found the NUL query, see S38. (inf/NaN arguments give raw OverflowError/ValueError: not
+  valid JSON, no real client sends them; left.)
+- S12 The Reposition Queue With Twin Tickets: nothing (a card given as 5, "5", " 5 " is repositioned once, same as given once).
+- C44 The Envelope Inside the Envelope: nothing new (" count " is an unknown tool; ids 2**70/1.5/""/[1]/{} echoed; `method` null with an
+  id gets no reply, like a response: left). S21+C44 Rename the Deck by Registered Post: nothing (renames onto twins get Anki's "+").
+- C2+C31 The Leech Whose Schema Was Read Aloud: nothing (forget on learning/relearning/suspended/borrowed cards; both flags read).
+- S15+S13 The Note Echo With a Typo in the Stamp: nothing new. C37 The Regex Clerk's Dollar Bill: nothing (regex mode follows Rust:
+  `$name`/`$3` are empty groups; written names keep `$1`/`\1` literally). S12+S34 The Rating Ballot in Two Alphabets: nothing.
+- S27+S20 The Slice That Ate the Last Template: nothing (every slice on an argument clamps negatives).
+- C47 invented and tried: found the NUL query (moved to S38).
 
 ## How to update this file (each daily run)
 
