@@ -67,7 +67,6 @@ PYCMD = "aiconnector:search_card"
 # cloze of a note with several) into the AnKing Step Deck.
 STEP_DECK = "AnKing Step Deck"
 STEP_PYCMD = "aiconnector:step_deck"
-STEP_LABEL = "Move card to AnKing Step Deck"
 DEFAULT_STEP_SHORTCUT = "Ctrl+Shift+Y"  # unused by Anki, like Explain's (tests/test_sidebar.py checks)
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
 FOCUS_LOST = "The card wasn't sent: click once on the card or in Anki, then press Explain again."
@@ -1120,13 +1119,32 @@ def apply_config() -> None:
     action = _menu_actions.get("send")
     if action is not None:
         _set_shortcut(action)
-    action = _menu_actions.get("step")
-    if action is not None:
-        _set_step_shortcut(action)
+    if _step_key is not None:
+        _install_step_shortcut()
 
 
-def _set_step_shortcut(action: QAction) -> None:
-    _set_shortcut(action, _step_shortcut(), "To Step Deck", "step_deck_shortcut")
+_step_key: Any = None  # To Step Deck's keyboard shortcut (a QShortcut on the main window: it has no menu item)
+
+
+def _install_step_shortcut() -> None:
+    """Give To Step Deck its shortcut, unless something else in Anki (another add-on) already uses it."""
+    from aqt.qt import QShortcut
+
+    global _step_key
+    if _step_key is None:
+        _step_key = QShortcut(mw)
+        _step_key.activated.connect(lambda: move_to_step_deck())
+    keys = QKeySequence(_step_shortcut())
+    exact = QKeySequence.SequenceMatch.ExactMatch
+    taken = [] if keys.isEmpty() else (
+        [a.text() for a in mw.findChildren(QAction) if a.shortcut().matches(keys) == exact]
+        + ["another add-on's shortcut" for q in mw.findChildren(QShortcut)
+           if q is not _step_key and q.key().matches(keys) == exact])
+    if taken:
+        print(f"AI Assistant Connector: {keys.toString()} is already used by {taken[0]!r}; To Step Deck has no "
+              "shortcut. Change step_deck_shortcut in the add-on's config.")
+        keys = QKeySequence()
+    _step_key.setKey(keys)
 
 
 def _set_shortcut(action: QAction, shortcut: str | None = None, what: str = "Explain",
@@ -1389,10 +1407,6 @@ def add_menu_items(menu: Any = None) -> None:
     _set_shortcut(send_action)
     send_action.triggered.connect(send_card)
     menu.addAction(send_action)
-    step_action = QAction("Move card to AnKing Step Deck", menu)
-    _set_step_shortcut(step_action)
-    step_action.triggered.connect(move_to_step_deck)
-    menu.addAction(step_action)
     settings_action = QAction("AI sidebar settings...", menu)
     settings_action.triggered.connect(show_settings)
     menu.addAction(settings_action)
@@ -1404,7 +1418,7 @@ def add_menu_items(menu: Any = None) -> None:
     pin_action.setToolTip("Explain then always posts into this chat. Off: it keeps using the chat you were last in.")
     pin_action.triggered.connect(lambda _checked=False: toggle_pin())
     menu.insertAction(settings_action, pin_action)
-    _menu_actions.update(show=show_action, send=send_action, step=step_action, settings=settings_action, sign_out=sign_out_action,
+    _menu_actions.update(show=show_action, send=send_action, settings=settings_action, sign_out=sign_out_action,
                          pin=pin_action)
     # Which AI the sidebar uses, chosen right here (the same choice as in AI sidebar settings).
     menu.addSeparator()
@@ -1594,7 +1608,8 @@ BUTTON_JS = """
       b.style.left = (x - cr.left) + "px";
       b.style.top = (er.top - cr.top) + "px";
       // To Step Deck goes right after Explain, with the same gap. Explain keeps its room first: when space runs
-      // short, To Step Deck shortens to "Step", then hides (it stays in the More menu and on its shortcut).
+      // short, To Step Deck shortens to "Step", then hides (its shortcut still works, and the small copy shows
+      // at the bottom left once Anki hides the bar's side cells).
       var sx = b.getBoundingClientRect().right + gap;
       s.style.margin = "0";
       s.textContent = SFULL;
@@ -1640,8 +1655,6 @@ def _more_menu_item(reviewer: Any, menu: Any) -> None:
     # The shortcut is shown after a tab, not registered again: Tools > 🤖 AI sidebar already owns it.
     action = menu.addAction(f"Explain in AI sidebar\t{_shortcut()}")
     action.triggered.connect(lambda: send_card())
-    step = menu.addAction(f"{STEP_LABEL}\t{_step_shortcut()}")
-    step.triggered.connect(lambda: move_to_step_deck())
 
 
 def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tuple[bool, Any]:
@@ -1688,6 +1701,7 @@ def init() -> None:
     earlier (init_toolbar), when the add-on loads, so it's there the first time Anki draws the toolbar."""
     add_menu_items()
     add_signpost()
+    _install_step_shortcut()
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.webview_will_set_content.append(_bottom_bar_button)
     if _more_menu_item not in gui_hooks.reviewer_will_show_context_menu._hooks:

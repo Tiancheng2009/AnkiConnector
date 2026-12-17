@@ -99,7 +99,7 @@ def sent(name):
 where = steps.get("where it lives") or {}
 check("in real Anki: Tools > 🤖 AI sidebar has the sidebar's entries",
       [t for t in where.get("tools_submenu") or [] if t] == [
-          "Show AI sidebar", "Explain in AI sidebar", "Move card to AnKing Step Deck", "Always use this chat for Explain", "AI sidebar settings...", "Sign out of AI sidebar...",
+          "Show AI sidebar", "Explain in AI sidebar", "Always use this chat for Explain", "AI sidebar settings...", "Sign out of AI sidebar...",
           "Use Claude", "Use Gemini", "Use ChatGPT"], where)
 check("the AIConnector menu has one signpost to the AI sidebar settings, nothing more",
       where.get("in_aiconnector_menu") == ["🤖 AI sidebar settings..."], where)

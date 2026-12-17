@@ -249,7 +249,7 @@ subs = [a.menu() for a in mw.form.menuTools.actions() if a.menu() is not None]
 check("Tools has one submenu, 🤖 AI sidebar", [m.title() for m in subs] == ["🤖 AI sidebar"], [m.title() for m in subs])
 labels = [a.text() for a in subs[0].actions() if not a.isSeparator()] if subs else []
 check("it has the sidebar, Explain, To Step Deck, pin, settings, sign out, then which AI: Claude, Gemini, ChatGPT",
-      labels == ["Show AI sidebar", "Explain in AI sidebar", "Move card to AnKing Step Deck", "Always use this chat for Explain", "AI sidebar settings...", "Sign out of AI sidebar...",
+      labels == ["Show AI sidebar", "Explain in AI sidebar", "Always use this chat for Explain", "AI sidebar settings...", "Sign out of AI sidebar...",
                  "Use Claude", "Use Gemini", "Use ChatGPT"], labels)
 ai_actions = {k: sidebar._menu_actions[f"ai_{k}"] for k in ("claude", "gemini", "chatgpt")}
 check("the AI choices are a single choice, ticking the one in use",
@@ -284,10 +284,24 @@ check("clicking it opens the sidebar",
       fake_toolbar.link_handlers.get(sidebar.TOOLBAR_CMD) is sidebar._toolbar_clicked)
 send_action = next(a for a in subs[0].actions() if a.text() == "Explain in AI sidebar")
 check("Explain has its shortcut", send_action.shortcut().toString() == "Ctrl+Shift+K")
-step_action = next(a for a in subs[0].actions() if a.text() == sidebar.STEP_LABEL)
-check("Move card to AnKing Step Deck has its shortcut",
-      step_action.shortcut().toString() == sidebar.DEFAULT_STEP_SHORTCUT == "Ctrl+Shift+Y", step_action.shortcut().toString())
-check("the menu item is the one apply_config re-applies", sidebar._menu_actions.get("step") is step_action)
+check("To Step Deck has no menu item: it is only the button and its shortcut",
+      not any("Step Deck" in a.text() for a in subs[0].actions()), [a.text() for a in subs[0].actions()])
+check("its shortcut is Ctrl+Shift+Y, on the main window",
+      sidebar._step_key is not None and sidebar._step_key.parent() is mw
+      and sidebar._step_key.key().toString() == sidebar.DEFAULT_STEP_SHORTCUT == "Ctrl+Shift+Y",
+      sidebar._step_key and sidebar._step_key.key().toString())
+_moved_by_key = []
+_orig_move = sidebar.move_to_step_deck
+sidebar.move_to_step_deck = lambda: _moved_by_key.append(1)
+try:
+    sidebar._step_key.activated.emit()
+finally:
+    sidebar.move_to_step_deck = _orig_move
+check("pressing it moves the card (reaches move_to_step_deck)", _moved_by_key == [1])
+_keys_before = sidebar._step_key
+sidebar.apply_config()
+check("apply_config re-applies it without making a second shortcut", sidebar._step_key is _keys_before
+      and len([q for q in mw.findChildren(type(_keys_before)) if q.key().toString() == "Ctrl+Shift+Y"]) == 1)
 
 
 # ---------------------------------------------------------------- the Explain button in the bottom bar
@@ -442,9 +456,8 @@ sidebar._more_menu_item(None, more)
 more_items = [a.text() for a in more.actions()]
 check("the More-menu entry is hooked in once (init ran twice)",
       gui_hooks.reviewer_will_show_context_menu._hooks.count(sidebar._more_menu_item) == 1)
-check("the More menu has Explain in AI sidebar and Move card to AnKing Step Deck, with their shortcuts shown",
-      more_items == [f"Explain in AI sidebar\t{sidebar._shortcut()}",
-                     f"Move card to AnKing Step Deck\t{sidebar._step_shortcut()}"], more_items)
+check("the More menu has only Explain in AI sidebar, with the shortcut shown (To Step Deck is button-only)",
+      more_items == [f"Explain in AI sidebar\t{sidebar._shortcut()}"], more_items)
 _sent_from_more = []
 _orig_send = sidebar.send_card
 sidebar.send_card = lambda: _sent_from_more.append(1)
@@ -453,14 +466,6 @@ try:
 finally:
     sidebar.send_card = _orig_send
 check("choosing it explains the card", _sent_from_more == [1])
-_moved_from_more = []
-_orig_move = sidebar.move_to_step_deck
-sidebar.move_to_step_deck = lambda: _moved_from_more.append(1)
-try:
-    more = QMenu(); sidebar._more_menu_item(None, more); more.actions()[1].trigger()
-finally:
-    sidebar.move_to_step_deck = _orig_move
-check("choosing Move card to AnKing Step Deck moves the card", _moved_from_more == [1])
 handled = sidebar._on_js_message((False, None), "something else", None)
 check("other bottom-bar commands are left to Anki", handled == (False, None))
 
@@ -1007,17 +1012,25 @@ check("config.json ships the To Step Deck shortcut", config.get("step_deck_short
 clash = QAction("Another add-on", mw); clash.setShortcut("Ctrl+Shift+Y"); mw.addAction(clash)
 sidebar.apply_config()
 check("if another add-on already uses it, To Step Deck leaves it alone",
-      sidebar._menu_actions["step"].shortcut().isEmpty())
+      sidebar._step_key.key().isEmpty())
 check("and Explain keeps its own", sidebar._menu_actions["send"].shortcut().toString() == "Ctrl+Shift+K")
 mw.removeAction(clash); clash.setParent(None)
 sidebar.apply_config()
-check("To Step Deck takes it back once free", sidebar._menu_actions["step"].shortcut().toString() == "Ctrl+Shift+Y")
+check("To Step Deck takes it back once free", sidebar._step_key.key().toString() == "Ctrl+Shift+Y")
+from aqt.qt import QShortcut as _QShortcut, QKeySequence
+_other_key = _QShortcut(QKeySequence("Ctrl+Shift+Y"), mw)
+sidebar.apply_config()
+check("another add-on's QShortcut on the same keys: To Step Deck leaves it alone", sidebar._step_key.key().isEmpty())
+_other_key.setParent(None); _other_key.deleteLater(); del _other_key
+pump(0.1)
+sidebar.apply_config()
+check("and takes it back once that one is gone", sidebar._step_key.key().toString() == "Ctrl+Shift+Y")
 _saved_step_key = config.get("step_deck_shortcut")
 config["step_deck_shortcut"] = "Ctrl+Alt+J"; sidebar.apply_config()
-check("a shortcut set in the add-on's config is used", sidebar._menu_actions["step"].shortcut().toString() == "Ctrl+Alt+J")
+check("a shortcut set in the add-on's config is used", sidebar._step_key.key().toString() == "Ctrl+Alt+J")
 config["step_deck_shortcut"] = ""; sidebar.apply_config()
 check("an empty one falls back to the default",
-      sidebar._menu_actions["step"].shortcut().toString() == sidebar.DEFAULT_STEP_SHORTCUT)
+      sidebar._step_key.key().toString() == sidebar.DEFAULT_STEP_SHORTCUT)
 config["step_deck_shortcut"] = _saved_step_key; sidebar.apply_config()
 
 
