@@ -149,9 +149,11 @@ for _s in ("", None):
     check(f"find_replace empty search {_s!r} refused", lambda: call("find_replace", {"query": "deck:*", "search": _s, "replacement": "Z"}), "not empty")
 check("find_replace empty search leaves every field alone", lambda: col.get_note(col.find_notes("")[0]).fields == _fr or 1/0)
 _nn = len(col.find_notes(""))
-for _q in (" ", "\t\n "):
+for _q in (" ", "\t\n ", "\x00", " \x00\x00 "):   # Anki drops NUL, so "\x00" is an empty search too: every note
     check(f"delete_notes blank query {_q!r} refused", lambda: call("delete_notes", {"query": _q}), "non-empty query")
     check(f"cards_suspend blank query {_q!r} refused", lambda: call("cards_suspend", {"query": _q}), "non-empty query")
+    check(f"add_tags blank query {_q!r} refused", lambda: call("add_tags", {"query": _q, "tags": ["blank_q"]}), "non-empty query")
+check("blank query suspended and tagged nothing", lambda: not col.find_cards("is:suspended") and not col.find_notes("tag:blank_q") or 1/0)
 check("blank query deleted no notes", lambda: len(col.find_notes("")) == _nn or 1/0)
 check("find_replace valid regex still works", lambda: call("find_replace", {"query": "deck:*", "search": "(zzzz)", "replacement": "${1}", "regex": True})["notes_changed"] == 0 or 1/0)
 _fr_all = {i: col.get_note(i).fields[:] for i in col.find_notes("")}

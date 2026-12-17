@@ -427,10 +427,15 @@ def _known_ids(col, table: str, ids: list, what: str) -> list[int]:
     return ids
 
 
+def _search_given(query) -> bool:
+    # " " is an empty search, and so is NUL ("\x00", which Anki drops): Anki would match every card or note.
+    return bool(query) and bool(str(query).replace("\x00", "").strip())
+
+
 def _card_ids(col, a: dict) -> list[int]:
     if a.get("card_ids"):
         return _known_ids(col, "cards", a["card_ids"], "Card")
-    if a.get("query") and str(a["query"]).strip():   # " " is an empty search: Anki matches everything
+    if _search_given(a.get("query")):
         return list(col.find_cards(a["query"]))
     raise ToolError("Pass card_ids or a non-empty query.")
 
@@ -438,7 +443,7 @@ def _card_ids(col, a: dict) -> list[int]:
 def _note_ids(col, a: dict) -> list[int]:
     if a.get("note_ids"):
         return _known_ids(col, "notes", a["note_ids"], "Note")
-    if a.get("query") and str(a["query"]).strip():   # " " is an empty search: Anki matches everything
+    if _search_given(a.get("query")):
         return list(col.find_notes(a["query"]))
     raise ToolError("Pass note_ids or a non-empty query.")
 
