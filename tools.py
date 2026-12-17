@@ -1463,6 +1463,20 @@ def filtered_deck(col, a):
     # also discards the undo history.
     matches = [col.find_cards(f"({s}) -is:suspended {pool}" if s.strip() else f"-is:suspended {pool}")
                for s, _, _ in terms]
+    # Anki's relative-overdueness sort names the cards' `data` column unqualified, so a search that also reads the notes
+    # table (text, tag:, field:, note:) fails with "ambiguous column name: data", and that refusal wipes Undo. Sorting
+    # the same search by a bare `data` here hits the same SQL error without touching anything.
+    for s, _, order in terms:
+        if order == 8 and s.strip():
+            try:
+                col.find_cards(f"({s})", order="data")
+            except Exception as e:  # noqa: BLE001 - Anki's DBError
+                if "ambiguous column" not in str(e):
+                    raise
+                raise ToolError(f"order 8 (relative overdueness) can't be used with the search {s!r}: Anki can only "
+                                "sort by overdueness on searches that don't read note text, tags, fields or note "
+                                "types (e.g. deck:, is:, prop:). Use another order, or narrow it to such a search. "
+                                "Nothing was changed.") from None
     if not any(matches):
         raise ToolError("No cards matched the search (suspended cards and cards in another filtered deck are left "
                         "out). Nothing was changed.")

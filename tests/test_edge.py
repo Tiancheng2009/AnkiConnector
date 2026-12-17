@@ -233,6 +233,12 @@ _r8 = check("filtered_deck order 8 (relative overdueness, as described) works", 
 check("... stored as Anki's relative overdueness (Anki's own 8 is FSRS retrievability: a raw SQL error that wiped Undo)", lambda: col.sched.get_or_create_filtered_deck(_r8["deck_id"]).config.search_terms[0].order == 10 or 1/0)
 if _r8:
     call("undo", {})   # take the cards back home for the checks below
+call("add_tags", {"note_ids": [e1.id], "tags": ["undo_survives_fd8"]})
+for _s8, _o8 in (("note:Basic", {"order": 8}), ("deck:Default", {"search2": "tag:undo_survives_fd8", "order2": 8})):
+    check(f"filtered_deck order 8 with a search that reads notes ({_s8} {_o8}) is refused clearly (Anki's 'ambiguous column name: data')", lambda: call("filtered_deck", {"name": "Overdue notes", "search": _s8, **_o8}), "relative overdueness")
+    check("... and the earlier write is still the undo step (Anki's SQL error would clear the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("... and no filtered deck was made", lambda: col.decks.id_for_name("Overdue notes") is None or 1/0)
+call("undo", {})
 _rall = check("filtered_deck with search \"\" (the whole collection, like \" \") works, not 'No cards matched'", lambda: call("filtered_deck", {"name": "Everything", "search": "", "limit": 2}))
 check("... and holds 2 cards", lambda: _rall["cards"] == 2 or 1/0)
 if _rall:
