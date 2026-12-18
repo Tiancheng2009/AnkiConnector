@@ -1191,6 +1191,106 @@ try:
     _tips.clear(); sidebar.move_to_step_deck()
     check("a filtered AnKing Step Deck is refused: nothing moves, a tooltip says why",
           _decks(note4) == [home, home] and len(_tips) == 1 and "filtered" in _tips[0], _tips)
+
+    # ------------------------------------------------ a deck of your own (step_deck in the config / settings)
+    print("To Step Deck into a deck you choose")
+    _saved_step_deck = config.get("step_deck")
+    for raw, want in ((None, sidebar.STEP_DECK), ("", sidebar.STEP_DECK), ("   ", sidebar.STEP_DECK),
+                      ("My Deck", "My Deck"), (" Med :: Pharm ", "Med::Pharm"), ("Med::", sidebar.STEP_DECK),
+                      ("::", sidebar.STEP_DECK), (42, sidebar.STEP_DECK)):
+        config["step_deck"] = raw
+        check(f"step_deck {raw!r} -> {want!r}", sidebar.step_deck() == want, sidebar.step_deck())
+    config["step_deck"] = "Med::Pharm"
+    note5 = _note(home, "five")
+    _review(note5, 1)
+    _undo_before = real_col.undo_status()
+    _tips.clear(); sidebar.move_to_step_deck()
+    pharm = real_col.decks.id_for_name("Med::Pharm")
+    check("a chosen deck that doesn't exist yet is made (a subdeck here)", pharm is not None
+          and real_col.decks.id_for_name("Med") is not None, real_col.decks.all_names_and_ids())
+    check("the card on screen moves into it, its sibling stays", _decks(note5) == [home, pharm], _decks(note5))
+    check("the tooltip names the chosen deck", len(_tips) == 1 and "Med::Pharm" in _tips[0]
+          and sidebar.STEP_DECK not in _tips[0], _tips)
+    check("one Edit > Undo step, named after the chosen deck",
+          real_col.undo_status().last_step == _undo_before.last_step + 1
+          and real_col.undo_status().undo == "Move to Med::Pharm", real_col.undo_status())
+    check("the button's tooltip names the chosen deck", "Med::Pharm" in sidebar._step_title()
+          and sidebar._step_shortcut() in sidebar._step_title(), sidebar._step_title())
+    _review(note5, 0)
+    real_col.set_deck([note5.card_ids()[0]], real_col.decks.id("Med::Pharm::Renal", create=True))
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("a card already in a subdeck of the chosen deck stays", len(_tips) == 1 and "already" in _tips[0], _tips)
+    config["step_deck"] = "Old step deck"   # an existing deck
+    note6 = _note(home, "six")
+    _review(note6, 0)
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("an existing deck chosen: the card moves into it", _decks(note6) == [step_id, home], _decks(note6))
+    config["step_deck"] = ""
+    note7 = _note(home, "seven")
+    _review(note7, 0)
+    _tips.clear(); sidebar.move_to_step_deck()
+    check("back to empty: the AnKing Step Deck again (here a filtered one, so refused)",
+          _decks(note7) == [home, home] and len(_tips) == 1 and sidebar.STEP_DECK in _tips[0]
+          and "filtered" in _tips[0], _tips)
+
+    # the settings window: pick or type the deck
+    from aqt.qt import QDialogButtonBox as _QDBB, QLabel
+    def _step_settings(act):
+        out = {}
+        def run():
+            d = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()
+                     and w.windowTitle() == "AI sidebar settings")
+            try:
+                act(d, d.findChildren(QComboBox)[-1], out)
+            except Exception as e:  # noqa: BLE001
+                out["error"] = repr(e)
+            if d.isVisible():
+                d.reject()
+        QTimer.singleShot(300, run)
+        sidebar.show_settings()
+        return out
+    def _save(d):
+        d.findChild(_QDBB).button(_QDBB.StandardButton.Save).click(); app.processEvents()
+    def _errors(d):
+        return [l.text() for l in d.findChildren(QLabel) if l.isVisible() and l.styleSheet().startswith("color: #c0392b")]
+    config["step_deck"] = ""
+    def look(d, box, out):
+        out["items"] = [box.itemText(i) for i in range(box.count())]
+        out["current"] = box.currentText(); out["editable"] = box.isEditable()
+        box.setCurrentText("Med:: :: x"); _save(d)
+        out["bad_part"] = (d.isVisible(), _errors(d))
+        box.setCurrentText(sidebar.STEP_DECK); _save(d)   # the filtered one in this collection
+        out["filtered"] = (d.isVisible(), _errors(d))
+        box.setCurrentText("  Med :: Cardio "); _save(d)
+        out["saved"] = not d.isVisible()
+    r = _step_settings(look)
+    check("settings: the deck box shows the AnKing Step Deck first and is editable",
+          r.get("items", [None])[0] == sidebar.STEP_DECK and r.get("current") == sidebar.STEP_DECK
+          and r.get("editable") is True, r)
+    check("settings: it lists your decks (not filtered ones)", "Home" in r.get("items", [])
+          and "Med::Pharm" in r.get("items", []) and "Cram" not in r.get("items", []), r.get("items"))
+    check("settings: a name with an empty part is refused, with a reason",
+          r.get("bad_part", (False, []))[0] and any("deck name" in e for e in r["bad_part"][1]), r)
+    check("settings: a filtered deck is refused, with a reason",
+          r.get("filtered", (False, []))[0] and any("filtered" in e for e in r["filtered"][1]), r)
+    check("settings: a typed deck is saved, tidied", r.get("saved") and config.get("step_deck") == "Med::Cardio",
+          (r, config.get("step_deck")))
+    check("and the button uses it", sidebar.step_deck() == "Med::Cardio")
+    _evals = []
+    _bottom_was = getattr(mw.reviewer, "bottom", None)
+    mw.reviewer.bottom = types.SimpleNamespace(web=types.SimpleNamespace(eval=_evals.append))
+    sidebar.apply_config()
+    mw.reviewer.bottom = _bottom_was
+    check("saving updates the tooltip of the button already on screen",
+          len(_evals) == 1 and "aic-step-deck" in _evals[0] and json.dumps(sidebar._step_title()) in _evals[0], _evals)
+    r = _step_settings(lambda d, box, out: (out.update(current=box.currentText()),
+                                            box.setCurrentText(sidebar.STEP_DECK + " "),
+                                            real_col.decks.rename(real_col.decks.id_for_name(sidebar.STEP_DECK),
+                                                                  "Filtered gone"), _save(d)))
+    check("settings: it opens on the saved deck", r.get("current") == "Med::Cardio", r)
+    check("settings: choosing the AnKing Step Deck saves the default (empty)", config.get("step_deck") == ""
+          and sidebar.step_deck() == sidebar.STEP_DECK, (r, config.get("step_deck")))
+    config["step_deck"] = _saved_step_deck
 finally:
     for k, v in _saved_mw.items():
         setattr(mw, k, v)
@@ -1275,6 +1375,7 @@ def check_settings_layout(d):
         "sent preview": _group_of(next(b for b in edits if b.isReadOnly())),
         "shortcut tip": _group_of(next((l for t, l in labels.items() if t.startswith("Explain: ")), None)),
         "Save/Cancel": _group_of(d.findChild(QDialogButtonBox)),
+        "To Step Deck deck": _group_of(d.findChildren(QComboBox)[-1]),
     }
     reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
     seen["reset_default"] = (reset.autoDefault(), reset.isDefault())
@@ -1286,9 +1387,10 @@ def check_settings_layout(d):
     # Order: Sidebar group above the What Explain asks group, tip and buttons below both.
     g = {x.title(): x for x in d.findChildren(QGroupBox)}
     tip = next((l for t, l in labels.items() if t.startswith("Explain: ")), None)
-    if len(g) == 2 and tip is not None:
+    if len(g) == 3 and tip is not None:
         y = lambda w: w.mapTo(d, w.rect().topLeft()).y()
-        seen["order"] = y(g["Sidebar"]) < y(g["What Explain asks"]) < y(tip) < y(d.findChild(QDialogButtonBox))
+        seen["order"] = (y(g["Sidebar"]) < y(g["What Explain asks"]) < y(g["To Step Deck button"]) < y(tip)
+                         < y(d.findChild(QDialogButtonBox)))
 def fill_settings():
     d = settings_dialog()
     check_settings_layout(d)
@@ -1325,18 +1427,19 @@ def fill_settings():
     save_button(d).click()
 QTimer.singleShot(300, fill_settings)
 sidebar.show_settings()
-check("settings has two groups: Sidebar and What Explain asks",
-      sorted(seen.get("groups", [])) == ["Sidebar", "What Explain asks"], seen.get("groups"))
+check("settings has three groups: Sidebar, What Explain asks, To Step Deck button",
+      sorted(seen.get("groups", [])) == ["Sidebar", "To Step Deck button", "What Explain asks"], seen.get("groups"))
 _want_group = {"AI to use": "Sidebar", "AI choice": "Sidebar", "project": "Sidebar",
                "Open when I start reviewing": "Sidebar", "Keep the sidebar open after Explain": "Sidebar",
                "Stay signed in": "Sidebar", "Histology mode": "What Explain asks",
                "Instructions label": "What Explain asks", "Reset to default": "What Explain asks",
                "instructions box": "What Explain asks", "sent label": "What Explain asks",
-               "sent preview": "What Explain asks", "shortcut tip": None, "Save/Cancel": None}
+               "sent preview": "What Explain asks", "To Step Deck deck": "To Step Deck button",
+               "shortcut tip": None, "Save/Cancel": None}
 for _what, _group in _want_group.items():
     check(f"settings: {_what} is " + (f"in the {_group} group" if _group else "below both groups"),
           seen.get("in_group", {}).get(_what, "missing") == _group, seen.get("in_group", {}).get(_what, "missing"))
-check("the groups come in order, with the tip and Save/Cancel below both", seen.get("order") is True, seen.get("order"))
+check("the groups come in order, with the tip and Save/Cancel below them all", seen.get("order") is True, seen.get("order"))
 check("Reset to default is on the same row as the Instructions label", seen.get("reset_row") is True)
 check("Reset to default is not an auto-default button, so Enter doesn't reset the instructions",
       seen.get("reset_default") == (False, False) and seen.get("save_default") is True,

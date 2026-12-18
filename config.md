@@ -92,6 +92,9 @@ bottom of the review screen that asks the AI about the front of the card you're 
   stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
   **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).
+- **step_deck** – the deck **To Step Deck** moves the card into. Empty (default): `AnKing Step Deck`. A subdeck
+  is written `Parent::Child`; a deck that doesn't exist yet is made the first time. Also set in **AI sidebar
+  settings...** (it can't be a filtered deck).
 - **step_deck_shortcut** – keyboard shortcut for **To Step Deck**, the button beside Explain that moves the card
   you are reviewing (only that card, not the note's other cards or clozes) into the `AnKing Step Deck` (default `"Ctrl+Shift+Y"`).
 

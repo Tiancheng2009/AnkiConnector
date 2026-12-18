@@ -65,7 +65,7 @@ DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py check
 PYCMD = "aiconnector:search_card"
 # The "To Step Deck" button beside Explain: moves the card being reviewed (only that card, not its siblings: one
 # cloze of a note with several) into the AnKing Step Deck.
-STEP_DECK = "AnKing Step Deck"
+STEP_DECK = "AnKing Step Deck"  # the default; step_deck in the config (AI sidebar settings) picks another
 STEP_PYCMD = "aiconnector:step_deck"
 DEFAULT_STEP_SHORTCUT = "Ctrl+Shift+Y"  # unused by Anki, like Explain's (tests/test_sidebar.py checks)
 PASTE_DELAY_MS = 500   # time for the page to take a paste before the next step
@@ -1121,6 +1121,7 @@ def apply_config() -> None:
         _set_shortcut(action)
     if _step_key is not None:
         _install_step_shortcut()
+    _refresh_step_title()
 
 
 _step_key: Any = None  # To Step Deck's keyboard shortcut (a QShortcut on the main window: it has no menu item)
@@ -1170,8 +1171,16 @@ def _step_shortcut() -> str:
 
 # ---------------------------------------------------------------- To Step Deck: the card into the AnKing Step Deck
 
+def step_deck() -> str:
+    """Where To Step Deck moves the card: the deck in the config's step_deck (a subdeck as "Parent::Child"), or
+    the AnKing Step Deck when that's empty. Spaces around each part are dropped, as Anki does."""
+    raw = _config().get("step_deck")
+    name = "::".join(p.strip() for p in raw.split("::")) if isinstance(raw, str) else ""
+    return name if name.strip(":") and all(p for p in name.split("::")) else STEP_DECK
+
+
 def step_deck_cards(col: Any, card_ids: list[int], deck_id: int) -> list[int]:
-    """The cards that aren't in the AnKing Step Deck yet. A card already in it or in one of its subdecks
+    """The cards that aren't in the target deck yet. A card already in it or in one of its subdecks
     stays where it is; a card in a filtered deck counts by its home deck."""
     inside = set(col.decks.deck_and_child_ids(deck_id))
     out = []
@@ -1184,8 +1193,8 @@ def step_deck_cards(col: Any, card_ids: list[int], deck_id: int) -> list[int]:
 
 def move_to_step_deck() -> None:
     """Move the card being reviewed, and only that card (its siblings, such as the note's other clozes, stay put),
-    into the AnKing Step Deck (made if it doesn't exist yet), as one
-    Edit > Undo step."""
+    into the To Step Deck target (step_deck(): the AnKing Step Deck unless changed; made if it doesn't exist yet),
+    as one Edit > Undo step."""
     from aqt.utils import tooltip
 
     card = getattr(getattr(mw, "reviewer", None), "card", None)
@@ -1193,17 +1202,19 @@ def move_to_step_deck() -> None:
         tooltip("Start reviewing a deck, then press To Step Deck to move the card you're on.")
         return
     col = mw.col
-    deck_id = col.decks.id_for_name(STEP_DECK)
+    target = step_deck()
+    deck_id = col.decks.id_for_name(target)
     if deck_id is not None and col.decks.is_filtered(deck_id):
-        tooltip(f"{STEP_DECK} is a filtered deck, so no cards can be moved into it.")
+        tooltip(f"{target} is a filtered deck, so no cards can be moved into it. Choose another deck in "
+                "AI sidebar settings.")
         return
     created = deck_id is None
     cids = [card.id] if created else step_deck_cards(col, [card.id], deck_id)
     if not cids:
-        tooltip(f"This card is already in {STEP_DECK}.")
+        tooltip(f"This card is already in {target}.")
         return
-    made = f" (made the deck {STEP_DECK})" if created else ""
-    done = lambda _out: tooltip(f"Moved this card to {STEP_DECK}{made}. Edit > Undo puts it back.")
+    made = f" (made the deck {target})" if created else ""
+    done = lambda _out: tooltip(f"Moved this card to {target}{made}. Edit > Undo puts it back.")
     if not created:
         from aqt.operations.card import set_card_deck
 
@@ -1213,14 +1224,20 @@ def move_to_step_deck() -> None:
 
     def make_and_move(col: Any) -> Any:
         """Make the deck and move the cards as one Edit > Undo step (undo takes the new deck away too)."""
-        pos = col.add_custom_undo_entry(f"Move to {STEP_DECK}")
-        col.set_deck(cids, col.decks.id(STEP_DECK, create=True))
+        pos = col.add_custom_undo_entry(f"Move to {target}")
+        col.set_deck(cids, col.decks.id(target, create=True))
         return col.merge_undo_entries(pos)
 
     CollectionOp(parent=mw, op=make_and_move).success(done).run_in_background()
 
 
 # ---------------------------------------------------------------- settings window
+
+def _typed_step_deck(text: str) -> str:
+    """What to save for the deck typed in the settings: empty for the default, so the config stays default."""
+    name = "::".join(p.strip() for p in text.split("::"))
+    return "" if name in ("", STEP_DECK) else name
+
 
 def show_settings() -> None:
     from aqt.qt import QGroupBox, QHBoxLayout, QPlainTextEdit, QPushButton
@@ -1335,6 +1352,30 @@ def show_settings() -> None:
 
     if mw.state == "review":
         read_front(got_card)
+
+    # Where the To Step Deck button (beside Explain) moves the card on screen.
+    step_box = QGroupBox("To Step Deck button", dialog)
+    layout = QVBoxLayout(step_box)
+    outer.addWidget(step_box)
+    layout.addWidget(QLabel("Moves the card on screen into this deck (it is made if it doesn't exist):"))
+    step_choice = QComboBox(dialog)
+    step_choice.setEditable(True)
+    step_choice.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+    names = [STEP_DECK]
+    try:
+        names += sorted((d.name for d in mw.col.decks.all_names_and_ids(include_filtered=False)
+                         if d.name != STEP_DECK), key=str.lower)
+    except Exception:  # noqa: BLE001 - no collection open: the default and whatever is typed
+        pass
+    step_choice.addItems(names)
+    step_choice.setCurrentText(step_deck())
+    step_choice.setToolTip(f"Pick a deck or type one; a subdeck as Parent::Child. Empty: {STEP_DECK}.")
+    layout.addWidget(step_choice)
+    step_error = QLabel("", dialog)
+    step_error.setStyleSheet("color: #c0392b;")
+    step_error.setWordWrap(True)
+    step_error.hide()
+    layout.addWidget(step_error)
     tip = QLabel(f"Explain: {_shortcut()} or the Explain button while reviewing.")
     tip.setWordWrap(True)
     outer.addWidget(tip)
@@ -1351,6 +1392,20 @@ def show_settings() -> None:
                                       f"{examples[key][1]}")
                 project_error.show()
                 return
+        name = "::".join(p.strip() for p in step_choice.currentText().split("::"))
+        if name and not all(name.split("::")):
+            step_error.setText("That isn't a deck name: an empty part between the :: marks.")
+            step_error.show()
+            return
+        try:
+            did = mw.col.decks.id_for_name(name) if name else None
+            filtered = did is not None and mw.col.decks.is_filtered(did)
+        except Exception:  # noqa: BLE001 - no collection open: checked again when the button is pressed
+            filtered = False
+        if filtered:
+            step_error.setText(f"{name} is a filtered deck: cards can't be moved into it. Choose another deck.")
+            step_error.show()
+            return
         dialog.accept()
 
     buttons.accepted.connect(save)
@@ -1366,6 +1421,7 @@ def show_settings() -> None:
         _save_config(sidebar_ai=choice.currentData(), sidebar_show_when_reviewing=auto.isChecked(),
                      sidebar_keep_open=stay_open.isChecked(), sidebar_histology_mode=histology.isChecked(),
                      sidebar_stay_signed_in=keep.isChecked(),
+                     step_deck=_typed_step_deck(step_choice.currentText()),
                      sidebar_prompt=text if text and text not in STANDARD_PROMPTS else "",
                      sidebar_projects={k: sidebar_sites.project_url(v, k) for k, v in typed.items() if v})
         apply_config()
@@ -1645,9 +1701,25 @@ def _bottom_bar_button(web_content: Any, context: Any) -> None:
 
     if isinstance(context, ReviewerBottomBar):
         title = f"Ask the AI about this card ({_shortcut()})"
-        step_title = f"Move this card to {STEP_DECK} ({_step_shortcut()})"
+        step_title = _step_title()
         web_content.body += BUTTON_JS % {"title": json.dumps(title), "cmd": json.dumps(PYCMD),
                                          "step_title": json.dumps(step_title), "step_cmd": json.dumps(STEP_PYCMD)}
+
+
+def _step_title() -> str:
+    return f"Move this card to {step_deck()} ({_step_shortcut()})"
+
+
+def _refresh_step_title() -> None:
+    """After the deck is changed in the settings, the button already on screen names the new one."""
+    web = getattr(getattr(getattr(mw, "reviewer", None), "bottom", None), "web", None)
+    if web is None:
+        return
+    try:
+        web.eval("(function(t){['aic-step-deck','aic-step-deck-small'].forEach(function(i){"
+                 f"var e=document.getElementById(i);if(e)e.title=t;}})}})({json.dumps(_step_title())})")
+    except Exception:  # noqa: BLE001 - the bar is redrawn (with the new name) at the next review anyway
+        pass
 
 
 def _more_menu_item(reviewer: Any, menu: Any) -> None:

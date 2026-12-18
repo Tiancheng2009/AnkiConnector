@@ -15,6 +15,7 @@
     "sidebar_keep_open": false,
     "sidebar_histology_mode": false,
     "sidebar_shortcut": "Ctrl+Shift+K",
+    "step_deck": "",
     "step_deck_shortcut": "Ctrl+Shift+Y",
     "sidebar_stay_signed_in": true,
     "sidebar_projects": {},
