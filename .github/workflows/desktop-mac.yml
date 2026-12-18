@@ -1,0 +1,81 @@
+# The real-Anki deck suites on macOS. Not started by hand or by a push: the Daily tests workflow's "desktop-mac" job
+# starts it (scripts/mac_desktop.py), waits for it and judges it.
+#
+# Why it is a workflow of its own: GitHub is short of macOS arm64 runners, and a job it can't hand to one is cancelled
+# after ~15 minutes ("The job was not acquired by Runner of type hosted even after multiple attempts"), which fails the
+# whole run and emails a failure although no test ran. Started with the workflow token, this run belongs to
+# github-actions[bot], so it emails nobody. The Daily tests job reads it instead: a job that got no Mac is tried once
+# more, then only warned about; a suite that ran and failed fails Daily tests (which does email).
+name: Desktop tests (macOS)
+run-name: Desktop tests (macOS) ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      refs:
+        description: 'Branches to test, as a JSON list, e.g. ["main", "beta-dev"]'
+        required: true
+      suites:
+        description: "ALL, or the suite names the Daily tests select job picked"
+        required: true
+        default: ALL
+      tag:
+        description: "Set by scripts/mac_desktop.py so it can find this run"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: desktop (macos-latest, ${{ matrix.ref }})
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ${{ fromJSON(inputs.refs) }}
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install Anki's library and GUI
+        run: pip install anki==26.9.3 aqt==26.9.3 requests numpy pillow
+
+      - name: Run the desktop suites
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+          SHOTS_DIR: shots
+          WANT: ${{ inputs.suites }}
+        run: |
+          status=0
+          want="$WANT"
+          echo "Suites for this run: $want"
+          # Only suites this branch has (tests travel with their feature, so main/beta-dev aren't failed for lacking one).
+          for f in tests/test_deck_actions.py tests/test_real_anki_decks.py; do
+            [ -f "$f" ] || continue
+            name=$(basename "$f" .py)
+            case "$want" in ALL) ;; *" $name "*|"$name "*|*" $name"|"$name") ;; *) echo "Not needed for this push: $name"; continue ;; esac
+            echo "::group::$f"
+            python "$f" || { status=1; echo "::error file=$f::$f failed on macos-latest"; }
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck-shots-macos-latest-${{ matrix.ref }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
