@@ -1,4 +1,4 @@
-"""The deck list's hover buttons (copy name, unsuspend all, suspend all) in real Anki: Anki's own main window and deck
+"""The deck list's hover buttons (copy name, unsuspend all, suspend all, toggle new cards) in real Anki: Anki's own main window and deck
 browser page, the add-on installed from the release package (scripts/package.py), real hover and clicks on the page,
 a real collection, Edit > Undo. A test-only add-on (tests/real_anki_driver/, DRIVER_MODE=decks) does the clicking and
 records what happened. Offline. Needs `pip install aqt==<Anki version>` and, on Linux, libegl1, libnss3, libxkbfile1.
@@ -78,9 +78,10 @@ for THEME in THEMES:
     check("one hidden button bar before hover", b4["bars"] == 1 and b4["display"] == "none", b4)
     h = S["hover"]["probe"]
     check("hovering a row shows it", h["display"] == "flex", h)
-    check("with copy, unsuspend and suspend buttons, in that order",
+    check("with copy, unsuspend, suspend and new-cards buttons, in that order",
           [x.split("|")[1] for x in h["buttons"]] == ["Copy the full deck name", "Unsuspend all cards in this deck",
-                                                        "Suspend all cards in this deck"], h)
+                                                        "Suspend all cards in this deck",
+                                                        "Suspend or unsuspend all new cards in this deck"], h)
     check("outside the deck table's border and inside the window", h["outside"] is True and h["barRight"] <= h["innerWidth"], h)
     check("level with the hovered row", abs(h["rowMid"] - h["barMid"]) <= 4, h)
 
@@ -117,6 +118,15 @@ for THEME in THEMES:
           S["other row"])
     so = S["suspend other"]
     check("a click acts on the hovered row's deck only", so["other"] == [-1] and so["pharm"] == [0, 0, 0], so)
+    nb, ns, nu, nd = S["new before"], S["new suspend"], S["new unsuspend"], S["new undo"]
+    check("setup: Med::Pharm has 3 new cards and 1 review card", nb["new"] == [0, 0, 0] and nb["review"] == [2]
+          and nb["review_type"] == 2, nb)
+    check("new-cards button: suspends the tree's new cards", ns["new"] == [-1, -1, -1], ns)
+    check("and leaves the review card and other decks alone", ns["review"] == [2] and ns["other"] == [-1]
+          and ns["pharm2"] == [0], ns)
+    check("a second click unsuspends the new cards", nu["new"] == [0, 0, 0] and nu["review"] == [2], nu)
+    check("Edit > Undo reverses the new-cards suspend in one step", nd["suspended"]["new"] == [-1, -1, -1]
+          and nd["after_undo"]["new"] == [0, 0, 0] and nd["after_undo"]["review"] == [2], nd)
     check("clicking the deck's name still opens it", S["deck click opens overview"]["state"] == "overview",
           S["deck click opens overview"])
     check("clicking a button for a deck deleted meanwhile does not crash", S["deleted deck"]["alive"] and "Traceback" not in log, log[-1500:])
