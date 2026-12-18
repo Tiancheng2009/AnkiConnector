@@ -10,7 +10,7 @@ attack fails. (The daily site check's own attacks are in tests/test_site_check.p
    closed <details>) must not reach the AI. Only what the user can see is sent.
 3. Slow site: a site that clears its box late must still get the card only once.
 4. Media fishing: images a card hides (zero-size, transparent, hidden) must not be uploaded.
-5. A card pressing Explain itself (pycmd from card scripts) must do nothing.
+5. A card pressing Explain or To Step Deck itself (pycmd from card scripts) must do nothing.
 6. Someone else's custom GPT / Gem / shared page on the chat site must never receive the card.
 7. A page that reloads mid-search must not keep the user's clipboard or lock the button.
 8. A frame on the chat page that grabs focus must not receive the card, the images or the Enter press.
@@ -281,6 +281,32 @@ sidebar._on_js_message((False, None), sidebar.PYCMD, bottom)
 sidebar._on_js_message((False, None), sidebar.PYCMD, bottom)               # a burst of presses
 check("the bottom bar button works, once per burst", calls == [1], calls)
 sidebar.send_card = real_send
+# The same for To Step Deck: a card's own script must not move notes between decks.
+steps, sends = [], []
+real_move, real_send = sidebar.move_to_step_deck, sidebar.send_card
+sidebar.move_to_step_deck = lambda: steps.append(1)
+sidebar.send_card = lambda: sends.append(1)
+try:
+    r1 = sidebar._on_js_message((False, None), sidebar.STEP_PYCMD, mw.reviewer)   # from the card's own web view
+    r2 = sidebar._on_js_message((False, None), sidebar.STEP_PYCMD, object())      # from any other web view
+    check("pycmd step_deck from a card (or anything but the bottom bar) moves nothing", steps == [], steps)
+    check("but it is still swallowed, not passed on to Anki", r1 == (True, None) and r2 == (True, None), (r1, r2))
+    sidebar._last_step_press = 0.0
+    sidebar._on_js_message((False, None), sidebar.STEP_PYCMD, bottom)
+    sidebar._on_js_message((False, None), sidebar.STEP_PYCMD, bottom)             # a burst of presses
+    check("the To Step Deck button works, once per burst", steps == [1], steps)
+    check("To Step Deck never triggers Explain", sends == [], sends)
+    sidebar._last_step_press = time.monotonic() - sidebar.PRESS_GAP_S - 0.01
+    sidebar._on_js_message((False, None), sidebar.STEP_PYCMD, bottom)
+    check("and works again once the press gap has passed", steps == [1, 1], steps)
+    sidebar._last_press = 0.0
+    sidebar._on_js_message((False, None), sidebar.PYCMD, bottom)
+    check("its debounce is its own: Explain right after To Step Deck still works", sends == [1], sends)
+    sidebar._last_step_press = 0.0
+    sidebar._on_js_message((False, None), sidebar.STEP_PYCMD, bottom)
+    check("and To Step Deck right after Explain still works", steps == [1, 1, 1], steps)
+finally:
+    sidebar.move_to_step_deck, sidebar.send_card = real_move, real_send
 
 # ---------------------------------------------------------------- 6
 print("6. someone else's GPT / Gem / shared page")
@@ -474,6 +500,34 @@ wait_until(lambda: not os.path.exists(folder), 8)
 pump(1.0)
 check("the closed browser is fully shut down before sign out stops trying", sidebar._closing_profiles[0] == 0,
       sidebar._closing_profiles)
+# A slow machine (GitHub's runner): the closed browser's profile goes away just before sign-out's 2 seconds are up,
+# and Chromium writes the folder back a moment after that. Sign out must still be checking then (it used to count the
+# 2 seconds from the start, stop, and leave the written-back folder behind for good).
+_closing_profiles_before = sidebar._closing_profiles[0]
+sidebar._closing_profiles[0] += 1
+os.makedirs(os.path.join(folder, "Cookies"))
+sidebar._forget_saved_sign_in_soon()
+pump(1.8)
+sidebar._closing_profiles[0] -= 1  # the profile is destroyed now
+pump(0.6)
+os.makedirs(os.path.join(folder, "Session Storage"), exist_ok=True)  # Chromium's last write, after the profile went
+wait_until(lambda: not os.path.exists(folder), 5)
+pump(3.0)
+check("late profile shutdown: a write-back after it is deleted too, and stays deleted",
+      not os.path.exists(folder) and sidebar._closing_profiles[0] == _closing_profiles_before, os.path.exists(folder))
+# Sign-out that never sees the folder stay gone leaves the marker, so the next opening deletes it first.
+_limit = sidebar.FORGET_RETRY_FOR_MS
+sidebar.FORGET_RETRY_FOR_MS = 1000
+sidebar._closing_profiles[0] += 1
+sidebar._forget_saved_sign_in_soon()
+pump(2.0)
+check("sign-out that runs out of time leaves the folder for the next opening to delete",
+      os.path.exists(sidebar._sign_out_marker()))
+sidebar._closing_profiles[0] -= 1
+sidebar.FORGET_RETRY_FOR_MS = _limit
+sidebar._forget_saved_sign_in_soon()
+wait_until(lambda: not os.path.exists(sidebar._sign_out_marker()), 8)
+
 # Let sign-out finish (gone, and staying gone) before the next browser opens, so anything on disk below is that one's.
 # "Staying gone" is measured on the clock, not by counting polls: a busy machine polls slowly, so a poll count with a
 # short time limit could end the wait while the closed browser was still writing its folder back, and the next check

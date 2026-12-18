@@ -164,6 +164,21 @@ check("sidebar with them: test_sidebar and test_real_anki must run",
       "status=1" in out and "test_real_anki" in out)
 out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
 check("... and when both ran: ok", "status=0" in out)
+# To Step Deck (the card into the AnKing Step Deck): its sidebar suite and the attacks suite (a card's script
+# pressing it) are demanded only where sidebar.py has the feature.
+out = run(["sidebar.py=def send_card(): pass"], "")
+check("sidebar without To Step Deck: test_sidebar_attacks isn't demanded", "status=0" in out
+      and "test_sidebar_attacks" not in out)
+STEP = "sidebar.py=STEP_PYCMD = 'aiconnector:step_deck'\ndef move_to_step_deck(): pass"
+out = run([STEP], "")
+check("sidebar with To Step Deck: test_sidebar and test_sidebar_attacks must run",
+      "status=1" in out and "test_sidebar.py did not run" in out and "test_sidebar_attacks.py did not run" in out)
+out = run([STEP], "test_sidebar")
+check("... the attacks suite too", "status=1" in out and "test_sidebar_attacks.py did not run" in out)
+out = run([STEP], "test_sidebar test_sidebar_attacks")
+check("... and when both ran: ok", "status=0" in out)
+out = run(["sidebar.py=STEP_PYCMD_OLD = 1\ndef move_to_step_deck_old(): pass"], "")
+check("To Step Deck's symbols are matched as whole words only", "status=0" in out)
 # Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
 # uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.
 up = re.search(r'- name: Keep the screenshots\n.*?name: ([^\n]+)', wf, re.S)
