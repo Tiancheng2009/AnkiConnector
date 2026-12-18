@@ -500,6 +500,34 @@ wait_until(lambda: not os.path.exists(folder), 8)
 pump(1.0)
 check("the closed browser is fully shut down before sign out stops trying", sidebar._closing_profiles[0] == 0,
       sidebar._closing_profiles)
+# A slow machine (GitHub's runner): the closed browser's profile goes away just before sign-out's 2 seconds are up,
+# and Chromium writes the folder back a moment after that. Sign out must still be checking then (it used to count the
+# 2 seconds from the start, stop, and leave the written-back folder behind for good).
+_closing_profiles_before = sidebar._closing_profiles[0]
+sidebar._closing_profiles[0] += 1
+os.makedirs(os.path.join(folder, "Cookies"))
+sidebar._forget_saved_sign_in_soon()
+pump(1.8)
+sidebar._closing_profiles[0] -= 1  # the profile is destroyed now
+pump(0.6)
+os.makedirs(os.path.join(folder, "Session Storage"), exist_ok=True)  # Chromium's last write, after the profile went
+wait_until(lambda: not os.path.exists(folder), 5)
+pump(3.0)
+check("late profile shutdown: a write-back after it is deleted too, and stays deleted",
+      not os.path.exists(folder) and sidebar._closing_profiles[0] == _closing_profiles_before, os.path.exists(folder))
+# Sign-out that never sees the folder stay gone leaves the marker, so the next opening deletes it first.
+_limit = sidebar.FORGET_RETRY_FOR_MS
+sidebar.FORGET_RETRY_FOR_MS = 1000
+sidebar._closing_profiles[0] += 1
+sidebar._forget_saved_sign_in_soon()
+pump(2.0)
+check("sign-out that runs out of time leaves the folder for the next opening to delete",
+      os.path.exists(sidebar._sign_out_marker()))
+sidebar._closing_profiles[0] -= 1
+sidebar.FORGET_RETRY_FOR_MS = _limit
+sidebar._forget_saved_sign_in_soon()
+wait_until(lambda: not os.path.exists(sidebar._sign_out_marker()), 8)
+
 # Let sign-out finish (gone, and staying gone) before the next browser opens, so anything on disk below is that one's.
 # "Staying gone" is measured on the clock, not by counting polls: a busy machine polls slowly, so a poll count with a
 # short time limit could end the wait while the closed browser was still writing its folder back, and the next check

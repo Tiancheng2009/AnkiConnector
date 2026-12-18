@@ -230,24 +230,30 @@ FORGET_STABLE_MS = 2000  # keep checking at least this long, even when nothing i
 _closing_profiles = [0]  # closed sidebars whose browser profile Qt hasn't destroyed yet (it may still write files)
 
 
-def _forget_saved_sign_in_soon(waited_ms: int = 0) -> None:
+def _forget_saved_sign_in_soon(waited_ms: int = 0, quiet_ms: int = 0) -> None:
     """Delete the saved sign-in, retrying until it's gone. Chromium keeps writing to the folder for a moment after the
     sidebar closes (seconds on a slow machine): a delete can fail half way, or the folder can come back right after
     it. So keep trying every half second until it's gone and stays gone, for up to 30 seconds. If that runs out, the
     marker file makes the next opening of the sidebar delete it first. Stops if the sidebar is opened again with
     "Stay signed in" on (opening it already deleted the folder, and its new browser now owns it). A sidebar opened
     with it off keeps nothing on disk and doesn't own the folder, so the deleting goes on: otherwise the closed
-    browser's last writes would leave the saved sign-in behind."""
+    browser's last writes would leave the saved sign-in behind.
+    "Stays gone" is counted from when the closed browser's profile is fully shut down (quiet_ms), not from when
+    sign-out started: on a slow machine the profile can go away just before the 2 seconds are up, and Chromium can
+    still write the folder back after that, which used to leave it behind for good."""
     if _dock is not None and not _dock.profile.isOffTheRecord():
         return
+    existed = os.path.exists(_profile_folder())
     gone = _forget_saved_sign_in()
+    quiet_ms = quiet_ms + FORGET_RETRY_MS if gone and not existed and _closing_profiles[0] == 0 else 0
     if waited_ms >= FORGET_RETRY_FOR_MS:
+        _note_sign_out_pending()  # never saw it stay gone: the next opening of the sidebar deletes it first
         return
-    if gone and _closing_profiles[0] == 0 and waited_ms >= FORGET_STABLE_MS:
-        return  # gone for a while, and the closed browser is fully shut down, so nothing can write it back
+    if gone and quiet_ms >= FORGET_STABLE_MS:
+        return  # shut down and gone for a while with nothing writing it back
     if not gone:
         _note_sign_out_pending()
-    QTimer.singleShot(FORGET_RETRY_MS, lambda: _forget_saved_sign_in_soon(waited_ms + FORGET_RETRY_MS))
+    QTimer.singleShot(FORGET_RETRY_MS, lambda: _forget_saved_sign_in_soon(waited_ms + FORGET_RETRY_MS, quiet_ms))
 
 
 def _note_sign_out_pending() -> None:
