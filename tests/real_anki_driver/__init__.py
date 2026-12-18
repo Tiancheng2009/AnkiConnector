@@ -468,6 +468,28 @@ def decks_scenario():
     results.append({"step": "other row", "probe": (yield ("js", web, PROBE % other))})
     yield ("js", web, CLICK % "suspend"); yield ("sleep", 1.5)
     results.append({"step": "suspend other", "other": queues("Med::Other"), "pharm": queues("Med::Pharm")})
+    # the new-cards button: a review card (in its own subdeck, added only now so the steps above keep three new cards)
+    # must stay untouched while the tree's new cards are suspended, then unsuspended by a second click; Undo reverts it
+    n = col.new_note(basic); n["Front"] = "r"; n["Back"] = "b"; col.add_note(n, col.decks.id("Med::Pharm::Rev"))
+    rev = n.cards()[0].id
+    col.sched.set_due_date([rev], "5")
+    mw.deckBrowser.refresh(); yield ("sleep", 1.5)
+    def split():
+        cards = [col.get_card(c) for c in col.find_cards('"deck:Med::Pharm"')]
+        return {"new": sorted(c.queue for c in cards if c.type == 0), "review": [c.queue for c in cards if c.id == rev],
+                "review_type": col.get_card(rev).type, "other": queues("Med::Other"), "pharm2": queues("Pharm2")}
+    results.append({"step": "new before", **split()})
+    yield ("js", web, HOVER % pharm); yield ("sleep", 0.3)
+    yield ("js", web, CLICK % "new"); yield ("sleep", 1.5)
+    results.append({"step": "new suspend", **split()})
+    yield ("js", web, HOVER % pharm); yield ("sleep", 0.3)
+    yield ("js", web, CLICK % "new"); yield ("sleep", 1.5)
+    results.append({"step": "new unsuspend", **split()})
+    yield ("js", web, HOVER % pharm); yield ("sleep", 0.3)
+    yield ("js", web, CLICK % "new"); yield ("sleep", 1.5)
+    suspended = split()
+    mw.undo(); yield ("sleep", 1.5)
+    results.append({"step": "new undo", "suspended": suspended, "after_undo": split()})
     # a row's normal behaviour still works (the click goes through to Anki's own handler, e.g. opening the deck)
     yield ("js", web, "(() => { document.querySelector('a.deck').click(); return 1; })()"); yield ("sleep", 1.5)
     results.append({"step": "deck click opens overview", "state": mw.state})
