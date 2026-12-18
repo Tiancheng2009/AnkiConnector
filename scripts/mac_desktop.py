@@ -94,7 +94,17 @@ def main(argv=None):
             break
         try:
             got, url = one_round(todo, a.suites, a.workflow_ref, f"{a.tag}-{n}", a.wait_minutes)
-        except (OSError, ValueError, KeyError, urllib.error.URLError) as e:
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and a.workflow_ref == "main":
+                # main has desktop-mac.yml (it came with this script), so GitHub not finding it is a broken setup
+                # that would otherwise stop the macOS tests for good with only a warning.
+                print(f"::error title=macOS tests not started::GitHub can't find {WORKFLOW} on main ({e}).")
+                return 1
+            print(f"::warning title=macOS tests not run::Could not start or read the macOS run ({e}). "
+                  + ("GitHub only starts a workflow it knows from main; this one arrives there with the merge. "
+                     if e.code == 404 else "") + "Not a test failure.")
+            break
+        except (OSError, ValueError, KeyError) as e:
             print(f"::warning title=macOS tests not run::Could not start or read the macOS run ({e}). "
                   "Not a test failure.")
             break  # judge what earlier rounds found: a failure there must still fail

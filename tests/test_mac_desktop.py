@@ -104,6 +104,13 @@ def fails_then_breaks(refs, suites, workflow_ref, tag, wait_min, poll=30):
     raise OSError("HTTP 502")
 md.one_round = fails_then_breaks
 check("a real failure in the first try isn't lost when the retry can't reach GitHub", md.main(ARGS) == 1)
+import urllib.error
+def not_found(*a, **k):
+    raise urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+md.one_round = not_found
+check("main can't find desktop-mac.yml: a broken setup, so it fails (not a silent warning)", md.main(ARGS) == 1)
+check("a branch before the merge (GitHub only knows workflows from main): a warning",
+      md.main(["--refs", '["beta-dev"]', "--workflow-ref", "beta-dev", "--tag", "42-1"]) == 0)
 
 print("workflows")
 daily = open(os.path.join(ROOT, ".github", "workflows", "daily-tests.yml"), encoding="utf-8").read()
