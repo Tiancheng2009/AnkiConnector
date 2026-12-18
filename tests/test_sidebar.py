@@ -248,8 +248,8 @@ check("the AIConnector menu doesn't end with a separator", not mw.form.menuAICon
 subs = [a.menu() for a in mw.form.menuTools.actions() if a.menu() is not None]
 check("Tools has one submenu, 🤖 AI sidebar", [m.title() for m in subs] == ["🤖 AI sidebar"], [m.title() for m in subs])
 labels = [a.text() for a in subs[0].actions() if not a.isSeparator()] if subs else []
-check("it has the sidebar, Explain, To Step Deck, pin, settings, sign out, then which AI: Claude, Gemini, ChatGPT",
-      labels == ["Show AI sidebar", "Explain in AI sidebar", "Always use this chat for Explain", "AI sidebar settings...", "Sign out of AI sidebar...",
+check("it has the sidebar, Explain, settings, sign out, then which AI: Claude, Gemini, ChatGPT",
+      labels == ["Show AI sidebar", "Explain in AI sidebar", "AI sidebar settings...", "Sign out of AI sidebar...",
                  "Use Claude", "Use Gemini", "Use ChatGPT"], labels)
 ai_actions = {k: sidebar._menu_actions[f"ai_{k}"] for k in ("claude", "gemini", "chatgpt")}
 check("the AI choices are a single choice, ticking the one in use",
@@ -305,6 +305,22 @@ check("apply_config re-applies it without making a second shortcut", sidebar._st
 
 
 # ---------------------------------------------------------------- the Explain button in the bottom bar
+
+# ---------------------------------------------------------------- "Explain always uses the same chat" stays out
+
+# That feature (Explain posting into the last or a pinned chat; Tools > AI sidebar > Always use this chat for
+# Explain) was removed on purpose and must never come back: fail if any piece of it reappears.
+print("no same-chat feature")
+_BANNED = ("Always use this chat", "go_to_pinned", "sidebar_pinned_chat", "sidebar_last_chat", "CHAT_ID_PATHS",
+           "pinned_chat", "last_chat", "One chat for every card", "always uses the same chat")
+for _f in ("sidebar.py", "sidebar_sites.py", "config.json", "config.md", "README.md", "CHANGELOG.md",
+           "scripts/package.py", ".github/workflows/daily-tests.yml"):
+    _text = open(os.path.join(ROOT, _f), encoding="utf-8").read()
+    _hits = [b for b in _BANNED if b.lower() in _text.lower()]
+    check(f"{_f} has nothing of the removed same-chat feature", not _hits, _hits)
+check("the sidebar module has no pinned/last-chat code", not any(hasattr(sidebar, n) for n in
+      ("go_to_pinned", "pinned_chat", "last_chat", "pin_chat")) and not hasattr(sidebar_sites, "chat_url"))
+
 
 print("bottom bar button")
 import anki.lang
@@ -1679,225 +1695,6 @@ if _col_decks is None:
     del mw.col.decks
 else:
     mw.col.decks = _col_decks
-
-
-# ---------------------------------------------------------------- Explain always posts into the same chat
-print("chat_url: which addresses count as one particular chat of the user's own")
-for key, url, want in [
-        ("chatgpt", "https://chatgpt.com/c/abc-123", "https://chatgpt.com/c/abc-123"),
-        ("chatgpt", "https://chatgpt.com/c/abc-123/?model=x#frag", "https://chatgpt.com/c/abc-123"),
-        ("chatgpt", "https://chatgpt.com/g/g-p-proj1/c/abc-123", "https://chatgpt.com/g/g-p-proj1/c/abc-123"),
-        ("claude", "https://claude.ai/chat/0193-aa", "https://claude.ai/chat/0193-aa"),
-        ("claude", "https://claude.ai/chat/0193-aa/", "https://claude.ai/chat/0193-aa"),
-        ("gemini", "https://gemini.google.com/app/1a2b3c", "https://gemini.google.com/app/1a2b3c"),
-        # not a particular chat
-        ("chatgpt", "https://chatgpt.com/", None), ("chatgpt", "https://chatgpt.com/c/", None),
-        ("claude", "https://claude.ai/new", None), ("claude", "https://claude.ai/chat/", None),
-        ("gemini", "https://gemini.google.com/app", None),
-        # projects, Gems, GPTs, shared pages
-        ("claude", "https://claude.ai/project/0193-histology", None),
-        ("chatgpt", "https://chatgpt.com/g/g-p-proj1", None),
-        ("chatgpt", "https://chatgpt.com/g/g-EvilTutor-abc/c/123", None),
-        ("chatgpt", "https://chatgpt.com/share/abc", None), ("claude", "https://claude.ai/share/abc", None),
-        ("claude", "https://claude.ai/public/artifacts/abc", None),
-        ("gemini", "https://gemini.google.com/gem/evil123", None),
-        ("gemini", "https://gemini.google.com/share/abc", None),
-        # other hosts, http, junk
-        ("chatgpt", "https://chatgpt.com.evil.example/c/abc", None), ("chatgpt", "https://evil.example/c/abc", None),
-        ("claude", "https://claude.ai@evil.example/chat/abc", None),
-        ("claude", "http://claude.ai/chat/abc", None), ("claude", "ftp://claude.ai/chat/abc", None),
-        ("claude", "https://chatgpt.com/chat/abc", None), ("chatgpt", "https://claude.ai/chat/abc", None),
-        ("claude", "https://claude.ai/chat/" + "a" * 400, None),
-        ("nosuchai", "https://claude.ai/chat/abc", None), ("claude", None, None), ("claude", 5, None),
-        ("claude", "", None), ("claude", "https://[bad/chat/abc", None)]:
-    check(f"chat_url({key}, {str(url)[:60]!r}) -> {want}", sidebar_sites.chat_url(url, key) == want,
-          sidebar_sites.chat_url(url, key))
-check("chat_id is the last part of the address, with or without a project folder before it",
-      sidebar_sites.chat_id("https://chatgpt.com/c/abc-123") == "abc-123"
-      and sidebar_sites.chat_id("https://chatgpt.com/g/g-p-proj1/c/abc-123/") == "abc-123"
-      and sidebar_sites.chat_id("https://claude.ai/new") == "new")
-
-print("pinned / last chat settings")
-_saved_chat_cfg = {k: config.get(k) for k in ("sidebar_pinned_chat", "sidebar_last_chat", "sidebar_ai", "sidebar_projects")}
-config["sidebar_projects"] = {}
-config["sidebar_pinned_chat"] = {"claude": "https://claude.ai/chat/pin1", "chatgpt": "https://evil.example/c/x",
-                                 "gemini": "https://gemini.google.com/gem/g", "nosuchai": "https://claude.ai/chat/z"}
-config["sidebar_last_chat"] = {"claude": "https://claude.ai/chat/last1", "gemini": "https://gemini.google.com/app/g1"}
-check("pinned_chat keeps valid chats only", sidebar.pinned_chat("claude") == "https://claude.ai/chat/pin1"
-      and sidebar.pinned_chat("chatgpt") is None and sidebar.pinned_chat("gemini") is None)
-check("explain_chat: the pinned chat wins over the last one",
-      sidebar.explain_chat("claude") == "https://claude.ai/chat/pin1")
-check("explain_chat: no pin gives the last chat", sidebar.explain_chat("gemini") == "https://gemini.google.com/app/g1")
-check("explain_chat: neither gives None (a new chat)", sidebar.explain_chat("chatgpt") is None)
-config["sidebar_pinned_chat"] = "garbage"; config["sidebar_last_chat"] = None
-check("garbage in the settings is ignored", sidebar.explain_chat("claude") is None)
-config["sidebar_pinned_chat"] = {}; config["sidebar_last_chat"] = {}
-
-print("restart: the panel reopens the last chat, the pinned chat wins")
-_loads = []
-_real_load = dock._load
-dock._load = lambda url: _loads.append(url)
-def fresh_open(key):
-    dock.site_key = None; dock.site_url = None
-    config["sidebar_ai"] = key
-    _loads.clear()
-    dock.open_site(key)
-fresh_open("claude")
-check("no chat yet: the AI's normal start page", _loads == [sidebar_sites.SITES["claude"]["url"]], _loads)
-config["sidebar_projects"] = {"claude": "https://claude.ai/project/0193-histology"}
-fresh_open("claude")
-check("no chat yet, project set: the project", _loads == ["https://claude.ai/project/0193-histology"], _loads)
-config["sidebar_last_chat"] = {"claude": "https://claude.ai/chat/last1"}
-fresh_open("claude")
-check("a last chat is reopened (also over the project)", _loads == ["https://claude.ai/chat/last1"], _loads)
-check("site_url still names the start page, so choosing the same AI again does nothing",
-      dock.site_url == "https://claude.ai/project/0193-histology")
-dock.open_site("claude")
-check("opening the same AI again doesn't reload", _loads == ["https://claude.ai/chat/last1"], _loads)
-config["sidebar_pinned_chat"] = {"claude": "https://claude.ai/chat/pin1"}
-fresh_open("claude")
-check("a pinned chat is opened rather than the last one", _loads == ["https://claude.ai/chat/pin1"], _loads)
-config["sidebar_pinned_chat"] = {}; config["sidebar_last_chat"] = {"claude": "https://claude.ai/chat/last1"}
-config["sidebar_projects"] = {}
-fresh_open("chatgpt")
-check("another AI doesn't get Claude's chat", _loads == [sidebar_sites.SITES["chatgpt"]["url"]], _loads)
-
-print("the panel's own address signal fires when a chat site changes the address in the page (what ChatGPT, Claude and Gemini do after the first message)")
-import http.server, subprocess, threading
-class _Spa(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        body = b"<script>setTimeout(()=>history.pushState({}, '', '/chat/abc-123'),700)</script>"
-        self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body)
-    def log_message(self, *a): pass
-_srv = http.server.HTTPServer(("127.0.0.1", 0), _Spa)
-threading.Thread(target=_srv.serve_forever, daemon=True).start()
-# In a separate process (a second web view in this one upsets Qt's shutdown): load the page, print every address
-# Qt's urlChanged reports. The sidebar's own page only allows the chat sites, but the signal is Qt's.
-_probe = (
-    "import os,sys\n"
-    "os.environ['QT_QPA_PLATFORM']='offscreen'; os.environ['QTWEBENGINE_CHROMIUM_FLAGS']='--no-sandbox'\n"
-    "from aqt.qt import *\n"
-    "from aqt.qt import QWebEngineView\n"
-    "QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)\n"
-    "app=QApplication(['probe']); v=QWebEngineView(); seen=[]\n"
-    "v.urlChanged.connect(lambda u: seen.append(u.toString()))\n"
-    "v.setUrl(QUrl(sys.argv[1])); QTimer.singleShot(3500, app.quit); app.exec(); print('SEEN', seen, flush=True)\n")
-_env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
-_out = subprocess.run([sys.executable, "-c", _probe, f"http://127.0.0.1:{_srv.server_port}/"], env=_env,
-                      capture_output=True, text=True, timeout=60).stdout
-_srv.shutdown()
-check("urlChanged fires for an in-page address change (history.pushState)", "/chat/abc-123" in _out, _out)
-
-print("the panel remembers the last chat it was in")
-dock.site_key = "claude"
-dock._url_changed(QUrl("https://claude.ai/chat/seen2?x=1"))
-check("a chat the panel moves to is saved", config["sidebar_last_chat"] == {"claude": "https://claude.ai/chat/seen2"},
-      config["sidebar_last_chat"])
-dock._url_changed(QUrl("https://claude.ai/new"))
-dock._url_changed(QUrl("https://claude.ai/project/0193-histology"))
-dock._url_changed(QUrl("https://claude.ai/share/abc"))
-dock._url_changed(QUrl("https://evil.example/chat/abc"))
-dock._url_changed(QUrl("https://accounts.google.com/"))
-check("the new-chat page, projects, shared pages, other hosts and sign-in don't replace it",
-      config["sidebar_last_chat"] == {"claude": "https://claude.ai/chat/seen2"}, config["sidebar_last_chat"])
-config["sidebar_last_chat"] = {"gemini": "https://gemini.google.com/app/g1"}
-dock._url_changed(QUrl("https://claude.ai/chat/seen3"))
-check("each AI keeps its own", config["sidebar_last_chat"] == {"gemini": "https://gemini.google.com/app/g1",
-                                                                "claude": "https://claude.ai/chat/seen3"})
-_writes = []
-_orig_write = mw.addonManager.writeConfig
-mw.addonManager.writeConfig = lambda k, c: (_writes.append(1), config.update(c))
-dock._url_changed(QUrl("https://claude.ai/chat/seen3"))
-mw.addonManager.writeConfig = _orig_write
-check("the same chat again writes nothing", _writes == [])
-dock.site_key = "chatgpt"
-dock._url_changed(QUrl("https://claude.ai/chat/seen4"))
-check("a chat of another AI's site isn't saved under this AI",
-      config["sidebar_last_chat"].get("chatgpt") is None and config["sidebar_last_chat"]["claude"].endswith("seen3"))
-dock._load = _real_load
-
-print("pin / unpin from the menu")
-pin = sidebar._menu_actions["pin"]
-config["sidebar_pinned_chat"] = {}
-set_site("claude")
-open_page(chat_page(), "https://claude.ai/chat/mine1")
-pin.setChecked(False)
-pin.trigger()
-check("choosing it pins the chat the panel shows", config["sidebar_pinned_chat"] == {"claude": "https://claude.ai/chat/mine1"}
-      and pin.isChecked(), (config["sidebar_pinned_chat"], pin.isChecked()))
-check("... and says so", "Pinned" in dock.status.text(), dock.status.text())
-sidebar._sync_ai_menu()
-check("the tick follows the pin", pin.isChecked())
-pin.trigger()
-check("choosing it again unpins", config["sidebar_pinned_chat"] == {} and not pin.isChecked()
-      and "Unpinned" in dock.status.text(), (config["sidebar_pinned_chat"], dock.status.text()))
-open_page(chat_page(), "https://claude.ai/new")
-pin.trigger()
-check("on a page that isn't a particular chat nothing is pinned, and it says what to do",
-      config["sidebar_pinned_chat"] == {} and not pin.isChecked() and "Open the chat you want" in dock.status.text()
-      and dock.status.styleSheet().find("#c0392b") >= 0, (config["sidebar_pinned_chat"], dock.status.text()))
-open_page(chat_page(), "https://claude.ai/share/abc")
-pin.trigger()
-check("a shared page can't be pinned", config["sidebar_pinned_chat"] == {}, config["sidebar_pinned_chat"])
-open_page(chat_page(), "https://claude.ai/chat/mine1")
-pin.trigger()
-config["sidebar_ai"] = "gemini"; sidebar._sync_ai_menu()
-check("the tick is per AI: Gemini has no pin", not pin.isChecked())
-config["sidebar_ai"] = "claude"; sidebar._sync_ai_menu()
-check("... and Claude still has it", pin.isChecked())
-pin.trigger()
-config["sidebar_pinned_chat"] = {}
-
-print("Explain goes back to the pinned chat")
-mw.state = "review"
-show_card("<div>What is the <b>Frank-Starling</b> law?</div>")
-set_site("claude")
-config["sidebar_pinned_chat"] = {"claude": "https://claude.ai/chat/pinned9"}
-_loaded = []
-def fake_load(url, html_text=None):
-    _loaded.append(url)
-    open_page(html_text or chat_page(), url)
-dock._load = fake_load
-open_page(chat_page(), "https://claude.ai/chat/pinned9")
-search()
-check("already in the pinned chat: no reload, the card is sent", _loaded == [] and len(js("window.sent")) == 1,
-      (_loaded, dock.status.text()))
-open_page(chat_page(), "https://claude.ai/chat/elsewhere")
-search()
-check("in another chat: Explain loads the pinned chat first, then sends there",
-      _loaded == ["https://claude.ai/chat/pinned9"] and dock.view.url().toString() == "https://claude.ai/chat/pinned9"
-      and len(js("window.sent")) == 1 and dock.status.styleSheet().find("#c0392b") < 0,
-      (_loaded, dock.view.url().toString(), dock.status.text()))
-_loaded.clear()
-open_page(chat_page(), "https://claude.ai/new")
-search()
-check("on the new-chat page: also goes back to the pinned chat",
-      _loaded == ["https://claude.ai/chat/pinned9"] and len(js("window.sent")) == 1, (_loaded, dock.status.text()))
-_loaded.clear()
-config["sidebar_pinned_chat"] = {}
-open_page(chat_page(), "https://claude.ai/chat/elsewhere")
-search()
-check("nothing pinned: Explain stays in the chat the panel is in",
-      _loaded == [] and dock.view.url().toString() == "https://claude.ai/chat/elsewhere" and len(js("window.sent")) == 1,
-      (_loaded, dock.status.text()))
-
-print("a pinned chat that doesn't open gives the error")
-config["sidebar_pinned_chat"] = {"claude": "https://claude.ai/chat/deleted7"}
-dock._load = lambda url: (_loaded.append(url), open_page(chat_page(), "https://claude.ai/new"))
-_loaded.clear()
-open_page(chat_page(), "https://claude.ai/chat/elsewhere")
-search()
-check("the card isn't sent and the error names the pinned chat",
-      _loaded == ["https://claude.ai/chat/deleted7"] and js("window.pastes") == 0 and js("window.sent.length") == 0
-      and "pinned" in dock.status.text() and "wasn't sent" in dock.status.text()
-      and dock.status.styleSheet().find("#c0392b") >= 0, (_loaded, dock.status.text()))
-check("Explain is free to be pressed again afterwards", dock.sender is None)
-config["sidebar_pinned_chat"] = {}
-dock._load = _real_load
-config.update({k: v for k, v in _saved_chat_cfg.items() if v is not None})
-config["sidebar_pinned_chat"] = {}; config["sidebar_last_chat"] = {}
-config["sidebar_projects"] = _saved_chat_cfg["sidebar_projects"] or {}
-set_site(config["sidebar_ai"])
 
 
 # The README names the settings window's boxes exactly as the window labels them, and never says the add-on downloads

@@ -77,36 +77,6 @@ PROJECT_PATHS: dict[str, re.Pattern] = {
 }
 
 
-# One particular chat of the user's own (it has its own address once a message is in it), for "Explain always uses the
-# same chat". Narrower than CHAT_PATHS: not the blank new-chat page, not a project's start page.
-CHAT_ID_PATHS: dict[str, re.Pattern] = {
-    "chatgpt": re.compile(r"^/(c|g/g-p-[\w-]+/c)/[\w-]+/?$"),
-    "claude": re.compile(r"^/chat/[\w-]+/?$"),
-    "gemini": re.compile(r"^/app/[\w-]+/?$"),
-}
-
-
-def chat_url(url: Any, key: str) -> str | None:
-    """The address of one particular chat of the user's own on this AI (https, the AI's own host, no query or
-    fragment), or None if `url` isn't one."""
-    if not isinstance(url, str) or len(url) > 300 or key not in CHAT_ID_PATHS:
-        return None
-    url = url.strip()
-    host = _host(url)
-    if host not in CHAT_HOSTS[key]:
-        return None
-    try:
-        path = urlsplit(url).path
-    except ValueError:
-        return None
-    return f"https://{host}{path.rstrip('/')}" if CHAT_ID_PATHS[key].match(path) else None
-
-
-def chat_id(url: str) -> str:
-    """The last part of a chat's address, which names the chat (a site may add a project folder before it)."""
-    return urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
-
-
 def project_path(url: str, key: str) -> str | None:
     """The path of the user's project address for this AI, or None if it isn't one (wrong site, not https, not a
     project/Gem address)."""

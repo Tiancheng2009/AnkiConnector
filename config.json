@@ -19,8 +19,6 @@
     "step_deck_shortcut": "Ctrl+Shift+Y",
     "sidebar_stay_signed_in": true,
     "sidebar_projects": {},
-    "sidebar_pinned_chat": {},
-    "sidebar_last_chat": {},
     "sapbert_url": "relay",
     "sapbert_key": "",
     "head_gestures": false,

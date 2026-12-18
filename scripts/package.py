@@ -545,7 +545,6 @@ What Explain asks, and the extras in the settings:
 - It asks for an explanation in at most 3 big main points. You can change that wording under **What Explain asks**.
 - **Histology mode** (off): for a histology picture it also asks for the 3 main things to look for.
 - **Your lecture PDFs:** upload them once to a ChatGPT project, Claude project or Gemini Gem, and paste its address into **AI sidebar settings...**. Explain then answers with your lectures at hand.
-- **One chat for every card:** Explain keeps posting into the same chat, the one the panel was last in. To choose it yourself, open that chat in the panel and tick **Tools > AI sidebar > Always use this chat for Explain**; untick it to stop.
 - **To Step Deck:** the button just right of Explain (or **Ctrl+Shift+Y**) moves the card you are reviewing into your **AnKing Step Deck**. Only that card moves: if the note has several clozes, the others stay where they are. A card already in it or its subdecks stays put. One **Edit > Undo** puts it back. To send cards to another deck, choose it under **To Step Deck button** in **AI sidebar settings...**; the button then names that deck (for example **To Pharm**).
 - **Stay signed in:** untick it and nothing about your sign-in is saved, so closing Anki signs you out. **Tools > AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 
