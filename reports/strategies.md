@@ -476,6 +476,18 @@ checks `query.strip()` lets a NUL-only query through and Anki reads it as an emp
 - Found: 2026-12-17: The Error That Couldn't Be Mailed (NUL from C46's list) -> `delete_notes` query "\x00" deleted every note, and
   `cards_*`, `add_tags`, `find_replace` acted on the whole collection; `_note_ids`/`_card_ids` now treat NUL as blank, fix `487584e`.
   (`rename_tag`/`add_tags` to "\x00" store Anki's "blank" tag, `set_deck_preset` "\x00" a NUL-named preset: Anki's own cleanup, left.)
+  - 2026-12-18: The Invisible Ink Eraser -> nothing (NUL as `find_replace` search, `rename_tag` old, `remove_tags` tag, deck/preset name changes
+    nothing or reaches Anki's "blank"; NUL/U+001F/DEL/tab/CR beside a filtered parent, e.g. "Cram\x00::Sub", are refused before Anki, undo kept).
+
+### S39. Rename, then call it by its new name (was C48, new 2026-12-18, found on its first try)
+A call with several parts is applied in order, but a pre-check (full-sync demand, Allow/Deny prompt, "does it exist") may look each part up in
+the state *before* the call. Inside one call, rename an object and refer to it by the new name (or the old one) in a later part.
+- How to apply: `update_note_type` templates [{"Card 1" -> "A"}, {"A", front}] (and then the old name again), `note_type_fields` rename + reposition
+  of the new name, add + rename/remove of the same field, add + remove of one template; read the reply, the prompt and `scm`.
+- Found: 2026-12-18: Rename, Then Call It By Its New Name -> `update_note_type` rename "Card 1" -> "A" then edit "A" adds no template, yet was
+  refused ("adding or removing card templates forces a one-way full sync") and the prompt said "add the card type A"; naming the old name again
+  (which does add one) was asked about as an edit and then refused. Both now read the entries in order, fix `2707673`. (`note_type_fields`
+  reads rename/reposition against the fields before the call: "No field named X" for the new name, a clear refusal; left.)
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -603,6 +615,8 @@ Names with only characters Anki strips ("", "/", "*", NUL, ".", "..", "a/") give
 the tool must refuse or report the stored name, never a raw OS error. Same idea for names in other tools that Anki cleans.
 - How to apply: one such name per file-name argument; list afterwards.
 - Tried: 2026-11-28: Nameless Drawer Census -> found raw I/O errors, fix `9d0cdb6` (same fix as S17's new line).
+  - 2026-12-18: The Guest Register With Nameless Guests -> nothing (`:`, `"`, `{}`, `::`, `#`, `^`, `/`, U+001F, NUL as field, template and note
+    type names: refused plainly or stored as Anki cleans them; NUL/U+001F field names are kept, Anki's own; undo kept).
 
 ### C26. Malformed items inside object arrays (new 2026-11-29, found on its first try)
 In every array-of-objects argument (`fixes`, `templates`, `updates`, `notes`) put one entry of the wrong shape (a string, `None`) and one whose
@@ -634,6 +648,8 @@ keep its field count, and Check Database must find nothing.
 - How to apply: write with each tool, `col.db.scalar("select flds from notes where id=?")`, count `\x1f`; run `col.fix_integrity()`.
 - Tried: 2026-12-02: The Separator Smuggler -> nothing (Anki strips U+001F from fields, tags and deck names itself).
   - 2026-12-04: Control Characters in the Postbag (with S15) -> nothing (U+001F/NUL in fields, tags, deck names and `find_replace` replacements are stripped; every note keeps 2 fields; Check Database clean. Anki keeps U+001F in note type/field names: left).
+  - 2026-12-18: The Unit Separator Complaint Desk (with S29) -> nothing ("a\x1fb", "\x1f", " \x1f " in every string/list/object argument of 45
+    tools: every note keeps its field count, Check Database clean; only the known raw `search_cards` order SQL error and `cards_set_due` InvalidInput).
   - 2026-12-07: Unit Separator Name Tags, Rename Into Your Invisible Twin (with S21) -> nothing new (U+001F kept in template, note type, field and preset names, stripped from filtered deck/media names and fields; editing "Card 1" finds the "Card 1"+U+001F twin, a field rename onto "Front"+U+001F is refused; wildcard-looking `rename_tag` olds are literal).
 
 ### C31. Schema versus handler (new 2026-12-04)
@@ -854,6 +870,10 @@ Send each tool call through `server.handle` as a raw JSON-RPC message with the w
   the number (a string is read as a name, as C20's preset note says; left, ambiguous). An echoed `get_deck_options` preset is refused while it
   still holds the FSRS keys (read-only by design: drop them first).
 
+- 2026-12-18: `update_deck_options` stores a wholly unknown key ({"Front": "x"}) and reports it "updated": only case/space twins of real keys are
+  refused, and add-ons keep their own keys in presets (left). `store_media` data_base64 drops U+001F/no-break spaces like line breaks (Python's
+  `split()`): not base64 data, nothing corrupted (left).
+
 ### C45. Hand every listed name back as its own filter (new 2026-12-15)
 Take each name a list tool returns (decks, tags, media files) and pass it unchanged as that tool's own `filter`/`pattern`. A tool that lists a name must find it again by that name.
 - How to apply: create a deck "Plan [A]", tag "Plan[A]", file "pic[1].txt"; loop `list_*` output into `list_*` filter and compare.
@@ -868,6 +888,9 @@ Make a read tool return values JSON can't hold naturally (blobs, 1e999/NaN, 64-b
 whole reply through `server.handle` and `json.dumps(..., allow_nan=False).encode()`: the app must get a valid reply, never an encoding crash.
 - How to apply: `sql_query` with `x'00ff'`, `1e999`, `5/0`, `randomblob(4)`, `char(0xD83D)`, `'a\x00b'`; dump the reply strictly.
 - Tried: 2026-12-16: SQL Smuggling Through the Read-Only Window (extra check) -> nothing (blobs are byte lists, inf/NaN/div-by-zero become null, lone surrogates become U+FFFD; `'a\x00b'` is a plain DBError text).
+  - 2026-12-18: The Mojibake Photo Album -> nothing that drops a reply: a media file named with bytes that aren't UTF-8 (`bad\xff.txt`) is listed
+    by `list_media` as `bad\udcff.txt` and the transports escape it; but `get_media`/`delete_media` then refuse that name as "a broken character",
+    so the file can't be read or trashed by name (Linux only, rare; left).
 
 ### 2026-12-16 log of the picks
 - S4 The Lighthouse Keeper's Rating Log: nothing (rating "3", 3.0, " 3 ", "03" all grade Good; `answer_card` rating true grades Again, "good"/null/list raw errors: typed integer, left like flag true).
@@ -895,6 +918,22 @@ whole reply through `server.handle` and `json.dumps(..., allow_nan=False).encode
   `$name`/`$3` are empty groups; written names keep `$1`/`\1` literally). S12+S34 The Rating Ballot in Two Alphabets: nothing.
 - S27+S20 The Slice That Ate the Last Template: nothing (every slice on an argument clamps negatives).
 - C47 invented and tried: found the NUL query (moved to S38).
+
+### C48. Rename, then call it by its new name (new 2026-12-18) -> moved to Proven as S39 on its first try.
+
+### 2026-12-18 log of the picks
+- S38 The Invisible Ink Eraser, C25 The Guest Register With Nameless Guests, C46 The Mojibake Photo Album, C30+S29 The Unit Separator
+  Complaint Desk: see their own lines (nothing fixed).
+- S30+S13 The Menu Card Returned With Edits: nothing (still only two enums; note type, note and card echoes write back unchanged; the preset echo
+  is refused for its FSRS keys, as before).
+- S16+S17 The Blank Signature on the Undo Slip: nothing (6 blanks x 28 name slots: refused calls keep the probe undo step; accepted ones are
+  Anki's own names, e.g. blank preset and note type names).
+- S3 Reciting the Manual to a Fresh Collection: nothing. S5 The Ruler With Rubber Ends: nothing (`limit ""` gives a raw ValueError in
+  `sql_query`/`search_cards`/`grammar_check_cards` but means "default" elsewhere: typed integer, client error; left).
+- S14+S11 The Card-Type Name Choir After a Nap: nothing (template and note type names keep Anki's spacing; reply matches the reloaded note type).
+- S22+S11 Thirty Turnstiles, One Ticket Each: nothing (every write is one undo step; undo plus a cache drop restores decks, note types, presets,
+  tags, notes and cards).
+- C48 invented and tried: found the `update_note_type` full-sync demand (moved to S39).
 
 ## How to update this file (each daily run)
 
