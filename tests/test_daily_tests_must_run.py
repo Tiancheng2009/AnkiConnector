@@ -141,6 +141,15 @@ check("branch with the workflow gate script: test_changed_vs_main must run",
       "status=1" in out and "test_changed_vs_main.py did not run" in out)
 out = run([GATE + "=def decide(): pass"], "test_changed_vs_main")
 check("... and when it ran: ok", "status=0" in out)
+# The macOS judge (GitHub having no Mac runner is only a warning): demanded where its script exists.
+MAC = "scripts/mac_" + "desktop.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the macOS judge: test_mac_desktop isn't demanded", "status=0" in out and "test_mac_desktop" not in out)
+out = run([MAC + "=def verdict(job): pass"], "")
+check("branch with the macOS judge: test_mac_desktop must run",
+      "status=1" in out and "test_mac_desktop.py did not run" in out)
+out = run([MAC + "=def verdict(job): pass"], "test_mac_desktop")
+check("... and when it ran: ok", "status=0" in out)
 out = run(["scripts/package.py=def build(): pass"], "")
 check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
 out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
