@@ -15,8 +15,9 @@
 # upstream releases; scripts/preflight.py). If the environment looks broken it waits, re-checking, up to 20 minutes
 # before the tests start. When tests fail, its findings are repeated next to the failure.
 #
-# A "desktop" job runs the real-Anki deck suites on macOS and Windows too (the rest runs on Linux); a push runs
-# only the ones its changes need, like the Linux job.
+# A "desktop" job runs the real-Anki deck suites on Windows too (the rest runs on Linux), and "desktop-mac" runs them
+# on macOS through its own workflow (desktop-mac.yml, scripts/mac_desktop.py) so that GitHub running out of Mac runners
+# is only a warning, never a failure email; a push runs only the ones its changes need, like the Linux job.
 #
 # It also runs on every push to any branch except main, testing just that branch, so a fix Claude pushes is tested on
 # GitHub's own runner without anyone having to start a run. A push, which includes every branch with a pull request into
@@ -195,6 +196,7 @@ jobs:
           # where the module has that symbol).
           # The release must never ship tests: test_release_no_tests is demanded wherever package.py has the guard.
           # The path-filtered workflows' branch-push gate: test_changed_vs_main is demanded wherever its script exists.
+          # The macOS judge (no Mac runner = warning, a failed suite = failure): test_mac_desktop, wherever it exists.
           for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept \
                       test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
                       test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:PICK_PURPLE \
@@ -210,6 +212,7 @@ jobs:
                       test_sidebar:sidebar:go_to_pinned test_sidebar:sidebar:_more_menu_item test_real_anki:sidebar:_more_menu_item \
                       test_sidebar:sidebar:move_to_step_deck test_sidebar_attacks:sidebar:STEP_PYCMD \
                       test_changed_vs_main:scripts/changed_vs_main \
+                      test_mac_desktop:scripts/mac_desktop \
                       test_release_no_tests:scripts/package:dev_only_files; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue
@@ -239,7 +242,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # macOS runs in the desktop-mac job below (GitHub often has no Mac runner to give; that mustn't fail the run).
+        os: [windows-latest]
         ref: ${{ fromJSON(github.event_name == 'push' && format('["{0}"]', github.ref_name) || '["main", "beta-dev"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -280,11 +284,49 @@ jobs:
           done
           exit $status
 
+      - name: Name the screenshots
+        if: always()
+        id: shots
+        env:
+          REF: ${{ matrix.ref }}
+        # An artifact name can't contain "/", and a pushed branch can (claude/...): use "-" there instead.
+        run: echo "name=deck-shots-${{ matrix.os }}-${REF//\//-}" >> "$GITHUB_OUTPUT"
+
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: deck-shots-${{ matrix.os }}-${{ matrix.ref }}
+          name: ${{ steps.shots.outputs.name }}
           path: shots
           if-no-files-found: ignore
           retention-days: 7
+
+  # The same deck suites on macOS, in their own workflow (desktop-mac.yml) that this job starts and judges
+  # (scripts/mac_desktop.py). GitHub is short of macOS arm64 runners and cancels a job it can't place after ~15 min,
+  # which used to fail this whole run (and email) though no test ran. The macOS run is started with the workflow token,
+  # so it belongs to github-actions[bot] and emails nobody; a job that got no Mac is tried once more, then only warned
+  # about. A suite that ran and failed on macOS still fails this job, and so this run.
+  desktop-mac:
+    needs: [when, select]
+    if: ${{ !cancelled() && needs.when.outputs.run == 'true' && needs.select.outputs.desktop == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 140   # two rounds of up to 60 min (15 min waiting for a Mac + the 30 min job), plus slack
+    permissions:
+      contents: read
+      actions: write   # to start desktop-mac.yml and read its jobs
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/mac_desktop.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Run the desktop suites on macOS
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # A push tests the pushed branch; scheduled and manual runs test main and beta-dev.
+          REFS: ${{ github.event_name == 'push' && format('["{0}"]', github.ref_name) || '["main", "beta-dev"]' }}
+          SUITES: ${{ needs.select.outputs.suites }}
+        run: >-
+          python3 scripts/mac_desktop.py --refs "$REFS" --suites "$SUITES"
+          --workflow-ref "${{ github.ref_name }}" --tag "${{ github.run_id }}-${{ github.run_attempt }}"

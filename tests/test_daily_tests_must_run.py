@@ -141,6 +141,15 @@ check("branch with the workflow gate script: test_changed_vs_main must run",
       "status=1" in out and "test_changed_vs_main.py did not run" in out)
 out = run([GATE + "=def decide(): pass"], "test_changed_vs_main")
 check("... and when it ran: ok", "status=0" in out)
+# The macOS judge (GitHub having no Mac runner is only a warning): demanded where its script exists.
+MAC = "scripts/mac_" + "desktop.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the macOS judge: test_mac_desktop isn't demanded", "status=0" in out and "test_mac_desktop" not in out)
+out = run([MAC + "=def verdict(job): pass"], "")
+check("branch with the macOS judge: test_mac_desktop must run",
+      "status=1" in out and "test_mac_desktop.py did not run" in out)
+out = run([MAC + "=def verdict(job): pass"], "test_mac_desktop")
+check("... and when it ran: ok", "status=0" in out)
 out = run(["scripts/package.py=def build(): pass"], "")
 check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
 out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
@@ -174,5 +183,21 @@ out = run([STEP], "test_sidebar test_sidebar_attacks")
 check("... and when both ran: ok", "status=0" in out)
 out = run(["sidebar.py=STEP_PYCMD_OLD = 1\ndef move_to_step_deck_old(): pass"], "")
 check("To Step Deck's symbols are matched as whole words only", "status=0" in out)
+# Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
+# uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.
+up = re.search(r'- name: Keep the screenshots\n.*?name: ([^\n]+)', wf, re.S)
+check("the screenshot artifact's name doesn't come straight from the branch name",
+      bool(up) and "matrix.ref" not in up.group(1))
+step = re.search(r'id: shots\n.*?run: (.*?)\n', wf, re.S)
+if step:
+    cmd = step.group(1).replace("${{ matrix.os }}", "macos-latest")
+    for ref, want in (("claude/weird-workflows-daily", "deck-shots-macos-latest-claude-weird-workflows-daily"),
+                      ("AISideBar", "deck-shots-macos-latest-AISideBar")):
+        with tempfile.NamedTemporaryFile("r", suffix=".out") as o:
+            subprocess.run(["bash", "-c", cmd], env=dict(os.environ, REF=ref, GITHUB_OUTPUT=o.name), check=True)
+            got = open(o.name).read().strip()
+        check(f"screenshot artifact for {ref}: {got}", got == "name=" + want and "/" not in got)
+else:
+    check("the workflow names the screenshot artifact in a step with id: shots", False)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

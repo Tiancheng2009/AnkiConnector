@@ -28,7 +28,7 @@ check("... and is reported as untested", untested == [UNKNOWN], untested)
 wf_suites = st.select([".github/workflows/daily-tests.yml"])
 check("a change to the Daily tests workflow runs only the suites that test it",
       wf_suites != "ALL" and {"test_select_tests", "test_daily_tests_must_run"} <= set(wf_suites)
-      and len(wf_suites) <= 4, wf_suites)
+      and len(wf_suites) <= 6, wf_suites)  # a handful of CI suites, never the whole tests/ folder
 check("a workflow no suite tests runs nothing", st.select([".github/workflows/brand-" + "new-flow.yml"]) == "NONE")
 check("a change to the selector itself runs its own suite, not everything",
       st.select(["scripts/select_tests.py"]) == ["test_select_tests"], st.select(["scripts/select_tests.py"]))

@@ -201,7 +201,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _reply(self, status: int, body: Any = None) -> None:
-        data = b"" if body is None else json.dumps(body, ensure_ascii=False, default=_default).encode("utf-8")
+        # backslashreplace: an unpaired surrogate echoed back (e.g. an unknown method name) becomes the JSON escape \ud800
+        # instead of an encoding error that would drop the reply.
+        data = b"" if body is None else json.dumps(body, ensure_ascii=False, default=_default).encode(
+            "utf-8", "backslashreplace")
         self.send_response(status)
         if data:
             self.send_header("Content-Type", "application/json; charset=utf-8")
