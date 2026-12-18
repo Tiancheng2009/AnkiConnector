@@ -321,7 +321,8 @@ check("only the reviewer's bottom bar gets the button", other.body == "x")
 # the answer-button exclusion never matched Show Answer and Explain hid itself beside AnkiHub's button.
 import re as _re
 _page_js = sidebar.BUTTON_JS % {"title": json.dumps("t"), "cmd": json.dumps(sidebar.PYCMD),
-                                "step_title": json.dumps("s"), "step_cmd": json.dumps(sidebar.STEP_PYCMD)}
+                                "step_title": json.dumps("s"), "step_cmd": json.dumps(sidebar.STEP_PYCMD),
+                                "step_label": json.dumps("To Step Deck"), "step_short": json.dumps("Step")}
 _ctrl = sorted({hex(ord(c)) for c in _page_js if ord(c) < 32 and c not in "\n\r\t"})
 check("the button script the page receives has no control characters (a lost \\b becomes \\x08)", not _ctrl, _ctrl)
 _m = _re.search(r"!/((?:[^/\\\n]|\\.)*)/i\.test\(", _page_js)
@@ -436,6 +437,27 @@ check("in a narrow bar the small Explain and Step copies show", _small[0]["shown
       and _small[1]["text"] == "Step", _small)
 check("the small Step sits right of the small Explain without overlapping it", _small[1]["l"] >= _small[0]["r"], _small)
 check("in a wide bar the small copies stay hidden", not any(x["shown"] for x in fits[900]["small"]), fits[900]["small"])
+# The label follows the chosen deck: the settings' Save relabels the button already on screen and re-places it.
+_saved_sd = config.get("step_deck")
+config["step_deck"] = "Med::Pharmacology and therapeutics"
+_full, _short = sidebar.step_labels()
+check("a long deck name: its last part, cut with …", (_full, _short) == ("To Pharmacology and…", "Pharm…"),
+      (_full, _short))
+bottom.page().runJavaScript(f"aicStepLabel({json.dumps(_full)}, {json.dumps(_short)}, 't2')")
+pump(0.2)
+_rel = {w: _fit_at(w) for w in (900, 600, 340, 220)}
+check("relabelled: the bar button reads the new full label", _rel[900]["s"]["text"] == _full
+      and _rel[900]["s"]["shown"], _rel[900]["s"])
+check("relabelled: the small copy reads the new short label", _rel[340]["small"][1]["text"] == _short, _rel[340]["small"])
+_rover = [(w, f["s"], o) for w, f in _rel.items() if f["s"]["shown"]
+          for o in f["others"] + ([[f["l"], f["r"], f["top"], f["bottom"]]] if f["shown"] else [])
+          if o[0] < f["s"]["r"] and o[1] > f["s"]["l"] and o[2] < f["s"]["b"] and o[3] > f["s"]["t"]]
+check("relabelled: still never overlaps Explain, Show Answer or More", not _rover, _rover)
+check("relabelled: it shortens to the new short label or hides when room runs short",
+      all(f["s"]["text"] in (_full, _short) for f in _rel.values()), {w: f["s"]["text"] for w, f in _rel.items()})
+config["step_deck"] = _saved_sd
+bottom.page().runJavaScript(f"aicStepLabel('To Step Deck', 'Step', {json.dumps(sidebar._step_title())})")
+pump(0.2)
 bottom.resize(900, 200)
 _clicks = {}
 bottom.page().runJavaScript(
@@ -1200,6 +1222,11 @@ try:
                       ("::", sidebar.STEP_DECK), (42, sidebar.STEP_DECK)):
         config["step_deck"] = raw
         check(f"step_deck {raw!r} -> {want!r}", sidebar.step_deck() == want, sidebar.step_deck())
+    for raw, want in (("", ("To Step Deck", "Step")), ("AnKing Step Deck", ("To Step Deck", "Step")),
+                      ("Pharm", ("To Pharm", "Pharm")), ("Med::Pharm", ("To Pharm", "Pharm")),
+                      ("Renal", ("To Renal", "Renal")), ("Neuroanatomy", ("To Neuroanatomy", "Neuro…"))):
+        config["step_deck"] = raw
+        check(f"label for {raw!r}: {want}", sidebar.step_labels() == want, sidebar.step_labels())
     config["step_deck"] = "Med::Pharm"
     note5 = _note(home, "five")
     _review(note5, 1)
@@ -1282,7 +1309,8 @@ try:
     sidebar.apply_config()
     mw.reviewer.bottom = _bottom_was
     check("saving updates the tooltip of the button already on screen",
-          len(_evals) == 1 and "aic-step-deck" in _evals[0] and json.dumps(sidebar._step_title()) in _evals[0], _evals)
+          len(_evals) == 1 and "aicStepLabel" in _evals[0] and json.dumps(sidebar._step_title()) in _evals[0], _evals)
+    check("and its label: To Cardio / Cardio", '"To Cardio", "Cardio"' in (_evals or [""])[0], _evals)
     r = _step_settings(lambda d, box, out: (out.update(current=box.currentText()),
                                             box.setCurrentText(sidebar.STEP_DECK + " "),
                                             real_col.decks.rename(real_col.decks.id_for_name(sidebar.STEP_DECK),

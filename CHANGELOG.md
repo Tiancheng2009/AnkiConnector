@@ -6,7 +6,7 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 - **To Step Deck button beside Explain.** While reviewing, **To Step Deck** (or **Ctrl+Shift+Y**) moves the card you're on, only that one (a note's other clozes stay), into your **AnKing Step Deck** (made if
   it doesn't exist). A card already in it or its subdecks stays put; one **Edit > Undo** puts it back. Choose another
-  deck in **AI sidebar settings...** (`step_deck`); change the shortcut with `step_deck_shortcut`.
+  deck in **AI sidebar settings...** (`step_deck`) and the button names it (`Med::Pharm` shows **To Pharm**); change the shortcut with `step_deck_shortcut`.
 - **AI sidebar: Explain always uses the same chat.** It keeps posting into the chat the panel was last in (also after
   restarting Anki), and **Tools > 🤖 AI sidebar > Always use this chat for Explain** pins the chat you choose.
 

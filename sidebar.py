@@ -1558,10 +1558,13 @@ BUTTON_JS = """
   b.textContent = "Explain";
   b.title = %(title)s;
   b.onclick = function () { pycmd(%(cmd)s); return false; };
-  // "To Step Deck", just right of Explain: moves the note into the AnKing Step Deck.
+  // "To Step Deck", just right of Explain: moves the card into the chosen deck. Its label follows the deck
+  // ("To Pharm"); data-full / data-short hold the full and the short label.
   var s = document.createElement("button");
   s.id = "aic-step-deck";
-  s.textContent = "To Step Deck";
+  s.dataset.full = %(step_label)s;
+  s.dataset.short = %(step_short)s;
+  s.textContent = s.dataset.full;
   s.title = %(step_title)s;
   s.onclick = function () { pycmd(%(step_cmd)s); return false; };
   var edit = document.querySelector("button[onclick*=\\"pycmd('edit')\\"]");
@@ -1586,7 +1589,7 @@ BUTTON_JS = """
   document.body.appendChild(small);
   var smallS = s.cloneNode(true);
   smallS.id = "aic-step-deck-small";
-  smallS.textContent = "Step";
+  smallS.textContent = s.dataset.short;
   smallS.style.cssText = "";
   smallS.onclick = s.onclick;
   document.body.appendChild(smallS);
@@ -1595,6 +1598,14 @@ BUTTON_JS = """
                     "#aic-step-deck-small{display:none;position:fixed;left:80px;bottom:6px;z-index:5}" +
                     "@media(max-width:583px){#aic-search-card-small,#aic-step-deck-small{display:inline-block}}";
   document.head.appendChild(css);
+  var placeStep = null;   // set below once the bar button can be placed
+  // A new deck chosen in the settings: the buttons already on screen take its label and tooltip.
+  window.aicStepLabel = function (full, short, title) {
+    s.dataset.full = full; s.dataset.short = short; s.title = title; smallS.title = title;
+    s.textContent = full; smallS.textContent = short;
+    if (placeStep) placeStep(); else if (!edit) s.style.left = (8 + b.offsetWidth) + "px";
+    placeSmall();
+  };
   var placeSmall = function () {   // the small Step button sits just right of the small Explain
     var r = small.getBoundingClientRect();
     if (r.width) smallS.style.left = (r.right + 4) + "px";
@@ -1623,7 +1634,7 @@ BUTTON_JS = """
     //  - when the answer buttons leave too little room for "Explain", a short "AI" label is used; with no room even
     //    for that, the bar button is hidden rather than laid over Again or Show Answer (Explain stays in the More
     //    menu and on the shortcut).
-    var FULL = b.textContent, SHORT = "AI", SFULL = s.textContent, SSHORT = "Step";
+    var FULL = b.textContent, SHORT = "AI";
     var px = function (v) { return parseFloat(v) || 0; };
     var place = function () {
       var cr = cell.getBoundingClientRect(), er = edit.getBoundingClientRect(), cs = getComputedStyle(edit);
@@ -1664,10 +1675,11 @@ BUTTON_JS = """
       b.style.left = (x - cr.left) + "px";
       b.style.top = (er.top - cr.top) + "px";
       // To Step Deck goes right after Explain, with the same gap. Explain keeps its room first: when space runs
-      // short, To Step Deck shortens to "Step", then hides (its shortcut still works, and the small copy shows
+      // short, To Step Deck shortens to its short label ("Step"), then hides (its shortcut still works, and the small copy shows
       // at the bottom left once Anki hides the bar's side cells).
       var sx = b.getBoundingClientRect().right + gap;
       s.style.margin = "0";
+      var SFULL = s.dataset.full, SSHORT = s.dataset.short;
       s.textContent = SFULL;
       s.style.minWidth = "";
       var sFull = s.getBoundingClientRect().width, sroom = limit - gap - sx;
@@ -1679,6 +1691,7 @@ BUTTON_JS = """
       s.style.left = (sx - cr.left) + "px";
       s.style.top = b.style.top;
     };
+    placeStep = place;
     place();
     // Our own label changes are mutations too: only changes elsewhere in the bar need it placed again.
     if (window.MutationObserver) new MutationObserver(function (recs) {
@@ -1701,9 +1714,25 @@ def _bottom_bar_button(web_content: Any, context: Any) -> None:
 
     if isinstance(context, ReviewerBottomBar):
         title = f"Ask the AI about this card ({_shortcut()})"
-        step_title = _step_title()
+        full, short = step_labels()
         web_content.body += BUTTON_JS % {"title": json.dumps(title), "cmd": json.dumps(PYCMD),
-                                         "step_title": json.dumps(step_title), "step_cmd": json.dumps(STEP_PYCMD)}
+                                         "step_title": json.dumps(_step_title()), "step_cmd": json.dumps(STEP_PYCMD),
+                                         "step_label": json.dumps(full), "step_short": json.dumps(short)}
+
+
+STEP_LABEL_MAX = 18   # longer deck names are cut, with "…", so the button stays a button
+STEP_SHORT_MAX = 6
+
+
+def step_labels() -> tuple[str, str]:
+    """The button's full and short labels, after the chosen deck: "To Step Deck" / "Step" for the AnKing Step
+    Deck, otherwise "To <deck>" / "<deck>" using the deck's own last part ("Med::Pharm" -> "To Pharm" / "Pharm")."""
+    name = step_deck()
+    if name == STEP_DECK:
+        return "To Step Deck", "Step"
+    last = name.split("::")[-1]
+    cut = lambda text, most: text if len(text) <= most else text[:most - 1].rstrip() + "…"
+    return f"To {cut(last, STEP_LABEL_MAX)}", cut(last, STEP_SHORT_MAX)
 
 
 def _step_title() -> str:
@@ -1711,13 +1740,14 @@ def _step_title() -> str:
 
 
 def _refresh_step_title() -> None:
-    """After the deck is changed in the settings, the button already on screen names the new one."""
+    """After the deck is changed in the settings, the button already on screen takes the new label and tooltip."""
     web = getattr(getattr(getattr(mw, "reviewer", None), "bottom", None), "web", None)
     if web is None:
         return
     try:
-        web.eval("(function(t){['aic-step-deck','aic-step-deck-small'].forEach(function(i){"
-                 f"var e=document.getElementById(i);if(e)e.title=t;}})}})({json.dumps(_step_title())})")
+        full, short = step_labels()
+        web.eval(f"window.aicStepLabel && aicStepLabel({json.dumps(full)}, {json.dumps(short)}, "
+                 f"{json.dumps(_step_title())})")
     except Exception:  # noqa: BLE001 - the bar is redrawn (with the new name) at the next review anyway
         pass
 
