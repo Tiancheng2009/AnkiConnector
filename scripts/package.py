@@ -575,11 +575,12 @@ On a Mac, start Anki from Terminal the first time: **Head gestures** shows the c
 
 ### Deck list buttons
 
-Hover over a deck in Anki's deck list and three small buttons appear to the right:
+Hover over a deck in Anki's deck list and four small buttons appear to the right:
 
 - the clipboard button copies the deck's full name (for example `Medicine::Cardio::Week 3`);
 - the play button unsuspends every suspended card in the deck and its subdecks;
-- the pause button suspends every card in the deck and its subdecks.
+- the pause button suspends every card in the deck and its subdecks;
+- the NEW button suspends every new card in the deck and its subdecks, or, when they're all suspended already, unsuspends them (learning and review cards are never touched).
 
 Buried cards are left alone. A small message says how many cards changed, and **Edit > Undo** puts them back.
 """

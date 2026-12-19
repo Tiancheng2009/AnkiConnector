@@ -466,11 +466,13 @@ macOS and Linux.
 
 ## Deck list buttons
 
-Hover over a deck in Anki's deck list and three small buttons appear just to the right of the list:
+Hover over a deck in Anki's deck list and four small buttons appear just to the right of the list:
 
 - **📋** copies the deck's full name (for example `Medicine::Cardio::Week 3`), ready to paste into a search or a chat.
 - **▶️** unsuspends every suspended card in the deck and its subdecks.
 - **⏸️** suspends every card in the deck and its subdecks.
+- **🆕** suspends every new card in the deck and its subdecks, or, when they're all suspended already,
+  unsuspends them. Learning and review cards are never touched.
 
 Buried cards are left alone either way. A small message says how many cards changed, and **Edit > Undo** puts them
 back.
