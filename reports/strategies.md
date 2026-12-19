@@ -489,6 +489,15 @@ the state *before* the call. Inside one call, rename an object and refer to it b
   (which does add one) was asked about as an edit and then refused. Both now read the entries in order, fix `2707673`. (`note_type_fields`
   reads rename/reposition against the fields before the call: "No field named X" for the new name, a clear refusal; left.)
 
+### S40. A collection born in another language (was C49, new 2026-12-19, found on its first try)
+Anki names its stock objects in the interface language when it creates a collection (German: deck "Standard", note types "Einfach",
+"Lückentext"), and people rename the Default deck. A tool that falls back to an English name ("Default", "Basic") then misses the real one.
+- How to apply: make the harness collection after `anki.lang.set_lang("de")` (or rename deck 1 to "Inbox"), call every tool with its optional
+  arguments left out, and list decks, note types and presets afterwards: a new object named in English is a find.
+- Found: 2026-12-19: The Collection Born in Another Language (extra check) -> `add_notes` with no deck created a new deck "Default" beside
+  "Standard"/"Inbox" and put the note there; now uses deck id 1, fix `adfb874`. (`add_notes` with no note type refuses plainly with "Note type not
+  found: Basic" in a German collection: clear, left.)
+
 ## Candidate strategies (being tried; not yet proven)
 
 Move a candidate to "Proven" when it finds a real bug. Record each day it was tried, even when it found nothing.
@@ -874,6 +883,10 @@ Send each tool call through `server.handle` as a raw JSON-RPC message with the w
   refused, and add-ons keep their own keys in presets (left). `store_media` data_base64 drops U+001F/no-break spaces like line breaks (Python's
   `split()`): not base64 data, nothing corrupted (left).
 
+- 2026-12-19: `create_deck` "<number>::Kid" makes a normal parent deck named "<number>", so a later deck argument given as that number
+  as text finds that deck by name (names win over ids), not the filtered deck with that id. `filtered_deck_action` doesn't ask first, so
+  a Deny test can't stop it.
+
 ### C45. Hand every listed name back as its own filter (new 2026-12-15)
 Take each name a list tool returns (decks, tags, media files) and pass it unchanged as that tool's own `filter`/`pattern`. A tool that lists a name must find it again by that name.
 - How to apply: create a deck "Plan [A]", tag "Plan[A]", file "pic[1].txt"; loop `list_*` output into `list_*` filter and compare.
@@ -934,6 +947,21 @@ whole reply through `server.handle` and `json.dumps(..., allow_nan=False).encode
 - S22+S11 Thirty Turnstiles, One Ticket Each: nothing (every write is one undo step; undo plus a cache drop restores decks, note types, presets,
   tags, notes and cards).
 - C48 invented and tried: found the `update_note_type` full-sync demand (moved to S39).
+
+### C49. A collection born in another language (new 2026-12-19) -> moved to Proven as S40 on its first try.
+
+### 2026-12-19 log of the picks
+- S5+S3 The Tape Measure Read Aloud From the Manual: nothing (limits 0/-1/1/10**9/"0" and huge offsets on 6 paged tools agree with `count`).
+- S21+S9 The Rename Into the Neighbour's Accent: nothing (deck onto an NFD twin gets Anki's "+" and is reported; template onto a twin refused).
+- S18 The Study Room Used as a Mailbox, Again: nothing (emoji filtered deck by name/twin/id refused everywhere, cards stay; `create_deck`
+  "<id>::Kid" makes a parent deck named after the number, which later calls then find by name: harness artifact, see false alarms).
+- S1+C37 The Dollar Bill Between the Pen and the Eraser: nothing (`$1 ${0} \1 $$ $&` stored literally; 18 reads keep undo and note mods).
+- S11 The Preset's Haircut and the Long Nap: nothing. S3+S1 Reciting the Manual Between Brushstrokes: nothing.
+- C39 The Permit Slip Torn Up at the Door: nothing (8 denied calls leave everything as it was).
+- S6 The Rubber Stamp Pressed Twice, Then Peeled: nothing. S26+S30 The Seismograph at the Menu Board: nothing (still only two enums; scm flat).
+- S26+S22 The Turnstile Under the Seismograph: nothing (26 writes, one undo step each, scm flat).
+- C49 invented and tried: found `add_notes`' "Default" fallback (moved to S40).
+- Daily tests 50504511192 failed only on `test_deck_actions` "README shows each button's symbol" (README lacked 🆕); already fixed on main by `cd0cc6b`.
 
 ## How to update this file (each daily run)
 
