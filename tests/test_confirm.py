@@ -171,6 +171,28 @@ call_as("Claude", "change_note_type", {"note_ids": [opt.id], "new_note_type": to
 check("... and Allow does empty Back (what the prompt said)", col.get_note(opt.id)["Back"] == ""
       and col.get_note(opt.id)["Front"] == "Opt front")
 answers.clear()
+
+print("== update_note_type: an entry naming a template an earlier entry renamed edits it, it adds nothing")
+scm, n_asked = col.db.scalar("select scm from col"), len(asked)
+answers.append(True)
+r = call_as("Claude", "update_note_type", {"name": "T_1", "templates": [{"name": "C_1", "new_name": "Ask"},
+                                                                         {"name": "Ask", "front": "{{F}}Ask"}]})
+answers.clear()
+t1 = col.models.by_name("T_1")
+check("rename C_1 -> Ask, then edit Ask: done without confirm_full_sync (no template is added)",
+      not r["result"]["isError"] and [t["name"] for t in t1["tmpls"]] == ["Ask", "Other"]
+      and t1["tmpls"][0]["qfmt"] == "{{F}}Ask" and col.db.scalar("select scm from col") == scm)
+check("... and the prompt says it edits Ask, not that it adds it or needs a full upload",
+      len(asked) == n_asked + 1 and 'edit the card type "Ask"' in asked[-1]["details"]
+      and "add the card type" not in asked[-1]["details"] and "upload" not in asked[-1]["details"])
+n_asked = len(asked)
+answers.append(True)
+r = call_as("Claude", "update_note_type", {"name": "T_1", "templates": [{"name": "Ask", "new_name": "C_1"},
+                                                                         {"name": "Ask", "front": "{{F}}new", "back": "b"}]})
+answers.clear()
+check("rename Ask away, then name Ask again: that adds a template, so it's refused before asking",
+      len(asked) == n_asked and r["result"]["isError"] and "confirm_full_sync" in result_text(r)
+      and [t["name"] for t in col.models.by_name("T_1")["tmpls"]] == ["Ask", "Other"])
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

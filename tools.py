@@ -283,9 +283,10 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
             changes.append(f"rename it to \"{a['new_name']}\"")
         if a.get("css") is not None:
             changes.append("replace its styling")
-        for t in a.get("templates") or []:
+        adding = _adding_entries(nt, a.get("templates") or [])
+        for i, t in enumerate(a.get("templates") or []):
             tname = t.get("name", "")
-            changes.append(("edit" if _template(nt, tname) else "add") + f" the card type \"{tname}\"")
+            changes.append(("add" if i in adding else "edit") + f" the card type \"{tname}\"")
         removed = a.get("remove_templates") or []
         if removed:
             # Counted by note type id and template position: a "note:T_1 card:C_1" search also matched TX1's CX1.
@@ -297,7 +298,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
             changes.append(f"sort by \"{a['sort_field']}\"")
         if not changes:
             return None
-        structural = removed or any(_template(nt, t.get("name", "")) is None for t in a.get("templates") or [])
+        structural = removed or adding
         names = [f["name"] for f in nt["flds"]]
         sf = a.get("sort_field")
         if isinstance(sf, int) and not isinstance(sf, bool) and 0 <= sf < len(names):
@@ -605,6 +606,22 @@ def _require_templates_to_rename(m: dict, templates: list) -> None:
             names = sorted(x["name"] for x in m["tmpls"])
             raise ToolError(f"No template named {t.get('name')} to rename (has {', '.join(names)}). "
                             "Nothing was changed.")
+
+
+def _adding_entries(m: dict, templates: list) -> set[int]:
+    """Positions of the template entries that add a template, read in order as update_note_type applies them: an
+    entry naming a template an earlier entry renamed ("Card 1" -> "A", then "A") edits it and adds nothing, while
+    one naming the old name ("Card 1" again) adds a new template."""
+    sim = copy.deepcopy(m)
+    adding = set()
+    for i, t in enumerate(templates):
+        tmpl = _template(sim, t.get("name", ""))
+        if tmpl is None:
+            adding.add(i)
+            sim["tmpls"].append({"name": t.get("name", "")})
+        elif t.get("new_name"):
+            tmpl["name"] = t["new_name"]
+    return adding
 
 
 def _check_notetype(m: dict, before: dict | None = None) -> None:
@@ -1581,7 +1598,7 @@ def update_note_type(col, a):
     # A copy: Anki's cached dict, edited and then refused halfway, would be saved by the next note type change.
     m = copy.deepcopy(_notetype(col, a["name"]))
     _require_templates_to_rename(m, a.get("templates") or [])
-    if a.get("remove_templates") or any(_template(m, t["name"]) is None for t in a.get("templates") or []):
+    if a.get("remove_templates") or _adding_entries(m, a.get("templates") or []):
         _require_full_sync_ok(a, "adding or removing card templates")
     if a.get("new_name"):
         m["name"] = a["new_name"]
