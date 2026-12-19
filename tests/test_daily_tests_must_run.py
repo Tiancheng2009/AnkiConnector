@@ -150,6 +150,15 @@ check("branch with the macOS judge: test_mac_desktop must run",
       "status=1" in out and "test_mac_desktop.py did not run" in out)
 out = run([MAC + "=def verdict(job): pass"], "test_mac_desktop")
 check("... and when it ran: ok", "status=0" in out)
+# Testing a push merged with main: demanded where its script exists.
+MERGE = "scripts/merge_" + "main.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the merge-main script: test_merge_main isn't demanded", "status=0" in out and "test_merge_main" not in out)
+out = run([MERGE + "=def merge_main(): pass"], "")
+check("branch with the merge-main script: test_merge_main must run",
+      "status=1" in out and "test_merge_main.py did not run" in out)
+out = run([MERGE + "=def merge_main(): pass"], "test_merge_main")
+check("... and when it ran: ok", "status=0" in out)
 out = run(["scripts/package.py=def build(): pass"], "")
 check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
 out = run(["scripts/package.py=def dev_only_files(names): pass"], "")

@@ -20,8 +20,9 @@
 # is only a warning, never a failure email; a push runs only the ones its changes need, like the Linux job.
 #
 # It also runs on every push to any branch except main, testing just that branch, so a fix Claude pushes is tested on
-# GitHub's own runner without anyone having to start a run. A push, which includes every branch with a pull request into
-# main, runs only the suites relevant to what the branch changed compared with main, never everything
+# GitHub's own runner without anyone having to start a run. A push is tested merged with the latest main (locally, never
+# pushed; scripts/merge_main.py), so a branch that started before a change on main can't pass and then break main.
+# A push, which includes every branch with a pull request into main, runs only the suites relevant to what the branch changed compared with main, never everything
 # (scripts/select_tests.py, worked out once by the "select" job). A changed workflow or script runs the suites that test
 # it; a changed file no suite tests runs nothing (listed as "untested" in the select job's log); only when the changes
 # can't be worked out at all does a push run everything. When a push needs no suite, pre-flight and the test jobs are
@@ -100,6 +101,9 @@ jobs:
         run: |
           want=ALL
           if [ "${{ github.event_name }}" = push ]; then
+            # Pick from main's suites too (a suite only main has may test what the branch changed); after the merge,
+            # the diff against main is still exactly the branch's changes.
+            python scripts/merge_main.py
             want=$(python scripts/select_tests.py --base origin/main) || want=ALL
             [ -n "$want" ] || want=ALL
           fi
@@ -155,6 +159,12 @@ jobs:
         with:
           ref: ${{ matrix.ref }}
           fetch-depth: 0   # the push's changes are worked out against main (scripts/select_tests.py)
+
+      - name: Merge main into the branch (not pushed)
+        if: github.event_name == 'push'
+        # A push is tested as main will look after the merge: main's newer checks run against the branch's changes, so
+        # a branch that started before them can't pass here and then break main (scripts/merge_main.py).
+        run: python scripts/merge_main.py
 
       - uses: actions/setup-python@v6
         with:
@@ -212,6 +222,7 @@ jobs:
                       test_sidebar:sidebar:_more_menu_item test_real_anki:sidebar:_more_menu_item \
                       test_changed_vs_main:scripts/changed_vs_main \
                       test_mac_desktop:scripts/mac_desktop \
+                      test_merge_main:scripts/merge_main \
                       test_release_no_tests:scripts/package:dev_only_files; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue
@@ -253,6 +264,12 @@ jobs:
         with:
           ref: ${{ matrix.ref }}
           fetch-depth: 0   # the push's changes are worked out against main (scripts/select_tests.py)
+
+      - name: Merge main into the branch (not pushed)
+        if: github.event_name == 'push'
+        # A push is tested as main will look after the merge: main's newer checks run against the branch's changes, so
+        # a branch that started before them can't pass here and then break main (scripts/merge_main.py).
+        run: python scripts/merge_main.py
 
       - uses: actions/setup-python@v6
         with:
@@ -329,3 +346,4 @@ jobs:
         run: >-
           python3 scripts/mac_desktop.py --refs "$REFS" --suites "$SUITES"
           --workflow-ref "${{ github.ref_name }}" --tag "${{ github.run_id }}-${{ github.run_attempt }}"
+          ${{ github.event_name == 'push' && '--merge-main' || '' }}
