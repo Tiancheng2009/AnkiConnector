@@ -547,6 +547,13 @@ check("update_notes refuses None clearly", lambda: call("update_notes", {"update
 check("add_notes refuses true as a field, not the text 'True'", lambda: call("add_notes", {"notes": [{"fields": {"Front": "boolfield", "Back": True}}]})["results"][0]["error"].startswith("Field 'Back' must be text") or 1/0)
 check("update_notes refuses false as a field, not the text 'False'", lambda: call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": False}}]}), "must be text")
 check("... and the field still holds what it had", lambda: col.get_note(e2.id)["Back"] == "7.5" or 1/0)
+# Anki's default deck (id 1) is "Standard" in a German collection, or renamed by the person: a note with no deck goes there,
+# not into a new deck named "Default".
+_d1 = col.decks.get(1); _d1_name = _d1["name"]; _d1["name"] = "Inbox"; col.decks.save(_d1)
+_nodeck = call("add_notes", {"notes": [{"fields": {"Front": "nodeck-standard"}}]})["results"][0]
+check("add_notes with no deck uses the default deck (id 1) when it's been renamed", lambda: col.get_note(_nodeck["note_id"]).cards()[0].did == 1 or 1/0)
+check("... and makes no new deck named Default", lambda: col.decks.id_for_name("Default") is None or 1/0)
+_d1 = col.decks.get(1); _d1["name"] = _d1_name; col.decks.save(_d1)
 
 print("== tags")
 call("rename_tag", {"old": "edge", "new": "edgy"})
