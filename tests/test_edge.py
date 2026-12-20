@@ -57,6 +57,11 @@ _ac = col.new_note(col.models.by_name("Basic")); _ac["Front"] = "secs"; col.add_
 check("answer_card negative seconds refused clearly", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": -1}), "seconds must be")
 check("answer_card huge seconds refused clearly", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 10**9}), "seconds must be")
 check("answer_card with sane seconds still works", lambda: call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 30}))
+_secs = lambda: col.db.scalar("select time from revlog where cid=? order by id desc limit 1", _ac.cards()[0].id)
+call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 0})
+check("answer_card seconds 0 records 0 seconds, like \"0\" (not the default 10)", lambda: _secs() < 1000 or 1/0)
+call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3})
+check("answer_card without seconds still records the default 10", lambda: _secs() == 10000 or 1/0)
 _rc = [c.id for c in _ac.cards()]
 check("cards_reposition negative start refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "start": -5}), "start must be")
 check("cards_reposition negative step refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "step": -1}), "step must be")
@@ -144,11 +149,21 @@ for _s in ("", None):
     check(f"find_replace empty search {_s!r} refused", lambda: call("find_replace", {"query": "deck:*", "search": _s, "replacement": "Z"}), "not empty")
 check("find_replace empty search leaves every field alone", lambda: col.get_note(col.find_notes("")[0]).fields == _fr or 1/0)
 _nn = len(col.find_notes(""))
-for _q in (" ", "\t\n "):
+for _q in (" ", "\t\n ", "\x00", " \x00\x00 "):   # Anki drops NUL, so "\x00" is an empty search too: every note
     check(f"delete_notes blank query {_q!r} refused", lambda: call("delete_notes", {"query": _q}), "non-empty query")
     check(f"cards_suspend blank query {_q!r} refused", lambda: call("cards_suspend", {"query": _q}), "non-empty query")
+    check(f"add_tags blank query {_q!r} refused", lambda: call("add_tags", {"query": _q, "tags": ["blank_q"]}), "non-empty query")
+check("blank query suspended and tagged nothing", lambda: not col.find_cards("is:suspended") and not col.find_notes("tag:blank_q") or 1/0)
 check("blank query deleted no notes", lambda: len(col.find_notes("")) == _nn or 1/0)
 check("find_replace valid regex still works", lambda: call("find_replace", {"query": "deck:*", "search": "(zzzz)", "replacement": "${1}", "regex": True})["notes_changed"] == 0 or 1/0)
+_fr_all = {i: col.get_note(i).fields[:] for i in col.find_notes("")}
+for _q in ("deck:no_such_deck_xyz", "-"):   # Anki's find_and_replace reads no note ids as "every note"
+    check(f"find_replace with a query matching nothing ({_q!r}) changes 0 notes", lambda: call("find_replace", {"query": _q, "search": "e", "replacement": "E"})["notes_changed"] == 0 or 1/0)
+check("... and no note in the collection was rewritten", lambda: {i: col.get_note(i).fields for i in col.find_notes("")} == _fr_all or 1/0)
+for _r in (None, 42, ["a"], True):   # Anki read null as "" and deleted every match
+    check(f"find_replace replacement {_r!r} refused", lambda: call("find_replace", {"query": "deck:*", "search": "e", "replacement": _r}), "replacement must be text")
+check("... and no field lost its matches", lambda: {i: col.get_note(i).fields for i in col.find_notes("")} == _fr_all or 1/0)
+check('find_replace replacement "" still deletes matches', lambda: call("find_replace", {"query": "deck:*", "search": "zzqq", "replacement": ""})["notes_changed"] == 0 or 1/0)
 check("update_notes fields as a string gets a clear error", lambda: call("update_notes", {"updates": [{"note_id": _tn.id, "fields": "Front"}]}), "fields must be an object")
 check("add_notes fields as a list gets a clear error", lambda: call("add_notes", {"notes": [{"deck": "Default", "note_type": "Basic", "fields": ["x"]}]})["results"][0]["error"].startswith("fields must be an object") or 1/0)
 check("card_ids win over query", lambda: call("cards_flag", {"card_ids": [e1c], "query": "deck:*", "flag": 2})["cards"] == 1 or 1/0)
@@ -167,6 +182,10 @@ check("add_tags with an unknown note id refused", lambda: call("add_tags", {"not
 check("change_note_type with an unknown note id: clear error", lambda: call("change_note_type", {"note_ids": [_gh.id], "new_note_type": "Basic", "confirm_full_sync": True}), "Note not found")
 check("change_note_type with note_ids [] asks for a note id, not for a 'query' it doesn't take", lambda: call("change_note_type", {"note_ids": [], "new_note_type": "Basic", "confirm_full_sync": True}), "Pass at least one note id in note_ids")
 check("a card id given twice counts once", lambda: call("cards_flag", {"card_ids": [e1c, str(e1c)], "flag": 0})["cards"] == 1 or 1/0)
+for _fl in (-1, 8, 2**32, 10**30):
+    check(f"cards_flag flag {_fl} is refused clearly (not Anki's bare 'Value out of range')", lambda _fl=_fl: call("cards_flag", {"card_ids": [e1c], "flag": _fl}), "flag must be 0-7")
+check("cards_flag flag 7 still works", lambda: call("cards_flag", {"card_ids": [e1c], "flag": 7})["flag"] == 7 and col.get_card(e1c).user_flag() == 7 or 1/0)
+call("cards_flag", {"card_ids": [e1c], "flag": 0})
 
 print("== decks")
 check("empty deck name refused", lambda: call("get_deck_options", {"deck": ""}), "required")
@@ -207,6 +226,25 @@ check("filtered_deck matching no cards is refused", lambda: call("filtered_deck"
 check("... and the earlier write is still the undo step (Anki's refusal would clear the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 call("undo", {})
 check("... which undo then reverts", lambda: "undo_survives_fd" not in col.get_note(e1.id).tags or 1/0)
+call("add_tags", {"note_ids": [e1.id], "tags": ["undo_survives_fd2"]})
+check("filtered_deck with a good search and a bad search2 is refused before Anki sees it", lambda: call("filtered_deck", {"name": "Odd order", "search": "deck:Default", "search2": "deck:(", "limit2": 5}), "Invalid search")
+check("... and the earlier write is still the undo step (Anki's refusal would clear the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("... and no filtered deck was made", lambda: sorted(d.name for d in col.decks.all_names_and_ids()) == _decks0 or 1/0)
+call("undo", {})
+_r8 = check("filtered_deck order 8 (relative overdueness, as described) works", lambda: call("filtered_deck", {"name": "Overdue first", "search": "deck:Default", "order": 8}))
+check("... stored as Anki's relative overdueness (Anki's own 8 is FSRS retrievability: a raw SQL error that wiped Undo)", lambda: col.sched.get_or_create_filtered_deck(_r8["deck_id"]).config.search_terms[0].order == 10 or 1/0)
+if _r8:
+    call("undo", {})   # take the cards back home for the checks below
+call("add_tags", {"note_ids": [e1.id], "tags": ["undo_survives_fd8"]})
+for _s8, _o8 in (("note:Basic", {"order": 8}), ("deck:Default", {"search2": "tag:undo_survives_fd8", "order2": 8})):
+    check(f"filtered_deck order 8 with a search that reads notes ({_s8} {_o8}) is refused clearly (Anki's 'ambiguous column name: data')", lambda: call("filtered_deck", {"name": "Overdue notes", "search": _s8, **_o8}), "relative overdueness")
+    check("... and the earlier write is still the undo step (Anki's SQL error would clear the undo history)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("... and no filtered deck was made", lambda: col.decks.id_for_name("Overdue notes") is None or 1/0)
+call("undo", {})
+_rall = check("filtered_deck with search \"\" (the whole collection, like \" \") works, not 'No cards matched'", lambda: call("filtered_deck", {"name": "Everything", "search": "", "limit": 2}))
+check("... and holds 2 cards", lambda: _rall["cards"] == 2 or 1/0)
+if _rall:
+    call("undo", {})   # take the cards back home for the checks below
 _fd = call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["deck_id"]
 check("updating a filtered deck with the cards it already holds still works", lambda: call("filtered_deck", {"name": 'Inbox "*"', "search": "deck:Default"})["cards"] > 0 or 1/0)
 _r = call("add_notes", {"notes": [{"deck": 'Inbox "*"', "fields": {"Front": "posted to a filtered deck"}}]})
@@ -416,6 +454,11 @@ check("setting the sort field it already has needs no confirmation", lambda: cal
 check("sort_field index past the last field: clear error", lambda: call("update_note_type", {"name": "Basic", "sort_field": 5}), "No field named 5")
 check("refused field change (rename + unknown remove)", lambda: call("note_type_fields", {"name": "Basic", "rename": {"Back": "Answer"}, "remove": ["Ghost"], "confirm_full_sync": True}), "No field named Ghost")
 check("refused note type change (rename + unknown template)", lambda: call("update_note_type", {"name": "Basic", "new_name": "Renamed", "remove_templates": ["Ghost"], "confirm_full_sync": True}), "No template named Ghost")
+call("create_note_type", {"name": "OneTmpl", "fields": ["A"], "templates": [{"name": "Only", "front": "{{A}}", "back": "x"}]})
+call("add_tags", {"note_ids": [n.id], "tags": ["before_last_tmpl"]})
+check("removing the only template: clear refusal, not Anki's bare Exception", lambda: call("update_note_type", {"name": "OneTmpl", "remove_templates": ["Only"], "confirm_full_sync": True}), "at least one card template")
+check("... template kept and the earlier write is still the undo step", lambda: [t["name"] for t in col.models.by_name("OneTmpl")["tmpls"]] == ["Only"] and col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("removing it while adding another in the same call works", lambda: call("update_note_type", {"name": "OneTmpl", "templates": [{"name": "Next", "front": "{{A}}!", "back": "y"}], "remove_templates": ["Only"], "confirm_full_sync": True})["templates"] == ["Next"] or 1/0)
 call("update_note_type", {"name": "Basic", "css": ".card{color:blue}"})
 col.models._clear_cache()
 check("a later edit doesn't save the refused changes", lambda: (col.models.by_name("Basic") is not None and col.models.field_names(col.models.by_name("Basic")) == ["Front", "Back"]) or 1/0)
@@ -491,9 +534,12 @@ rv = mk("rv", deck=1); rvc = rv.cards()[0].id; col.db.execute("update cards set 
 check("cards_reposition counts only the new cards it moved", lambda: call("cards_reposition", {"card_ids": [rvc, e1c], "start": 5}) == {"repositioned": 1} or 1/0)
 col.db.execute("update cards set type=2, queue=2, due=?, ivl=10, reps=1 where id=?", col.sched.today, rvc)
 check("study_stats days '0' (a string) means the default 1 day, like 0", lambda: call("study_stats", {"days": "0"})["reviews"] == call("study_stats", {"days": 0})["reviews"] >= 1 or 1/0)
+check("study_stats query \" \" (blank) is the whole collection, no raw SearchError",
+      lambda: call("study_stats", {"query": " "})["card_counts"] == call("study_stats", {})["card_counts"] or 1/0)
 check("study_stats refuses negative days", lambda: call("study_stats", {"days": -3}), "days must be 1 or more")
 check("study_stats with a huge window (10**12 days) works, no raw TypeError", lambda: call("study_stats", {"days": 10**12})["reviews"] >= 0 or 1/0)
 check("review_history with a limit beyond 64 bits works, no raw DBError", lambda: isinstance(call("review_history", {"query": "deck:*", "limit": 2**63}), list) or 1/0)
+check("review_history with a limit below -64 bits works, no raw TypeError", lambda: isinstance(call("review_history", {"query": "deck:*", "limit": -2**64}), list) or 1/0)
 check("add_notes writes a number as text", lambda: col.get_note(call("add_notes", {"notes": [{"fields": {"Front": "num", "Back": 42}}]})["results"][0]["note_id"])["Back"] == "42" or 1/0)
 check("add_notes refuses a list field clearly", lambda: call("add_notes", {"notes": [{"fields": {"Front": "lst", "Back": ["a"]}}]})["results"][0]["error"].startswith("Field 'Back' must be text") or 1/0)
 check("update_notes writes a number as text", lambda: (call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": 7.5}}]}), col.get_note(e2.id)["Back"] == "7.5")[1] or 1/0)
@@ -594,11 +640,19 @@ for tname, targs, msg in (("update_notes", {"updates": []}, "at least one update
                           ("delete_media", {"filenames": []}, "at least one file name")):
     check(f"{tname} with an empty list is refused", lambda: call(tname, targs), msg)
     check(f"{tname} refusal leaves the earlier write undoable", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+col.db.execute("update notes set mod = 1, usn = 0")
+call("add_tags", {"note_ids": [nid0], "tags": ["emptytags"]})   # a raw SQL write clears undo: a fresh probe write
+_rt_before = col.db.all("select id, mod, usn from notes order by id")
+for _rt in ([], [""], [" "], ""):
+    check(f"remove_tags tags {_rt!r} is refused (Anki would rewrite every note and remove nothing)", lambda: call("remove_tags", {"query": "deck:*", "tags": _rt}), "at least one tag")
+check("... no note was rewritten (mod/usn unchanged, nothing to sync)", lambda: col.db.all("select id, mod, usn from notes order by id") == _rt_before or 1/0)
+check("... and the earlier write is still the undo step", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 col.db.execute("update cards set mod = 1 where id = ?", e1c); _e1c_mod = col.db.first("select mod, usn from cards where id=?", e1c)
 call("add_tags", {"note_ids": [nid0], "tags": ["emptyobject"]})   # a raw SQL write clears undo: a fresh probe write
 for tname, targs, msg in (("cards_edit", {"card_ids": [e1c], "set": {}}, "at least one attribute"),
                           ("update_deck_options", {"deck": "Default", "changes": {}}, "no option to change"),
-                          ("update_deck_options", {"deck": "Default", "changes": {"id": 1, "mod": 5}}, "no option to change")):
+                          ("update_deck_options", {"deck": "Default", "changes": {"id": 1, "mod": 5}}, "no option to change"),
+                          ("update_deck_options", {"deck": "Default", "changes": {"new": {}, "rev": {}}}, "no option to change")):
     check(f"{tname} with nothing to change is refused", lambda: call(tname, targs), msg)
     check(f"{tname} refusal leaves the earlier write undoable", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 check("cards_edit with nothing to set leaves the card unmodified (no sync)", lambda: col.db.first("select mod, usn from cards where id=?", e1c) == _e1c_mod or 1/0)
@@ -703,6 +757,24 @@ check("notification -> 202", lambda: post({"jsonrpc": "2.0", "method": "notifica
 check("batch -> list of replies", lambda: len(post([{"id": 1, "method": "ping"}, {"method": "x"}, {"id": 2, "method": "ping"}])[1]) == 2 or 1/0)
 check("trailing slash path works", lambda: post({"id": 1, "method": "ping"}, path="/mcp/")[1]["result"] == {} or 1/0)
 check("tool call over HTTP", lambda: "notes" in json.loads(post({"id": 1, "method": "tools/call", "params": {"name": "count", "arguments": {"query": ""}}})[1]["result"]["content"][0]["text"]) or 1/0)
+# Half an emoji (an unpaired surrogate, valid JSON escape "\ud83d"): Anki can't encode it, and a reply echoing it
+# couldn't be encoded at all, so the app got no answer.
+half = lambda name, args: post({"id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})
+r = half("get_media", {"filename": "pic\ud83d.png"})
+check("half-emoji file name: a reply, refused plainly", lambda: r[0] == 200 and r[1]["result"]["isError"] and "broken character" in r[1]["result"]["content"][0]["text"] or 1/0)
+r = half("search_notes", {"query": "heart \ud83d"})
+check("half-emoji query: a plain refusal, not a raw UnicodeEncodeError", lambda: "query contains a broken character" in r[1]["result"]["content"][0]["text"] or 1/0)
+r = half("add_notes", {"notes": [{"deck": "Default", "note_type": "Basic", "fields": {"Front": "ok", "Back": "x\udc00"}}]})
+check("half-emoji inside a note: refused naming where it is", lambda: "notes[0].fields.Back contains a broken character" in r[1]["result"]["content"][0]["text"] or 1/0)
+check("... and nothing was added", lambda: col.find_notes("Front:ok") == [] or 1/0)
+check("half-emoji tool name still gets a reply", lambda: half("nope\ud83d", {})[1]["result"]["isError"] or 1/0)
+check("half-emoji method name still gets -32601", lambda: post({"id": 1, "method": "x\ud83d"})[1]["error"]["code"] == -32601 or 1/0)
+remote = load("remote")
+va, remote._valid_access, remote.handle_mcp = remote._valid_access, (lambda auth: "An app"), server.handle
+r = remote.handle_request({"base": "https://r/u/i", "relay": "https://r", "id": "i"}, {"path": "/mcp", "method": "POST", "headers": {"Authorization": "Bearer x"},
+                          "body": base64.b64encode(json.dumps({"id": 1, "method": "x\ud83d"}).encode()).decode()})
+remote._valid_access = va
+check("relay path: half-emoji method name still gets a JSON reply", lambda: r[0] == 200 and json.loads(r[2])["error"]["code"] == -32601 or 1/0)
 httpd.shutdown(); httpd.server_close()
 
 print(f"\n{ok} passed, {fail} failed")

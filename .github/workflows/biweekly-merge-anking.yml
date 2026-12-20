@@ -1,10 +1,15 @@
-# Every other Sunday at 15:37 New York time (America/New_York), and on demand from the Actions tab, merges the
+# Every other week (on demand too, from the Actions tab), starting as soon as the Weekly merge has finished, merges the
 # matchAnKingDeck branch (the "Find matching AnKing cards" feature) into main. The feature is developed on its own
 # branch so that a change that breaks something stays there instead of reaching main.
 #
-# "Every other week": GitHub cron has no fortnightly schedule, so this is scheduled every Sunday and the "when" job
-# only lets it go ahead on even weeks counted from Sunday 2026-11-15 (the first run). A run started by hand from the
-# Actions tab always goes ahead.
+# Chain: weekly-merge.yml (Fri 12:23, Sat 00:23 and Sat 12:23 UTC) -> biweekly-merge-anking.yml -> biweekly-merge-sidebar.yml. Only the
+# first is on GitHub's scheduler, which starts runs hours late; the others start the moment the one before finishes
+# (workflow_run, whether it merged, was skipped or failed), so all three are done long before Sunday morning. Every slot
+# starts the chain again; a run whose branch has nothing main lacks ends in its "when" job (one API call), so once the
+# week's merge is done the repeats finish in seconds.
+# "Every other week": the "when" job only lets a chained run go ahead on even weeks counted from Friday 2026-11-13
+# (a week is Friday to Thursday, by UTC date, so the Friday and Saturday slots and a run that starts days late count as one). A run started by hand from the Actions
+# tab always goes ahead, and does not start the next one in the chain.
 #
 # Safety, as in weekly-merge.yml:
 # - Every test suite (tests/test_*.py) runs on main first, then again after the merge. The merge is dropped if any
@@ -14,18 +19,17 @@
 # - main is only pushed if the merge went through, never force-pushed; the branch is never deleted.
 # - The merge is one merge commit, so it can be undone in one step: `git revert -m 1 <commit>` (the commit is in the
 #   run summary).
-# - The run fails if the merge was dropped, so GitHub sends a notification. The run summary says why.
+# - The run fails if the merge was dropped for a code problem (a conflict, or tests failing after the merge), so GitHub
+#   sends a notification. Left out only for changing workflow files is a warning, not a failure. The summary says why.
 #
 # It shares the "weekly-merge" concurrency group with weekly-merge.yml, so the two never push main at the same time.
-#
-# GitHub schedules are UTC only: 15:37 New York is 19:37 UTC in daylight saving time (EDT) and 20:37 UTC in standard
-# time (EST). Both are scheduled; the "when" job lets only the one that is 15:37 in New York that day go ahead.
+
 name: Biweekly merge (matchAnKingDeck)
 
 on:
-  schedule:
-    - cron: "37 19 * * 0"  # 15:37 EDT, Sunday
-    - cron: "37 20 * * 0"  # 15:37 EST, Sunday
+  workflow_run:
+    workflows: ["Weekly merge"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -37,7 +41,7 @@ concurrency:
 
 env:
   BRANCH: matchAnKingDeck
-  FIRST_SUNDAY: "2026-11-15"   # runs on this Sunday and every second Sunday after it
+  FIRST_DAY: "2026-11-13"   # a Friday: runs the week of Friday 2026-11-13 (Fri-Thu, UTC) and every second week after it
 
 jobs:
   # Waits while the monthly code cleanup (a scheduled Claude task) holds its lock, so nothing else runs alongside it.
@@ -66,20 +70,26 @@ jobs:
     steps:
       - id: check
         env:
-          SCHEDULE: ${{ github.event.schedule }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PREVIOUS: ${{ github.event.workflow_run.event }}   # how the run before it in the chain was started
         run: |
-          offset=$(TZ=America/New_York date +%z)   # -0400 in EDT, -0500 in EST
-          case "$SCHEDULE|$offset" in
-            "|"*) run=true; echo "Started by hand: going ahead." ;;
-            "37 19 * * 0|-0400"|"37 20 * * 0|-0500")
-              today=$(TZ=America/New_York date +%F)
-              weeks=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$FIRST_SUNDAY" +%s)) / 604800 ))
+          case "$EVENT|$PREVIOUS" in
+            "workflow_dispatch|"*) run=true; echo "Started by hand: going ahead." ;;
+            "workflow_run|schedule")
+              today=$(date -u +%F)
+              weeks=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$FIRST_DAY" +%s)) / 604800 ))
               if [ "$weeks" -ge 0 ] && [ $((weeks % 2)) -eq 0 ]; then
-                run=true
+                ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$BRANCH" --jq .ahead_by 2>/dev/null || echo unknown)
+                if [ "$ahead" = 0 ]; then
+                  run=false; echo "Nothing new on $BRANCH (main already has it): done."
+                else
+                  run=true; echo "$BRANCH: $ahead commit(s) not on main."
+                fi
               else
-                run=false; echo "Off week ($today is week $weeks after $FIRST_SUNDAY); the merge runs next Sunday."
+                run=false; echo "Off week ($today is week $weeks after $FIRST_DAY); the merge runs in two weeks."
               fi ;;
-            *) run=false; echo "Not 15:37 in New York today (UTC offset $offset); the other schedule runs instead." ;;
+            *) run=false; echo "Not part of the Saturday chain (the run before it was started by: $PREVIOUS)." ;;
           esac
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
@@ -141,7 +151,7 @@ jobs:
           changed=$(git diff --name-only HEAD...origin/"$BRANCH")
           echo "Files changed on $BRANCH since it last matched main:"; echo "$changed"
           if grep -q '^\.github/workflows/' <<< "$changed"; then
-            result="skipped: changes .github/workflows/, which the Actions token cannot push; merge it by hand with a pull request"
+            result="by hand: changes .github/workflows/, which the Actions token cannot push; merge it with a pull request"
           else
             echo "::group::Baseline tests on main"
             baseline=$(failing)
@@ -176,6 +186,8 @@ jobs:
           echo "\`$BRANCH\`: $result" >> "$summary"
           case "$result" in
             merged*) ;;
+            # Not a code problem (the token just isn't allowed to push workflow files): a warning, not a failure email.
+            "by hand"*) echo "::warning::$BRANCH needs merging by hand: $result" ;;
             *) echo "::error::$BRANCH was not merged: $result"; exit 1 ;;
           esac
 

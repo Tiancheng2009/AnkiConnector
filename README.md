@@ -466,11 +466,13 @@ macOS and Linux.
 
 ## Deck list buttons
 
-Hover over a deck in Anki's deck list and three small buttons appear just to the right of the list:
+Hover over a deck in Anki's deck list and four small buttons appear just to the right of the list:
 
 - **📋** copies the deck's full name (for example `Medicine::Cardio::Week 3`), ready to paste into a search or a chat.
 - **▶️** unsuspends every suspended card in the deck and its subdecks.
 - **⏸️** suspends every card in the deck and its subdecks.
+- **🆕** suspends every new card in the deck and its subdecks, or, when they're all suspended already,
+  unsuspends them. Learning and review cards are never touched.
 
 Buried cards are left alone either way. A small message says how many cards changed, and **Edit > Undo** puts them
 back.
@@ -633,12 +635,15 @@ finder's `test_anking.py`, `test_anking_isolation.py` and `test_anking_concept.p
 the Actions tab.
 
 The "Find matching AnKing cards" feature is developed on its own branch, `matchAnKingDeck`, so a change that breaks
-something stays off `main`. Every other Sunday at 15:37 New York time `.github/workflows/biweekly-merge-anking.yml`
-merges it into `main`, but only if every test suite still passes after the merge (the run fails, and main is left
-alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
-request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary). The AI sidebar's branch,
-`AISideBar`, is merged the same way half an hour later (`.github/workflows/biweekly-merge-sidebar.yml`), and every
-Sunday at 13:23 `.github/workflows/weekly-merge.yml` merges the daily "weird workflow fixes" branch.
+something stays off `main`. `.github/workflows/weekly-merge.yml` merges the daily "weird workflow fixes" branch. It is scheduled three times, Friday
+12:23, Saturday 00:23 and Saturday 12:23 UTC, because GitHub starts scheduled runs hours late (or not at all): a run whose
+branch has nothing new ends in seconds, so the extra slots only catch up a late or dropped one and everything is done before
+Sunday. When it finishes, `.github/workflows/biweekly-merge-anking.yml` starts by itself and (every other week) merges `matchAnKingDeck`
+into `main`, but only if every test suite still passes after the merge (the run fails, and main is left alone, otherwise).
+Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull request. Undo a merge with
+`git revert -m 1 <commit>` (the commit is in the run summary). The AI sidebar's branch, `AISideBar`, is merged the same
+way right after it (`.github/workflows/biweekly-merge-sidebar.yml`). Each can also be started by hand from the Actions tab
+(a manual run doesn't start the next one).
 
 ## Credits
 
