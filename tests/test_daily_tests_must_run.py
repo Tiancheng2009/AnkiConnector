@@ -164,5 +164,13 @@ check("sidebar with them: test_sidebar and test_real_anki must run",
       "status=1" in out and "test_real_anki" in out)
 out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
 check("... and when both ran: ok", "status=0" in out)
+# Large images in pieces (remote.py <-> relay): test_remote_pieces is demanded only where remote.py has _assemble.
+out = run(["remote.py=def handle_request(state, item): pass"], "")
+check("remote.py without pieces: test_remote_pieces isn't demanded", "status=0" in out and "test_remote_pieces" not in out)
+out = run(["remote.py=def _assemble(assembling, item): pass"], "")
+check("remote.py with _assemble: test_remote_pieces must run",
+      "status=1" in out and "test_remote_pieces.py did not run" in out)
+out = run(["remote.py=def _assemble(assembling, item): pass"], "test_remote_pieces")
+check("... and when it ran: ok", "status=0" in out)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -537,8 +537,9 @@ When remote access is on, the add-on keeps one WebSocket open to the **AIConnect
   drops; if a second copy of Anki connects with the same address, the first one pauses instead of fighting
   and takes the address back once the other copy closes.
 - The relay only passes messages along; it keeps no content, and it answers "Anki isn't open" when the add-on
-  isn't connected. Limits: 120 requests a minute per address, 1 MB per message, 10 new addresses an hour per
-  network.
+  isn't connected. Limits: 120 requests a minute per address, 32 MB per request or answer (so large images
+  pass through; messages over 512 KB travel down the connection in pieces), 10 new addresses an hour per network.
+  An add-on older than this keeps the old 1 MB limit for requests and is told to update.
 - Sign-in is OAuth 2.1 with PKCE (S256) and dynamic client registration, and it's served by the **add-on**
   (`remote.py`), not the relay. Every new app needs approval in Anki (at most 5 prompts per 10 minutes; no answer in
   2 minutes means Deny). Access tokens last an hour; refresh tokens last 60 days and work once each. Codes, tokens

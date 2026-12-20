@@ -38,6 +38,9 @@ WAKE_GAP = 40                     # a pause this long in the loop below means th
 RETRY_MAX = 15                    # longest wait between reconnect attempts, so Anki is back soon after the network is
 RETRY_SLOW = 300                  # when the relay refused this address or another Anki holds it: check again this often
 TAKEOVER_GRACE = 20               # a paused Anki that finds the address offline asks again this much later before taking it
+PIECE = 524_288                   # bytes of body per WebSocket message when a big request or answer goes in pieces
+MAX_BODY = 32_000_000             # bytes: the largest request or answer that passes through the relay (same as the relay's)
+MAX_ASSEMBLING = 8                # big requests being received in pieces at once
 REFRESH_GRACE = 300               # seconds a used refresh token still works, in case its answer was lost on the way
 KNOWN_APPS = {"chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "openai.com": "ChatGPT",
               "claude.ai": "Claude", "claude.com": "Claude"}
@@ -180,6 +183,7 @@ class WebSocket:
                 pass
             raw = ctx.wrap_socket(raw, server_hostname=u.hostname)
         self.sock = raw
+        self.chunks = False            # does the relay take big answers in pieces? (it says so on connecting)
         self.send_lock = threading.Lock()
         self.buf = b""
         key = base64.b64encode(os.urandom(16)).decode()
@@ -200,6 +204,7 @@ class WebSocket:
                 raise AddressRefused(error)
             raise ConnectionError(f"HTTP {status}")
         accept = next((l.split(":", 1)[1].strip() for l in head.split("\r\n") if l.lower().startswith("sec-websocket-accept:")), "")
+        self.chunks = any(l.lower().replace(" ", "") == "x-aiconnector-chunks:1" for l in head.split("\r\n"))
         if accept != base64.b64encode(hashlib.sha1((key + self.GUID).encode()).digest()).decode():
             self.sock.close()
             raise ConnectionError("bad WebSocket handshake")
@@ -313,7 +318,7 @@ def _mask_fast(payload: bytes, mask: bytes) -> bytes:
 
 def _ws_url(state: dict) -> str:
     base = state["relay"].replace("https://", "wss://", 1).replace("http://", "ws://", 1)
-    return f"{base}/u/{state['id']}/agent/connect"
+    return f"{base}/u/{state['id']}/agent/connect?chunks=1"   # this add-on takes big requests in pieces
 
 
 # ---------------------------------------------------------------- the background connection
@@ -433,6 +438,7 @@ class RelayClient:
 
     def _serve(self, state: dict, ws: Any, stop: threading.Event) -> None:
         last_ping, waiting_since, last_turn = time.time(), None, time.time()
+        assembling: dict[str, dict] = {}   # rid -> request arriving in pieces: {"item", "pieces", "size"}
         while not stop.is_set():
             now = time.time()
             # This loop comes round at least every 5 s. A much longer pause means the computer was asleep: the
@@ -456,6 +462,11 @@ class RelayClient:
                 item = json.loads(text)
             except ValueError:
                 continue
+            if not isinstance(item, dict):
+                continue
+            item = _assemble(assembling, item)
+            if item is None:
+                continue
             threading.Thread(target=self._answer, args=(state, ws, item), daemon=True).start()
 
     def _answer(self, state: dict, ws: Any, item: dict) -> None:
@@ -464,12 +475,60 @@ class RelayClient:
         except Exception as e:  # noqa: BLE001
             status, headers, body = 500, {"content-type": "application/json"}, json.dumps(
                 {"error": "server_error", "error_description": type(e).__name__}).encode()
-        reply = {"rid": item.get("rid"), "status": status, "headers": headers,
-                 "body": base64.b64encode(body).decode()}
+        if len(body) > MAX_BODY:
+            status, headers, body = _json({"error": "answer_too_large", "error_description":
+                                           f"The answer is over {MAX_BODY // 1_000_000} MB."}, 413)
+        rid = item.get("rid")
         try:
-            ws.send_text(json.dumps(reply))
+            if len(body) > PIECE and getattr(ws, "chunks", False):
+                # A big answer (a large image): in pieces, so no single message is huge. The pieces of one answer
+                # come from this thread only, so they arrive in order; other answers may go in between.
+                pieces = [body[i:i + PIECE] for i in range(0, len(body), PIECE)]
+                ws.send_text(json.dumps({"rid": rid, "status": status, "headers": headers, "parts": len(pieces)}))
+                for i, piece in enumerate(pieces):
+                    ws.send_text(json.dumps({"rid": rid, "part": i, "data": base64.b64encode(piece).decode()}))
+            else:
+                ws.send_text(json.dumps({"rid": rid, "status": status, "headers": headers,
+                                         "body": base64.b64encode(body).decode()}))
         except Exception:  # noqa: BLE001 - the relay will time the request out
             pass
+
+
+def _assemble(assembling: dict, item: dict) -> dict | None:
+    """The whole request once it's all here, or None while a request in pieces is still arriving (or was dropped).
+
+    A big request comes as {rid, method, path, ..., parts: n} without a body, then n x {rid, part: i, data}."""
+    rid = item.get("rid")
+    if isinstance(item.get("part"), int):
+        got = assembling.get(rid)
+        if got is None or item["part"] != len(got["pieces"]) or not isinstance(item.get("data"), str):
+            assembling.pop(rid, None)
+            return None
+        got["pieces"].append(item["data"])
+        got["size"] += len(item["data"])
+        if got["size"] > MAX_BODY * 4 // 3 + 8:
+            assembling.pop(rid, None)
+            return None
+        if len(got["pieces"]) < got["item"]["parts"]:
+            return None
+        del assembling[rid]
+        whole = dict(got["item"])
+        whole.pop("parts")
+        # Each piece is base64 on its own; decode them one by one and join the bytes.
+        try:
+            whole["raw"] = b"".join(base64.b64decode(p, validate=True) for p in got["pieces"])
+        except ValueError:   # binascii.Error
+            return None
+        return whole
+    parts = item.get("parts")
+    if isinstance(parts, int) and parts > 0:
+        if parts > MAX_BODY // PIECE + 2:
+            return None
+        while len(assembling) >= MAX_ASSEMBLING:          # the oldest unfinished one was abandoned
+            assembling.pop(next(iter(assembling)))
+        assembling[rid] = {"item": item, "pieces": [], "size": 0}
+        return None
+    return item
 
 
 # ---------------------------------------------------------------- answering requests (OAuth + MCP)
@@ -494,7 +553,7 @@ def _redirect(url: str, params: dict) -> tuple[int, dict, bytes]:
 def handle_request(state: dict, item: dict) -> tuple[int, dict, bytes]:
     path, method = item.get("path", "/"), item.get("method", "GET")
     headers = {k.lower(): v for k, v in (item.get("headers") or {}).items()}
-    body = base64.b64decode(item.get("body") or "")
+    body = item["raw"] if isinstance(item.get("raw"), bytes) else base64.b64decode(item.get("body") or "")
     query = {k: v[0] for k, v in parse_qs(item.get("query") or "").items()}
     base = state["base"]
     root = state["relay"]

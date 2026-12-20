@@ -262,6 +262,37 @@ try:
           and http.post(addr, json={"jsonrpc": "2.0", "id": 10, "method": "tools/list"}, headers=H2).status_code == 200)
     big = http.post(addr, json={"jsonrpc": "2.0", "id": 11, "method": "tools/list", "params": {"pad": "x" * 200_000}}, headers=H2)
     check("large messages pass through", big.status_code == 200)
+
+    print("== large images, in pieces")
+    check("the add-on and the relay both take messages in pieces", client.ws is not None and client.ws.chunks)
+    image = b"\x89PNG\r\n\x1a\n" + os.urandom(6_000_000)       # a 6 MB image: far over the old 1 MB limit
+    up = http.post(addr, json={"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"name": "store_media",
+                   "arguments": {"filename": "big.png", "data_base64": base64.b64encode(image).decode()}}}, headers=H2)
+    stored = json.loads(up.json()["result"]["content"][0]["text"]) if up.status_code == 200 else {}
+    check("a 6 MB image goes up to Anki whole", stored.get("bytes") == len(image))
+    down = http.post(addr, json={"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {"name": "get_media",
+                     "arguments": {"filename": stored.get("filename", "big.png")}}}, headers=H2)
+    got = down.json()["result"]["content"][0] if down.status_code == 200 else {}
+    check("and comes back from Anki whole, as an image", got.get("type") == "image"
+          and base64.b64decode(got.get("data", "")) == image)
+    huge = http.post(addr, data=b"x" * 33_000_000, headers={**H2, "content-type": "application/json"})
+    check("a request over 32 MB is refused by the relay", huge.status_code == 413)
+    check("and the connection is still fine afterwards", http.post(addr, json={"jsonrpc": "2.0", "id": 22,
+          "method": "tools/list"}, headers=H2).status_code == 200)
+    # An add-on from before pieces (no ?chunks=1) keeps the old 1 MB limit for requests, with a clear message.
+    old = remote.WebSocket(remote._ws_url(state).split("?")[0], {"Authorization": f"Bearer {state['secret']}"})
+    old.send_text("ping"); old.recv(5)
+    r = http.post(addr, data=b"x" * 2_000_000, headers={**H2, "content-type": "application/json"})
+    check("an older add-on gets a 'please update' answer for a big request instead of a broken message",
+          r.status_code == 413 and "Update" in r.json().get("message", ""))
+    old.close()
+    client.stop()                               # the older add-on took the address; this Anki starts afresh
+    client = remote.RelayClient(addon_http); client.start()
+    for _ in range(50):
+        if client.status == "online": break
+        time.sleep(0.1)
+    check("the current add-on takes the address back", http.post(addr, json={"jsonrpc": "2.0", "id": 23,
+          "method": "tools/list"}, headers=H2).status_code == 200)
     many = []
     def one(i):
         many.append(http.post(addr, json={"jsonrpc": "2.0", "id": 100 + i, "method": "tools/call",
