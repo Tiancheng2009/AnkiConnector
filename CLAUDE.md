@@ -59,17 +59,26 @@ that test it; a changed file no suite tests runs nothing and is listed as "untes
 push into "run everything" (no `.github/` or unknown-file catch-alls); if something isn't covered, write the suite that
 names it. Only scheduled and manual runs run everything.
 
-## Cloudflare: test locally, deploy only what passed
+## Cloudflare: test locally, then a Preview, deploy only what passed
 
-Cloudflare bills a preview or staging deployment the same as production (and the relay and the SapBERT service use
-Durable Objects, which get no preview URLs), so there is no cheap "test environment" there. Test locally by default:
+Cloudflare bills a Preview the same as production (its requests and Durable Object use count toward the account), so
+test locally by default and use Cloudflare only when local testing can't show it (real memory, message-size or network
+limits):
 
 - SapBERT service (`sapbert_server/`): `python scripts/sapbert_local_check.py` builds the image and checks it in Docker
   at `wrangler.toml`'s size. The **SapBERT image check** workflow runs it on pushes; **Deploy SapBERT** runs it first.
 - Relay (`relay/`): `tests/test_remote.py` and `tests/test_sapbert_relay.py` run it with `wrangler dev`; **Deploy
   relay** runs them before deploying.
-- Never deploy to Cloudflare to try something out, and don't add `[env.*]` staging Workers or preview deploys. Deploy
-  only when the user asks, after the local checks pass.
+- Relay on Cloudflare without touching production: the manual **Preview relay** workflow
+  (`.github/workflows/preview-relay.yml`). It runs the local suite first, then makes a Cloudflare Preview
+  (`wrangler preview`, configured by the `[previews]` block in `relay/wrangler.toml`), which has its own URL and its
+  own empty Durable Objects, runs `tests/test_remote.py` against it and deletes it. Suggest it when a relay change
+  depends on Cloudflare's real limits; it runs only when the user starts it (or asks you to). Keep it that way: never
+  on push or on a schedule.
+- Don't use version URLs (`wrangler versions upload`) or `wrangler dev --remote` for the relay: Durable Object Workers
+  get no version URLs (and they'd share production's Durable Objects), and `--remote` isn't documented to work with
+  Durable Objects. Don't add `[env.*]` staging Workers.
+- Deploy to production only when the user asks, after the local checks pass.
 
 ## Playwright ↔ GitHub Actions compatibility
 

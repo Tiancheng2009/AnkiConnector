@@ -84,6 +84,13 @@ check("finder with Cram picks: test_anking_cram must run",
       "status=1" in out and "test_anking_cram.py did not run" in out)
 out = run([SUSP + "\ndef cram_picks(found, movable): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cram")
 check("... and when it ran: ok", "status=0" in out)
+# Cancelling changes nothing (a failed move is rolled back): demanded only where anking_finder.py has _roll_back.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without the move roll-back: test_anking_cancel isn't demanded", "status=0" in out and "test_anking_cancel" not in out)
+out = run([SUSP + "\ndef _roll_back(col, pos, before): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_cancel must run", "status=1" in out and "test_anking_cancel.py did not run" in out)
+out = run([SUSP + "\ndef _roll_back(col, pos, before): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cancel")
+check("... and when it ran: ok", "status=0" in out)
 # The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
 out = run(["sapbert_server/app.py=def match(): pass"], "")
 check("SapBERT service without the container split: its suite isn't demanded",
@@ -173,6 +180,14 @@ check("sidebar with them: test_sidebar and test_real_anki must run",
       "status=1" in out and "test_real_anki" in out)
 out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
 check("... and when both ran: ok", "status=0" in out)
+# Large images in pieces (remote.py <-> relay): test_remote_pieces is demanded only where remote.py has _assemble.
+out = run(["remote.py=def handle_request(state, item): pass"], "")
+check("remote.py without pieces: test_remote_pieces isn't demanded", "status=0" in out and "test_remote_pieces" not in out)
+out = run(["remote.py=def _assemble(assembling, item): pass"], "")
+check("remote.py with _assemble: test_remote_pieces must run",
+      "status=1" in out and "test_remote_pieces.py did not run" in out)
+out = run(["remote.py=def _assemble(assembling, item): pass"], "test_remote_pieces")
+check("... and when it ran: ok", "status=0" in out)
 # Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
 # uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.
 up = re.search(r'- name: Keep the screenshots\n.*?name: ([^\n]+)', wf, re.S)

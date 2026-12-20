@@ -37,7 +37,9 @@ check("no single changed file outside the shared core runs everything",
                                              ".github/workflows/release.yml", "sapbert_server/app.py"]))
 relay = st.select(["relay/src/index.js"])
 check("the relay's JavaScript runs the suites that start the relay (named by its folder)",
-      relay != "ALL" and "test_remote" in relay and len(relay) <= 8, relay)
+      relay != "ALL" and "test_remote" in relay and len(relay) <= 9, relay)
+check("... including the fast pieces suite for large images (relay/src/index.js and remote.py)",
+      "test_remote_pieces" in relay and "test_remote_pieces" in st.select(["remote.py"]), relay)
 check("... and not suites that only use the word 'relay' as a dict key", "test_diagnostics" not in relay, relay)
 check("a requirements file is code, not documentation (sapbert_server/requirements.txt -> the SapBERT suites)",
       "test_sapbert" in st.select(["sapbert_server/" + "requirements.txt"]))

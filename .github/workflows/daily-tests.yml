@@ -207,8 +207,10 @@ jobs:
           # The release must never ship tests: test_release_no_tests is demanded wherever package.py has the guard.
           # The path-filtered workflows' branch-push gate: test_changed_vs_main is demanded wherever its script exists.
           # The macOS judge (no Mac runner = warning, a failed suite = failure): test_mac_desktop, wherever it exists.
+          # Large images through the relay in pieces: test_remote_pieces, wherever remote.py has _assemble.
           for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept \
                       test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
+                      test_anking_cancel:anking_finder:_roll_back \
                       test_anking_suspend:anking_finder:plan_suspend test_anking_shared:anking_finder:PICK_PURPLE \
                       test_anking_in_target:anking_finder:notes_in_target \
                       test_anking_keep:anking_finder:KEEP_NOTE \
@@ -223,7 +225,8 @@ jobs:
                       test_changed_vs_main:scripts/changed_vs_main \
                       test_mac_desktop:scripts/mac_desktop \
                       test_merge_main:scripts/merge_main \
-                      test_release_no_tests:scripts/package:dev_only_files; do
+                      test_release_no_tests:scripts/package:dev_only_files \
+                      test_remote_pieces:remote:_assemble; do
             IFS=: read -r must module symbol <<< "$pair"
             [ -f "$module.py" ] || continue
             [ -z "$symbol" ] || grep -qw -- "$symbol" "$module.py" || continue
