@@ -1,0 +1,109 @@
+# Tries the relay (relay/) on Cloudflare itself without touching production: a Cloudflare Preview
+# (`wrangler preview`) gets its own URL and its own, empty Durable Objects, so real users' addresses and mailboxes are
+# never used. The full end-to-end test (tests/test_remote.py) runs against it, including a 23 MB image (about the
+# largest that fits the relay's 32 MB), and the Preview is deleted afterwards, even when a step fails.
+#
+# Run it by hand from the Actions tab, on the branch to try. It never runs by itself: a Preview's requests and
+# Durable Object use count toward the Cloudflare account like production's (one run is a few hundred requests).
+# Local first: the same suite runs against `wrangler dev` on the runner, and only a relay that passes is previewed.
+# Needs the same secrets as "Deploy relay": CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (see relay/README.md).
+# The Preview's settings are the `[previews]` block in relay/wrangler.toml (no secrets: SapBERT stays off there).
+name: Preview relay
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_mb:
+        description: "Size of the test image in MB (23 is about the largest that fits)"
+        default: "23"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-relay
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PREVIEW_NAME: test-run-${{ github.run_id }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the Cloudflare secrets are set
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$ACCOUNT" ]; then
+            echo "::error::Add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets first (see relay/README.md)."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Test the relay locally first (wrangler dev on the runner; nothing goes to Cloudflare until it passes)
+        env:
+          IMAGE_MB: ${{ inputs.image_mb }}
+        run: |
+          pip install -q anki==26.9.3 requests
+          python tests/test_remote.py
+
+      - name: Create the Preview on Cloudflare
+        id: create
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/preview.ndjson
+        run: |
+          npx --yes wrangler@4.157.0 preview --name "$PREVIEW_NAME" --message "Preview relay run ${{ github.run_id }}"
+          # Wrangler writes what it made to WRANGLER_OUTPUT_FILE_PATH; the Preview's URL is in preview_urls.
+          url=$(python3 -c '
+          import json, sys
+          for line in open(sys.argv[1]):
+              e = json.loads(line)
+              if e.get("type") == "preview":
+                  urls = e.get("preview_urls") or e.get("deployment_urls") or []
+                  print((urls[0] if isinstance(urls, list) and urls else urls or "").rstrip("/"))
+          ' "$RUNNER_TEMP/preview.ndjson" | tail -n 1)
+          if [ -z "$url" ]; then
+            echo "::error::Wrangler made the Preview but reported no URL (is workers.dev on for this Worker?)."
+            cat "$RUNNER_TEMP/preview.ndjson"; exit 1
+          fi
+          echo "Preview address: $url"
+          echo "PREVIEW_URL=$url" >> "$GITHUB_ENV"
+          echo "### Preview relay address" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$url\` (deleted at the end of this run)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for the Preview to answer
+        run: |
+          for i in $(seq 1 18); do
+            if curl -fsS "$PREVIEW_URL/" | grep -q "AIConnector relay"; then echo "Preview is up"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::The Preview at $PREVIEW_URL didn't answer within 3 minutes."
+          exit 1
+
+      - name: End-to-end test against the Preview on Cloudflare
+        env:
+          IMAGE_MB: ${{ inputs.image_mb }}
+          RELAY_SETTLE_SECONDS: "5"
+        run: RELAY_URL="$PREVIEW_URL" python tests/test_remote.py
+
+      - name: Delete the Preview
+        if: always() && steps.create.outcome != 'skipped'
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || exit 0
+          npx --yes wrangler@4.157.0 preview delete --name "$PREVIEW_NAME" --skip-confirmation \
+            || echo "::warning::Couldn't delete the Preview $PREVIEW_NAME; delete it in the Cloudflare dashboard (Workers > aiconnector-relay > Previews)."

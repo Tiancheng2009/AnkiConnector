@@ -4,6 +4,11 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **Large images pass through remote access:** the relay now carries requests and answers of up to 32 MB (it was
+  1 MB), so ChatGPT and Claude can store or read large images in your media folder through your address. Big
+  messages travel in 512 KB pieces. Needs the updated relay and this add-on version; an older add-on keeps the
+  1 MB limit and is told to update.
+
 ## 0.4.0
 
 - **Fixed the install instructions:** they no longer say ChatGPT needs a paid plan (the README, the release's Download text and
