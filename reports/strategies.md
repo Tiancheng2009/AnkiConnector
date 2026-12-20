@@ -498,11 +498,25 @@ Anki names its stock objects in the interface language when it creates a collect
   "Standard"/"Inbox" and put the note there; now uses deck id 1, fix `adfb874`. (`add_notes` with no note type refuses plainly with "Note type not
   found: Basic" in a German collection: clear, left.)
 
+### S41. Cards in unusual states (was C2, moved 2026-12-20)
+See C2 below for how to apply it. Found: 2026-12-20: The Timetable of the Borrowed Cards (with S34) -> `get_cards`/`search_cards`
+gave a review or day-learning card borrowed by a filtered deck `due_in_days` -99997 and a `due_date` in 1753 (`due` holds its place in
+the filtered deck; the home day is in `odue`, which Anki's Browser shows), fix below.
+
+### S42. Derived values versus Anki's own card info (was C50, new 2026-12-20, found on its first try)
+Every value a read tool works out itself (a due date, days until due, ease, interval, labels) must match what Anki's card info
+(`col.card_stats_data(cid)`) says for the same card, in every state: new, learning, day-learning, review, suspended, buried, in a filtered
+deck with and without rescheduling.
+- How to apply: one card per state, `get_cards` each, print the tool's value next to `card_stats_data`'s (`due_date` is a timestamp).
+- Found: 2026-12-20: (extra check after The Timetable of the Borrowed Cards) -> a learning card in a filtered deck had `due_date`
+  1969-12-30 (same root cause as S41's find, fixed in the same commit). (Suspended and buried review cards get no `due_date`, though Anki's
+  card info has one: the tool reports due dates only for cards that will come up; left.)
+
 ## Candidate strategies (being tried; not yet proven)
 
 Move a candidate to "Proven" when it finds a real bug. Record each day it was tried, even when it found nothing.
 
-### C2. Cards in unusual states
+### C2. Cards in unusual states -> moved to Proven as S41 on 2026-12-20 (earlier tries kept here)
 Pass suspended, buried, learning, filtered-deck and new cards (and notes whose cards are in a filtered deck) to tools
 that assume an ordinary review card: `cards_move`, `cards_set_due`, `answer_card`, `cards_forget`, `change_note_type`.
 - Tried:
@@ -962,6 +976,23 @@ whole reply through `server.handle` and `json.dumps(..., allow_nan=False).encode
 - S26+S22 The Turnstile Under the Seismograph: nothing (26 writes, one undo step each, scm flat).
 - C49 invented and tried: found `add_notes`' "Default" fallback (moved to S40).
 - Daily tests 50504511192 failed only on `test_deck_actions` "README shows each button's symbol" (README lacked 🆕); already fixed on main by `cd0cc6b`.
+
+### C50. Derived values versus Anki's own card info (new 2026-12-20) -> moved to Proven as S42 on its first try.
+
+### 2026-12-20 log of the picks
+- S34+C2 The Timetable of the Borrowed Cards: found the 1753 due date of borrowed cards (C2 moved to S41). Queue and type labels match Anki's enums.
+- C31 The Contract Reader at the Tool Counter: nothing (only `confirm_full_sync`, read by the shared full-sync helper).
+- S26+C20 The Seismograph Under the Wrong Badge, C20 The Lost-Property Office: nothing new (scm never moved; card ids in note slots and note ids
+  in card slots are "not found"; digit-only text ids make decks/presets named after the number, as before).
+- S18 The Study Room as a Return Address: nothing (reads by name, twin, id all reach the filtered deck; `filtered_deck` with a case twin of an
+  existing filtered deck updates it and takes the new spelling, like a rename; left).
+- S36+C20 The Half-Emoji Badge Number: nothing (24 id slots refused plainly, replies encode). S22+S27 The Undo Ledger of the Deck Workshop: nothing.
+- S37+S22 The Empty Search Party With Receipts: nothing (15 query writes change nothing; the empty undo steps are Anki's own, as listed).
+- S14 The Preset Name Choir: nothing new (case/space twins make new presets: listed false alarm; NFD finds the preset). C19 The Mirror Rename at
+  the Cram Desk: nothing (filtered deck, note type, field and template rename to their case twins in place).
+- C50 invented and tried: found the 1969 learning-card date (moved to S42).
+- AnKing weekly fit failed on 2026-12-20 with "Name or service not known" reaching the relay (the RELAY_URL secret's host didn't resolve): not this
+  run's workflows and not code; left for a person.
 
 ## How to update this file (each daily run)
 
