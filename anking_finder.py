@@ -512,13 +512,15 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
     return "\n".join(lines)
 
 
-COLUMNS = ["Your card", "Best AnKing match", "Score", "Concept match", "System"]
+COLUMNS = ["Your card", "Best AnKing match", "Subdeck", "Score", "Concept match", "System"]
 COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
     "Your card": "One of your notes. Click it to keep it unsuspended at Move to subdeck even though it has a match "
                  "(it turns green; remembered for later moves). A blank cell is another AnKing match for the note above.",
     "Best AnKing match": "The AnKing note that seems to test the same fact. Click it to select it for Move to subdeck: "
                          "green, or purple if it matches several of your notes (then it turns purple on every row). "
                          "Click again to unselect.",
+    "Subdeck": "The AnKing subdeck the match is already in: its lowest deck, with the parent and grandparent. "
+               "Blank when it sits directly in the AnKing deck.",
     "Score": "Online: the match chance, how likely the AnKing card tests the same fact as yours. Offline: how close "
              "the two cards are. From 0 to 1. Closer to 1 = surer match.",
     "Concept match": "How likely the two cards test the same idea, from 0 to 1 (offline matching only).",
@@ -667,6 +669,36 @@ def plan_subdeck_moves(col: Any, source_deck: str, anking: list[str], note_ids: 
             entry = out.setdefault(int(nid), {"target": target, "cards": {}, "master": []})
             entry["cards"][int(cid)] = home
     return out
+
+
+SUBDECK_LEVELS = 3   # the Subdeck column shows the lowest deck, its parent and grandparent
+
+
+def short_deck_name(name: str, levels: int = SUBDECK_LEVELS) -> str:
+    """The last `levels` parts of a deck name: "A::B::C::D::E" -> "C::D::E"."""
+    return "::".join(name.split("::")[-levels:])
+
+
+def subdeck_names(col: Any, anking: list[str], note_ids: list[int]) -> dict[int, str]:
+    """For the Subdeck column: {AnKing note id: the subdeck(s) under the AnKing deck its cards are in, as just the
+    last SUBDECK_LEVELS levels of the name, grandparent::parent::lowest ("AnKing Step Deck::Pharm",
+    "Cardio::Drugs::Beta blockers"; several are joined with ", ")}. A card in a filtered deck counts in its home deck.
+    Notes with no card in a subdeck (all directly in the AnKing deck) are left out."""
+    out: dict[int, list[str]] = {}
+    tops = {int(did): name for name in anking if (did := col.decks.id_for_name(name))}
+    if not tops or not note_ids:
+        return {}
+    subdecks: dict[int, str] = {}                    # subdeck id -> its short name
+    for top in tops:
+        for name, child in col.decks.children(top):
+            subdecks[int(child)] = short_deck_name(name)
+    for start in range(0, len(note_ids), 500):
+        chunk = ",".join(str(int(n)) for n in note_ids[start:start + 500])
+        for nid, did, odid in col.db.all(f"select nid, did, odid from cards where nid in ({chunk}) order by id"):
+            name = subdecks.get(int(odid or did))
+            if name and name not in out.setdefault(int(nid), []):
+                out[int(nid)].append(name)
+    return {n: ", ".join(names) for n, names in out.items() if names}
 
 
 def add_ticked(col: Any, plan: dict, entries: list[dict]) -> None:
@@ -1392,9 +1424,8 @@ def show_window() -> None:
     header = table.horizontalHeader()
     header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
     header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-    header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-    header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-    header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+    for c in range(2, len(COLUMNS)):
+        header.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
     layout.addWidget(results_panel, 1)
 
@@ -1530,7 +1561,7 @@ def show_window() -> None:
                     item.setToolTip(f"{value}\n\n{tip}" if c == 1 else tip)
                 elif c >= 1 and note is not None and not done:
                     item.setToolTip(f"{value}\n\n{CANT_MOVE_TIP}" if c == 1 else CANT_MOVE_TIP)
-                elif c < 2:
+                elif c < 3:
                     item.setToolTip(value)
                 if done:                              # already in the target subdeck: greyed out, disabled
                     item.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -1600,6 +1631,10 @@ def show_window() -> None:
         except Exception:  # noqa: BLE001 - hide nothing rather than crash
             in_target = set()
         state["in_target"] = in_target if show_done.isChecked() else set()
+        try:
+            subdeck_of = subdeck_names(mw.col, anking, state["present"])
+        except Exception:  # noqa: BLE001 - a blank Subdeck column rather than a crash
+            subdeck_of = {}
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
             if picks and not show_done.isChecked():   # notes already in the target subdeck get no row
@@ -1613,14 +1648,15 @@ def show_window() -> None:
                     sc = concept_scores.get((i, n))
                     match_text = plain(lookup[n]) if n in lookup else f"AnKing note {n} (not in your AnKing deck)"
                     score = float(m.get("score") or 0) if m.get("score") is not None else 0.0
-                    rows.append((mine if k == 0 else "", match_text, f"{score:.2f}", concept_cell(sc),
+                    rows.append((mine if k == 0 else "", match_text, subdeck_of.get(n, ""), f"{score:.2f}",
+                                 concept_cell(sc),
                                  m.get("system") or ""))
                     row_notes.append(n)
                     row_mine.append(nids[i] if k == 0 and i < len(nids) else None)
                     row_moves.append([by_note[n]] if n in by_note else [])
             else:
                 rows.append((mine, "No AnKing match for the same concept" if i in concept_unmatched
-                             else "No close match", "", "", ""))
+                             else "No close match", "", "", "", ""))
                 row_notes.append(None)
                 row_mine.append(None)
                 row_moves.append([])

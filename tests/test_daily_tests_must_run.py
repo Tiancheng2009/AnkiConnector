@@ -84,6 +84,16 @@ check("finder with Cram picks: test_anking_cram must run",
       "status=1" in out and "test_anking_cram.py did not run" in out)
 out = run([SUSP + "\ndef cram_picks(found, movable): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cram")
 check("... and when it ran: ok", "status=0" in out)
+# The Subdeck column (the match's subdeck, last 3 levels): demanded only where anking_finder.py has subdeck_names.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without the Subdeck column: test_anking_subdeck_column isn't demanded",
+      "status=0" in out and "test_anking_subdeck_column" not in out)
+out = run([SUSP + "\ndef subdeck_names(col, anking, note_ids): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with the Subdeck column: test_anking_subdeck_column must run",
+      "status=1" in out and "test_anking_subdeck_column.py did not run" in out)
+out = run([SUSP + "\ndef subdeck_names(col, anking, note_ids): pass", "anking_concept.py"],
+          ALL_SUSP + " test_anking_subdeck_column")
+check("... and when it ran: ok", "status=0" in out)
 # Cancelling changes nothing (a failed move is rolled back): demanded only where anking_finder.py has _roll_back.
 out = run([SUSP, "anking_concept.py"], ALL_SUSP)
 check("finder without the move roll-back: test_anking_cancel isn't demanded", "status=0" in out and "test_anking_cancel" not in out)

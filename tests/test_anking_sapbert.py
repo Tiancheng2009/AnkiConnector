@@ -175,7 +175,7 @@ def with_sapbert(p, seen):
     seen["banner_after"] = p["banner"]()
     seen["concept_hidden"] = p["table"].isColumnHidden(af.COLUMNS.index("Concept match"))
     t = p["table"]
-    seen["rows"] = [(t.item(r, 0).text(), t.item(r, 1).text(), t.item(r, 2).text()) for r in range(t.rowCount())]
+    seen["rows"] = [(t.item(r, 0).text(), t.item(r, 1).text(), t.item(r, af.COLUMNS.index("Score")).text()) for r in range(t.rowCount())]
     seen["headline"] = p["headline"]()
     seen["move"] = p["buttons"]["Move to subdeck"].isEnabled()
     # Raise the cutoff: matches drop out at once, with no new request to SapBERT; lower it: they come back.
