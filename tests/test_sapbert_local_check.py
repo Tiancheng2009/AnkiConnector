@@ -9,6 +9,10 @@
   relay.
 - The SapBERT image check (sapbert-image-check.yml) runs on a push that changes sapbert_server/, never on main, and runs
   the script.
+- Preview relay (preview-relay.yml) is manual only, tests against `wrangler dev` before `wrangler preview` creates
+  anything, uses deploy-relay.yml's wrangler pin, runs the live test against the Preview's own URL with the input's
+  IMAGE_MB, and always deletes the Preview it made (same name). The relay's wrangler.toml [previews] block repeats every
+  Durable Object binding (Previews don't inherit them), and the create step's URL extractor reads wrangler's ndjson.
 Run from the repo root: python tests/test_sapbert_local_check.py"""
 import importlib.util, os, re, sys
 
@@ -202,6 +206,128 @@ check("sapbert-image-check.yml: runs the script", run is not None)
 check("sapbert-image-check.yml: puts the index in and writes BUILD before the script",
       run is not None and (first(ic, r"cp index-data/anking_index\.npz") or 99) < run
       and re.search(r"GITHUB_SHA\"?\s*>\s*sapbert_server/BUILD", ic[run]))
+
+# --- Preview relay: manual only, local first, always cleaned up ---------------------------------------------------
+import subprocess, tempfile, tomllib
+
+PREVIEW = ".github/workflows/preview-relay.yml"
+pv_text = read(PREVIEW)
+pv_on = pv_text[pv_text.index("\non:"):pv_text.index("\npermissions:" if "\npermissions:" in pv_text else "\njobs:")]
+check("preview-relay.yml: started by hand only (workflow_dispatch)", "workflow_dispatch:" in pv_on)
+check("preview-relay.yml: never on push, pull_request, schedule or another workflow (each run costs requests)",
+      not re.search(r"(?m)^\s*(push|pull_request|pull_request_target|schedule|workflow_run|workflow_call|"
+                    r"repository_dispatch)\s*:", pv_text), pv_on)
+check("preview-relay.yml: has an image_mb input defaulting to 23",
+      re.search(r"image_mb:[\s\S]*?default:\s*\"?23\"?", pv_on))
+
+pv = steps(PREVIEW)
+p_local = next((i for i, b in enumerate(pv) if re.search(r"python tests/test_remote\b", b) and "RELAY_URL" not in b),
+               None)
+p_create = first(pv, r"wrangler@[\d.]+ preview (?!delete)")
+p_live = next((i for i, b in enumerate(pv) if re.search(r"RELAY_URL=\S+ python tests/test_remote\b", b)), None)
+p_delete = first(pv, r"wrangler@[\d.]+ preview delete\b")
+check("preview-relay.yml: has the local test, create, live test and delete steps",
+      None not in (p_local, p_create, p_live, p_delete), (p_local, p_create, p_live, p_delete))
+check("preview-relay.yml: the local test (no RELAY_URL: wrangler dev) runs before the Preview is created",
+      None not in (p_local, p_create) and p_local < p_create, (p_local, p_create))
+check("preview-relay.yml: nothing touches Cloudflare (any wrangler call) before the local test",
+      p_local is not None and first(pv, r"wrangler@") > p_local)
+check("preview-relay.yml: the local test isn't allowed to fail quietly",
+      p_local is not None and "continue-on-error" not in pv[p_local] and "|| true" not in pv[p_local])
+check("preview-relay.yml: no `wrangler deploy` anywhere (a Preview never touches production)",
+      not re.search(r"wrangler@[\d.]+ deploy\b|wrangler deploy\b", pv_text))
+py = first(pv, r"actions/setup-python")
+check("preview-relay.yml: Python is set up before the local test", None not in (py, p_local) and py < p_local)
+check("preview-relay.yml: the local test's packages are installed in that step",
+      p_local is not None and all(p in pv[p_local] for p in ("anki==", "requests")))
+
+pins = set(re.findall(r"wrangler@([\d.]+)", pv_text))
+deploy_pins = set(re.findall(r"wrangler@([\d.]+)", read(".github/workflows/deploy-relay.yml")))
+check("preview-relay.yml: one wrangler pin, the same as deploy-relay.yml's",
+      len(pins) == 1 and pins == deploy_pins, (pins, deploy_pins))
+
+name_env = re.search(r"PREVIEW_NAME:[ \t]*(.+?)[ \t]*$", pv_text, re.M)
+check("preview-relay.yml: the Preview's name is unique per run (test-run-<run_id>)",
+      name_env and name_env.group(1) == "test-run-${{ github.run_id }}", name_env and name_env.group(1))
+check("preview-relay.yml: create and delete use the same name",
+      None not in (p_create, p_delete) and '--name "$PREVIEW_NAME"' in pv[p_create]
+      and '--name "$PREVIEW_NAME"' in pv[p_delete])
+check("preview-relay.yml: the delete step runs whenever create ran, even after a failure",
+      p_delete is not None and re.search(r"if:\s*always\(\)\s*&&\s*steps\.create\.outcome\s*!=\s*'skipped'",
+                                         pv[p_delete]), p_delete is not None and pv[p_delete][:200])
+check("preview-relay.yml: the delete step is the last step and doesn't ask for confirmation",
+      p_delete == len(pv) - 1 and "--skip-confirmation" in (pv[p_delete] if p_delete is not None else ""))
+check("preview-relay.yml: the create step has id: create (the delete step's condition needs it)",
+      p_create is not None and re.search(r"(?m)^\s*id:\s*create\s*$", pv[p_create]))
+check("preview-relay.yml: create and delete have the Cloudflare secrets",
+      None not in (p_create, p_delete) and all("secrets.CLOUDFLARE_API_TOKEN" in pv[i] and
+                                                  "secrets.CLOUDFLARE_ACCOUNT_ID" in pv[i] for i in (p_create, p_delete)))
+check("preview-relay.yml: create and delete run in the relay folder (where its wrangler.toml is)",
+      None not in (p_create, p_delete) and all(re.search(r"working-directory:\s*relay\s*$", pv[i], re.M)
+                                                  for i in (p_create, p_delete)))
+
+check("preview-relay.yml: the live test runs after the Preview is created and before it is deleted",
+      None not in (p_create, p_live, p_delete) and p_create < p_live < p_delete, (p_create, p_live, p_delete))
+check("preview-relay.yml: the live test uses the Preview's URL (from the create step), not a fixed address",
+      p_live is not None and 'RELAY_URL="$PREVIEW_URL"' in pv[p_live]
+      and p_create is not None and "PREVIEW_URL=$url" in pv[p_create] and "GITHUB_ENV" in pv[p_create])
+check("preview-relay.yml: the live test's image size comes from the image_mb input",
+      p_live is not None and re.search(r"IMAGE_MB:\s*\$\{\{\s*inputs\.image_mb\s*\}\}", pv[p_live]))
+check("preview-relay.yml: no production relay address anywhere",
+      not re.search(r"https://aiconnector-relay\.[\w.-]*workers\.dev", pv_text))
+wait = first(pv, r'curl -fsS "\$PREVIEW_URL/')
+check("preview-relay.yml: waits for the Preview to answer before the live test",
+      None not in (wait, p_create, p_live) and p_create < wait < p_live, (p_create, wait, p_live))
+
+# The inline URL extractor in the create step, run on sample wrangler output.
+m = re.search(r"python3 -c '\n([\s\S]*?)\n\s*' \"\$RUNNER_TEMP/preview\.ndjson\"", pv[p_create] if p_create is not None else "")
+check("preview-relay.yml: the create step's URL extractor is found", m)
+if m:
+    import textwrap
+    code = textwrap.dedent(m.group(1))
+
+    def extract(lines):
+        with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as f:
+            f.write("".join(l + "\n" for l in lines))
+        try:
+            r = subprocess.run([sys.executable, "-c", code, f.name], capture_output=True, text=True, timeout=30)
+            return r.returncode, r.stdout.strip().splitlines()[-1:] or [""]
+        finally:
+            os.unlink(f.name)
+
+    import json as _json
+    url = "https://test-run-123-aiconnector-relay.example.workers.dev"
+    rc, out = extract([_json.dumps({"type": "wrangler-session", "version": 1}),
+                       _json.dumps({"type": "preview", "preview_urls": [url + "/"], "worker_name": "aiconnector-relay"})])
+    check("URL extractor: reads preview_urls from a \"preview\" line, trailing / removed", rc == 0 and out == [url],
+          (rc, out))
+    rc, out = extract([_json.dumps({"type": "preview", "preview_urls": url})])
+    check("URL extractor: a single URL string works too", rc == 0 and out == [url], (rc, out))
+    rc, out = extract([_json.dumps({"type": "deploy", "deployment_urls": ["https://prod.example"]})])
+    check("URL extractor: ignores a non-preview line (never picks a production URL)", rc == 0 and out == [""],
+          (rc, out))
+    rc, out = extract([_json.dumps({"type": "preview", "preview_urls": []})])
+    check("URL extractor: no URL prints nothing (the step then fails)", rc == 0 and out == [""], (rc, out))
+    check("preview-relay.yml: an empty URL fails the create step",
+          re.search(r'if \[ -z "\$url" \][\s\S]*?exit 1', pv[p_create]))
+
+# The relay's wrangler.toml: the Preview gets every Durable Object binding production has. (Named without its folder
+# path, so a change to the relay's JavaScript does not select this suite; the file name alone selects it.)
+RELAY_TOML = os.path.join("relay", "wrangler.toml")
+with open(os.path.join(ROOT, RELAY_TOML), "rb") as f:
+    wt = tomllib.load(f)
+prod_do = {(b["name"], b["class_name"]) for b in wt.get("durable_objects", {}).get("bindings", [])}
+prev = wt.get("previews", {})
+prev_do = {(b["name"], b["class_name"]) for b in prev.get("durable_objects", {}).get("bindings", [])}
+check("relay wrangler.toml: has Durable Object bindings (MAILBOX, LIMITS, FEEDBACK)",
+      {"MAILBOX", "LIMITS", "FEEDBACK"} <= {n for n, _ in prod_do}, prod_do)
+check("relay wrangler.toml: [previews] repeats every top-level Durable Object binding (same name and class)",
+      prod_do and prod_do <= prev_do, (prod_do, prev_do))
+check("relay wrangler.toml: [previews] keeps request logs off like production",
+      prev.get("observability", {}).get("enabled") is False
+      and wt.get("observability", {}).get("enabled") is False, prev.get("observability"))
+check("relay wrangler.toml: [previews] sets no secrets or production routes",
+      not any(k in prev for k in ("routes", "route", "secrets")), list(prev))
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -265,11 +265,14 @@ try:
 
     print("== large images, in pieces")
     check("the add-on and the relay both take messages in pieces", client.ws is not None and client.ws.chunks)
-    image = b"\x89PNG\r\n\x1a\n" + os.urandom(6_000_000)       # a 6 MB image: far over the old 1 MB limit
+    # 6 MB by default: far over the old 1 MB limit. The "Preview relay" workflow sets IMAGE_MB=23, about the largest
+    # image that fits the relay's 32 MB as base64, to check the real Cloudflare memory and message limits.
+    image_mb = float(os.environ.get("IMAGE_MB", "6"))
+    image = b"\x89PNG\r\n\x1a\n" + os.urandom(int(image_mb * 1_000_000))
     up = http.post(addr, json={"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"name": "store_media",
                    "arguments": {"filename": "big.png", "data_base64": base64.b64encode(image).decode()}}}, headers=H2)
     stored = json.loads(up.json()["result"]["content"][0]["text"]) if up.status_code == 200 else {}
-    check("a 6 MB image goes up to Anki whole", stored.get("bytes") == len(image))
+    check(f"a {image_mb:g} MB image goes up to Anki whole", stored.get("bytes") == len(image))
     down = http.post(addr, json={"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {"name": "get_media",
                      "arguments": {"filename": stored.get("filename", "big.png")}}}, headers=H2)
     got = down.json()["result"]["content"][0] if down.status_code == 200 else {}
