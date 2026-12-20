@@ -784,6 +784,23 @@ remote._valid_access = va
 check("relay path: half-emoji method name still gets a JSON reply", lambda: r[0] == 200 and json.loads(r[2])["error"]["code"] == -32601 or 1/0)
 httpd.shutdown(); httpd.server_close()
 
+print("== borrowed cards keep their home due date")
+import datetime
+bd = col.decks.id("EdgeBorrowHome"); bcs = [mk(f"borrow {i}", deck=bd).cards()[0].id for i in range(2)]
+call("cards_set_due", {"card_ids": bcs, "days": "5"})
+col.db.execute("update cards set type=3, queue=3, due=?, left=1001 where id=?", col.sched.today + 2, bcs[1])   # day learning
+call("filtered_deck", {"name": "EdgeBorrowCram", "search": "deck:EdgeBorrowHome", "limit": 10})
+bget = {c["card_id"]: c for c in call("get_cards", {"card_ids": bcs})}
+check("get_cards: a review card in a filtered deck is due in 5 days (its home day), not 1753",
+      lambda: bget[bcs[0]]["deck"] == "EdgeBorrowCram" and bget[bcs[0]]["due_in_days"] == 5
+      and bget[bcs[0]]["due_date"] == (datetime.date.today() + datetime.timedelta(days=5)).isoformat() or 1/0)
+check("get_cards: a day-learning card in a filtered deck is due in 2 days", lambda: bget[bcs[1]]["due_in_days"] == 2 or 1/0)
+check("search_cards agrees", lambda: {c["card_id"]: c["due_in_days"] for c in call("search_cards", {"query": "deck:EdgeBorrowCram"})["cards"]} == {bcs[0]: 5, bcs[1]: 2} or 1/0)
+blc = mk("borrow learning", deck=bd).cards()[0].id; call("answer_card", {"card_id": blc, "rating": 1})   # learning: due is a time
+call("filtered_deck", {"name": "EdgeBorrowCram2", "search": f"cid:{blc}", "limit": 10})
+check("get_cards: a learning card in a filtered deck shows its home due time, not 1969",
+      lambda: (lambda c: c["queue"] == "learning" and c["due_date"][:10] == datetime.date.fromtimestamp(col.card_stats_data(blc).due_date).isoformat())(call("get_cards", {"card_ids": [blc]})[0]) or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

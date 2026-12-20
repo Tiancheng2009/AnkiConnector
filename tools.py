@@ -556,14 +556,18 @@ def _card_dict(col, card, render: bool = False) -> dict:
         d["original_deck"] = col.decks.name(card.odid)
     # A card due past the year 9999 (Anki accepts cards_set_due "100000000") has no date: leave it out rather than
     # fail every read that includes the card.
+    # A card borrowed by a filtered deck holds its place in that deck in `due` (about -100000) and its home due
+    # (day or, for learning cards, time) in `odue`; Anki's Browser and card info show the home one, so do the same
+    # instead of a date in 1753 (or 1969).
+    due = card.odue if card.odid and card.odue else card.due
     if card.queue in (2, 3):
-        days = card.due - col.sched.today
+        days = due - col.sched.today
         d["due_in_days"] = days
         with contextlib.suppress(OverflowError, ValueError, OSError):
             d["due_date"] = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
     elif card.queue == 1:
         with contextlib.suppress(OverflowError, ValueError, OSError):
-            d["due_date"] = datetime.datetime.fromtimestamp(card.due).isoformat(timespec="minutes")
+            d["due_date"] = datetime.datetime.fromtimestamp(due).isoformat(timespec="minutes")
     state = getattr(card, "memory_state", None)
     if state:
         d["stability"] = round(state.stability, 3)
