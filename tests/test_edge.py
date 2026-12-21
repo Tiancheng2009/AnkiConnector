@@ -800,6 +800,14 @@ blc = mk("borrow learning", deck=bd).cards()[0].id; call("answer_card", {"card_i
 call("filtered_deck", {"name": "EdgeBorrowCram2", "search": f"cid:{blc}", "limit": 10})
 check("get_cards: a learning card in a filtered deck shows its home due time, not 1969",
       lambda: (lambda c: c["queue"] == "learning" and c["due_date"][:10] == datetime.date.fromtimestamp(col.card_stats_data(blc).due_date).isoformat())(call("get_cards", {"card_ids": [blc]})[0]) or 1/0)
+# With FSRS, Anki keeps difficulty in the revlog's factor column (100-1100; card info shows "D:42%"), not an ease.
+col.set_config("fsrs", True)
+fsc = mk("fsrs history").cards()[0].id; call("answer_card", {"card_id": fsc, "rating": 3})
+fsh = call("review_history", {"card_ids": [fsc]})[0]; fsf = col.db.scalar("select factor from revlog where cid=?", fsc)
+check("review_history: an FSRS review shows its difficulty as Anki's card info does, not as an ease of 0.2",
+      lambda: 100 < fsf <= 1100 and "ease" not in fsh and fsh["difficulty"] == round((fsf - 100) / 1000, 3) or 1/0)
+col.set_config("fsrs", False)
+check("review_history: an SM-2 review still shows its ease", lambda: call("review_history", {"card_ids": [e1c]})[0].get("ease") in (None, 2.5) and all("difficulty" not in r for r in call("review_history", {"card_ids": [e1c]})) or 1/0)
 
 print(f"\n{ok} passed, {fail} failed")
 col.close()

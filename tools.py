@@ -838,7 +838,8 @@ def get_cards(col, a):
 
 
 @tool("review_history", "Review log entries (revlog) for cards: time, rating (0 = manual reschedule), interval "
-      "in days (negative = seconds), ease/difficulty factor, seconds spent.",
+      "in days (negative = seconds), ease factor (SM-2) or difficulty 0-1 (FSRS, as Anki's card info shows "
+      "D:%), seconds spent.",
       {**CARDS, "limit": I("Max entries (default 500).")})
 def review_history(col, a):
     cids = _card_ids(col, a)
@@ -846,8 +847,12 @@ def review_history(col, a):
     rows = col.db.all(
         f"select id, cid, ease, ivl, lastIvl, factor, time, type from revlog where cid in "
         f"({','.join(str(int(c)) for c in cids) or '0'}) order by id desc limit ?", max(-1, min(int(a.get("limit") or 500), 10**9)))
+    # With FSRS, Anki keeps the card's difficulty in the factor column as 100-1100 (SM-2 eases are 1300 or more); its
+    # card info shows that as "D:42%". Reporting 516 as "ease 0.516" read as an ease of 52%.
     return [{"time": datetime.datetime.fromtimestamp(r[0] / 1000).isoformat(timespec="seconds"), "card_id": r[1],
-             "rating": r[2], "interval": r[3], "last_interval": r[4], "ease": r[5] / 1000 if r[5] else None,
+             "rating": r[2], "interval": r[3], "last_interval": r[4],
+             **({"difficulty": round((r[5] - 100) / 1000, 3)} if 0 < r[5] <= 1100
+                else {"ease": r[5] / 1000 if r[5] else None}),
              "seconds": r[6] / 1000, "kind": kinds.get(r[7], r[7])} for r in rows]
 
 
