@@ -133,6 +133,7 @@ Read a tool's description and check each promise in it on purpose: return fields
   - 2026-11-30: Reading the Manual to the Grammar Desk -> nothing (clear_unused_tags, list_tags counts, find_duplicates, count, study_stats do what they say).
   - 2026-12-02: The Fine-Print Deck Census -> nothing (`list_decks` total_cards counts children). The Quiet Sync Detector -> found `update_note_type` sort_field forced a full sync without confirm_full_sync (the description lists it as a normal edit), fix `7012737`; see S26.
   - 2026-12-10: The Moving Company's Inventory Slip (with C31) -> found `change_note_type`'s Allow/Deny prompt listed the wrong fields as "emptied": field_map {"front": "Front", "back": "Back"} said Front and Back would be emptied (nothing was), and {"Back": null} or "" didn't mention Back (which was emptied). The prompt now maps fields exactly as the tool does, fix `63309c4`.
+  - 2026-12-21: The Contract Lawyer at the Review Log -> found `review_history` ("ease/difficulty factor") showed an FSRS review's difficulty (revlog factor 100-1100, which Anki's card info shows as "D:42%") as `ease` 0.516; now `difficulty` 0-1, fix `8970e39`.
 
 ### S8. Count versus reality (was C6)
 Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `deleted_notes`) with what actually changed, using inputs that match nothing, duplicates and nonexistent names.
@@ -901,6 +902,10 @@ Send each tool call through `server.handle` as a raw JSON-RPC message with the w
   as text finds that deck by name (names win over ids), not the filtered deck with that id. `filtered_deck_action` doesn't ask first, so
   a Deny test can't stop it.
 
+- 2026-12-21: `study_stats` new_learned counts a new card only when its first answer wasn't Again (a card failed once, then learned today, is
+  left out; ambiguous, left). Between midnight and the 4 am rollover a card due "today" gets tomorrow's calendar `due_date`: Anki's card info
+  and Browser do the same (now + days), not a bug. `get_cards` [] and `get_notes` [] return [] (reads, harmless).
+
 ### C45. Hand every listed name back as its own filter (new 2026-12-15)
 Take each name a list tool returns (decks, tags, media files) and pass it unchanged as that tool's own `filter`/`pattern`. A tool that lists a name must find it again by that name.
 - How to apply: create a deck "Plan [A]", tag "Plan[A]", file "pic[1].txt"; loop `list_*` output into `list_*` filter and compare.
@@ -993,6 +998,30 @@ whole reply through `server.handle` and `json.dumps(..., allow_nan=False).encode
 - C50 invented and tried: found the 1969 learning-card date (moved to S42).
 - AnKing weekly fit failed on 2026-12-20 with "Name or service not known" reaching the relay (the RELAY_URL secret's host didn't resolve): not this
   run's workflows and not code; left for a person.
+
+### C51. The hour before rollover (new 2026-12-21)
+Anki's day starts at the rollover hour (default 4 am), so between midnight and then the calendar date and Anki's "today" differ. Run every tool
+that works out a day (`get_cards` due_date/due_in_days, `study_stats` days, `cards_set_due` "0", `get_due_cards`, `review_history` time) with the
+local clock in that hour and compare with Anki's card info, `col.studied_today()` and `is:due`.
+- How to apply: run the harness with `TZ` set so local time is 00:00-03:59 (e.g. Asia/Shanghai at 18:xx UTC); move a revlog id to just after
+  `col.sched.day_cutoff - 86400`; compare each tool's day with Anki's.
+- Tried: 2026-12-21: (extra check) -> nothing (due dates follow Anki's card info, today's stats count reviews since the last cutoff as Anki does).
+
+### 2026-12-21 log of the picks
+- S7 The Contract Lawyer at the Review Log: found the FSRS difficulty shown as ease (see S7, `8970e39`).
+- S4+S42 The Fortune Teller Who Reads Card Numbers Aloud: nothing (8 card states x 4 id shapes match `card_stats_data`; search_cards == get_cards).
+- S20 The Archivist Who Counts Backwards, S18+S20 The Cram Room's Backward Queue: nothing (limit/offset -1/-2/past-end in 7 paged tools return
+  all or refuse plainly; `get_due_cards` on a filtered deck refuses -1).
+- S8 The Undertaker's Honest Receipt: nothing (counts match notes whose mod moved; dupes counted once).
+- S31 The Template Workshop Anki Sends Back: nothing (56 Anki-refused or rewritten calls keep undo; `cards_set_due` "1-"/"!"/"" raw InvalidInput, as before).
+- S24+S42 The Empty Envelope at the Card Info Desk, S13+S1 The Photocopy Pinned Between Pen and Eraser: nothing (echoes accepted, 13 reads keep
+  undo and every mod; the preset echo is refused for its FSRS keys, as before).
+- S3+C33 Reading the Manual Into an Empty Room: nothing (`rename_tag` old NUL/zero-width/BOM changes 0 notes; `find_replace` field "\x00"/" "
+  changes nothing; blank reads are the whole collection, as documented).
+- S39+S36 The Renamed Ghost With Half a Smile: nothing new (`note_type_fields` applies rename, remove, add, reposition in that order; half-emoji
+  names refused).
+- C51 invented and tried: nothing.
+- Daily tests for 2026-12-21 hadn't run yet at 18:41 UTC (WAIT); the other workflows' latest runs on main passed.
 
 ## How to update this file (each daily run)
 
