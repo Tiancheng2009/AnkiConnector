@@ -826,6 +826,9 @@ check("list_media pattern in NFD finds the file", lambda: call("list_media", {"p
 check("list_tags filter folds ß like list_decks (Anki files WEISSBROT under Weißbrot)", lambda: call("list_tags", {"filter": "WEISSBROT"}) == ["Weißbrot"] or 1/0)
 check("a filter without the accent still doesn't match", lambda: call("list_decks", {"filter": "Creme*"}) == [] or 1/0)
 
+print("== a limit of zero sent as text")
+check("review_history limit \"0\" is the default, as 0 is (it returned no entries)", lambda: len(call("review_history", {"card_ids": [e1c], "limit": "0"})) == len(call("review_history", {"card_ids": [e1c], "limit": 0})) > 0 or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

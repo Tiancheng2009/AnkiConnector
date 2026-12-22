@@ -853,7 +853,7 @@ def review_history(col, a):
     kinds = {0: "learn", 1: "review", 2: "relearn", 3: "filtered", 4: "manual", 5: "rescheduled"}
     rows = col.db.all(
         f"select id, cid, ease, ivl, lastIvl, factor, time, type from revlog where cid in "
-        f"({','.join(str(int(c)) for c in cids) or '0'}) order by id desc limit ?", max(-1, min(int(a.get("limit") or 500), 10**9)))
+        f"({','.join(str(int(c)) for c in cids) or '0'}) order by id desc limit ?", max(-1, min(int(a.get("limit") or 0) or 500, 10**9)))   # "0" is the default too, not no entries
     # With FSRS, Anki keeps the card's difficulty in the factor column as 100-1100 (SM-2 eases are 1300 or more); its
     # card info shows that as "D:42%". Reporting 516 as "ease 0.516" read as an ease of 52%.
     return [{"time": datetime.datetime.fromtimestamp(r[0] / 1000).isoformat(timespec="seconds"), "card_id": r[1],
@@ -1785,7 +1785,7 @@ def list_media(col, a):
     names = sorted(os.listdir(col.media.dir()))
     if a.get("pattern"):
         names = _glob(names, a["pattern"])
-    limit = int(a.get("limit") or 500)   # a negative limit is all names; names[:-1] would hide the last file
+    limit = int(a.get("limit") or 0) or 500   # "0" is 0 (the default); a negative limit is all names; names[:-1] would hide the last file
     return {"total": len(names), "files": names[:limit] if limit > 0 else names, "folder": col.media.dir()}
 
 
