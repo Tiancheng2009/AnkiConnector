@@ -946,7 +946,7 @@ def update_notes(col, a):
             if k not in note:
                 raise ToolError(f"Note {note.id} has no field '{k}' (has {list(note.keys())})")
             note[k] = _field_text(k, v)
-        if "tags" in u:
+        if u.get("tags") is not None:   # null is "not given", as for fields and add_tags; [] is what clears the tags
             note.tags = _tag_list(u["tags"])
         for t in _tag_list(u.get("add_tags")):
             note.add_tag(t)

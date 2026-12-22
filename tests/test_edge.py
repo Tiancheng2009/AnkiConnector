@@ -809,6 +809,13 @@ check("review_history: an FSRS review shows its difficulty as Anki's card info d
 col.set_config("fsrs", False)
 check("review_history: an SM-2 review still shows its ease", lambda: call("review_history", {"card_ids": [e1c]})[0].get("ease") in (None, 2.5) and all("difficulty" not in r for r in call("review_history", {"card_ids": [e1c]})) or 1/0)
 
+print("== update_notes: tags null means not given")
+_nt = mk("null tags"); call("update_notes", {"updates": [{"note_id": _nt.id, "tags": ["keep", "me"]}]})
+call("update_notes", {"updates": [{"note_id": _nt.id, "fields": {"Back": "new"}, "tags": None}]})
+check("update_notes with tags null keeps the note's tags (it erased them all)", lambda: (lambda n: (n["Back"], sorted(n.tags)) == ("new", ["keep", "me"]))(col.get_note(_nt.id)) or 1/0)
+call("update_notes", {"updates": [{"note_id": _nt.id, "tags": []}]})
+check("... and tags [] still removes them all", lambda: col.get_note(_nt.id).tags == [] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
