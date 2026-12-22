@@ -843,6 +843,11 @@ os.makedirs(os.path.join(col.media.dir(), "a_subfolder"), exist_ok=True)
 check("list_media leaves out a subfolder of the media folder", lambda: "a_subfolder" not in (r := call("list_media", {"limit": -1}))["files"] and r["total"] == len(r["files"]) > 0 or 1/0)
 os.rmdir(os.path.join(col.media.dir(), "a_subfolder"))
 
+print("== sql_query: a WITH query ending in a comment")
+check("sql_query WITH ... -- comment works (raw 'incomplete input' error)", lambda: call("sql_query", {"sql": "with x as (select 1 a) select a from x -- the answer"})["rows"] == [[1]] or 1/0)
+check("... and a write behind a WITH is still refused", lambda: call("sql_query", {"sql": "with x as (select 1) delete from notes -- x"}), "syntax error")
+check("... also with a comment that tries to close the bracket", lambda: call("sql_query", {"sql": "with x as (select 1) select 1) -- x"}), "syntax error")
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

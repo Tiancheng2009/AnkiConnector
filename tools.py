@@ -747,7 +747,7 @@ def sql_query(col, a):
         # "WITH x AS (...) DELETE ..." is valid SQLite, so the prefix check alone is not enough. Inside a FROM
         # subquery SQLite only accepts a query, so a write is a syntax error; and the statement now starts with
         # SELECT, which keeps Anki from clearing the undo history (it does for any other statement, even a pragma).
-        sql = f"select * from ({sql})"
+        sql = f"select * from ({sql}\n)"   # on its own line: a trailing "-- comment" would swallow the bracket
     # A single SELECT statement can't write. Any other statement would wipe the user's Edit > Undo.
     rows = col.db.all(sql, *(a.get("args") or []))
     limit = int(a.get("limit") if a.get("limit") is not None else 1000)
