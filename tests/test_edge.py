@@ -838,6 +838,11 @@ check("cards_edit set id refused (it overwrote the other card)", lambda: call("c
 check("... and no card changed", lambda: _cerow() == _ceb or 1/0)
 check("cards_edit still sets every scheduling attribute", lambda: call("cards_edit", {"card_ids": [_ce[0]], "set": {"due": 4, "ivl": 3, "factor": 2100, "reps": 2, "lapses": 1, "left": 0, "queue": 2, "type": 2, "odue": 0, "odid": 0, "flags": 2, "custom_data": ""}})["edited"] == 1 and col.db.first("select due, ivl, factor, reps, lapses, queue, type, flags from cards where id=?", _ce[0]) == [4, 3, 2100, 2, 1, 2, 2, 2] or 1/0)
 
+print("== list_media lists files, not folders")
+os.makedirs(os.path.join(col.media.dir(), "a_subfolder"), exist_ok=True)
+check("list_media leaves out a subfolder of the media folder", lambda: "a_subfolder" not in (r := call("list_media", {"limit": -1}))["files"] and r["total"] == len(r["files"]) > 0 or 1/0)
+os.rmdir(os.path.join(col.media.dir(), "a_subfolder"))
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

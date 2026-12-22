@@ -1794,7 +1794,8 @@ def clear_unused_tags(col, a):
 
 @tool("list_media", "List files in the media folder.", {"pattern": S("Glob, e.g. '*.mp3'."), "limit": I("Max names (default 500).")})
 def list_media(col, a):
-    names = sorted(os.listdir(col.media.dir()))
+    with os.scandir(col.media.dir()) as entries:   # files only: a subfolder isn't media (get_media/delete_media refuse it)
+        names = sorted(e.name for e in entries if e.is_file())
     if a.get("pattern"):
         names = _glob(names, a["pattern"])
     limit = int(a.get("limit") or 0) or 500   # "0" is 0 (the default); a negative limit is all names; names[:-1] would hide the last file
