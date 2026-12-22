@@ -829,6 +829,15 @@ check("a filter without the accent still doesn't match", lambda: call("list_deck
 print("== a limit of zero sent as text")
 check("review_history limit \"0\" is the default, as 0 is (it returned no entries)", lambda: len(call("review_history", {"card_ids": [e1c], "limit": "0"})) == len(call("review_history", {"card_ids": [e1c], "limit": 0})) > 0 or 1/0)
 
+print("== cards_edit sets stored attributes only")
+_ce = [mk(f"edit attr {i}").cards()[0].id for i in range(2)]; _cerow = lambda: col.db.all("select * from cards order by id")
+_ceb = _cerow()
+for _k in ("user_flag", "question", "note", "timer_started", "col", "_x"):
+    check(f"cards_edit set {_k} refused (it said edited and changed nothing)", lambda: call("cards_edit", {"card_ids": [_ce[0]], "set": {_k: 3}}), "attribute")
+check("cards_edit set id refused (it overwrote the other card)", lambda: call("cards_edit", {"card_ids": [_ce[0]], "set": {"id": _ce[1]}}), "not a card attribute that can be set")
+check("... and no card changed", lambda: _cerow() == _ceb or 1/0)
+check("cards_edit still sets every scheduling attribute", lambda: call("cards_edit", {"card_ids": [_ce[0]], "set": {"due": 4, "ivl": 3, "factor": 2100, "reps": 2, "lapses": 1, "left": 0, "queue": 2, "type": 2, "odue": 0, "odid": 0, "flags": 2, "custom_data": ""}})["edited"] == 1 and col.db.first("select due, ivl, factor, reps, lapses, queue, type, flags from cards where id=?", _ce[0]) == [4, 3, 2100, 2, 1, 2, 2, 2] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

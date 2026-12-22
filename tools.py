@@ -1149,6 +1149,11 @@ def cards_edit(col, a):
                 raise ToolError(f"Card has no attribute '{k}'")
             if FSRS_KEY.search(k):
                 raise ToolError(f"FSRS data is read-only ('{k}').")
+            # Anki's Card also has methods (user_flag, question) and helpers: setting those changed nothing yet was
+            # reported as edited, and a new id wrote this card's data over another card.
+            if k in ("id", "col", "timer_started") or k.startswith("_") or callable(getattr(type(card), k, None)):
+                raise ToolError(f"'{k}' is not a card attribute that can be set"
+                                + (" (use flags, or the cards_flag tool)" if "flag" in k else "") + ". Nothing was changed.")
             setattr(card, k, v)
     if hasattr(col, "update_cards"):
         col.update_cards(cards)
