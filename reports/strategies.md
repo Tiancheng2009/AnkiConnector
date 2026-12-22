@@ -79,6 +79,9 @@ expect the same handling as sibling tools.
   - 2026-11-20: Phone-Keypad Deck Names -> with S9, found `cards_move`/`add_notes` deck " <id>" (id with spaces) created a deck named "<id>" and full-width "１" picked Default, fix `9117ebb`.
   - 2026-11-23: Stringly Typed Pendulum -> nothing (string flags/ratings/ids/limits accepted everywhere; rating "3.0" fails with a raw ValueError: left, typed integer).
   - 2026-11-28: Empty Suitcase Parade -> see S24 (empty lists).
+  - 2026-12-22: The Letter From a Mac -> found `list_decks`/`list_tags` filter and `list_media` pattern in NFD (a name copied from a Mac) matched nothing, and `list_tags` missed ß/SS twins, fix `1fd835c`.
+  - 2026-12-22: The Zero Typed With a Quill -> found `review_history` limit "0" gave no entries while 0 gives the default 500, fix `83a0f9a` (`list_media` "0" too; `get_due_cards`/`filtered_deck` "0" are refused plainly: left).
+  - 2026-12-22: The Spelling Bee Held in Hindi, Thai and Broken Accents -> see S44.
 
 ### S5. Boundary values
 `limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
@@ -134,6 +137,7 @@ Read a tool's description and check each promise in it on purpose: return fields
   - 2026-12-02: The Fine-Print Deck Census -> nothing (`list_decks` total_cards counts children). The Quiet Sync Detector -> found `update_note_type` sort_field forced a full sync without confirm_full_sync (the description lists it as a normal edit), fix `7012737`; see S26.
   - 2026-12-10: The Moving Company's Inventory Slip (with C31) -> found `change_note_type`'s Allow/Deny prompt listed the wrong fields as "emptied": field_map {"front": "Front", "back": "Back"} said Front and Back would be emptied (nothing was), and {"Back": null} or "" didn't mention Back (which was emptied). The prompt now maps fields exactly as the tool does, fix `63309c4`.
   - 2026-12-21: The Contract Lawyer at the Review Log -> found `review_history` ("ease/difficulty factor") showed an FSRS review's difficulty (revlog factor 100-1100, which Anki's card info shows as "D:42%") as `ease` 0.516; now `difficulty` 0-1, fix `8970e39`.
+  - 2026-12-22: The Eviction Notice for the Study Room -> found the `delete_decks` prompt for a filtered deck said its borrowed cards would be deleted (they go home), fix `8a38f14`; and `list_media` ("List files") listed subfolders, fix `b800c75`.
 
 ### S8. Count versus reality (was C6)
 Compare each count a write tool returns (`trashed`, `notes_changed`, `moved`, `deleted_notes`) with what actually changed, using inputs that match nothing, duplicates and nonexistent names.
@@ -208,6 +212,7 @@ silently replaces.
   - 2026-11-25: Cram Deck Replay -> nothing (card details identical after closing and reopening the collection).
   - 2026-11-26: Mirror After Reboot, Twin Decks Reloaded, Reboot After the Edge of the Map -> nothing.
   - 2026-12-02: The Honest Till After Closing Time -> nothing.
+  - 2026-12-22: The Night Watchman's Second Lantern, The Spelling Bee Held in Hindi, Thai and Broken Accents -> nothing on its own (all state identical after a reopen).
 
 ### S12. Same target, two spellings (new 2026-11-13)
 Name one target twice in a single call under different spellings: a note id as a number and as a string, a deck by
@@ -358,6 +363,7 @@ See C15 below for how to apply it.
   left the real change, fix `89580fc`.
   - 2026-11-28: Receipt for Every Shelf -> nothing (reposition, forget, bury, rename_tag, set_due, edit, filtered_deck, delete_notes and more are one undo step each).
   - 2026-11-30: Receipt for the Zero Day, Undo Ledger at the Note Type Workshop -> nothing (zero-sized card writes and every note type change are one undo step each).
+  - 2026-12-22: The Ticket Stub Museum -> nothing (17 writes, one step each, every undo restores the exact snapshot); see C52 for redo.
 
 ### S23. Case folding that differs from lower() (was C24, new 2026-11-27, found on its first try)
 Use names whose case forms differ in length or shape: "Straße"/"STRASSE", "ΟΔΟΣ"/"οδοσ" (final sigma), the Kelvin
@@ -387,6 +393,7 @@ Read `select scm from col` before and after every write made *without* `confirm_
 demand a one-way full sync at the next AnkiWeb sync: the tool should have asked first.
 - How to apply: one script, `time.sleep(1.1)` between calls (scm is in ms but compare after a pause), loop over every write and every option of `update_note_type`/deck tools.
 - Found: 2026-12-02: The Quiet Sync Detector -> `update_note_type` `sort_field` changed the schema stamp without asking, fix `7012737`. (Names, CSS, template HTML/renames, presets, deck options, deck/tag renames, cards_edit, check_media leave scm alone.)
+  - 2026-12-22: The Seismograph and the Unsigned Form (with C31) -> nothing on scm (null and omitted options move it alike).
 
 ### S27. Grep the error text (was C29, moved 2026-12-02)
 See C29 below. Found: 2026-12-01: Negative Position Parade -> `cards_reposition`/`get_due_cards` bare "Value out of range", fix `df15a8a`.
@@ -413,6 +420,7 @@ schema, so the handler must. Try other case, spaces, "", null, a number and a ma
 - How to apply: walk `tools.specs()` for `enum`/`minimum`/`maximum`, call with a violation, and check the state afterwards (not only the reply).
 - Found: 2026-12-05: The Fine-Print Enforcer (with C31) -> `filtered_deck_action` treated every action that wasn't exactly "rebuild" ("Rebuild", "delete", "", null) as "empty" and emptied the deck while reporting success; `gui_show` with an unknown screen raised a raw AttributeError after selecting the deck. Both refuse clearly now (" Rebuild " is read as rebuild), fix in this run's commit. (Only two properties declare an enum; none declare minimum/maximum.)
   - 2026-12-07: Typed Postcards to the Name Desk (with C26) -> nothing new (number/null/list/bool/object names: refused, or raw TypeErrors for typed string arguments as before; `rename_deck` new_name null renames to "blank": client error, left). The Fine Print on the Menu Board -> see S34.
+  - 2026-12-22: The Attribute Costume Party -> found `cards_edit` set {"user_flag": 3} (or `question`, `note`: methods of Anki's Card) reported "edited" and changed nothing, and {"id": X} wrote the card's data over card X, fix `93729ab`.
 
 ### S31. Make Anki say no (was C18, moved 2026-12-07)
 See C18 below. Found: 2026-12-07: Overdue First, Please -> `filtered_deck` order 8 (described as "relative overdueness") is Anki's
@@ -426,12 +434,14 @@ See C22 below (found `find_replace` invalid regex on 2026-11-25). 2026-12-07: Tw
   - 2026-12-12: The Search Grammar Spelling Bee -> found `find_replace` with a query matching no notes (`-`, `deck:nope`) rewrote
     every note in the collection (Anki's `find_and_replace` reads no note ids as "all notes"), fix `700a741`; see S37. (16 bad searches in
     20 query tools: Anki's own plain SearchError, undo kept.)
+  - 2026-12-22: The Margin Notes in the Database (with S42) -> found `sql_query` WITH ... ending in `-- comment` failed with a raw "incomplete input" (the comment swallowed the wrapper's bracket), fix `fc08134`.
 
 ### S33. Second slot skips the guard (was C34, new 2026-12-07, found on its first try)
 A pre-check written with `any()`, `or`, `next()` or an early `return` checks items only until one passes, so a bad value in a
 *second* slot (`search2`, the second update, the last template) can reach Anki unchecked. Put the bad value only in the later slot.
 - How to apply: for each tool with a primary and secondary argument or a list, make the first item valid and the second bad; check the reply and `undo_status().undo`.
 - Found: 2026-12-07: Two-Lane Cram Highway -> `filtered_deck` search2, fix `998137d`. Same sweep: `update_notes`, `change_note_type` field_map, `update_note_type` templates, `delete_decks`, `note_type_fields`, `filtered_deck` order2 refuse a bad second item whole and keep undo.
+  - 2026-12-22: The Night Watchman's Second Lantern -> nothing (9 batches with a bad second item refused whole).
 
 ### S34. Description numbering versus the engine's own list (was C35, new 2026-12-07, found on its first try)
 Where a description numbers choices (filtered deck orders, flags, ratings, queue/type names), compare the list with Anki's own
@@ -512,6 +522,22 @@ deck with and without rescheduling.
 - Found: 2026-12-20: (extra check after The Timetable of the Borrowed Cards) -> a learning card in a filtered deck had `due_date`
   1969-12-30 (same root cause as S41's find, fixed in the same commit). (Suspended and buried review cards get no `due_date`, though Anki's
   card info has one: the tool reports due dates only for cards that will come up; left.)
+  - 2026-12-22: The Margin Notes in the Database -> nothing (SQL, `get_cards` and card info agree in 4 states).
+
+### S43. Null means left out (new 2026-12-22, found on its first try)
+Assistants often send every optional argument, with null for the ones they don't use. Null must act like leaving it out (or be refused), never
+like "empty this": look for `"key" in spec` tests and values passed straight to Anki.
+- How to apply: for each optional argument, and each optional key inside `updates`/`notes`/`templates`, call once without it and once with null;
+  compare the reply, notes, cards and `scm`.
+- Found: 2026-12-22: (sweep in The Seismograph and the Unsigned Form) -> `update_notes` with `tags: null` erased all the note's tags, fix `c4de4c6`.
+  (The other non-GUI tools' optional arguments treat null as left out; `update_note_type` template `front`/`back` null is refused by Anki: left.)
+
+### S44. Letters `\w` doesn't know (new 2026-12-22, found on its first try)
+Python's `\w` leaves out combining vowel signs (Hindi, Arabic, Hebrew), zero-width joiners and soft hyphens, so a "whole word" match built on
+`\w` or `\b` ends in the middle of such words. NFD accents fail "letters only" checks for the same reason.
+- How to apply: grep for `\w`, `\b`, `isalpha`; feed a word that is the front part of another once its vowel sign is dropped (कम / कमी, می / می‌خواهم).
+- Found: 2026-12-22: The Spelling Bee Held in Hindi, Thai and Broken Accents -> `grammar_fix_words` "कम" -> "कन" also changed कमी into कनी, and
+  refused a word or field name typed in NFD ("single word", "no such field"), fix `a51da8b`. (Words that hold vowel signs are still refused: left.)
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -655,6 +681,7 @@ inner value has the wrong type (a list as `field`, `note_id` or `name`). The bat
 (option dicts, field values, `reposition`, `field_map`) and is stored as 1/0 or as the text "True".
 - How to apply: put true/false in every numeric or text slot of the untyped objects; compare what is stored.
 - Tried: 2026-11-30: (sweep after Typed Postcards) -> nothing beyond S15's finds (deck options refuse true for numbers and 1 for booleans; `field_map`/`sort_field`/deck refuse it; `update_notes` tags true is a raw TypeError: left).
+  - 2026-12-22: The Yes/No Vending Machine -> nothing new (true reads as 1 for limits/flags/days, refused in deck options and `cards_edit`; `set_deck_preset` true makes a preset "True": typed string, client error, left).
 
 ### C28. Blip the connection (new 2026-11-30) -> moved to Proven as S25 on its first try.
 
@@ -683,6 +710,7 @@ declared is a feature no client can find.
 - How to apply: `inspect.getsource(t.fn)` for every tool, regex the `a[...]`/`a.get(...)` keys, diff with the schema.
 - Tried: 2026-12-04: (sweep for Empty Wallet, Borrowed Badge) -> nothing (all 60+ tools read exactly what they declare).
   - 2026-12-05: The Fine-Print Enforcer -> led to S30 (enum values not enforced by handlers).
+  - 2026-12-22: The Seismograph and the Unsigned Form -> led to S43.
 
 ### C32. Refusals name only the tool's own arguments (new 2026-12-04) -> moved to Proven as S29 on its first try.
 
@@ -1007,6 +1035,13 @@ local clock in that hour and compare with Anki's card info, `col.studied_today()
   `col.sched.day_cutoff - 86400`; compare each tool's day with Anki's.
 - Tried: 2026-12-21: (extra check) -> nothing (due dates follow Anki's card info, today's stats count reviews since the last cutoff as Anki does).
 
+### C52. Redo survives a look (new 2026-12-22)
+After `undo`, Edit > Redo should still offer the undone change once a read-only tool has run (S1 only checks undo).
+- How to apply: write, `undo`, one read tool, then compare `col.undo_status().redo`.
+- Tried: 2026-12-22: The Ticket Stub Museum -> `get_due_cards` for a deck other than the current one turns "Redo add_tags" into "Redo Select Deck":
+  it must select the deck and undo that, and any new Anki operation drops the redo list. Anki offers no way to read another deck's queue or keep
+  redo, so left; don't count it as fixed.
+
 ### 2026-12-21 log of the picks
 - S7 The Contract Lawyer at the Review Log: found the FSRS difficulty shown as ease (see S7, `8970e39`).
 - S4+S42 The Fortune Teller Who Reads Card Numbers Aloud: nothing (8 card states x 4 id shapes match `card_stats_data`; search_cards == get_cards).
@@ -1022,6 +1057,15 @@ local clock in that hour and compare with Anki's card info, `col.studied_today()
   names refused).
 - C51 invented and tried: nothing.
 - Daily tests for 2026-12-21 hadn't run yet at 18:41 UTC (WAIT); the other workflows' latest runs on main passed.
+
+### 2026-12-22 log of the picks
+- Each pick is logged under its own strategy. False alarms: `col.db.all` rows and `col.decks.all()` come back in no fixed order (sort before comparing
+  snapshots).
+- Harness: suites run side by side break each other (they share `dist/`, one Anki instance per user, fixed `/tmp` names, leftover `wrangler dev`).
+  Give each its own copy and `unshare -m -p -f --mount-proc --kill-child` with a private `/tmp`; the git suites (`test_merge_*`,
+  `test_changed_vs_main`) need the real `/tmp` for commit signing. `test_real_anki_decks` "the add-on loaded without errors" fails under load, also on
+  unchanged code: it reads Chromium's "could not initialize Vulkan" as an error; run it alone. `uv pip install` took 3 s where `pip` stalled.
+- Desktop tests (macOS) runs 51122894699 and 51126229833 "failed" only because GitHub had no macOS runner free ("job was not acquired"): not code.
 
 ## How to update this file (each daily run)
 
