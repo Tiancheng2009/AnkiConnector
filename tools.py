@@ -247,15 +247,22 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
                 (f"From: {where}\n" if where else "") + ("Including:\n" + "\n".join(examples) if examples else "")
                 + ("\n…" if len(nids) > 3 else ""), True)
     if name == "delete_decks":
-        from anki.collection import SearchNode
         if not a.get("decks"):   # the tool refuses an empty list: don't ask the person to "delete 0 decks" first
             return None
-        names = [col.decks.name(_deck_id(col, d)) for d in a.get("decks") or []]
-        # SearchNode escapes the names: a raw "deck:Hall \"x\"" crashed, and "A_B" also counted deck AxB's cards.
-        cards = len(col.find_cards(col.build_search_string(*(SearchNode(deck=n) for n in names), joiner="OR"))) \
-            if names else 0
+        dids = [_deck_id(col, d) for d in a["decks"]]
+        names = [col.decks.name(d) for d in dids]
+        # By deck id, not a "deck:" search (whose _ and * are wildcards). Anki deletes the cards whose home is in these
+        # decks; the ones a filtered deck only borrowed go back to their home deck, so they aren't counted as deleted.
+        gone = {i for d in dids for i in col.decks.deck_and_child_ids(d)}
+        normal = {i for i in gone if not col.decks.is_filtered(i)}
+        ids = lambda s: ",".join(str(int(i)) for i in s) or "0"  # noqa: E731
+        home = "(case when odid then odid else did end)"
+        cards = col.db.scalar(f"select count() from cards where {home} in ({ids(normal)})")
+        back = col.db.scalar(f"select count() from cards where did in ({ids(gone - normal)}) and {home} not in ({ids(normal)})")
         return (f"delete {_plural(len(names), 'deck')} and the {_plural(cards, 'card')} in them",
-                "Decks (with their subdecks): " + ", ".join(names), True)
+                "Decks (with their subdecks): " + ", ".join(names)
+                + (f"\n{_plural(back, 'card')} in a filtered deck will go back to the home deck, not be deleted."
+                   if back else ""), True)
     if name == "delete_note_type":
         nt = _notetype(col, a["name"])
         n = col.models.use_count(nt)

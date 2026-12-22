@@ -193,6 +193,25 @@ answers.clear()
 check("rename Ask away, then name Ask again: that adds a template, so it's refused before asking",
       len(asked) == n_asked and r["result"]["isError"] and "confirm_full_sync" in result_text(r)
       and [t["name"] for t in col.models.by_name("T_1")["tmpls"]] == ["Ask", "Other"])
+print("== delete_decks: a filtered deck only borrows its cards")
+for i in range(3): note(f"Borrowed {i}", "Lender")
+note("Stays home", "Lender::Kid")
+col.sched.set_due_date(col.find_cards("deck:Lender"), "0")
+answers.clear()
+call_as("Claude", "filtered_deck", {"name": "Trip::Cram", "search": "deck:Lender -deck:Lender::Kid"})
+call_as("Claude", "delete_decks", {"decks": ["Trip::Cram"]})
+check("deleting a filtered deck: the prompt says 0 cards are deleted (it said 3)",
+      asked[-1]["title"] == "delete 1 deck and the 0 cards in them" and "3 cards in a filtered deck will go back" in asked[-1]["details"])
+call_as("Claude", "delete_decks", {"decks": ["Trip"]})
+check("... the same for its normal parent deck", asked[-1]["title"] == "delete 1 deck and the 0 cards in them" and "3 cards" in asked[-1]["details"])
+call_as("Claude", "delete_decks", {"decks": ["Lender", "Trip"]})
+check("deleting the home deck too: its 4 cards, borrowed or not, are counted once and none goes back",
+      asked[-1]["title"] == "delete 2 decks and the 4 cards in them" and "go back" not in asked[-1]["details"])
+for _decks, _n in ((["Trip"], 0), (["Lender"], 4)):
+    _b = col.card_count(); answers.append(True); call_as("Claude", "delete_decks", {"decks": _decks}); answers.clear()
+    check(f"Allow on {_decks[0]}: exactly the {_n} cards the prompt named are gone", _b - col.card_count() == _n
+          and f"the {_n} cards" in asked[-1]["title"])
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
