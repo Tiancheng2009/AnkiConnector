@@ -1964,11 +1964,19 @@ def _osa(a: str, b: str) -> int:
     return d[-1][-1]
 
 
+def _joins_word(ch: str) -> bool:
+    """Characters inside a word that Python's \\w leaves out: vowel signs and accents (Hindi "ी", Arabic, Hebrew),
+    the zero-width joiners of Persian and Hindi, and the soft hyphen."""
+    return ch != "" and (unicodedata.category(ch)[0] == "M" or ch in "\u200c\u200d\u00ad")
+
+
 def _editable_matches(html: str, word: str) -> list[re.Match]:
     blocked = [m.span() for m in PROTECTED.finditer(html)]
     pattern = re.compile(rf"(?<![\w'’-]){re.escape(word)}(?![\w'’-])")
     return [m for m in pattern.finditer(html)
-            if not any(s < m.end() and m.start() < e for s, e in blocked)]
+            if not any(s < m.end() and m.start() < e for s, e in blocked)
+            # "कम" is only the front of "कमी": replacing it there would change another word.
+            and not _joins_word(html[m.end():m.end() + 1]) and not _joins_word(html[max(m.start() - 1, 0):m.start()])]
 
 
 def _plain(html: str) -> str:
@@ -2016,7 +2024,9 @@ def grammar_fix_words(col, a):
         nid, field = fix.get("note_id"), fix.get("field")
         with contextlib.suppress(TypeError, ValueError):
             nid = int(nid)  # ids can arrive as strings, as every other tool accepts
-        word, new = str(fix.get("word") or ""), str(fix.get("replacement") or "")
+        # Anki stores text and field names in NFC; a decomposed "é" would be "not letters", "Größe" "no such field".
+        word, new = (unicodedata.normalize("NFC", str(fix.get(k) or "")) for k in ("word", "replacement"))
+        field = unicodedata.normalize("NFC", field) if isinstance(field, str) else field
         medical = fix.get("medical") is True
         user_ok = fix.get("user_confirmed") is True
         item = {"note_id": nid, "field": field, "word": word, "replacement": new, "medical": medical}
