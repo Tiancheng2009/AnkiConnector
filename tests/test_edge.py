@@ -816,6 +816,16 @@ check("update_notes with tags null keeps the note's tags (it erased them all)", 
 call("update_notes", {"updates": [{"note_id": _nt.id, "tags": []}]})
 check("... and tags [] still removes them all", lambda: col.get_note(_nt.id).tags == [] or 1/0)
 
+print("== list filters find names typed in decomposed Unicode")
+_nfd = lambda s: __import__("unicodedata").normalize("NFD", s)
+call("create_deck", {"name": "Crème Brûlée"}); call("add_tags", {"note_ids": [_nt.id], "tags": ["crème::brûlée", "Weißbrot"]})
+call("store_media", {"filename": "crème.txt", "data_base64": "YWJj"})
+check("list_decks filter in NFD finds the deck", lambda: [d["name"] for d in call("list_decks", {"filter": _nfd("crème*")})] == ["Crème Brûlée"] or 1/0)
+check("list_tags filter in NFD finds the tag", lambda: call("list_tags", {"filter": _nfd("crème::*")}) == ["crème::brûlée"] or 1/0)
+check("list_media pattern in NFD finds the file", lambda: call("list_media", {"pattern": _nfd("crème*")})["files"] == ["crème.txt"] or 1/0)
+check("list_tags filter folds ß like list_decks (Anki files WEISSBROT under Weißbrot)", lambda: call("list_tags", {"filter": "WEISSBROT"}) == ["Weißbrot"] or 1/0)
+check("a filter without the accent still doesn't match", lambda: call("list_decks", {"filter": "Creme*"}) == [] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

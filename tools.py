@@ -689,6 +689,13 @@ def _tag_list(tags: Any) -> list[str]:
     return [unicodedata.normalize("NFC", str(t)) for t in items]
 
 
+def _glob(names: list, pattern: Any, name: Callable = lambda n: n) -> list:
+    """The names matching a glob the way Anki compares names: ignoring case with full folding ("Straße"/"STRASSE" and
+    "ΟΔΟΣ"/"οδοσ" are one name) and in NFC, so a decomposed "Café" (as macOS writes file names) finds "Café"."""
+    key = lambda s: unicodedata.normalize("NFC", s).casefold()  # noqa: E731
+    return [n for n in names if fnmatch.fnmatch(key(name(n)), key(pattern))]
+
+
 def _merge(base: dict, changes: dict) -> None:
     for k, v in changes.items():
         if isinstance(v, dict) and isinstance(base.get(k), dict):
@@ -1242,8 +1249,7 @@ def study_stats(col, a):
 def list_decks(col, a):
     decks = col.decks.all_names_and_ids()
     if a.get("filter"):
-        # casefold, not lower: Anki treats "Straße"/"STRASSE" and "ΟΔΟΣ"/"οδοσ" as one deck name.
-        decks = [d for d in decks if fnmatch.fnmatch(d.name.casefold(), a["filter"].casefold())]
+        decks = _glob(decks, a["filter"], lambda d: d.name)
     counts: dict[int, Any] = {}
     if a.get("include_stats"):
         def walk(node: Any) -> None:
@@ -1726,7 +1732,7 @@ def delete_note_type(col, a):
 def list_tags(col, a):
     tags = col.tags.all()
     if a.get("filter"):
-        tags = [t for t in tags if fnmatch.fnmatch(t.lower(), a["filter"].lower())]
+        tags = _glob(tags, a["filter"])
     if a.get("with_counts"):
         # Escape the tag's own _ * \ and " so they are matched literally, not as search wildcards or syntax.
         esc = lambda t: re.sub(r'([\\"_*])', r"\\\1", t)  # noqa: E731
@@ -1778,7 +1784,7 @@ def clear_unused_tags(col, a):
 def list_media(col, a):
     names = sorted(os.listdir(col.media.dir()))
     if a.get("pattern"):
-        names = [n for n in names if fnmatch.fnmatch(n.lower(), a["pattern"].lower())]
+        names = _glob(names, a["pattern"])
     limit = int(a.get("limit") or 500)   # a negative limit is all names; names[:-1] would hide the last file
     return {"total": len(names), "files": names[:limit] if limit > 0 else names, "folder": col.media.dir()}
 
