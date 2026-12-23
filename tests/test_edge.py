@@ -848,6 +848,12 @@ check("sql_query WITH ... -- comment works (raw 'incomplete input' error)", lamb
 check("... and a write behind a WITH is still refused", lambda: call("sql_query", {"sql": "with x as (select 1) delete from notes -- x"}), "syntax error")
 check("... also with a comment that tries to close the bracket", lambda: call("sql_query", {"sql": "with x as (select 1) select 1) -- x"}), "syntax error")
 
+print("== change_note_type field_map typed in decomposed Unicode")
+call("create_note_type", {"name": "Maß", "fields": ["Größe", "Länge"], "templates": [{"name": "c", "front": "{{Größe}}", "back": "x"}]})
+_mz = mk("12", "34", nt="Maß")
+check("field_map keys and values in NFD find their fields (was: 'has no field named Größe (has Größe)')", lambda: call("change_note_type", {"note_ids": [mk("56", "78").id], "new_note_type": "Maß", "field_map": {"Front": _nfd("Länge"), "Back": _nfd("GrößE")}, "confirm_full_sync": True})["converted"] == 1 and col.db.scalar("select count() from notes where flds = '78\x1f56'") == 1 or 1/0)
+check("... on the old note type's side too", lambda: call("change_note_type", {"note_ids": [_mz.id], "new_note_type": "Basic", "field_map": {_nfd("Größe"): "Back", _nfd("Länge"): "Front"}, "confirm_full_sync": True}) and col.get_note(_mz.id).fields == ["34", "12"] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

@@ -1057,6 +1057,7 @@ def _field_sources(old: dict, new: dict, field_map: Any) -> dict[str, str]:
 
     def real(name: Any, names: list[str], nt: str) -> str:
         # Anki treats field names that differ only in case as the same; an unknown name would empty that field.
+        name = unicodedata.normalize("NFC", name) if isinstance(name, str) else name   # a decomposed "Größe" too
         hit = next((x for x in names if x == name), None) or \
             next((x for x in names if x.casefold() == str(name).casefold()), None)
         if hit is None:
