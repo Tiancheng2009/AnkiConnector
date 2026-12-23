@@ -615,6 +615,7 @@ def _require_templates_to_rename(m: dict, templates: list) -> None:
     """A template entry with new_name renames a template; it must not quietly add a blank one (as a repeated
     rename, whose old name is already gone, would)."""
     for t in templates:
+        _known_keys(t, ("name", "front", "back", "new_name"), "a template")
         if t.get("new_name") and _template(m, t.get("name")) is None:
             names = sorted(x["name"] for x in m["tmpls"])
             raise ToolError(f"No template named {t.get('name')} to rename (has {', '.join(names)}). "
@@ -686,6 +687,19 @@ def _field_text(name: str, value: Any) -> str:
     if isinstance(value, (int, float)) and not isinstance(value, bool):   # true would be written as "True"
         return str(value)
     raise ToolError(f"Field '{name}' must be text (got {type(value).__name__}).")
+
+
+# What get_notes returns besides the editable parts: a note read and sent back is fine, these are just ignored.
+NOTE_ECHO = ("note_id", "card_ids", "modified")
+
+
+def _known_keys(spec: Any, known: tuple, what: str, echo: tuple = ()) -> None:
+    """Refuse a key these free-form objects don't have ("deckName", "Tags", "qfmt"): ignoring it put the note in the
+    wrong deck, or reported an edit that changed nothing."""
+    extra = [str(k) for k in spec if k not in known and k not in echo] if isinstance(spec, dict) else []
+    if extra:
+        raise ToolError(f"Unknown key{'s' * (len(extra) > 1)} in {what}: {', '.join(extra)} (it takes "
+                        f"{', '.join(known)}). Nothing was changed.")
 
 
 def _tag_list(tags: Any) -> list[str]:
@@ -913,6 +927,7 @@ def add_notes(col, a):
     results = []
     for spec in a["notes"]:
         try:
+            _known_keys(spec, ("deck", "note_type", "model", "fields", "tags"), "a note", NOTE_ECHO)
             m = _notetype(col, spec.get("note_type") or spec.get("model") or "Basic")
             note = col.new_note(m)
             if spec.get("fields") and not isinstance(spec["fields"], dict):
@@ -951,6 +966,7 @@ def update_notes(col, a):
         raise ToolError("Pass at least one update.")
     notes: dict[int, Any] = {}
     for u in a["updates"]:
+        _known_keys(u, ("note_id", "fields", "tags", "add_tags", "remove_tags"), "an update", ("note_type", *NOTE_ECHO))
         # Two updates for one note edit the same copy; separate copies would undo each other's changes when saved.
         # Key by the real id, whatever its spelling (123, "123", " 123", 123.0).
         note = _note(col, u["note_id"])
@@ -1612,6 +1628,8 @@ def get_note_type(col, a):
       required=("name", "fields", "templates"), writes=True)
 def create_note_type(col, a):
     mm = col.models
+    for t in a["templates"]:
+        _known_keys(t, ("name", "front", "back"), "a template")
     # Anki would quietly save a second "A" (or "a", NFD "Größe", " A ") as "A+", and a second template as "C+".
     key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731
     for what, names in (("field", a["fields"]), ("template", [t.get("name") for t in a["templates"]])):

@@ -859,6 +859,16 @@ _bs = [mk(f"bury or suspend {i}").cards()[0].id for i in range(3)]; call("cards_
 check("cards_bury counts only the card it buried and says 2 stay suspended (it said 3 buried)", lambda: call("cards_bury", {"card_ids": _bs}) == {"cards": 1, "buried": True, "left_suspended": 2} and [col.get_card(c).queue for c in _bs] == [-1, -1, -3] or 1/0)
 check("without suspended cards the reply is as before", lambda: call("cards_bury", {"card_ids": _bs[2:]}) == {"cards": 1, "buried": True} or 1/0)
 
+print("== unknown keys in note, update and template objects")
+_uk = mk("unknown keys", "back", tags=["kept"]); _un = n_count(); _q0 = col.models.by_name("Basic")["tmpls"][0]["qfmt"]
+check("add_notes with deckName/modelName is refused, not put in Default as Basic", lambda: "deckName, modelName" in call("add_notes", {"notes": [{"deckName": "Spanish", "modelName": "Cloze", "fields": {"Front": "hola"}}]})["results"][0]["error"] and n_count() == _un or 1/0)
+check("update_notes with a misspelled key refused (it said updated and changed nothing)", lambda: call("update_notes", {"updates": [{"note_id": _uk.id, "add_tags": ["x"]}, {"note_id": _uk.id, "Tags": ["y"]}]}), "Unknown key in an update: Tags")
+check("... and no other update in the list was applied", lambda: col.get_note(_uk.id).tags == ["kept"] or 1/0)
+check("update_note_type templates with qfmt/afmt refused (it said edited and changed nothing)", lambda: call("update_note_type", {"name": "Basic", "templates": [{"name": "Card 1", "qfmt": "NEW {{Front}}"}]}), "Unknown key in a template: qfmt")
+check("... the template is as it was", lambda: col.models.by_name("Basic")["tmpls"][0]["qfmt"] == _q0 or 1/0)
+check("create_note_type templates with an unknown key refused", lambda: call("create_note_type", {"name": "UK", "fields": ["F"], "templates": [{"name": "c", "front": "{{F}}", "back": "x", "css": "y"}]}), "Unknown key in a template: css")
+check("a note read with get_notes can still be sent back to update_notes and add_notes", lambda: call("update_notes", {"updates": call("get_notes", {"note_ids": [_uk.id]})})["updated"] == 1 and call("add_notes", {"notes": call("get_notes", {"note_ids": [_uk.id]}), "allow_duplicates": True})["added"] == 1 or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
