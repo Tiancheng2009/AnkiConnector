@@ -888,6 +888,13 @@ check("gui_add_cards presets a real deck and note type", lambda: call("gui_add_c
 check("gui_add_cards with neither still opens", lambda: call("gui_add_cards", {}) == "Add window opened." and len(_opened) == 2 or 1/0)
 del aqt.dialogs
 
+print("== get_media never sends half a file")
+_gm = lambda n: server._call_tool({"name": "get_media", "arguments": {"filename": n}}, "test")
+for _n, _size in (("small.mp3", 590_000), ("large.mp3", 700_000)):
+    call("store_media", {"filename": _n, "data_base64": base64.b64encode(os.urandom(_size)).decode()})
+check("a file that fits the reply comes back whole", lambda: base64.b64decode(json.loads(_gm("small.mp3")["content"][0]["text"])["data_base64"]) == open(os.path.join(col.media.dir(), "small.mp3"), "rb").read() or 1/0)
+check("a bigger one is refused (its base64 was cut off in the middle)", lambda: _gm("large.mp3")["isError"] and "too big to send (700,000 bytes" in _gm("large.mp3")["content"][0]["text"] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

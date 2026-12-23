@@ -1929,7 +1929,11 @@ def store_media(col, a):
     return {"filename": stored, "bytes": len(data)}
 
 
-@tool("get_media", "Read a media file. Images are returned as images; other files as base64.",
+# A reply longer than this is cut (server.MAX_TEXT, 800,000 characters): cut base64 is a broken file.
+MAX_BASE64_REPLY = 790_000
+
+
+@tool("get_media", "Read a media file. Images are returned as images; other files as base64 (up to about 590 KB).",
       {"filename": S("File name in the media folder.")}, required=("filename",))
 def get_media(col, a):
     # Anki stores media names in NFC (store_media turns a decomposed "é" into one character), so look them up that way.
@@ -1941,6 +1945,9 @@ def get_media(col, a):
     mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
     if mime.startswith("image/") and mime != "image/svg+xml":
         return Content([{"type": "image", "data": data, "mimeType": mime}])
+    if len(data) > MAX_BASE64_REPLY:
+        raise ToolError(f"{a['filename']} is too big to send ({os.path.getsize(path):,} bytes; files that aren't images "
+                        f"can be up to {MAX_BASE64_REPLY * 3 // 4:,}).")
     return {"filename": a["filename"], "mime": mime, "data_base64": data}
 
 
