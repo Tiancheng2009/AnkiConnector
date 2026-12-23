@@ -2159,12 +2159,17 @@ def gui_edit_note(col, a):
       {"deck": S("Deck name or id."), "note_type": S("Note type name.")})
 def gui_add_cards(col, a):
     _require_gui()
+    # Looked up before the window opens: an unknown name used to open it on another deck or note type, without a word.
+    mid = _notetype(col, a["note_type"])["id"] if a.get("note_type") else None
+    did = _deck_id(col, a["deck"]) if a.get("deck") else None
+    if did and col.decks.is_filtered(did):   # Anki's Add window would switch to the Default deck
+        raise ToolError(f"\"{col.decks.name(did)}\" is a filtered deck; notes can't be added to it. Pick a normal deck.")
     addcards = aqt.dialogs.open("AddCards", mw)
     with contextlib.suppress(Exception):
-        if a.get("note_type"):
-            addcards.notetype_chooser.selected_notetype_id = _notetype(col, a["note_type"])["id"]
-        if a.get("deck"):
-            addcards.deck_chooser.selected_deck_id = _deck_id(col, a["deck"])
+        if mid:
+            addcards.notetype_chooser.selected_notetype_id = mid
+        if did:
+            addcards.deck_chooser.selected_deck_id = did
     return "Add window opened."
 
 

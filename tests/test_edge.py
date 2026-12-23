@@ -877,6 +877,17 @@ check("... and nothing was pressed", lambda: _pressed == [] or 1/0)
 check("gui_answer 1-4 still press that button", lambda: [call("gui_answer", {"rating": r}) for r in (1, 2, 3, "4")] and _pressed == [1, 2, 3, 4] or 1/0)
 del mw.state, mw.reviewer
 
+print("== gui_add_cards says when the deck or note type isn't there")
+_opened = []; aqt.dialogs = types.SimpleNamespace(open=lambda *a: _opened.append(types.SimpleNamespace(notetype_chooser=types.SimpleNamespace(), deck_chooser=types.SimpleNamespace())) or _opened[-1])
+mk("for the study room", deck=col.decks.id("Source")); call("filtered_deck", {"name": "Study room", "search": "deck:Source"})
+check("gui_add_cards with an unknown deck refused (it said 'Add window opened.')", lambda: call("gui_add_cards", {"deck": "No such deck"}), "Deck not found")
+check("... with an unknown note type", lambda: call("gui_add_cards", {"note_type": "No such type"}), "Note type not found")
+check("... with a filtered deck, as add_notes refuses it", lambda: call("gui_add_cards", {"deck": "Study room"}), "filtered deck")
+check("... and no window was opened", lambda: _opened == [] or 1/0)
+check("gui_add_cards presets a real deck and note type", lambda: call("gui_add_cards", {"deck": "source", "note_type": "Cloze"}) and (_opened[-1].deck_chooser.selected_deck_id, _opened[-1].notetype_chooser.selected_notetype_id) == (col.decks.id_for_name("Source"), col.models.id_for_name("Cloze")) or 1/0)
+check("gui_add_cards with neither still opens", lambda: call("gui_add_cards", {}) == "Add window opened." and len(_opened) == 2 or 1/0)
+del aqt.dialogs
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
