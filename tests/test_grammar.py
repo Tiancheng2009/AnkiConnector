@@ -93,6 +93,12 @@ _t["qfmt"] = "{{Größe}}"; _t["afmt"] = "x"; col.models.add_template(m, _t); co
 t6 = add("a naïev reader", "", 1, "Größe type")
 r = G([fx(t6.id, nfd("Größe"), nfd("naïev"), nfd("naïve"))]); t6.load()
 check("word and field typed in decomposed Unicode are found", lambda: (t6["Größe"] == "a naïve reader") or 1/0)
+print("== a cloze on several cards at once ({{c1,2::...}})")
+t7 = add("The {{c1,2::teh liver}} makes {{c3,10::biile::teh hint}}", "", 1, "Cloze")
+_f = lambda: next(n for n in tools.call("grammar_check_cards", {"limit": 0})["notes"] if n["note_id"] == t7.id)["fields"]["Text"]
+check("grammar_check_cards shows its text (it was dropped, leaving '{{c1,2')", lambda: (_f() == "The teh liver makes biile") or 1/0)
+r = G([fx(t7.id, "Text", "teh", "the"), fx(t7.id, "Text", "biile", "bile")]); t7.load()
+check("and grammar_fix_words fixes it, leaving markers and hint alone", lambda: (t7["Text"] == "The {{c1,2::the liver}} makes {{c3,10::bile::teh hint}}") or 1/0)
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

@@ -1960,7 +1960,7 @@ TOMORROW = "prop:due=1 -is:suspended"
 WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 # Spans that are never edited: HTML tags, entities, cloze markers/hints, media, LaTeX/MathJax, URLs.
 PROTECTED = re.compile(
-    r"<[^>]*>|&[#\w]+;|\{\{c\d+::|::[^{}]*?\}\}|\}\}|\[sound:[^\]]*\]|\[\$\$?\].*?\[/\$\$?\]|"
+    r"<[^>]*>|&[#\w]+;|\{\{c\d+(?:,\d+)*::|::[^{}]*?\}\}|\}\}|\[sound:[^\]]*\]|\[\$\$?\].*?\[/\$\$?\]|"
     r"\[latex\].*?\[/latex\]|\\\(.*?\\\)|\\\[.*?\\\]|https?://\S+|www\.\S+", re.I | re.S)
 
 
