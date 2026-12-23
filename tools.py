@@ -1113,6 +1113,10 @@ def cards_bury(col, a):
         col.sched.unbury_cards([c for c in cids if col.get_card(c).queue in (-2, -3)])
     else:
         col.sched.bury_cards(cids, manual=True)
+        # Anki leaves suspended cards suspended (burying would release them tomorrow): don't report them as buried.
+        left = sum(1 for c in cids if col.get_card(c).queue == -1)
+        if left:
+            return {"cards": len(cids) - left, "buried": True, "left_suspended": left}
     return {"cards": len(cids), "buried": a.get("bury") is not False}
 
 

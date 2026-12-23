@@ -854,6 +854,11 @@ _mz = mk("12", "34", nt="Maß")
 check("field_map keys and values in NFD find their fields (was: 'has no field named Größe (has Größe)')", lambda: call("change_note_type", {"note_ids": [mk("56", "78").id], "new_note_type": "Maß", "field_map": {"Front": _nfd("Länge"), "Back": _nfd("GrößE")}, "confirm_full_sync": True})["converted"] == 1 and col.db.scalar("select count() from notes where flds = '78\x1f56'") == 1 or 1/0)
 check("... on the old note type's side too", lambda: call("change_note_type", {"note_ids": [_mz.id], "new_note_type": "Basic", "field_map": {_nfd("Größe"): "Back", _nfd("Länge"): "Front"}, "confirm_full_sync": True}) and col.get_note(_mz.id).fields == ["34", "12"] or 1/0)
 
+print("== cards_bury doesn't claim suspended cards")
+_bs = [mk(f"bury or suspend {i}").cards()[0].id for i in range(3)]; call("cards_suspend", {"card_ids": _bs[:2]})
+check("cards_bury counts only the card it buried and says 2 stay suspended (it said 3 buried)", lambda: call("cards_bury", {"card_ids": _bs}) == {"cards": 1, "buried": True, "left_suspended": 2} and [col.get_card(c).queue for c in _bs] == [-1, -1, -3] or 1/0)
+check("without suspended cards the reply is as before", lambda: call("cards_bury", {"card_ids": _bs[2:]}) == {"cards": 1, "buried": True} or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
