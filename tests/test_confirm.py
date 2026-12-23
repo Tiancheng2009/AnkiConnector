@@ -236,6 +236,12 @@ call_as("Claude", "change_note_type", {"note_ids": [_x.id], "new_note_type": "Tu
 check("cards go to the template of the same name, as the description says (it said by position)", col.get_card(_b).template()["name"] == "B"
       and "same name" in tools.TOOLS["change_note_type"].description)
 
+print("== a deck named twice is one deck in the prompt")
+answers.clear(); note("twice", "Twice"); _td = col.decks.id_for_name("Twice")
+call_as("Claude", "delete_decks", {"decks": ["Twice", "twice", str(_td)]})
+check("delete_decks [Twice, twice, its id] asks about 1 deck, named once (it said 3 decks)",
+      asked[-1]["title"] == "delete 1 deck and the 1 card in them" and asked[-1]["details"].count("Twice") == 1)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

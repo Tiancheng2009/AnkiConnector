@@ -249,7 +249,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
     if name == "delete_decks":
         if not a.get("decks"):   # the tool refuses an empty list: don't ask the person to "delete 0 decks" first
             return None
-        dids = [_deck_id(col, d) for d in a["decks"]]
+        dids = list(dict.fromkeys(_deck_id(col, d) for d in a["decks"]))   # "Bio" and "bio" are one deck, as in the tool
         names = [col.decks.name(d) for d in dids]
         # By deck id, not a "deck:" search (whose _ and * are wildcards). Anki deletes the cards whose home is in these
         # decks; the ones a filtered deck only borrowed go back to their home deck, so they aren't counted as deleted.
