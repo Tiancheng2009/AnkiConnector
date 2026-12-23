@@ -82,6 +82,7 @@ expect the same handling as sibling tools.
   - 2026-12-22: The Letter From a Mac -> found `list_decks`/`list_tags` filter and `list_media` pattern in NFD (a name copied from a Mac) matched nothing, and `list_tags` missed ß/SS twins, fix `1fd835c`.
   - 2026-12-22: The Zero Typed With a Quill -> found `review_history` limit "0" gave no entries while 0 gives the default 500, fix `83a0f9a` (`list_media` "0" too; `get_due_cards`/`filtered_deck` "0" are refused plainly: left).
   - 2026-12-22: The Spelling Bee Held in Hindi, Thai and Broken Accents -> see S44.
+  - 2026-12-23: The Immigrant From Another Add-on -> found unknown keys ignored, see S46. The Search Party Sent Out With a Blank Map -> nothing.
 
 ### S5. Boundary values
 `limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
@@ -179,6 +180,7 @@ the name each tool reports back and whether it found the same object Anki would.
   - 2026-12-02: The Pen Pal With Bad Handwriting (with C26) -> nothing (twins plus a None/list/dict deck are refused whole).
   - 2026-12-04: Café Card Look-Alike Contest -> found `find_duplicates` field "GRÖSSE"/"grösse" for "Größe" crashed with a bare KeyError (Anki's search folds ß, its `find_dupes` uses lower()), fix `4eafb38`.
   - 2026-12-14: The Twin Deck at the Zero Gate (with S5) -> nothing (NFD/case/space twins of Café, ΟΔΟΣ, Straße::Kid give the same due/options results at limits 0, -1, 1, 10**10).
+  - 2026-12-23: The Interpreter at the Card-Type Border -> found `change_note_type` refused a `field_map` typed in NFD ("has no field named Größe (has Größe)"), fix `311ec6c`.
 
 ### S10. One bad apple in a batch (was C7, new 2026-11-12)
 Give a batch or multi-part call one invalid item after valid ones (an unknown id, a missing template/field after a
@@ -237,6 +239,7 @@ counts the target once.
   - 2026-11-26: Same Note, Four Spellings -> nothing (`find_replace`/`review_history` count a twin once; `get_cards` lists a card twice if given twice: read tool, left).
   - 2026-11-28: Same Card, Two Passports at Review Time -> nothing (`review_history` counts a card once for [id, id], [id, "id"] and query).
   - 2026-12-14: The Same Tag, Two Spellings, Across a Reboot (with S25) -> nothing (NFC and NFD tag in one `update_notes` call is one tag, same after closing and reopening the collection).
+  - 2026-12-23: (extra check on the prompts) -> found `delete_decks` ["Bio", "bio"] asked about "2 decks" (Bio, Bio) while the tool deletes one, fix `1cb2a57`.
 
 ### S13. Write back what you read (new 2026-11-14)
 Take a read tool's output and pass it, whole or with one value changed, to the matching write tool
@@ -271,6 +274,9 @@ each must either find the same object or refuse clearly; none may silently act o
   - 2026-11-28: Wrong Key, Right Door, Refused Telegram, Honest Undo -> found the empty-list handling differs between sibling tools, see S24.
   - 2026-11-29: Template Name Choir -> nothing (template twins by case, spaces and NFD update/remove the one template; a rename onto a sibling's NFD twin is refused).
   - 2026-12-14: The Tag Shelf and the Search Box Quarrel -> nothing (`a_b`, `a%b`, `A::B`, `a::b::c`: rename/remove/list/filter touch only their own tags; `tag:a_b` in a search matches `axb` as Anki's `_` wildcard).
+  - 2026-12-23: The Two Doorbells of the Review Room -> found `gui_answer` 0/5/-1 graded the card Easy (`answer_card` refuses them), fix `b3185e8`; `gui_add_cards` with an
+    unknown or filtered deck, or an unknown note type, opened the window on another one and said nothing (`add_notes` refuses), fix `051994a`; `cards_bury` reported
+    suspended cards, which Anki leaves suspended, as buried, fix `7fbf0f4`. The Roll Call Where Absence Is Contagious -> nothing.
 
 ### S15. Wrong-typed values inside free-form objects (new 2026-11-17)
 In the untyped note/update specs (`fields`, `tags`, `deck`) send a number, `None`, a list or a bool where text is expected, and check the tool either stores sensible text or refuses clearly (never a raw TypeError, never a half-written batch).
@@ -538,6 +544,30 @@ Python's `\w` leaves out combining vowel signs (Hindi, Arabic, Hebrew), zero-wid
 - How to apply: grep for `\w`, `\b`, `isalpha`; feed a word that is the front part of another once its vowel sign is dropped (कम / कमी, می / می‌خواهم).
 - Found: 2026-12-22: The Spelling Bee Held in Hindi, Thai and Broken Accents -> `grammar_fix_words` "कम" -> "कन" also changed कमी into कनी, and
   refused a word or field name typed in NFD ("single word", "no such field"), fix `a51da8b`. (Words that hold vowel signs are still refused: left.)
+
+### S45. What the prompt leaves out (was C53, new 2026-12-23, found on its first try)
+S35 checks that what the Allow/Deny prompt says is right; this checks that everything the change destroys is said at all. Diff all cards, notes and
+decks before and after an allowed change: anything gone that neither the prompt nor the reply mentions is a find.
+- How to apply: for each ASK_FIRST tool, use a target where a side effect is possible (fewer templates, borrowed cards, cloze to normal), Allow, diff.
+- Found: 2026-12-23: The Interpreter at the Card-Type Border -> `change_note_type` to a note type with fewer card types deletes cards, which neither the
+  prompt nor the reply mentioned (and cards map by template name first, not by position as described), fix `9951a79`.
+
+### S46. Keys nobody reads (was C54, new 2026-12-23, found on its first try)
+C31 compares declared arguments with the handler; objects inside `notes`/`updates`/`templates` have no declared keys, so a misspelled one (`Tags`, `feilds`)
+or one from another app (AnkiConnect's `deckName`, `modelName`, `qfmt`) is dropped while the tool reports success.
+- How to apply: per free-form object, add one unknown key and use one wrong-case key alone; success with nothing changed is a find. Keep S13's echoes working.
+- Found: 2026-12-23: The Immigrant From Another Add-on -> `add_notes`, `update_notes`, `update_note_type`/`create_note_type` templates, fix `f00fce1`.
+  (`grammar_fix_words` already refuses per fix: "no such field". `update_deck_options` unknown keys: listed false alarm.)
+
+### S47. The engine's newer syntax (was C55, new 2026-12-23, found on its first try)
+Patterns the add-on keeps for Anki's own syntax go stale when Anki extends it. For each regex on Anki markup, feed every form the current Anki accepts.
+- How to apply: grep for `c\d+`, `sound:`, `latex`; try `{{c1,2::x}}`, nested clozes, hints; check with the cards Anki really makes.
+- Found: 2026-12-23: The Census That Asks Everyone Their Own Name -> `grammar_check_cards` dropped the text of a `{{c1,2::...}}` cloze and `grammar_fix_words`
+  couldn't find it, fix `69bf43f`. (`anking_finder.py`, `sapbert_client.py` and `sapbert_server/app.py` have the same old `c\d+::` pattern: not MCP tools,
+  AnKing work belongs on `matchAnKingDeck`; left.)
+
+### S48. The reply envelope (was C46, moved 2026-12-23)
+See C46 below for how to apply it; also send replies longer than `server.MAX_TEXT` and decode what arrives. Found: 2026-12-23: `get_media`, fix `80030f2`.
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -951,6 +981,8 @@ whole reply through `server.handle` and `json.dumps(..., allow_nan=False).encode
   - 2026-12-18: The Mojibake Photo Album -> nothing that drops a reply: a media file named with bytes that aren't UTF-8 (`bad\xff.txt`) is listed
     by `list_media` as `bad\udcff.txt` and the transports escape it; but `get_media`/`delete_media` then refuse that name as "a broken character",
     so the file can't be read or trashed by name (Linux only, rare; left).
+  - 2026-12-23: The Parcel Too Long for the Letterbox -> found `get_media` of a file over about 590 KB came back as base64 cut at the server's 800,000
+    characters (a broken file, reported as success), fix `80030f2`. Moved to Proven: see S48.
 
 ### 2026-12-16 log of the picks
 - S4 The Lighthouse Keeper's Rating Log: nothing (rating "3", 3.0, " 3 ", "03" all grade Good; `answer_card` rating true grades Again, "good"/null/list raw errors: typed integer, left like flag true).
@@ -1066,6 +1098,17 @@ After `undo`, Edit > Redo should still offer the undone change once a read-only 
   `test_changed_vs_main`) need the real `/tmp` for commit signing. `test_real_anki_decks` "the add-on loaded without errors" fails under load, also on
   unchanged code: it reads Chromium's "could not initialize Vulkan" as an error; run it alone. `uv pip install` took 3 s where `pip` stalled.
 - Desktop tests (macOS) runs 51122894699 and 51126229833 "failed" only because GitHub had no macOS runner free ("job was not acquired"): not code.
+
+### 2026-12-23 log of the picks
+- S26+C41 The Amnesiac Archivist's Second Visit: nothing (8 undone changes; scm moves only for `note_type_fields` and `delete_note_type`).
+- S17 The Nameplate Shop That Sells Nothing: nothing new (blank preset, template and zero-width names are Anki's own, as listed). S31 (with S9): nothing.
+- C52+S38 The Redo Button Under a Glass Bell: nothing (9 reads keep Redo; NUL-only queries are blank everywhere). C33+S4: nothing (12 blank or empty
+  queries x 13 writes change no note or card). S37 (with S14): nothing. S13: nothing (note echoes still accepted). S15: nothing.
+- C43+C45 The Census: totals agree; only `C [1]`/`p[1]` don't find themselves (glob brackets, listed). See S47.
+- C53, C54, C55 invented and tried: each found a bug (S45, S46, S47).
+- Harness: `test_real_anki_decks` "loaded without errors" (Vulkan) failed in most runs with a private `/tmp`, and passed on every commit when run alone in the
+  real one. `test_real_anki` "and sends the card" failed once in two runs of one commit beside other suites (timing, sidebar).
+- Desktop tests (macOS) 51392950552 "failed" again only because GitHub had no macOS runner free for the beta-dev job; main's own job passed.
 
 ## How to update this file (each daily run)
 
