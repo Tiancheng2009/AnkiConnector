@@ -2201,7 +2201,10 @@ def gui_show_answer(col, a):
 def gui_answer(col, a):
     if mw.state != "review" or mw.reviewer.state != "answer":
         raise ToolError("Show the answer first.")
-    mw.reviewer._answerCard(int(a["rating"]))
+    rating = int(a["rating"])
+    if rating not in RATING:   # Anki's reviewer reads any other number (0, 5) as Easy
+        raise ToolError("rating must be 1-4")
+    mw.reviewer._answerCard(rating)
     return "Answered."
 
 

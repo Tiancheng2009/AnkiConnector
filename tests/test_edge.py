@@ -869,6 +869,14 @@ check("... the template is as it was", lambda: col.models.by_name("Basic")["tmpl
 check("create_note_type templates with an unknown key refused", lambda: call("create_note_type", {"name": "UK", "fields": ["F"], "templates": [{"name": "c", "front": "{{F}}", "back": "x", "css": "y"}]}), "Unknown key in a template: css")
 check("a note read with get_notes can still be sent back to update_notes and add_notes", lambda: call("update_notes", {"updates": call("get_notes", {"note_ids": [_uk.id]})})["updated"] == 1 and call("add_notes", {"notes": call("get_notes", {"note_ids": [_uk.id]}), "allow_duplicates": True})["added"] == 1 or 1/0)
 
+print("== gui_answer takes 1-4 only")
+_pressed = []; mw.state = "review"; mw.reviewer = types.SimpleNamespace(state="answer", _answerCard=_pressed.append)
+for _r in (0, 5, -1):
+    check(f"gui_answer rating {_r} refused, as answer_card refuses it (Anki would grade it Easy)", lambda: call("gui_answer", {"rating": _r}), "rating must be 1-4")
+check("... and nothing was pressed", lambda: _pressed == [] or 1/0)
+check("gui_answer 1-4 still press that button", lambda: [call("gui_answer", {"rating": r}) for r in (1, 2, 3, "4")] and _pressed == [1, 2, 3, 4] or 1/0)
+del mw.state, mw.reviewer
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
