@@ -277,10 +277,12 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
         new = _notetype(col, a["new_note_type"])
         # Mapped as the tool maps them: {"front": "Front"} keeps Front, {"Back": None} or "" empties Back.
         source = _field_sources(old, new, a.get("field_map"))
+        gone = _cards_dropped(col, nids, old, new)
         kept = {source.get(f["name"]) for f in new["flds"]}
         dropped = [f["name"] for f in old["flds"] if f["name"] not in kept]
         return (f"change {_plural(len(nids), 'note')} from \"{old['name']}\" to \"{new['name']}\"",
                 (f"These fields would be emptied: {', '.join(dropped)}\n" if dropped else "")
+                + (f"{_plural(gone, 'card')} would be deleted (\"{new['name']}\" has no card type for them)\n" if gone else "")
                 + "Your next AnkiWeb sync will need to upload your whole collection.", True)
     if name == "update_note_type":
         nt = _notetype(col, a["name"])
@@ -1007,7 +1009,8 @@ def find_replace(col, a):
 
 
 @tool("change_note_type", "Convert notes to another note type, mapping fields by name (unmapped fields are "
-      "dropped). Cards map by template position. " + FULL_SYNC,
+      "dropped). Cards go to the template with the same name, the others to the remaining templates in order; cards "
+      "left without a template are deleted (cards_deleted). " + FULL_SYNC,
       {"note_ids": IDS("Notes to convert (all must share one note type)."), "new_note_type": S("Target note type."),
        "field_map": O("{old field: new field}; default maps fields with the same name."), **CONFIRM},
       required=("note_ids", "new_note_type"), destructive=True)
@@ -1022,13 +1025,28 @@ def change_note_type(col, a):
     old_names = [f["name"] for f in old["flds"]]
     source = _field_sources(old, new, a.get("field_map"))
     info = col.models.change_notetype_info(old_notetype_id=old["id"], new_notetype_id=new["id"])
+    gone = _cards_dropped(col, nids, old, new)
     req = info.input
     req.note_ids.extend(nids)
     del req.new_fields[:]
     req.new_fields.extend(
         old_names.index(source[f["name"]]) if source.get(f["name"]) in old_names else -1 for f in new["flds"])
     col.models.change_notetype_of_notes(req)
-    return {"converted": len(nids), "to": new["name"]}
+    return {"converted": len(nids), "to": new["name"], "cards_deleted": gone}
+
+
+def _cards_dropped(col, nids: list[int], old: dict, new: dict) -> int:
+    """How many cards of these notes Anki deletes when it converts them, because the new note type has fewer card
+    types: the person must be told before saying yes."""
+    if new.get("type") == 1:   # to cloze: Anki keeps every card
+        return 0
+    if old.get("type") == 1:   # from cloze: the cards of c1, c2, ... take the new templates in order
+        kept = range(len(new["tmpls"]))
+    else:
+        info = col.models.change_notetype_info(old_notetype_id=old["id"], new_notetype_id=new["id"])
+        kept = info.input.new_templates   # for each new template, the position of the old one it takes (-1: none)
+    return col.db.scalar(f"select count() from cards where nid in ({','.join(str(int(n)) for n in nids)}) "
+                         f"and ord not in ({','.join(str(int(o)) for o in kept)})")
 
 
 def _field_sources(old: dict, new: dict, field_map: Any) -> dict[str, str]:
