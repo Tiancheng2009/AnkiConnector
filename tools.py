@@ -1987,9 +1987,13 @@ def check_media(col, a):
 GRAMMAR_TOOLS = {"grammar_check_cards", "grammar_fix_words"}
 TOMORROW = "prop:due=1 -is:suspended"
 WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
-# Spans that are never edited: HTML tags, entities, cloze markers/hints, media, LaTeX/MathJax, URLs.
+# Spans that are never edited: comments, styles/scripts, HTML tags, entities, image occlusion shapes, cloze
+# markers/hints, Anki's own [anki:...] tags, media, LaTeX/MathJax, URLs. A tag ends at the first ">" outside a quoted
+# attribute value (alt="a > b" doesn't end it), so the src after it stays protected too.
 PROTECTED = re.compile(
-    r"<[^>]*>|&[#\w]+;|\{\{c\d+(?:,\d+)*::|::[^{}]*?\}\}|\}\}|\[sound:[^\]]*\]|\[\$\$?\].*?\[/\$\$?\]|"
+    r"<!--.*?-->|<(style|script|anki-mathjax)\b[^>]*>.*?</\1\s*>|"
+    r"<(?:[^>=]|=\s*\"[^\"]*\"|=\s*'[^']*'|=(?!\s*(?:\"[^\"]*\"|'[^']*')))*>|&[#\w]+;|"
+    r"\{\{c\d+(?:,\d+)*::image-occlusion:.*?\}\}|\[/?anki:[^\]]*\]|\{\{c\d+(?:,\d+)*::|::[^{}]*?\}\}|\}\}|\[sound:[^\]]*\]|\[\$\$?\].*?\[/\$\$?\]|"
     r"\[latex\].*?\[/latex\]|\\\(.*?\\\)|\\\[.*?\\\]|https?://\S+|www\.\S+", re.I | re.S)
 
 

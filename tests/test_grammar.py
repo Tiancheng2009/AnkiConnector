@@ -99,6 +99,20 @@ _f = lambda: next(n for n in tools.call("grammar_check_cards", {"limit": 0})["no
 check("grammar_check_cards shows its text (it was dropped, leaving '{{c1,2')", lambda: (_f() == "The teh liver makes biile") or 1/0)
 r = G([fx(t7.id, "Text", "teh", "the"), fx(t7.id, "Text", "biile", "bile")]); t7.load()
 check("and grammar_fix_words fixes it, leaving markers and hint alone", lambda: (t7["Text"] == "The {{c1,2::the liver}} makes {{c3,10::bile::teh hint}}") or 1/0)
+print("== image occlusion shapes, comments, styles and quoted attributes are markup")
+_occ = "{{c1::image-occlusion:rect:left=.1:top=.2:oi=1}}<br>{{c1,2::image-occlusion:text:left=.1:text=Femur:scale=1}}"
+_io = next(x["name"] for x in col.models.all() if any(f["name"] == "Occlusion" for f in x["flds"]))
+_mk = lambda nt, **f: (lambda n: ([n.__setitem__(k, v) for k, v in f.items()], col.add_note(n, 1), col.sched.set_due_date([c.id for c in n.cards()], "1"), n)[-1])(col.new_note(col.models.by_name(nt)))
+t8 = _mk(_io, Occlusion=_occ, Header="The femur bonne")
+_html = '<!-- a > wrod --><style>.wrod{color:red}</style><img alt="a > wrod" src="wrod.png">[anki:tts lang=en_US]wrod word[/anki:tts] x="wrod" <b>wrod</b>'
+t9 = _mk("Basic", Front="markup in quotes", Back=_html)
+_seen = {n["note_id"]: n["fields"] for n in tools.call("grammar_check_cards", {"limit": 0})["notes"]}
+check("grammar_check_cards leaves out the occlusion shapes (it listed 'image-occlusion:rect:left=.1...' as text)", lambda: _seen[t8.id] == {"Header": "The femur bonne"} or 1/0)
+r = G([fx(t8.id, "Occlusion", "rect", "react"), fx(t8.id, "Occlusion", "scale", "scales"), fx(t8.id, "Header", "bonne", "bone")]); t8.load()
+check("grammar_fix_words can't break a shape ('rect' became 'react'), and still fixes the header", lambda: (t8["Occlusion"], t8["Header"], len(r["refused"])) == (_occ, "The femur bone", 2) or 1/0)
+r = G([fx(t9.id, "Back", "wrod", "word"), fx(t9.id, "Back", "lang", "land")]); t9.load()
+check("only text outside comments, styles, quoted attributes and [anki:] tags is fixed (src became word.png)", lambda: t9["Back"] == '<!-- a > wrod --><style>.wrod{color:red}</style><img alt="a > wrod" src="wrod.png">[anki:tts lang=en_US]word word[/anki:tts] x="word" <b>word</b>' or 1/0)
+check("an unfinished tag with many quotes doesn't hang the check", lambda: (lambda s: tools._plain("<" + 'a="b" ' * 3000) and __import__("time").time() - s < 5)(__import__("time").time()) or 1/0)
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
