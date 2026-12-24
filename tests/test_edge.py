@@ -895,6 +895,13 @@ for _n, _size in (("small.mp3", 590_000), ("large.mp3", 700_000)):
 check("a file that fits the reply comes back whole", lambda: base64.b64decode(json.loads(_gm("small.mp3")["content"][0]["text"])["data_base64"]) == open(os.path.join(col.media.dir(), "small.mp3"), "rb").read() or 1/0)
 check("a bigger one is refused (its base64 was cut off in the middle)", lambda: _gm("large.mp3")["isError"] and "too big to send (700,000 bytes" in _gm("large.mp3")["content"][0]["text"] or 1/0)
 
+print("== update_notes with another note type")
+_wt = mk("wrong type", "back", tags=["kept"])
+check("update_notes with another note_type is refused (it said updated and left the type as it was)", lambda: call("update_notes", {"updates": [{"note_id": _wt.id, "add_tags": ["x"]}, {"note_id": _wt.id, "note_type": "Cloze"}]}), "change_note_type")
+check("... an unknown one too", lambda: call("update_notes", {"updates": [{"note_id": _wt.id, "note_type": "No such type"}]}), "Note type not found")
+check("... and nothing was applied", lambda: col.get_note(_wt.id).tags == ["kept"] or 1/0)
+check("the note's own type, by name, id or null, is still accepted", lambda: [call("update_notes", {"updates": [{"note_id": _wt.id, "note_type": t, "tags": ["ok"]}]}) for t in ("Basic", _wt.mid, None)] and col.get_note(_wt.id).tags == ["ok"] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

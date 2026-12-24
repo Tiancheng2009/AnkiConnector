@@ -971,6 +971,11 @@ def update_notes(col, a):
         # Key by the real id, whatever its spelling (123, "123", " 123", 123.0).
         note = _note(col, u["note_id"])
         note = notes.get(note.id, note)
+        # The echo of get_notes names the note's own type; another one asks for a conversion this tool doesn't do.
+        nt = u.get("note_type")
+        if nt is not None and nt != note.note_type()["name"] and _notetype(col, nt)["id"] != note.mid:
+            raise ToolError(f"Note {note.id} uses the note type {note.note_type()['name']}; update_notes can't change it to "
+                            f"{nt} (change_note_type does). Nothing was changed.")
         if u.get("fields") and not isinstance(u["fields"], dict):
             raise ToolError("fields must be an object {field name: text} (got " + type(u["fields"]).__name__ + ").")
         for k, v in (u.get("fields") or {}).items():
