@@ -1420,6 +1420,12 @@ def update_deck_options(col, a):
     if twins:
         # Anki would keep "perday" or "New" as an extra, unused key and leave the real option as it was.
         raise ToolError(f"Option names are case-sensitive: {', '.join(twins)}. Nothing was changed.")
+    # Anki's Deck Options screen never gives two presets one name; here it left two that set_deck_preset can't tell apart.
+    nfc = lambda s: unicodedata.normalize("NFC", str(s))  # noqa: E731
+    if "name" in changes and nfc(changes["name"]) != nfc(conf["name"]) and any(
+            nfc(c["name"]) == nfc(changes["name"]) for c in col.decks.all_config() if c["id"] != conf["id"]):
+        raise ToolError(f"Another options preset is already named {changes['name']}. Pick another name, or use "
+                        "set_deck_preset to switch the deck to that preset. Nothing was changed.")
     _merge(conf, changes)
     message, stored = _preset_message(conf)
     # Anki quietly stores 0 or [] for a value of the wrong type (perDay "30", delays "1 10"): check what it kept.

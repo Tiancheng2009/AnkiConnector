@@ -902,6 +902,15 @@ check("... an unknown one too", lambda: call("update_notes", {"updates": [{"note
 check("... and nothing was applied", lambda: col.get_note(_wt.id).tags == ["kept"] or 1/0)
 check("the note's own type, by name, id or null, is still accepted", lambda: [call("update_notes", {"updates": [{"note_id": _wt.id, "note_type": t, "tags": ["ok"]}]}) for t in ("Basic", _wt.mid, None)] and col.get_note(_wt.id).tags == ["ok"] or 1/0)
 
+print("== a preset can't take another preset's name")
+for _d2, _p2 in (("Preset deck A", "Prä One"), ("Preset deck B", "Preset Two")):
+    call("create_deck", {"name": _d2}); call("set_deck_preset", {"decks": [_d2], "preset": _p2})
+_pn = lambda: sorted(c["name"] for c in col.decks.all_config()); _pn0 = _pn()
+for _n2 in ("Prä One", _nfd("Prä One")):
+    check("update_deck_options renaming a preset onto another's name is refused (it left two with one name)", lambda: call("update_deck_options", {"deck": "Preset deck B", "changes": {"name": _n2, "new": {"perDay": 3}}}), "already named")
+check("... and nothing was changed", lambda: _pn() == _pn0 and col.decks.config_dict_for_deck_id(col.decks.id("Preset deck B"))["new"]["perDay"] != 3 or 1/0)
+check("its own name sent back, and a free name, still work", lambda: call("update_deck_options", {"deck": "Preset deck B", "changes": {"name": "Preset Two", "new": {"perDay": 4}}}) and call("update_deck_options", {"deck": "Preset deck B", "changes": {"name": "Preset Three"}})["preset"] == "Preset Three" and "Preset Three" in _pn() or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
