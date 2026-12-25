@@ -547,6 +547,13 @@ check("update_notes refuses None clearly", lambda: call("update_notes", {"update
 check("add_notes refuses true as a field, not the text 'True'", lambda: call("add_notes", {"notes": [{"fields": {"Front": "boolfield", "Back": True}}]})["results"][0]["error"].startswith("Field 'Back' must be text") or 1/0)
 check("update_notes refuses false as a field, not the text 'False'", lambda: call("update_notes", {"updates": [{"note_id": e2.id, "fields": {"Back": False}}]}), "must be text")
 check("... and the field still holds what it had", lambda: col.get_note(e2.id)["Back"] == "7.5" or 1/0)
+# Anki's default deck (id 1) is "Standard" in a German collection, or renamed by the person: a note with no deck goes there,
+# not into a new deck named "Default".
+_d1 = col.decks.get(1); _d1_name = _d1["name"]; _d1["name"] = "Inbox"; col.decks.save(_d1)
+_nodeck = call("add_notes", {"notes": [{"fields": {"Front": "nodeck-standard"}}]})["results"][0]
+check("add_notes with no deck uses the default deck (id 1) when it's been renamed", lambda: col.get_note(_nodeck["note_id"]).cards()[0].did == 1 or 1/0)
+check("... and makes no new deck named Default", lambda: col.decks.id_for_name("Default") is None or 1/0)
+_d1 = col.decks.get(1); _d1["name"] = _d1_name; col.decks.save(_d1)
 
 print("== tags")
 call("rename_tag", {"old": "edge", "new": "edgy"})
@@ -776,6 +783,133 @@ r = remote.handle_request({"base": "https://r/u/i", "relay": "https://r", "id": 
 remote._valid_access = va
 check("relay path: half-emoji method name still gets a JSON reply", lambda: r[0] == 200 and json.loads(r[2])["error"]["code"] == -32601 or 1/0)
 httpd.shutdown(); httpd.server_close()
+
+print("== borrowed cards keep their home due date")
+import datetime
+bd = col.decks.id("EdgeBorrowHome"); bcs = [mk(f"borrow {i}", deck=bd).cards()[0].id for i in range(2)]
+call("cards_set_due", {"card_ids": bcs, "days": "5"})
+col.db.execute("update cards set type=3, queue=3, due=?, left=1001 where id=?", col.sched.today + 2, bcs[1])   # day learning
+call("filtered_deck", {"name": "EdgeBorrowCram", "search": "deck:EdgeBorrowHome", "limit": 10})
+bget = {c["card_id"]: c for c in call("get_cards", {"card_ids": bcs})}
+check("get_cards: a review card in a filtered deck is due in 5 days (its home day), not 1753",
+      lambda: bget[bcs[0]]["deck"] == "EdgeBorrowCram" and bget[bcs[0]]["due_in_days"] == 5
+      and bget[bcs[0]]["due_date"] == (datetime.date.today() + datetime.timedelta(days=5)).isoformat() or 1/0)
+check("get_cards: a day-learning card in a filtered deck is due in 2 days", lambda: bget[bcs[1]]["due_in_days"] == 2 or 1/0)
+check("search_cards agrees", lambda: {c["card_id"]: c["due_in_days"] for c in call("search_cards", {"query": "deck:EdgeBorrowCram"})["cards"]} == {bcs[0]: 5, bcs[1]: 2} or 1/0)
+blc = mk("borrow learning", deck=bd).cards()[0].id; call("answer_card", {"card_id": blc, "rating": 1})   # learning: due is a time
+call("filtered_deck", {"name": "EdgeBorrowCram2", "search": f"cid:{blc}", "limit": 10})
+check("get_cards: a learning card in a filtered deck shows its home due time, not 1969",
+      lambda: (lambda c: c["queue"] == "learning" and c["due_date"][:10] == datetime.date.fromtimestamp(col.card_stats_data(blc).due_date).isoformat())(call("get_cards", {"card_ids": [blc]})[0]) or 1/0)
+# With FSRS, Anki keeps difficulty in the revlog's factor column (100-1100; card info shows "D:42%"), not an ease.
+col.set_config("fsrs", True)
+fsc = mk("fsrs history").cards()[0].id; call("answer_card", {"card_id": fsc, "rating": 3})
+fsh = call("review_history", {"card_ids": [fsc]})[0]; fsf = col.db.scalar("select factor from revlog where cid=?", fsc)
+check("review_history: an FSRS review shows its difficulty as Anki's card info does, not as an ease of 0.2",
+      lambda: 100 < fsf <= 1100 and "ease" not in fsh and fsh["difficulty"] == round((fsf - 100) / 1000, 3) or 1/0)
+col.set_config("fsrs", False)
+check("review_history: an SM-2 review still shows its ease", lambda: call("review_history", {"card_ids": [e1c]})[0].get("ease") in (None, 2.5) and all("difficulty" not in r for r in call("review_history", {"card_ids": [e1c]})) or 1/0)
+
+print("== update_notes: tags null means not given")
+_nt = mk("null tags"); call("update_notes", {"updates": [{"note_id": _nt.id, "tags": ["keep", "me"]}]})
+call("update_notes", {"updates": [{"note_id": _nt.id, "fields": {"Back": "new"}, "tags": None}]})
+check("update_notes with tags null keeps the note's tags (it erased them all)", lambda: (lambda n: (n["Back"], sorted(n.tags)) == ("new", ["keep", "me"]))(col.get_note(_nt.id)) or 1/0)
+call("update_notes", {"updates": [{"note_id": _nt.id, "tags": []}]})
+check("... and tags [] still removes them all", lambda: col.get_note(_nt.id).tags == [] or 1/0)
+
+print("== list filters find names typed in decomposed Unicode")
+_nfd = lambda s: __import__("unicodedata").normalize("NFD", s)
+call("create_deck", {"name": "Crème Brûlée"}); call("add_tags", {"note_ids": [_nt.id], "tags": ["crème::brûlée", "Weißbrot"]})
+call("store_media", {"filename": "crème.txt", "data_base64": "YWJj"})
+check("list_decks filter in NFD finds the deck", lambda: [d["name"] for d in call("list_decks", {"filter": _nfd("crème*")})] == ["Crème Brûlée"] or 1/0)
+check("list_tags filter in NFD finds the tag", lambda: call("list_tags", {"filter": _nfd("crème::*")}) == ["crème::brûlée"] or 1/0)
+check("list_media pattern in NFD finds the file", lambda: call("list_media", {"pattern": _nfd("crème*")})["files"] == ["crème.txt"] or 1/0)
+check("list_tags filter folds ß like list_decks (Anki files WEISSBROT under Weißbrot)", lambda: call("list_tags", {"filter": "WEISSBROT"}) == ["Weißbrot"] or 1/0)
+check("a filter without the accent still doesn't match", lambda: call("list_decks", {"filter": "Creme*"}) == [] or 1/0)
+
+print("== a limit of zero sent as text")
+check("review_history limit \"0\" is the default, as 0 is (it returned no entries)", lambda: len(call("review_history", {"card_ids": [e1c], "limit": "0"})) == len(call("review_history", {"card_ids": [e1c], "limit": 0})) > 0 or 1/0)
+
+print("== cards_edit sets stored attributes only")
+_ce = [mk(f"edit attr {i}").cards()[0].id for i in range(2)]; _cerow = lambda: col.db.all("select * from cards order by id")
+_ceb = _cerow()
+for _k in ("user_flag", "question", "note", "timer_started", "col", "_x"):
+    check(f"cards_edit set {_k} refused (it said edited and changed nothing)", lambda: call("cards_edit", {"card_ids": [_ce[0]], "set": {_k: 3}}), "attribute")
+check("cards_edit set id refused (it overwrote the other card)", lambda: call("cards_edit", {"card_ids": [_ce[0]], "set": {"id": _ce[1]}}), "not a card attribute that can be set")
+check("... and no card changed", lambda: _cerow() == _ceb or 1/0)
+check("cards_edit still sets every scheduling attribute", lambda: call("cards_edit", {"card_ids": [_ce[0]], "set": {"due": 4, "ivl": 3, "factor": 2100, "reps": 2, "lapses": 1, "left": 0, "queue": 2, "type": 2, "odue": 0, "odid": 0, "flags": 2, "custom_data": ""}})["edited"] == 1 and col.db.first("select due, ivl, factor, reps, lapses, queue, type, flags from cards where id=?", _ce[0]) == [4, 3, 2100, 2, 1, 2, 2, 2] or 1/0)
+
+print("== list_media lists files, not folders")
+os.makedirs(os.path.join(col.media.dir(), "a_subfolder"), exist_ok=True)
+check("list_media leaves out a subfolder of the media folder", lambda: "a_subfolder" not in (r := call("list_media", {"limit": -1}))["files"] and r["total"] == len(r["files"]) > 0 or 1/0)
+os.rmdir(os.path.join(col.media.dir(), "a_subfolder"))
+
+print("== sql_query: a WITH query ending in a comment")
+check("sql_query WITH ... -- comment works (raw 'incomplete input' error)", lambda: call("sql_query", {"sql": "with x as (select 1 a) select a from x -- the answer"})["rows"] == [[1]] or 1/0)
+check("... and a write behind a WITH is still refused", lambda: call("sql_query", {"sql": "with x as (select 1) delete from notes -- x"}), "syntax error")
+check("... also with a comment that tries to close the bracket", lambda: call("sql_query", {"sql": "with x as (select 1) select 1) -- x"}), "syntax error")
+
+print("== change_note_type field_map typed in decomposed Unicode")
+call("create_note_type", {"name": "Maß", "fields": ["Größe", "Länge"], "templates": [{"name": "c", "front": "{{Größe}}", "back": "x"}]})
+_mz = mk("12", "34", nt="Maß")
+check("field_map keys and values in NFD find their fields (was: 'has no field named Größe (has Größe)')", lambda: call("change_note_type", {"note_ids": [mk("56", "78").id], "new_note_type": "Maß", "field_map": {"Front": _nfd("Länge"), "Back": _nfd("GrößE")}, "confirm_full_sync": True})["converted"] == 1 and col.db.scalar("select count() from notes where flds = '78\x1f56'") == 1 or 1/0)
+check("... on the old note type's side too", lambda: call("change_note_type", {"note_ids": [_mz.id], "new_note_type": "Basic", "field_map": {_nfd("Größe"): "Back", _nfd("Länge"): "Front"}, "confirm_full_sync": True}) and col.get_note(_mz.id).fields == ["34", "12"] or 1/0)
+
+print("== cards_bury doesn't claim suspended cards")
+_bs = [mk(f"bury or suspend {i}").cards()[0].id for i in range(3)]; call("cards_suspend", {"card_ids": _bs[:2]})
+check("cards_bury counts only the card it buried and says 2 stay suspended (it said 3 buried)", lambda: call("cards_bury", {"card_ids": _bs}) == {"cards": 1, "buried": True, "left_suspended": 2} and [col.get_card(c).queue for c in _bs] == [-1, -1, -3] or 1/0)
+check("without suspended cards the reply is as before", lambda: call("cards_bury", {"card_ids": _bs[2:]}) == {"cards": 1, "buried": True} or 1/0)
+
+print("== unknown keys in note, update and template objects")
+_uk = mk("unknown keys", "back", tags=["kept"]); _un = n_count(); _q0 = col.models.by_name("Basic")["tmpls"][0]["qfmt"]
+check("add_notes with deckName/modelName is refused, not put in Default as Basic", lambda: "deckName, modelName" in call("add_notes", {"notes": [{"deckName": "Spanish", "modelName": "Cloze", "fields": {"Front": "hola"}}]})["results"][0]["error"] and n_count() == _un or 1/0)
+check("update_notes with a misspelled key refused (it said updated and changed nothing)", lambda: call("update_notes", {"updates": [{"note_id": _uk.id, "add_tags": ["x"]}, {"note_id": _uk.id, "Tags": ["y"]}]}), "Unknown key in an update: Tags")
+check("... and no other update in the list was applied", lambda: col.get_note(_uk.id).tags == ["kept"] or 1/0)
+check("update_note_type templates with qfmt/afmt refused (it said edited and changed nothing)", lambda: call("update_note_type", {"name": "Basic", "templates": [{"name": "Card 1", "qfmt": "NEW {{Front}}"}]}), "Unknown key in a template: qfmt")
+check("... the template is as it was", lambda: col.models.by_name("Basic")["tmpls"][0]["qfmt"] == _q0 or 1/0)
+check("create_note_type templates with an unknown key refused", lambda: call("create_note_type", {"name": "UK", "fields": ["F"], "templates": [{"name": "c", "front": "{{F}}", "back": "x", "css": "y"}]}), "Unknown key in a template: css")
+check("a note read with get_notes can still be sent back to update_notes and add_notes", lambda: call("update_notes", {"updates": call("get_notes", {"note_ids": [_uk.id]})})["updated"] == 1 and call("add_notes", {"notes": call("get_notes", {"note_ids": [_uk.id]}), "allow_duplicates": True})["added"] == 1 or 1/0)
+
+print("== gui_answer takes 1-4 only")
+_pressed = []; mw.state = "review"; mw.reviewer = types.SimpleNamespace(state="answer", _answerCard=_pressed.append)
+for _r in (0, 5, -1):
+    check(f"gui_answer rating {_r} refused, as answer_card refuses it (Anki would grade it Easy)", lambda: call("gui_answer", {"rating": _r}), "rating must be 1-4")
+check("... and nothing was pressed", lambda: _pressed == [] or 1/0)
+check("gui_answer 1-4 still press that button", lambda: [call("gui_answer", {"rating": r}) for r in (1, 2, 3, "4")] and _pressed == [1, 2, 3, 4] or 1/0)
+del mw.state, mw.reviewer
+
+print("== gui_add_cards says when the deck or note type isn't there")
+_opened = []; aqt.dialogs = types.SimpleNamespace(open=lambda *a: _opened.append(types.SimpleNamespace(notetype_chooser=types.SimpleNamespace(), deck_chooser=types.SimpleNamespace())) or _opened[-1])
+mk("for the study room", deck=col.decks.id("Source")); call("filtered_deck", {"name": "Study room", "search": "deck:Source"})
+check("gui_add_cards with an unknown deck refused (it said 'Add window opened.')", lambda: call("gui_add_cards", {"deck": "No such deck"}), "Deck not found")
+check("... with an unknown note type", lambda: call("gui_add_cards", {"note_type": "No such type"}), "Note type not found")
+check("... with a filtered deck, as add_notes refuses it", lambda: call("gui_add_cards", {"deck": "Study room"}), "filtered deck")
+check("... and no window was opened", lambda: _opened == [] or 1/0)
+check("gui_add_cards presets a real deck and note type", lambda: call("gui_add_cards", {"deck": "source", "note_type": "Cloze"}) and (_opened[-1].deck_chooser.selected_deck_id, _opened[-1].notetype_chooser.selected_notetype_id) == (col.decks.id_for_name("Source"), col.models.id_for_name("Cloze")) or 1/0)
+check("gui_add_cards with neither still opens", lambda: call("gui_add_cards", {}) == "Add window opened." and len(_opened) == 2 or 1/0)
+del aqt.dialogs
+
+print("== get_media never sends half a file")
+_gm = lambda n: server._call_tool({"name": "get_media", "arguments": {"filename": n}}, "test")
+for _n, _size in (("small.mp3", 590_000), ("large.mp3", 700_000)):
+    call("store_media", {"filename": _n, "data_base64": base64.b64encode(os.urandom(_size)).decode()})
+check("a file that fits the reply comes back whole", lambda: base64.b64decode(json.loads(_gm("small.mp3")["content"][0]["text"])["data_base64"]) == open(os.path.join(col.media.dir(), "small.mp3"), "rb").read() or 1/0)
+check("a bigger one is refused (its base64 was cut off in the middle)", lambda: _gm("large.mp3")["isError"] and "too big to send (700,000 bytes" in _gm("large.mp3")["content"][0]["text"] or 1/0)
+
+print("== update_notes with another note type")
+_wt = mk("wrong type", "back", tags=["kept"])
+check("update_notes with another note_type is refused (it said updated and left the type as it was)", lambda: call("update_notes", {"updates": [{"note_id": _wt.id, "add_tags": ["x"]}, {"note_id": _wt.id, "note_type": "Cloze"}]}), "change_note_type")
+check("... an unknown one too", lambda: call("update_notes", {"updates": [{"note_id": _wt.id, "note_type": "No such type"}]}), "Note type not found")
+check("... and nothing was applied", lambda: col.get_note(_wt.id).tags == ["kept"] or 1/0)
+check("the note's own type, by name, id or null, is still accepted", lambda: [call("update_notes", {"updates": [{"note_id": _wt.id, "note_type": t, "tags": ["ok"]}]}) for t in ("Basic", _wt.mid, None)] and col.get_note(_wt.id).tags == ["ok"] or 1/0)
+
+print("== a preset can't take another preset's name")
+for _d2, _p2 in (("Preset deck A", "Prä One"), ("Preset deck B", "Preset Two")):
+    call("create_deck", {"name": _d2}); call("set_deck_preset", {"decks": [_d2], "preset": _p2})
+_pn = lambda: sorted(c["name"] for c in col.decks.all_config()); _pn0 = _pn()
+for _n2 in ("Prä One", _nfd("Prä One")):
+    check("update_deck_options renaming a preset onto another's name is refused (it left two with one name)", lambda: call("update_deck_options", {"deck": "Preset deck B", "changes": {"name": _n2, "new": {"perDay": 3}}}), "already named")
+check("... and nothing was changed", lambda: _pn() == _pn0 and col.decks.config_dict_for_deck_id(col.decks.id("Preset deck B"))["new"]["perDay"] != 3 or 1/0)
+check("its own name sent back, and a free name, still work", lambda: call("update_deck_options", {"deck": "Preset deck B", "changes": {"name": "Preset Two", "new": {"perDay": 4}}}) and call("update_deck_options", {"deck": "Preset deck B", "changes": {"name": "Preset Three"}})["preset"] == "Preset Three" and "Preset Three" in _pn() or 1/0)
 
 print(f"\n{ok} passed, {fail} failed")
 col.close()

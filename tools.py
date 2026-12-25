@@ -247,15 +247,22 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
                 (f"From: {where}\n" if where else "") + ("Including:\n" + "\n".join(examples) if examples else "")
                 + ("\n…" if len(nids) > 3 else ""), True)
     if name == "delete_decks":
-        from anki.collection import SearchNode
         if not a.get("decks"):   # the tool refuses an empty list: don't ask the person to "delete 0 decks" first
             return None
-        names = [col.decks.name(_deck_id(col, d)) for d in a.get("decks") or []]
-        # SearchNode escapes the names: a raw "deck:Hall \"x\"" crashed, and "A_B" also counted deck AxB's cards.
-        cards = len(col.find_cards(col.build_search_string(*(SearchNode(deck=n) for n in names), joiner="OR"))) \
-            if names else 0
+        dids = list(dict.fromkeys(_deck_id(col, d) for d in a["decks"]))   # "Bio" and "bio" are one deck, as in the tool
+        names = [col.decks.name(d) for d in dids]
+        # By deck id, not a "deck:" search (whose _ and * are wildcards). Anki deletes the cards whose home is in these
+        # decks; the ones a filtered deck only borrowed go back to their home deck, so they aren't counted as deleted.
+        gone = {i for d in dids for i in col.decks.deck_and_child_ids(d)}
+        normal = {i for i in gone if not col.decks.is_filtered(i)}
+        ids = lambda s: ",".join(str(int(i)) for i in s) or "0"  # noqa: E731
+        home = "(case when odid then odid else did end)"
+        cards = col.db.scalar(f"select count() from cards where {home} in ({ids(normal)})")
+        back = col.db.scalar(f"select count() from cards where did in ({ids(gone - normal)}) and {home} not in ({ids(normal)})")
         return (f"delete {_plural(len(names), 'deck')} and the {_plural(cards, 'card')} in them",
-                "Decks (with their subdecks): " + ", ".join(names), True)
+                "Decks (with their subdecks): " + ", ".join(names)
+                + (f"\n{_plural(back, 'card')} in a filtered deck will go back to the home deck, not be deleted."
+                   if back else ""), True)
     if name == "delete_note_type":
         nt = _notetype(col, a["name"])
         n = col.models.use_count(nt)
@@ -270,10 +277,12 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
         new = _notetype(col, a["new_note_type"])
         # Mapped as the tool maps them: {"front": "Front"} keeps Front, {"Back": None} or "" empties Back.
         source = _field_sources(old, new, a.get("field_map"))
+        gone = _cards_dropped(col, nids, old, new)
         kept = {source.get(f["name"]) for f in new["flds"]}
         dropped = [f["name"] for f in old["flds"] if f["name"] not in kept]
         return (f"change {_plural(len(nids), 'note')} from \"{old['name']}\" to \"{new['name']}\"",
                 (f"These fields would be emptied: {', '.join(dropped)}\n" if dropped else "")
+                + (f"{_plural(gone, 'card')} would be deleted (\"{new['name']}\" has no card type for them)\n" if gone else "")
                 + "Your next AnkiWeb sync will need to upload your whole collection.", True)
     if name == "update_note_type":
         nt = _notetype(col, a["name"])
@@ -556,14 +565,18 @@ def _card_dict(col, card, render: bool = False) -> dict:
         d["original_deck"] = col.decks.name(card.odid)
     # A card due past the year 9999 (Anki accepts cards_set_due "100000000") has no date: leave it out rather than
     # fail every read that includes the card.
+    # A card borrowed by a filtered deck holds its place in that deck in `due` (about -100000) and its home due
+    # (day or, for learning cards, time) in `odue`; Anki's Browser and card info show the home one, so do the same
+    # instead of a date in 1753 (or 1969).
+    due = card.odue if card.odid and card.odue else card.due
     if card.queue in (2, 3):
-        days = card.due - col.sched.today
+        days = due - col.sched.today
         d["due_in_days"] = days
         with contextlib.suppress(OverflowError, ValueError, OSError):
             d["due_date"] = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
     elif card.queue == 1:
         with contextlib.suppress(OverflowError, ValueError, OSError):
-            d["due_date"] = datetime.datetime.fromtimestamp(card.due).isoformat(timespec="minutes")
+            d["due_date"] = datetime.datetime.fromtimestamp(due).isoformat(timespec="minutes")
     state = getattr(card, "memory_state", None)
     if state:
         d["stability"] = round(state.stability, 3)
@@ -602,6 +615,7 @@ def _require_templates_to_rename(m: dict, templates: list) -> None:
     """A template entry with new_name renames a template; it must not quietly add a blank one (as a repeated
     rename, whose old name is already gone, would)."""
     for t in templates:
+        _known_keys(t, ("name", "front", "back", "new_name"), "a template")
         if t.get("new_name") and _template(m, t.get("name")) is None:
             names = sorted(x["name"] for x in m["tmpls"])
             raise ToolError(f"No template named {t.get('name')} to rename (has {', '.join(names)}). "
@@ -675,6 +689,19 @@ def _field_text(name: str, value: Any) -> str:
     raise ToolError(f"Field '{name}' must be text (got {type(value).__name__}).")
 
 
+# What get_notes returns besides the editable parts: a note read and sent back is fine, these are just ignored.
+NOTE_ECHO = ("note_id", "card_ids", "modified")
+
+
+def _known_keys(spec: Any, known: tuple, what: str, echo: tuple = ()) -> None:
+    """Refuse a key these free-form objects don't have ("deckName", "Tags", "qfmt"): ignoring it put the note in the
+    wrong deck, or reported an edit that changed nothing."""
+    extra = [str(k) for k in spec if k not in known and k not in echo] if isinstance(spec, dict) else []
+    if extra:
+        raise ToolError(f"Unknown key{'s' * (len(extra) > 1)} in {what}: {', '.join(extra)} (it takes "
+                        f"{', '.join(known)}). Nothing was changed.")
+
+
 def _tag_list(tags: Any) -> list[str]:
     """Tags as a list. A string is read the way Anki writes tags (space-separated), not split into letters.
     Anki stores tags in NFC; a decomposed "café" would otherwise never match the stored tag."""
@@ -683,6 +710,13 @@ def _tag_list(tags: Any) -> list[str]:
         if isinstance(t, bool) or not isinstance(t, (str, int, float)):  # None would become a tag named "None"
             raise ToolError(f"A tag must be text (got {type(t).__name__}).")
     return [unicodedata.normalize("NFC", str(t)) for t in items]
+
+
+def _glob(names: list, pattern: Any, name: Callable = lambda n: n) -> list:
+    """The names matching a glob the way Anki compares names: ignoring case with full folding ("Straße"/"STRASSE" and
+    "ΟΔΟΣ"/"οδοσ" are one name) and in NFC, so a decomposed "Café" (as macOS writes file names) finds "Café"."""
+    key = lambda s: unicodedata.normalize("NFC", s).casefold()  # noqa: E731
+    return [n for n in names if fnmatch.fnmatch(key(name(n)), key(pattern))]
 
 
 def _merge(base: dict, changes: dict) -> None:
@@ -729,7 +763,7 @@ def sql_query(col, a):
         # "WITH x AS (...) DELETE ..." is valid SQLite, so the prefix check alone is not enough. Inside a FROM
         # subquery SQLite only accepts a query, so a write is a syntax error; and the statement now starts with
         # SELECT, which keeps Anki from clearing the undo history (it does for any other statement, even a pragma).
-        sql = f"select * from ({sql})"
+        sql = f"select * from ({sql}\n)"   # on its own line: a trailing "-- comment" would swallow the bracket
     # A single SELECT statement can't write. Any other statement would wipe the user's Edit > Undo.
     rows = col.db.all(sql, *(a.get("args") or []))
     limit = int(a.get("limit") if a.get("limit") is not None else 1000)
@@ -834,16 +868,21 @@ def get_cards(col, a):
 
 
 @tool("review_history", "Review log entries (revlog) for cards: time, rating (0 = manual reschedule), interval "
-      "in days (negative = seconds), ease/difficulty factor, seconds spent.",
+      "in days (negative = seconds), ease factor (SM-2) or difficulty 0-1 (FSRS, as Anki's card info shows "
+      "D:%), seconds spent.",
       {**CARDS, "limit": I("Max entries (default 500).")})
 def review_history(col, a):
     cids = _card_ids(col, a)
     kinds = {0: "learn", 1: "review", 2: "relearn", 3: "filtered", 4: "manual", 5: "rescheduled"}
     rows = col.db.all(
         f"select id, cid, ease, ivl, lastIvl, factor, time, type from revlog where cid in "
-        f"({','.join(str(int(c)) for c in cids) or '0'}) order by id desc limit ?", max(-1, min(int(a.get("limit") or 500), 10**9)))
+        f"({','.join(str(int(c)) for c in cids) or '0'}) order by id desc limit ?", max(-1, min(int(a.get("limit") or 0) or 500, 10**9)))   # "0" is the default too, not no entries
+    # With FSRS, Anki keeps the card's difficulty in the factor column as 100-1100 (SM-2 eases are 1300 or more); its
+    # card info shows that as "D:42%". Reporting 516 as "ease 0.516" read as an ease of 52%.
     return [{"time": datetime.datetime.fromtimestamp(r[0] / 1000).isoformat(timespec="seconds"), "card_id": r[1],
-             "rating": r[2], "interval": r[3], "last_interval": r[4], "ease": r[5] / 1000 if r[5] else None,
+             "rating": r[2], "interval": r[3], "last_interval": r[4],
+             **({"difficulty": round((r[5] - 100) / 1000, 3)} if 0 < r[5] <= 1100
+                else {"ease": r[5] / 1000 if r[5] else None}),
              "seconds": r[6] / 1000, "kind": kinds.get(r[7], r[7])} for r in rows]
 
 
@@ -888,6 +927,7 @@ def add_notes(col, a):
     results = []
     for spec in a["notes"]:
         try:
+            _known_keys(spec, ("deck", "note_type", "model", "fields", "tags"), "a note", NOTE_ECHO)
             m = _notetype(col, spec.get("note_type") or spec.get("model") or "Basic")
             note = col.new_note(m)
             if spec.get("fields") and not isinstance(spec["fields"], dict):
@@ -904,7 +944,9 @@ def add_notes(col, a):
                 raise ToolError("First field is empty")
             if problem == 2 and not a.get("allow_duplicates"):
                 raise ToolError("Duplicate of an existing note")
-            did = _deck_id(col, spec.get("deck") or "Default", create=True)
+            # No deck: Anki's default deck (id 1), whatever it's called ("Standard" in German, or renamed); the name
+            # "Default" would create a new deck beside it.
+            did = _deck_id(col, spec.get("deck") or 1, create=True)
             if col.decks.is_filtered(did):  # Anki would quietly put the note in the Default deck
                 raise ToolError(f"\"{col.decks.name(did)}\" is a filtered deck; notes can't be added to it. "
                                 "Pick a normal deck.")
@@ -924,10 +966,16 @@ def update_notes(col, a):
         raise ToolError("Pass at least one update.")
     notes: dict[int, Any] = {}
     for u in a["updates"]:
+        _known_keys(u, ("note_id", "fields", "tags", "add_tags", "remove_tags"), "an update", ("note_type", *NOTE_ECHO))
         # Two updates for one note edit the same copy; separate copies would undo each other's changes when saved.
         # Key by the real id, whatever its spelling (123, "123", " 123", 123.0).
         note = _note(col, u["note_id"])
         note = notes.get(note.id, note)
+        # The echo of get_notes names the note's own type; another one asks for a conversion this tool doesn't do.
+        nt = u.get("note_type")
+        if nt is not None and nt != note.note_type()["name"] and _notetype(col, nt)["id"] != note.mid:
+            raise ToolError(f"Note {note.id} uses the note type {note.note_type()['name']}; update_notes can't change it to "
+                            f"{nt} (change_note_type does). Nothing was changed.")
         if u.get("fields") and not isinstance(u["fields"], dict):
             raise ToolError("fields must be an object {field name: text} (got " + type(u["fields"]).__name__ + ").")
         for k, v in (u.get("fields") or {}).items():
@@ -935,7 +983,7 @@ def update_notes(col, a):
             if k not in note:
                 raise ToolError(f"Note {note.id} has no field '{k}' (has {list(note.keys())})")
             note[k] = _field_text(k, v)
-        if "tags" in u:
+        if u.get("tags") is not None:   # null is "not given", as for fields and add_tags; [] is what clears the tags
             note.tags = _tag_list(u["tags"])
         for t in _tag_list(u.get("add_tags")):
             note.add_tag(t)
@@ -982,7 +1030,8 @@ def find_replace(col, a):
 
 
 @tool("change_note_type", "Convert notes to another note type, mapping fields by name (unmapped fields are "
-      "dropped). Cards map by template position. " + FULL_SYNC,
+      "dropped). Cards go to the template with the same name, the others to the remaining templates in order; cards "
+      "left without a template are deleted (cards_deleted). " + FULL_SYNC,
       {"note_ids": IDS("Notes to convert (all must share one note type)."), "new_note_type": S("Target note type."),
        "field_map": O("{old field: new field}; default maps fields with the same name."), **CONFIRM},
       required=("note_ids", "new_note_type"), destructive=True)
@@ -997,13 +1046,28 @@ def change_note_type(col, a):
     old_names = [f["name"] for f in old["flds"]]
     source = _field_sources(old, new, a.get("field_map"))
     info = col.models.change_notetype_info(old_notetype_id=old["id"], new_notetype_id=new["id"])
+    gone = _cards_dropped(col, nids, old, new)
     req = info.input
     req.note_ids.extend(nids)
     del req.new_fields[:]
     req.new_fields.extend(
         old_names.index(source[f["name"]]) if source.get(f["name"]) in old_names else -1 for f in new["flds"])
     col.models.change_notetype_of_notes(req)
-    return {"converted": len(nids), "to": new["name"]}
+    return {"converted": len(nids), "to": new["name"], "cards_deleted": gone}
+
+
+def _cards_dropped(col, nids: list[int], old: dict, new: dict) -> int:
+    """How many cards of these notes Anki deletes when it converts them, because the new note type has fewer card
+    types: the person must be told before saying yes."""
+    if new.get("type") == 1:   # to cloze: Anki keeps every card
+        return 0
+    if old.get("type") == 1:   # from cloze: the cards of c1, c2, ... take the new templates in order
+        kept = range(len(new["tmpls"]))
+    else:
+        info = col.models.change_notetype_info(old_notetype_id=old["id"], new_notetype_id=new["id"])
+        kept = info.input.new_templates   # for each new template, the position of the old one it takes (-1: none)
+    return col.db.scalar(f"select count() from cards where nid in ({','.join(str(int(n)) for n in nids)}) "
+                         f"and ord not in ({','.join(str(int(o)) for o in kept)})")
 
 
 def _field_sources(old: dict, new: dict, field_map: Any) -> dict[str, str]:
@@ -1014,6 +1078,7 @@ def _field_sources(old: dict, new: dict, field_map: Any) -> dict[str, str]:
 
     def real(name: Any, names: list[str], nt: str) -> str:
         # Anki treats field names that differ only in case as the same; an unknown name would empty that field.
+        name = unicodedata.normalize("NFC", name) if isinstance(name, str) else name   # a decomposed "Größe" too
         hit = next((x for x in names if x == name), None) or \
             next((x for x in names if x.casefold() == str(name).casefold()), None)
         if hit is None:
@@ -1069,6 +1134,10 @@ def cards_bury(col, a):
         col.sched.unbury_cards([c for c in cids if col.get_card(c).queue in (-2, -3)])
     else:
         col.sched.bury_cards(cids, manual=True)
+        # Anki leaves suspended cards suspended (burying would release them tomorrow): don't report them as buried.
+        left = sum(1 for c in cids if col.get_card(c).queue == -1)
+        if left:
+            return {"cards": len(cids) - left, "buried": True, "left_suspended": left}
     return {"cards": len(cids), "buried": a.get("bury") is not False}
 
 
@@ -1131,6 +1200,11 @@ def cards_edit(col, a):
                 raise ToolError(f"Card has no attribute '{k}'")
             if FSRS_KEY.search(k):
                 raise ToolError(f"FSRS data is read-only ('{k}').")
+            # Anki's Card also has methods (user_flag, question) and helpers: setting those changed nothing yet was
+            # reported as edited, and a new id wrote this card's data over another card.
+            if k in ("id", "col", "timer_started") or k.startswith("_") or callable(getattr(type(card), k, None)):
+                raise ToolError(f"'{k}' is not a card attribute that can be set"
+                                + (" (use flags, or the cards_flag tool)" if "flag" in k else "") + ". Nothing was changed.")
             setattr(card, k, v)
     if hasattr(col, "update_cards"):
         col.update_cards(cards)
@@ -1231,8 +1305,7 @@ def study_stats(col, a):
 def list_decks(col, a):
     decks = col.decks.all_names_and_ids()
     if a.get("filter"):
-        # casefold, not lower: Anki treats "Straße"/"STRASSE" and "ΟΔΟΣ"/"οδοσ" as one deck name.
-        decks = [d for d in decks if fnmatch.fnmatch(d.name.casefold(), a["filter"].casefold())]
+        decks = _glob(decks, a["filter"], lambda d: d.name)
     counts: dict[int, Any] = {}
     if a.get("include_stats"):
         def walk(node: Any) -> None:
@@ -1347,6 +1420,12 @@ def update_deck_options(col, a):
     if twins:
         # Anki would keep "perday" or "New" as an extra, unused key and leave the real option as it was.
         raise ToolError(f"Option names are case-sensitive: {', '.join(twins)}. Nothing was changed.")
+    # Anki's Deck Options screen never gives two presets one name; here it left two that set_deck_preset can't tell apart.
+    nfc = lambda s: unicodedata.normalize("NFC", str(s))  # noqa: E731
+    if "name" in changes and nfc(changes["name"]) != nfc(conf["name"]) and any(
+            nfc(c["name"]) == nfc(changes["name"]) for c in col.decks.all_config() if c["id"] != conf["id"]):
+        raise ToolError(f"Another options preset is already named {changes['name']}. Pick another name, or use "
+                        "set_deck_preset to switch the deck to that preset. Nothing was changed.")
     _merge(conf, changes)
     message, stored = _preset_message(conf)
     # Anki quietly stores 0 or [] for a value of the wrong type (perDay "30", delays "1 10"): check what it kept.
@@ -1560,6 +1639,8 @@ def get_note_type(col, a):
       required=("name", "fields", "templates"), writes=True)
 def create_note_type(col, a):
     mm = col.models
+    for t in a["templates"]:
+        _known_keys(t, ("name", "front", "back"), "a template")
     # Anki would quietly save a second "A" (or "a", NFD "Größe", " A ") as "A+", and a second template as "C+".
     key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731
     for what, names in (("field", a["fields"]), ("template", [t.get("name") for t in a["templates"]])):
@@ -1715,7 +1796,7 @@ def delete_note_type(col, a):
 def list_tags(col, a):
     tags = col.tags.all()
     if a.get("filter"):
-        tags = [t for t in tags if fnmatch.fnmatch(t.lower(), a["filter"].lower())]
+        tags = _glob(tags, a["filter"])
     if a.get("with_counts"):
         # Escape the tag's own _ * \ and " so they are matched literally, not as search wildcards or syntax.
         esc = lambda t: re.sub(r'([\\"_*])', r"\\\1", t)  # noqa: E731
@@ -1765,10 +1846,11 @@ def clear_unused_tags(col, a):
 
 @tool("list_media", "List files in the media folder.", {"pattern": S("Glob, e.g. '*.mp3'."), "limit": I("Max names (default 500).")})
 def list_media(col, a):
-    names = sorted(os.listdir(col.media.dir()))
+    with os.scandir(col.media.dir()) as entries:   # files only: a subfolder isn't media (get_media/delete_media refuse it)
+        names = sorted(e.name for e in entries if e.is_file())
     if a.get("pattern"):
-        names = [n for n in names if fnmatch.fnmatch(n.lower(), a["pattern"].lower())]
-    limit = int(a.get("limit") or 500)   # a negative limit is all names; names[:-1] would hide the last file
+        names = _glob(names, a["pattern"])
+    limit = int(a.get("limit") or 0) or 500   # "0" is 0 (the default); a negative limit is all names; names[:-1] would hide the last file
     return {"total": len(names), "files": names[:limit] if limit > 0 else names, "folder": col.media.dir()}
 
 
@@ -1858,7 +1940,11 @@ def store_media(col, a):
     return {"filename": stored, "bytes": len(data)}
 
 
-@tool("get_media", "Read a media file. Images are returned as images; other files as base64.",
+# A reply longer than this is cut (server.MAX_TEXT, 800,000 characters): cut base64 is a broken file.
+MAX_BASE64_REPLY = 790_000
+
+
+@tool("get_media", "Read a media file. Images are returned as images; other files as base64 (up to about 590 KB).",
       {"filename": S("File name in the media folder.")}, required=("filename",))
 def get_media(col, a):
     # Anki stores media names in NFC (store_media turns a decomposed "é" into one character), so look them up that way.
@@ -1870,6 +1956,9 @@ def get_media(col, a):
     mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
     if mime.startswith("image/") and mime != "image/svg+xml":
         return Content([{"type": "image", "data": data, "mimeType": mime}])
+    if len(data) > MAX_BASE64_REPLY:
+        raise ToolError(f"{a['filename']} is too big to send ({os.path.getsize(path):,} bytes; files that aren't images "
+                        f"can be up to {MAX_BASE64_REPLY * 3 // 4:,}).")
     return {"filename": a["filename"], "mime": mime, "data_base64": data}
 
 
@@ -1909,9 +1998,13 @@ def check_media(col, a):
 GRAMMAR_TOOLS = {"grammar_check_cards", "grammar_fix_words"}
 TOMORROW = "prop:due=1 -is:suspended"
 WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
-# Spans that are never edited: HTML tags, entities, cloze markers/hints, media, LaTeX/MathJax, URLs.
+# Spans that are never edited: comments, styles/scripts, HTML tags, entities, image occlusion shapes, cloze
+# markers/hints, Anki's own [anki:...] tags, media, LaTeX/MathJax, URLs. A tag ends at the first ">" outside a quoted
+# attribute value (alt="a > b" doesn't end it), so the src after it stays protected too.
 PROTECTED = re.compile(
-    r"<[^>]*>|&[#\w]+;|\{\{c\d+::|::[^{}]*?\}\}|\}\}|\[sound:[^\]]*\]|\[\$\$?\].*?\[/\$\$?\]|"
+    r"<!--.*?-->|<(style|script|anki-mathjax)\b[^>]*>.*?</\1\s*>|"
+    r"<(?:[^>=]|=\s*\"[^\"]*\"|=\s*'[^']*'|=(?!\s*(?:\"[^\"]*\"|'[^']*')))*>|&[#\w]+;|"
+    r"\{\{c\d+(?:,\d+)*::image-occlusion:.*?\}\}|\[/?anki:[^\]]*\]|\{\{c\d+(?:,\d+)*::|::[^{}]*?\}\}|\}\}|\[sound:[^\]]*\]|\[\$\$?\].*?\[/\$\$?\]|"
     r"\[latex\].*?\[/latex\]|\\\(.*?\\\)|\\\[.*?\\\]|https?://\S+|www\.\S+", re.I | re.S)
 
 
@@ -1934,11 +2027,19 @@ def _osa(a: str, b: str) -> int:
     return d[-1][-1]
 
 
+def _joins_word(ch: str) -> bool:
+    """Characters inside a word that Python's \\w leaves out: vowel signs and accents (Hindi "ी", Arabic, Hebrew),
+    the zero-width joiners of Persian and Hindi, and the soft hyphen."""
+    return ch != "" and (unicodedata.category(ch)[0] == "M" or ch in "\u200c\u200d\u00ad")
+
+
 def _editable_matches(html: str, word: str) -> list[re.Match]:
     blocked = [m.span() for m in PROTECTED.finditer(html)]
     pattern = re.compile(rf"(?<![\w'’-]){re.escape(word)}(?![\w'’-])")
     return [m for m in pattern.finditer(html)
-            if not any(s < m.end() and m.start() < e for s, e in blocked)]
+            if not any(s < m.end() and m.start() < e for s, e in blocked)
+            # "कम" is only the front of "कमी": replacing it there would change another word.
+            and not _joins_word(html[m.end():m.end() + 1]) and not _joins_word(html[max(m.start() - 1, 0):m.start()])]
 
 
 def _plain(html: str) -> str:
@@ -1986,7 +2087,9 @@ def grammar_fix_words(col, a):
         nid, field = fix.get("note_id"), fix.get("field")
         with contextlib.suppress(TypeError, ValueError):
             nid = int(nid)  # ids can arrive as strings, as every other tool accepts
-        word, new = str(fix.get("word") or ""), str(fix.get("replacement") or "")
+        # Anki stores text and field names in NFC; a decomposed "é" would be "not letters", "Größe" "no such field".
+        word, new = (unicodedata.normalize("NFC", str(fix.get(k) or "")) for k in ("word", "replacement"))
+        field = unicodedata.normalize("NFC", field) if isinstance(field, str) else field
         medical = fix.get("medical") is True
         user_ok = fix.get("user_confirmed") is True
         item = {"note_id": nid, "field": field, "word": word, "replacement": new, "medical": medical}
@@ -2078,12 +2181,17 @@ def gui_edit_note(col, a):
       {"deck": S("Deck name or id."), "note_type": S("Note type name.")})
 def gui_add_cards(col, a):
     _require_gui()
+    # Looked up before the window opens: an unknown name used to open it on another deck or note type, without a word.
+    mid = _notetype(col, a["note_type"])["id"] if a.get("note_type") else None
+    did = _deck_id(col, a["deck"]) if a.get("deck") else None
+    if did and col.decks.is_filtered(did):   # Anki's Add window would switch to the Default deck
+        raise ToolError(f"\"{col.decks.name(did)}\" is a filtered deck; notes can't be added to it. Pick a normal deck.")
     addcards = aqt.dialogs.open("AddCards", mw)
     with contextlib.suppress(Exception):
-        if a.get("note_type"):
-            addcards.notetype_chooser.selected_notetype_id = _notetype(col, a["note_type"])["id"]
-        if a.get("deck"):
-            addcards.deck_chooser.selected_deck_id = _deck_id(col, a["deck"])
+        if mid:
+            addcards.notetype_chooser.selected_notetype_id = mid
+        if did:
+            addcards.deck_chooser.selected_deck_id = did
     return "Add window opened."
 
 
@@ -2120,7 +2228,10 @@ def gui_show_answer(col, a):
 def gui_answer(col, a):
     if mw.state != "review" or mw.reviewer.state != "answer":
         raise ToolError("Show the answer first.")
-    mw.reviewer._answerCard(int(a["rating"]))
+    rating = int(a["rating"])
+    if rating not in RATING:   # Anki's reviewer reads any other number (0, 5) as Easy
+        raise ToolError("rating must be 1-4")
+    mw.reviewer._answerCard(rating)
     return "Answered."
 
 
