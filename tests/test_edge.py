@@ -928,6 +928,20 @@ for _f in _kf:
     check(f"find_duplicates finds twins in a field named {_f}", lambda: call("find_duplicates", {"field": _f, "query": "note:Keyword*"}) == [{"value": "same", "note_ids": _kn}] or 1/0)
 check("... also with an OR query, and an unknown field finds nothing", lambda: call("find_duplicates", {"field": "tag", "query": f"nid:{_kn[0]} OR nid:{_kn[1]}"}) == [{"value": "same", "note_ids": _kn}] and call("find_duplicates", {"field": "No such"}) == [] or 1/0)
 
+print("== a deck option of the wrong type that Python calls equal")
+call("create_deck", {"name": "Typed options"}); call("set_deck_preset", {"decks": ["Typed options"], "preset": "Typed"})
+_to = lambda ch: call("update_deck_options", {"deck": "Typed options", "changes": ch})
+_tc = lambda: {k: v for k, v in col.decks.config_dict_for_deck_id(col.decks.id("Typed options")).items() if k != "mod"}
+_to({"new": {"perDay": 7, "delays": [3, 30, 300], "order": 0, "bury": False}, "rev": {"perDay": 77, "ease4": 1.5}, "lapse": {"delays": [25], "mult": 0.3, "leechFails": 4}})
+_tb = _tc()
+check("whole-number steps are still stored", lambda: (_tb["new"]["delays"], _tb["lapse"]["delays"], _tb["new"]["perDay"]) == ([3, 30, 300], [25], 7) or 1/0)
+for _ch, _why in (({"new": {"bury": 0}}, "it reset the steps, order and daily limit"), ({"rev": {"bury": 0}}, "it reset the review limit"),
+                  ({"new": {"perDay": False}}, "it stored 0 new cards a day"), ({"lapse": {"mult": False}}, "it reset the lapse section"),
+                  ({"new": {"initialFactor": 2500.0}}, "it reset the new section"), ({"new": {"ints": [True, 4, 0]}}, "a list item")):
+    check(f"update_deck_options {_ch} refused ({_why})", lambda: _to(_ch), "can't store")
+check("... and every option is as it was", lambda: _tc() == _tb or 1/0)
+check("true/false options and whole numbers for decimals still work", lambda: _to({"new": {"bury": True}, "lapse": {"mult": 0}, "rev": {"ease4": 2}}) and (_tc()["new"]["bury"], _tc()["new"]["perDay"], _tc()["lapse"]["mult"], _tc()["rev"]["ease4"]) == (True, 7, 0, 2) or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

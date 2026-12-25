@@ -1432,7 +1432,8 @@ def update_deck_options(col, a):
     lost = _not_stored(changes, stored)
     if lost:
         raise ToolError(f"Anki can't store {', '.join(lost)} as given (wrong type? numbers must be numbers, steps a "
-                        "list of numbers). Nothing was changed.")
+                        "list of numbers, on/off options true or false, counts whole numbers without a decimal point). "
+                        "Nothing was changed.")
     message.id = conf["id"]
     _save_preset(col, message, did)
     return {"preset": conf["name"], "updated": list(changes.keys())}
@@ -1492,9 +1493,20 @@ def _not_stored(changes: dict, stored: dict, prefix: str = "") -> list[str]:
     for k, v in changes.items():
         if isinstance(v, dict) and isinstance(stored.get(k), dict):
             lost += _not_stored(v, stored[k], f"{prefix}{k}.")
-        elif stored.get(k) != v:
+        elif not _same_value(v, stored.get(k)):
             lost.append(f"{prefix}{k}={v!r}")
     return lost
+
+
+def _same_value(given: Any, stored: Any) -> bool:
+    """Equal, and of the type Anki keeps. Python's 0 == False and 2500.0 == 2500 hid values Anki couldn't read: for one
+    of those it puts the whole section ("new", "rev", "lapse") back to its defaults (bury 0 also reset the steps and the
+    daily limit), or stores 0 (perDay false)."""
+    if isinstance(given, list) and isinstance(stored, list):
+        return len(given) == len(stored) and all(map(_same_value, given, stored))
+    if isinstance(given, bool) != isinstance(stored, bool) or (isinstance(given, float) and isinstance(stored, int)):
+        return False
+    return given == stored
 
 
 @tool("set_deck_preset", "Make decks use a named options preset (created by cloning the first deck's preset if missing). "
