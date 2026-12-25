@@ -1800,7 +1800,15 @@ def list_tags(col, a):
     if a.get("with_counts"):
         # Escape the tag's own _ * \ and " so they are matched literally, not as search wildcards or syntax.
         esc = lambda t: re.sub(r'([\\"_*])', r"\\\1", t)  # noqa: E731
-        return [{"tag": t, "notes": len(col.find_notes(f'"tag:{esc(t)}"'))} for t in tags]
+
+        def search(t: str) -> str:
+            # "tag:none" is Anki's word for untagged notes, and "tag:re:"/"tag:nc:" start a regex or accent-blind search:
+            # a tag really called "none" or "re:[" needs a regex that spells it out (with its children, as tag: does).
+            if t.lower() == "none" or t.lower().startswith(("re:", "nc:")):
+                exact = re.escape(t).replace('"', '\\"')
+                return f'"tag:re:^{exact}(::|$)"'
+            return f'"tag:{esc(t)}"'
+        return [{"tag": t, "notes": len(col.find_notes(search(t)))} for t in tags]
     return tags
 
 

@@ -911,6 +911,15 @@ for _n2 in ("Prä One", _nfd("Prä One")):
 check("... and nothing was changed", lambda: _pn() == _pn0 and col.decks.config_dict_for_deck_id(col.decks.id("Preset deck B"))["new"]["perDay"] != 3 or 1/0)
 check("its own name sent back, and a free name, still work", lambda: call("update_deck_options", {"deck": "Preset deck B", "changes": {"name": "Preset Two", "new": {"perDay": 4}}}) and call("update_deck_options", {"deck": "Preset deck B", "changes": {"name": "Preset Three"}})["preset"] == "Preset Three" and "Preset Three" in _pn() or 1/0)
 
+print("== tags named like Anki's tag: search words")
+_kw = {"none": 2, "none::kid": 1, "re:^z": 1, "re:[": 1, "nc:café": 1, 're:a"b': 1}   # "none" counts its child too
+for _t in _kw:
+    call("add_notes", {"notes": [{"fields": {"Front": f"kw {_t}", "Back": "b"}, "tags": [_t]}]})
+_untagged = col.find_notes("tag:none")
+_kwc = lambda: {d["tag"]: d["notes"] for d in call("list_tags", {"with_counts": True}) if d["tag"] in _kw}
+check("list_tags counts work with a tag named 're:[' (Anki's regex parser failed the whole list)", lambda: _kwc())
+check("a tag named 'none' is counted, not the untagged notes; 're:' and 'nc:' tags are counted literally", lambda: len(_untagged) > 2 and _kwc() == _kw or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
