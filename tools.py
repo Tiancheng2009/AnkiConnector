@@ -1196,7 +1196,8 @@ def cards_edit(col, a):
     cards = [col.get_card(c) for c in _card_ids(col, a)]
     for card in cards:
         for k, v in a["set"].items():
-            if not hasattr(card, k):
+            # vars(): hasattr is also true for old aliases (userFlag, a, isEmpty), and setting those changes nothing.
+            if k not in vars(card) and not hasattr(type(card), k):
                 raise ToolError(f"Card has no attribute '{k}'")
             if FSRS_KEY.search(k):
                 raise ToolError(f"FSRS data is read-only ('{k}').")

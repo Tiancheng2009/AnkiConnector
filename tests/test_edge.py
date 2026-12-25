@@ -832,7 +832,7 @@ check("review_history limit \"0\" is the default, as 0 is (it returned no entrie
 print("== cards_edit sets stored attributes only")
 _ce = [mk(f"edit attr {i}").cards()[0].id for i in range(2)]; _cerow = lambda: col.db.all("select * from cards order by id")
 _ceb = _cerow()
-for _k in ("user_flag", "question", "note", "timer_started", "col", "_x"):
+for _k in ("user_flag", "question", "note", "timer_started", "col", "_x", "userFlag", "isEmpty", "a", "Flags"):
     check(f"cards_edit set {_k} refused (it said edited and changed nothing)", lambda: call("cards_edit", {"card_ids": [_ce[0]], "set": {_k: 3}}), "attribute")
 check("cards_edit set id refused (it overwrote the other card)", lambda: call("cards_edit", {"card_ids": [_ce[0]], "set": {"id": _ce[1]}}), "not a card attribute that can be set")
 check("... and no card changed", lambda: _cerow() == _ceb or 1/0)
