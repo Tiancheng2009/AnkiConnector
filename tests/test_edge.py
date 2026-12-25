@@ -920,6 +920,14 @@ _kwc = lambda: {d["tag"]: d["notes"] for d in call("list_tags", {"with_counts": 
 check("list_tags counts work with a tag named 're:[' (Anki's regex parser failed the whole list)", lambda: _kwc())
 check("a tag named 'none' is counted, not the untagged notes; 're:' and 'nc:' tags are counted literally", lambda: len(_untagged) > 2 and _kwc() == _kw or 1/0)
 
+print("== find_duplicates on a field named like a search keyword")
+_kf = ["Word", "Tag", "Added", "Is", "Flag", "Note", "nid", "has-cd"]
+call("create_note_type", {"name": "Keyword fields", "fields": _kf, "templates": [{"name": "C", "front": "{{Word}}", "back": "x"}]})
+_kn = [call("add_notes", {"notes": [{"note_type": "Keyword fields", "fields": {f: "same" for f in _kf}}], "allow_duplicates": True})["results"][0]["note_id"] for _ in range(2)]
+for _f in _kf:
+    check(f"find_duplicates finds twins in a field named {_f}", lambda: call("find_duplicates", {"field": _f, "query": "note:Keyword*"}) == [{"value": "same", "note_ids": _kn}] or 1/0)
+check("... also with an OR query, and an unknown field finds nothing", lambda: call("find_duplicates", {"field": "tag", "query": f"nid:{_kn[0]} OR nid:{_kn[1]}"}) == [{"value": "same", "note_ids": _kn}] and call("find_duplicates", {"field": "No such"}) == [] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
