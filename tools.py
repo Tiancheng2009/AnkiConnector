@@ -1774,6 +1774,7 @@ def note_type_fields(col, a):
         mm.remove_field(m, field(n))
     for n in a.get("add") or []:
         mm.add_field(m, mm.new_field(free(n)))
+    places: dict[int, dict] = {}   # new position -> the field asked to go there
     for n, idx in (a.get("reposition") or {}).items():
         f = field(n)
         # int() would read 0.9 as 0 and True as 1, moving the field somewhere it wasn't asked to go, silently.
@@ -1786,7 +1787,17 @@ def note_type_fields(col, a):
         # Python's list.insert would read -1 as "before the last field" and 9 as "at the end", silently.
         if not 0 <= idx < len(m["flds"]):
             raise ToolError(f"reposition: {n} can go to 0-{len(m['flds']) - 1} (got {idx}). Nothing was changed.")
-        mm.reposition_field(m, f, idx)
+        if idx in places or any(f is x for x in places.values()):
+            raise ToolError(f"reposition: give each field its own position ({n} clashes with another entry). "
+                            "Nothing was changed.")
+        places[idx] = f
+    if places:
+        # Work out the whole new order first: moving the fields one after another, a later move pushed an earlier one
+        # off the position it was given ({"A": 1, "B": 2} could leave A at 0).
+        rest = iter([f for f in m["flds"] if not any(f is x for x in places.values())])
+        for i, f in enumerate([places[i] if i in places else next(rest) for i in range(len(m["flds"]))]):
+            if m["flds"][i] is not f:
+                mm.reposition_field(m, f, i)
     _check_notetype(m, mm.get(m["id"]))
     mm.update_dict(m)
     return _nt_summary(col, mm.get(m["id"]))

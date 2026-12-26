@@ -942,6 +942,21 @@ for _ch, _why in (({"new": {"bury": 0}}, "it reset the steps, order and daily li
 check("... and every option is as it was", lambda: _tc() == _tb or 1/0)
 check("true/false options and whole numbers for decimals still work", lambda: _to({"new": {"bury": True}, "lapse": {"mult": 0}, "rev": {"ease4": 2}}) and (_tc()["new"]["bury"], _tc()["new"]["perDay"], _tc()["lapse"]["mult"], _tc()["rev"]["ease4"]) == (True, 7, 0, 2) or 1/0)
 
+print("== note_type_fields: several fields moved in one call")
+import itertools as _it
+call("create_note_type", {"name": "Seating", "fields": ["A", "B", "C", "D"], "templates": [{"name": "C", "front": "{{A}}", "back": "x"}]})
+_sn = call("add_notes", {"notes": [{"note_type": "Seating", "fields": {f: "text " + f for f in "ABCD"}}]})["results"][0]["note_id"]
+_seat = lambda r: call("note_type_fields", {"name": "Seating", "reposition": r, "confirm_full_sync": True})["fields"]
+check("{A: 1, B: 2} puts A at 1 and B at 2 (A ended up at 0)", lambda: _seat({"A": 1, "B": 2}) == ["C", "A", "B", "D"] or 1/0)
+check("every pair of fields ends up at the two positions asked for, the others keep their order", lambda: all(
+    (lambda was, got: got[i] == x and got[j] == y and [f for f in got if f not in (x, y)] == [f for f in was if f not in (x, y)])(call("get_note_type", {"name": "Seating"})["fields"], _seat({x: i, y: j}))
+    for x, y in _it.permutations("ABCD", 2) for i, j in ((0, 3), (3, 0), (1, 2), (2, 1))) or 1/0)
+check("every full order comes out as asked", lambda: all(_seat({f: i for i, f in reversed(list(enumerate(p)))}) == list(p) for p in _it.permutations("ABCD")) or 1/0)
+check("each field keeps its own text", lambda: call("get_notes", {"note_ids": [_sn]})[0]["fields"] == {f: "text " + f for f in "ABCD"} or 1/0)
+_was = call("get_note_type", {"name": "Seating"})["fields"]
+check("two fields sent to one position refused (the last one won, silently)", lambda: _seat({"A": 2, "B": 2}), "its own position")
+check("... and nothing moved", lambda: call("get_note_type", {"name": "Seating"})["fields"] == _was or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
