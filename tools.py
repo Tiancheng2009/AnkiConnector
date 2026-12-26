@@ -2141,7 +2141,8 @@ def grammar_fix_words(col, a):
         # Anki stores text and field names in NFC; a decomposed "é" would be "not letters", "Größe" "no such field".
         word, new = (unicodedata.normalize("NFC", str(fix.get(k) or "")) for k in ("word", "replacement"))
         field = unicodedata.normalize("NFC", field) if isinstance(field, str) else field
-        medical = fix.get("medical") is True
+        # Anything but a clear no is a yes: "true" or 1 used to switch the medical checks off without a word.
+        medical = str(fix.get("medical") or "").strip().lower() not in ("", "false", "no", "0")
         user_ok = fix.get("user_confirmed") is True
         item = {"note_id": nid, "field": field, "word": word, "replacement": new, "medical": medical}
 
@@ -2150,6 +2151,12 @@ def grammar_fix_words(col, a):
 
         if not isinstance(nid, int) or nid not in allowed:   # a list or dict id is just "not found", not a TypeError
             no("note has no card due tomorrow"); continue
+        # A misspelled key ("Medical", "is_medical") would drop a safeguard; what an earlier reply added is ignored.
+        unknown = [str(k) for k in fix if k not in ("note_id", "field", "word", "replacement", "medical", "user_confirmed",
+                                                    "reason", "occurrences", "note_type")]
+        if unknown:
+            no(f"unknown key {', '.join(unknown)} (a fix takes note_id, field, word, replacement, medical, "
+               "user_confirmed)"); continue
         note = notes.get(nid) or col.get_note(nid)
         if not isinstance(field, str) or field not in note:
             no("no such field"); continue

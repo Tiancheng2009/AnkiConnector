@@ -113,6 +113,18 @@ check("grammar_fix_words can't break a shape ('rect' became 'react'), and still 
 r = G([fx(t9.id, "Back", "wrod", "word"), fx(t9.id, "Back", "lang", "land")]); t9.load()
 check("only text outside comments, styles, quoted attributes and [anki:] tags is fixed (src became word.png)", lambda: t9["Back"] == '<!-- a > wrod --><style>.wrod{color:red}</style><img alt="a > wrod" src="wrod.png">[anki:tts lang=en_US]word word[/anki:tts] x="word" <b>word</b>' or 1/0)
 check("an unfinished tag with many quotes doesn't hang the check", lambda: (lambda s: tools._plain("<" + 'a="b" ' * 3000) and __import__("time").time() - s < 5)(__import__("time").time()) or 1/0)
+print("== the medical mark in another shape still counts")
+for _k, _v in (("medical", "true"), ("medical", 1), ("medical", "True"), ("medical", "yes")):
+    t10 = add("pain over the ileum here", "", 1)
+    r = G([{**fx(t10.id, "Front", "ileum", "ilium"), _k: _v}]); t10.load()
+    check(f"{_k}={_v!r} keeps the medical checks on (the unconfirmed fix was applied)", lambda: (r["applied"] == [] and "medical spelling can't be confirmed" in r["refused"][0]["reason"] and "ileum" in t10["Front"]) or 1/0)
+    col.remove_notes([t10.id])
+t10 = add("a plian word and anothr", "", 1)
+for _k in ("Medical", "is_medical"):
+    check(f"a fix with the unknown key {_k} is refused, naming it", lambda: "unknown key " + _k in G([{"note_id": t10.id, "field": "Front", "word": "plian", "replacement": "plain", _k: True}])["refused"][0]["reason"] or 1/0)
+check("medical false, 'false' or null is an ordinary fix, and a refused entry can be sent back", lambda: [len(G([f])["applied"]) for f in (
+    {**fx(t10.id, "Front", "plian", "plain"), "medical": "false"}, {**fx(t10.id, "Front", "anothr", "another"), "medical": None, "reason": "x"})] == [1, 1] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
