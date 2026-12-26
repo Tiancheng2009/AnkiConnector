@@ -270,6 +270,23 @@ check("... and a Yes changes it", col.models.by_name("Sorted")["sortf"] == 0)
 _sort(1, False)
 check("an index is shown as the field's name (it said sort by \"1\")", 'sort by "G"' in asked[-1]["details"])
 
+print("== update_note_type: card types that trade names in one call")
+answers.clear()
+def _trade(templates, **kw):
+    _nt("Trade", [("One", "F"), ("Two", "G")]); m = col.models.by_name("Trade")
+    x = col.new_note(m); x["F"] = "f"; x["G"] = "g"; col.add_note(x, 1); y = col.new_note(m); y["F"] = "only one"; col.add_note(y, 1)
+    answers.append(True); r = call_as("Claude", "update_note_type", {"name": "Trade", "templates": templates, "confirm_full_sync": True, **kw}); answers.clear()
+    out = [(t["name"], t["qfmt"]) for t in col.models.by_name("Trade")["tmpls"]]; left = col.db.scalar("select count() from cards where nid in (?, ?)", x.id, y.id)
+    col.models.remove(m["id"]); return out, left, asked[-1]["details"]
+_swap = [{"name": "One", "new_name": "Two"}, {"name": "Two", "new_name": "One"}]
+check("One and Two swap names (nothing changed, though it reported success)", _trade(_swap)[0] == [("Two", "F {{F}}"), ("One", "G {{G}}")])
+check("... whichever entry comes first", _trade(_swap[::-1])[0] == [("Two", "F {{F}}"), ("One", "G {{G}}")])
+check("a chain One -> Two -> Three renames both", _trade([_swap[0], {"name": "Two", "new_name": "Three"}])[0] == [("Two", "F {{F}}"), ("Three", "G {{G}}")])
+check("a second entry's new front goes to the card type that had the name", _trade([_swap[0], {**_swap[1], "front": "new {{G}}"}])[0] == [("Two", "F {{F}}"), ("One", "new {{G}}")])
+_o, _l, _d = _trade(_swap[:1], remove_templates=["Two"])
+check("One takes the name of the removed Two: Two's 1 card goes, not One's 2, and the prompt says so", (_o, _l) == ([("Two", "F {{F}}")], 2) and "deleting 1 card" in _d)
+check("an entry for a card type by its new name still edits it", _trade([{"name": "One", "new_name": "New"}, {"name": "New", "front": "z {{F}}"}])[0][0] == ("New", "z {{F}}"))
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

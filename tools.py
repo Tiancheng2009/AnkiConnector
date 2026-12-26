@@ -292,7 +292,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
             changes.append(f"rename it to \"{a['new_name']}\"")
         if a.get("css") is not None:
             changes.append("replace its styling")
-        after, adding = _templates_after(nt, a.get("templates") or [])
+        after, adding, renamed = _templates_after(nt, a.get("templates") or [])
         for i, t in enumerate(a.get("templates") or []):
             tname = t.get("name", "")
             changes.append(("add" if i in adding else "edit") + f" the card type \"{tname}\"")
@@ -300,7 +300,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
         if removed:
             # Counted by note type id and template position: a "note:T_1 card:C_1" search also matched TX1's CX1.
             # Removing comes after the renames, as in the tool: with "Card 1" renamed to "A", removing "A" deletes its cards.
-            ords = {t["ord"] for t in (_template(after, r) for r in removed) if t and "ord" in t}
+            ords = {t["ord"] for t in (_entry_template(after, r, renamed) for r in removed) if t and "ord" in t}
             cards = col.db.scalar(f"select count() from cards c join notes n on c.nid = n.id where n.mid = ? and c.ord in "
                                   f"({','.join(str(int(o)) for o in ords) or '-1'})", nt["id"])
             changes.append(f"remove the card type(s) {', '.join(removed)}, deleting {_plural(cards, 'card')}")
@@ -625,21 +625,29 @@ def _adding_entries(m: dict, templates: list) -> set[int]:
     return _templates_after(m, templates)[1]
 
 
-def _templates_after(m: dict, templates: list) -> tuple[dict, set[int]]:
-    """The note type with the entries' names applied (existing templates keep their "ord", added ones have none), and the
-    positions of the template entries that add a template, read in order as update_note_type applies them: an
+def _entry_template(m: dict, name: Any, renamed: list[dict]) -> dict | None:
+    """The template an entry (or remove_templates) of update_note_type means: one that has the name and wasn't renamed in
+    this call, before one that just got the name. With "Card 1" renamed to "Card 2" and "Card 2" to "Card 1", the
+    second entry took the first card type again and undid its rename."""
+    return _template({"tmpls": [t for t in m["tmpls"] if not any(t is r for r in renamed)]}, name) or _template(m, name)
+
+
+def _templates_after(m: dict, templates: list) -> tuple[dict, set[int], list[dict]]:
+    """The note type with the entries' names applied (existing templates keep their "ord", added ones have none), the
+    positions of the template entries that add a template, and the renamed templates, read in order as update_note_type applies them: an
     entry naming a template an earlier entry renamed ("Card 1" -> "A", then "A") edits it and adds nothing, while
     one naming the old name ("Card 1" again) adds a new template."""
     sim = copy.deepcopy(m)
-    adding = set()
+    adding, renamed = set(), []
     for i, t in enumerate(templates):
-        tmpl = _template(sim, t.get("name", ""))
+        tmpl = _entry_template(sim, t.get("name", ""), renamed)
         if tmpl is None:
             adding.add(i)
             sim["tmpls"].append({"name": t.get("name", "")})
         elif t.get("new_name"):
             tmpl["name"] = t["new_name"]
-    return sim, adding
+            renamed.append(tmpl)
+    return sim, adding, renamed
 
 
 def _sort_field_name(names: list[str], sort_field: Any) -> Any:
@@ -1719,8 +1727,9 @@ def update_note_type(col, a):
         m["name"] = a["new_name"]
     if a.get("css") is not None:
         m["css"] = _css_text(a["css"])
+    renamed: list[dict] = []
     for t in a.get("templates") or []:
-        tmpl = _template(m, t["name"])
+        tmpl = _entry_template(m, t["name"], renamed)
         if tmpl is None:
             # Also reached when an earlier entry renamed this template away: it still adds one.
             _require_full_sync_ok(a, "adding or removing card templates")
@@ -1734,8 +1743,9 @@ def update_note_type(col, a):
             tmpl["afmt"] = t["back"]
         if t.get("new_name"):
             tmpl["name"] = t["new_name"]
+            renamed.append(tmpl)
     for name in a.get("remove_templates") or []:
-        tmpl = _template(m, name)
+        tmpl = _entry_template(m, name, renamed)
         if tmpl is None:
             raise ToolError(f"No template named {name}")
         if len(m["tmpls"]) == 1:   # Anki's own check is a bare Exception("must have 1 template")
