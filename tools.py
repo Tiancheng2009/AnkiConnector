@@ -693,10 +693,16 @@ def _template(m: dict, name: Any) -> dict | None:
     return exact or next((t for t in m["tmpls"] if key(t["name"]) == key(name)), None)
 
 
+# Anki drops these from a field when it saves the note: every ASCII control character but tab and line feed.
+DROPPED_CHARS = dict.fromkeys(i for i in (*range(32), 127) if i not in (9, 10))
+
+
 def _field_text(name: str, value: Any) -> str:
     """Anki wants text in a field: numbers are written out, anything else is refused clearly (not as a TypeError)."""
     if isinstance(value, str):
-        return value
+        # Dropped here already: Anki looks for duplicates and an empty first field before it drops them, so text with
+        # Windows line ends (\r\n) was never a duplicate of itself, however often it was added.
+        return value.translate(DROPPED_CHARS)
     if isinstance(value, (int, float)) and not isinstance(value, bool):   # true would be written as "True"
         return str(value)
     raise ToolError(f"Field '{name}' must be text (got {type(value).__name__}).")

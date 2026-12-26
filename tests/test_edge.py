@@ -965,6 +965,16 @@ check("find_replace finds the field (it changed nothing and said 0)", lambda: ca
 check("... and changes only that field", lambda: call("get_notes", {"note_ids": [_mn]})[0]["fields"] == {"Wort": "big", "Größe": "small"} or 1/0)
 check("update_note_type sort_field finds it too (it said 'No field named Größe (has Wort, Größe)')", lambda: call("update_note_type", {"name": "Maße", "sort_field": _nfd("Größe"), "confirm_full_sync": True}) and col.models.by_name("Maße")["sortf"] == 1 or 1/0)
 
+print("== first fields with characters Anki drops on saving")
+_ctl = lambda v: call("add_notes", {"notes": [{"fields": {"Front": v}}]})["results"][0]
+check("a first field with Windows line ends is added", lambda: _ctl("ctl one\r\nctl two")["note_id"])
+check("... and the same text again is a duplicate (it was added every time)", lambda: "Duplicate" in _ctl("ctl one\r\nctl two")["error"] or 1/0)
+check("... also with plain line ends or a stray control character from a PDF", lambda: all("Duplicate" in _ctl(v)["error"] for v in ("ctl one\nctl two", "ctl one\nctl\x0c two", "ctl\x1f one\nctl two")) or 1/0)
+check("a first field of only such characters is empty (it added a blank note)", lambda: all("empty" in _ctl(v)["error"] for v in ("\x00", "\r", "\x1f\x7f")) or 1/0)
+_cn = _ctl("ctl\ttab\u200b zero-width")["note_id"]
+check("tabs and other characters are kept", lambda: call("get_notes", {"note_ids": [_cn]})[0]["fields"]["Front"] == "ctl\ttab\u200b zero-width" or 1/0)
+check("DROPPED_CHARS is exactly what Anki drops", lambda: (lambda n: [setattr(n, "fields", ["x" + "".join(map(chr, range(256))), ""]), col.update_note(n), n.load()] and n["Front"] == ("x" + "".join(map(chr, range(256)))).translate(tools.DROPPED_CHARS))(col.get_note(_cn)) or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
