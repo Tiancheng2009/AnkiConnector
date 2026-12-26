@@ -292,14 +292,15 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
             changes.append(f"rename it to \"{a['new_name']}\"")
         if a.get("css") is not None:
             changes.append("replace its styling")
-        adding = _adding_entries(nt, a.get("templates") or [])
+        after, adding = _templates_after(nt, a.get("templates") or [])
         for i, t in enumerate(a.get("templates") or []):
             tname = t.get("name", "")
             changes.append(("add" if i in adding else "edit") + f" the card type \"{tname}\"")
         removed = a.get("remove_templates") or []
         if removed:
             # Counted by note type id and template position: a "note:T_1 card:C_1" search also matched TX1's CX1.
-            ords = {t["ord"] for t in (_template(nt, r) for r in removed) if t}
+            # Removing comes after the renames, as in the tool: with "Card 1" renamed to "A", removing "A" deletes its cards.
+            ords = {t["ord"] for t in (_template(after, r) for r in removed) if t and "ord" in t}
             cards = col.db.scalar(f"select count() from cards c join notes n on c.nid = n.id where n.mid = ? and c.ord in "
                                   f"({','.join(str(int(o)) for o in ords) or '-1'})", nt["id"])
             changes.append(f"remove the card type(s) {', '.join(removed)}, deleting {_plural(cards, 'card')}")
@@ -623,7 +624,12 @@ def _require_templates_to_rename(m: dict, templates: list) -> None:
 
 
 def _adding_entries(m: dict, templates: list) -> set[int]:
-    """Positions of the template entries that add a template, read in order as update_note_type applies them: an
+    return _templates_after(m, templates)[1]
+
+
+def _templates_after(m: dict, templates: list) -> tuple[dict, set[int]]:
+    """The note type with the entries' names applied (existing templates keep their "ord", added ones have none), and the
+    positions of the template entries that add a template, read in order as update_note_type applies them: an
     entry naming a template an earlier entry renamed ("Card 1" -> "A", then "A") edits it and adds nothing, while
     one naming the old name ("Card 1" again) adds a new template."""
     sim = copy.deepcopy(m)
@@ -635,7 +641,7 @@ def _adding_entries(m: dict, templates: list) -> set[int]:
             sim["tmpls"].append({"name": t.get("name", "")})
         elif t.get("new_name"):
             tmpl["name"] = t["new_name"]
-    return adding
+    return sim, adding
 
 
 def _check_notetype(m: dict, before: dict | None = None) -> None:

@@ -242,6 +242,22 @@ call_as("Claude", "delete_decks", {"decks": ["Twice", "twice", str(_td)]})
 check("delete_decks [Twice, twice, its id] asks about 1 deck, named once (it said 3 decks)",
       asked[-1]["title"] == "delete 1 deck and the 1 card in them" and asked[-1]["details"].count("Twice") == 1)
 
+print("== update_note_type: a card type renamed and removed in one call")
+answers.clear()
+_nt("Renamed away", [("One", "F"), ("Two", "G")])
+for _i in range(3):
+    _x = col.new_note(col.models.by_name("Renamed away")); _x["F"] = f"f{_i}"; _x["G"] = "g" if _i == 0 else ""; col.add_note(_x, 1)
+_x = col.models.by_name("Renamed away")["id"]
+for _tpl, _rm, _n, _why in (([{"name": "One", "new_name": "New"}], "New", 3, "by its new name (it said 0 cards)"),
+                            ([{"name": "One", "new_name": "Old one"}, {"name": "Two", "new_name": "One"}], "One", 1, "whose name another card type had (it said that one's 3 cards)"),
+                            ([{"name": "Extra", "front": "x {{F}}", "back": "b"}], "Extra", 0, "added in the same call (no cards yet)"),
+                            ([], "Two", 1, "that isn't renamed")):
+    _count = lambda: col.db.scalar("select count() from cards c join notes n on n.id = c.nid where n.mid = ?", _x)
+    _b = _count(); answers.append(True)
+    call_as("Claude", "update_note_type", {"name": "Renamed away", "templates": _tpl, "remove_templates": [_rm], "confirm_full_sync": True})
+    check(f"the prompt counts the cards deleted with a card type {_why}", _b - _count() == _n and f"deleting {_n} card" in asked[-1]["details"])
+    if _b != _count(): col.undo()
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
