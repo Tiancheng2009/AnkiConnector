@@ -1,6 +1,6 @@
 {
-    "version": 2,
-    "updated": "2026-11-12",
+    "version": 3,
+    "updated": "2026-12-26",
     "sites": {
         "chatgpt": {
             "name": "ChatGPT",
@@ -45,6 +45,7 @@
             "name": "Gemini",
             "url": "https://gemini.google.com/app",
             "input": [
+                "div[data-test-id=\"prompt-input\"]",
                 "rich-textarea div.ql-editor[contenteditable=\"true\"]",
                 "div.ql-editor[contenteditable=\"true\"]",
                 "[contenteditable=\"true\"][aria-label*=\"prompt\" i]"
