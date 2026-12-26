@@ -304,15 +304,13 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
             cards = col.db.scalar(f"select count() from cards c join notes n on c.nid = n.id where n.mid = ? and c.ord in "
                                   f"({','.join(str(int(o)) for o in ords) or '-1'})", nt["id"])
             changes.append(f"remove the card type(s) {', '.join(removed)}, deleting {_plural(cards, 'card')}")
-        if a.get("sort_field"):
-            changes.append(f"sort by \"{a['sort_field']}\"")
+        names = [f["name"] for f in nt["flds"]]
+        sf = _sort_field_name(names, a.get("sort_field"))
+        if sf in names:   # any other name is refused by the tool; index 0 (the first field) is a change to ask about too
+            changes.append(f"sort by \"{sf}\"")
         if not changes:
             return None
         structural = removed or adding
-        names = [f["name"] for f in nt["flds"]]
-        sf = a.get("sort_field")
-        if isinstance(sf, int) and not isinstance(sf, bool) and 0 <= sf < len(names):
-            sf = names[sf]
         new_sort = sf in names and names.index(sf) != nt["sortf"]
         # As for the other full-sync tools (_confirm): don't ask the person about a change the tool then refuses.
         if structural or new_sort:
@@ -642,6 +640,14 @@ def _templates_after(m: dict, templates: list) -> tuple[dict, set[int]]:
         elif t.get("new_name"):
             tmpl["name"] = t["new_name"]
     return sim, adding
+
+
+def _sort_field_name(names: list[str], sort_field: Any) -> Any:
+    """update_note_type's sort_field as a field name. get_note_type reports it as the field's index; accept that back (0
+    is the first field, not "unset")."""
+    if isinstance(sort_field, int) and not isinstance(sort_field, bool) and 0 <= sort_field < len(names):
+        return names[sort_field]
+    return sort_field
 
 
 def _check_notetype(m: dict, before: dict | None = None) -> None:
@@ -1737,9 +1743,7 @@ def update_note_type(col, a):
     sort_field = a.get("sort_field")
     if sort_field is not None and sort_field != "":
         names = [f["name"] for f in m["flds"]]
-        # get_note_type reports sort_field as the field's index; accept that back (0 is the first field, not "unset").
-        if isinstance(sort_field, int) and not isinstance(sort_field, bool) and 0 <= sort_field < len(names):
-            sort_field = names[sort_field]
+        sort_field = _sort_field_name(names, sort_field)
         if sort_field not in names:
             raise ToolError(f"No field named {sort_field} (has {', '.join(names)}). Nothing was changed.")
         if names.index(sort_field) != m["sortf"]:   # Anki marks a new sort field as a schema change

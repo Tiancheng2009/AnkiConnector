@@ -258,6 +258,18 @@ for _tpl, _rm, _n, _why in (([{"name": "One", "new_name": "New"}], "New", 3, "by
     check(f"the prompt counts the cards deleted with a card type {_why}", _b - _count() == _n and f"deleting {_n} card" in asked[-1]["details"])
     if _b != _count(): col.undo()
 
+print("== update_note_type: the sort field given as its index")
+answers.clear(); _nt("Sorted", [("A", "F")])
+_sort = lambda v, yes: (answers.append(yes), call_as("Claude", "update_note_type", {"name": "Sorted", "sort_field": v, "confirm_full_sync": True}), answers.clear())[1]
+_sort("G", True); _n = len(asked)
+_sort(0, False)
+check("sort_field 0 (the first field) asks first (it was changed without asking)", len(asked) == _n + 1 and 'sort by "F"' in asked[-1]["details"])
+check("... and a No leaves the sort field alone", col.models.by_name("Sorted")["sortf"] == 1)
+_sort(0, True)
+check("... and a Yes changes it", col.models.by_name("Sorted")["sortf"] == 0)
+_sort(1, False)
+check("an index is shown as the field's name (it said sort by \"1\")", 'sort by "G"' in asked[-1]["details"])
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
