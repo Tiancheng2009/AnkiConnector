@@ -647,7 +647,8 @@ def _sort_field_name(names: list[str], sort_field: Any) -> Any:
     is the first field, not "unset")."""
     if isinstance(sort_field, int) and not isinstance(sort_field, bool) and 0 <= sort_field < len(names):
         return names[sort_field]
-    return sort_field
+    # Anki stores field names in NFC; a decomposed "Größe" was "No field named Größe (has Größe)".
+    return unicodedata.normalize("NFC", sort_field) if isinstance(sort_field, str) else sort_field
 
 
 def _check_notetype(m: dict, before: dict | None = None) -> None:
@@ -1035,8 +1036,10 @@ def find_replace(col, a):
         except Exception as e:
             raise ToolError("Invalid regular expression: " + re.sub(r"<[^>]+>|\s+", " ", str(e)).strip()
                             + " Nothing was changed.")
+    # Anki stores field names in NFC: a decomposed "Größe" matched no field, so nothing changed and nothing said why.
+    field = unicodedata.normalize("NFC", a["field"]) if isinstance(a.get("field"), str) else a.get("field")
     out = col.find_and_replace(note_ids=nids, search=a["search"], replacement=a["replacement"],
-                               regex=bool(a.get("regex")), field_name=a.get("field") or None,
+                               regex=bool(a.get("regex")), field_name=field or None,
                                match_case=bool(a.get("match_case")))
     return {"notes_changed": getattr(out, "count", out)}
 

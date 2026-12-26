@@ -957,6 +957,14 @@ _was = call("get_note_type", {"name": "Seating"})["fields"]
 check("two fields sent to one position refused (the last one won, silently)", lambda: _seat({"A": 2, "B": 2}), "its own position")
 check("... and nothing moved", lambda: call("get_note_type", {"name": "Seating"})["fields"] == _was or 1/0)
 
+print("== a field name typed in decomposed Unicode (as copied from a Mac)")
+_nfd = lambda s: __import__("unicodedata").normalize("NFD", s)
+call("create_note_type", {"name": "Maße", "fields": ["Wort", "Größe"], "templates": [{"name": "C", "front": "{{Wort}}", "back": "x"}]})
+_mn = call("add_notes", {"notes": [{"note_type": "Maße", "fields": {"Wort": "big", "Größe": "big"}}]})["results"][0]["note_id"]
+check("find_replace finds the field (it changed nothing and said 0)", lambda: call("find_replace", {"note_ids": [_mn], "search": "big", "replacement": "small", "field": _nfd("Größe")}) == {"notes_changed": 1} or 1/0)
+check("... and changes only that field", lambda: call("get_notes", {"note_ids": [_mn]})[0]["fields"] == {"Wort": "big", "Größe": "small"} or 1/0)
+check("update_note_type sort_field finds it too (it said 'No field named Größe (has Wort, Größe)')", lambda: call("update_note_type", {"name": "Maße", "sort_field": _nfd("Größe"), "confirm_full_sync": True}) and col.models.by_name("Maße")["sortf"] == 1 or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
