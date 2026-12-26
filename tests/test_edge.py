@@ -975,6 +975,12 @@ _cn = _ctl("ctl\ttab\u200b zero-width")["note_id"]
 check("tabs and other characters are kept", lambda: call("get_notes", {"note_ids": [_cn]})[0]["fields"]["Front"] == "ctl\ttab\u200b zero-width" or 1/0)
 check("DROPPED_CHARS is exactly what Anki drops", lambda: (lambda n: [setattr(n, "fields", ["x" + "".join(map(chr, range(256))), ""]), col.update_note(n), n.load()] and n["Front"] == ("x" + "".join(map(chr, range(256)))).translate(tools.DROPPED_CHARS))(col.get_note(_cn)) or 1/0)
 
+print("== update_note_type: null for a side that stays as it is")
+_side = lambda **t: call("update_note_type", {"name": "Seating", "templates": [{"name": "C", **t}]}) and [(t["front"], t["back"]) for t in call("get_note_type", {"name": "Seating"})["templates"]]
+check("front null keeps the front and saves the back (it failed with a raw JsonError)", lambda: _side(front=None, back="new back", new_name=None) == [("{{A}}", "new back")] or 1/0)
+check("back null keeps the back and saves the front", lambda: _side(front="{{B}}", back=None) == [("{{B}}", "new back")] or 1/0)
+check('back "" still empties it', lambda: _side(back="") == [("{{B}}", "")] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

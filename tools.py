@@ -1725,12 +1725,12 @@ def update_note_type(col, a):
             # Also reached when an earlier entry renamed this template away: it still adds one.
             _require_full_sync_ok(a, "adding or removing card templates")
             tmpl = mm.new_template(t["name"])
-            tmpl["qfmt"], tmpl["afmt"] = t.get("front", ""), t.get("back", "")
+            tmpl["qfmt"], tmpl["afmt"] = t.get("front") or "", t.get("back") or ""
             mm.add_template(m, tmpl)
             continue
-        if "front" in t:
+        if t.get("front") is not None:   # null is "not given", as for the other optional arguments
             tmpl["qfmt"] = t["front"]
-        if "back" in t:
+        if t.get("back") is not None:
             tmpl["afmt"] = t["back"]
         if t.get("new_name"):
             tmpl["name"] = t["new_name"]
