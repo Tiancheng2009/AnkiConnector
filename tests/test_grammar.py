@@ -125,6 +125,18 @@ for _k in ("Medical", "is_medical"):
 check("medical false, 'false' or null is an ordinary fix, and a refused entry can be sent back", lambda: [len(G([f])["applied"]) for f in (
     {**fx(t10.id, "Front", "plian", "plain"), "medical": "false"}, {**fx(t10.id, "Front", "anothr", "another"), "medical": None, "reason": "x"})] == [1, 1] or 1/0)
 
+print("== a capital letter on its own")
+for i in range(3): add(f"Lisbon is a city {i}", "Crohn disease")
+for i in range(3): add(f"the word river {i}", "x")
+t11 = add("we flew to lisbon", "treat crohn disease by the River", 1)
+r = G([fx(t11.id, "Front", "lisbon", "Lisbon"), fx(t11.id, "Back", "crohn", "Crohn", True)]); t11.load()
+check("lisbon -> Lisbon applied, as 3 other notes write it (they counted as uses of 'lisbon')", lambda: (t11["Front"] == "we flew to Lisbon") or 1/0)
+check("... and the medical crohn -> Crohn, confirmed by the other notes", lambda: (t11["Back"].startswith("treat Crohn")) or 1/0)
+t12 = add("a river runs", "a nile cruise", 1)
+r = G([fx(t12.id, "Front", "river", "River"), fx(t12.id, "Back", "nile", "Nile", True)])["refused"]
+check("a spelling 3 other notes really use is still left alone", lambda: ("'river' is spelled this way in 3 other" in r[0]["reason"]) or 1/0)
+check("a medical capital no other note has still needs the user", lambda: ("can't be confirmed" in r[1]["reason"]) or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

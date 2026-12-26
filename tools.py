@@ -2097,8 +2097,13 @@ def _plain(html: str) -> str:
     return re.sub(r"\s+", " ", PROTECTED.sub(" ", html)).strip()
 
 
-def _notes_using(col, word: str, exclude: int) -> int:
-    return sum(1 for nid in col.find_notes(f'"w:{word}"') if nid != exclude)
+def _notes_using(col, word: str, exclude: int, exact_case: bool = False) -> int:
+    nids = [nid for nid in col.find_notes(f'"w:{word}"') if nid != exclude]
+    if not exact_case:
+        return len(nids)
+    # Anki's w: search ignores case, so notes with the right "Paris" counted as uses of "paris".
+    return sum(1 for flds in col.db.list(f"select flds from notes where id in ({','.join(map(str, nids))})")
+               if _editable_matches(flds, word))
 
 
 @tool("grammar_check_cards", "Grammar check, step 1 (only when the user turned grammar_check on): returns the text "
@@ -2172,7 +2177,8 @@ def grammar_fix_words(col, a):
         limit = 2 if medical or len(word) < 8 else 3
         if dist > limit:
             no(f"too different to be a typo fix ({dist} edits; limit {limit})"); continue
-        others = _notes_using(col, word, nid)
+        case_only = word.lower() == new.lower()
+        others = _notes_using(col, word, nid, case_only)
         if others >= 3 and not (medical and user_ok):
             no(f"'{word}' is spelled this way in {others} other note(s), so it is probably intentional"); continue
         if medical and not user_ok:
@@ -2181,7 +2187,7 @@ def grammar_fix_words(col, a):
             if others:
                 no(f"'{word}' is spelled this way in {others} other note(s); ask the user, then retry with "
                    "user_confirmed=true if they agree"); continue
-            if _notes_using(col, new, nid) == 0:
+            if _notes_using(col, new, nid, case_only) == 0:
                 no(f"'{new}' isn't used in any other note, so the medical spelling can't be confirmed; ask the "
                    "user, then retry with user_confirmed=true if they agree"); continue
         matches = _editable_matches(note[field], word)
