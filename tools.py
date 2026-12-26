@@ -892,21 +892,21 @@ def review_history(col, a):
 def find_duplicates(col, a):
     # Anki stores field names in NFC; a decomposed "Größe" made Anki fail with a bare KeyError. Anki's search also
     # matches "GRÖSSE" to a field "Größe" (full case folding), but col.find_dupes then looks the field up with
-    # lower() and fails with a bare KeyError: group here, finding the field the way the search did.
-    from anki.collection import SearchNode
+    # lower() and fails with a bare KeyError: group here, finding the field the way the search does. The field isn't
+    # searched for ("Tag:_*"): Anki reads a field called Tag, Added, Is, Flag, ... as its search keyword of that name.
     from anki.utils import ids2str, split_fields, strip_html_media
 
     name = unicodedata.normalize("NFC", str(a["field"]))
-    nids = col.find_notes(col.build_search_string(a.get("query") or "", SearchNode(field_name=name)))
-    ords: dict[int, int | None] = {}
+    ords: dict[int, int] = {}
+    for m in col.models.all():
+        for i, f in enumerate(m["flds"]):
+            if f["name"].casefold() == name.casefold():
+                ords.setdefault(m["id"], i)
+    nids = col.find_notes(a.get("query") or "")
     vals: dict[str, list[int]] = {}
     dupes = []
-    for nid, mid, flds in col.db.all(f"select id, mid, flds from notes where id in {ids2str(nids)}"):
-        if mid not in ords:
-            ords[mid] = next((i for i, f in enumerate(col.models.get(mid)["flds"])
-                              if f["name"].casefold() == name.casefold()), None)
-        if ords[mid] is None:
-            continue
+    for nid, mid, flds in col.db.all(f"select id, mid, flds from notes where id in {ids2str(nids)} "
+                                     f"and mid in {ids2str(ords)}"):
         val = strip_html_media(split_fields(flds)[ords[mid]])
         if not val:   # empty does not count as a duplicate (as in Anki)
             continue
@@ -1196,7 +1196,8 @@ def cards_edit(col, a):
     cards = [col.get_card(c) for c in _card_ids(col, a)]
     for card in cards:
         for k, v in a["set"].items():
-            if not hasattr(card, k):
+            # vars(): hasattr is also true for old aliases (userFlag, a, isEmpty), and setting those changes nothing.
+            if k not in vars(card) and not hasattr(type(card), k):
                 raise ToolError(f"Card has no attribute '{k}'")
             if FSRS_KEY.search(k):
                 raise ToolError(f"FSRS data is read-only ('{k}').")
@@ -1432,7 +1433,8 @@ def update_deck_options(col, a):
     lost = _not_stored(changes, stored)
     if lost:
         raise ToolError(f"Anki can't store {', '.join(lost)} as given (wrong type? numbers must be numbers, steps a "
-                        "list of numbers). Nothing was changed.")
+                        "list of numbers, on/off options true or false, counts whole numbers without a decimal point). "
+                        "Nothing was changed.")
     message.id = conf["id"]
     _save_preset(col, message, did)
     return {"preset": conf["name"], "updated": list(changes.keys())}
@@ -1492,9 +1494,20 @@ def _not_stored(changes: dict, stored: dict, prefix: str = "") -> list[str]:
     for k, v in changes.items():
         if isinstance(v, dict) and isinstance(stored.get(k), dict):
             lost += _not_stored(v, stored[k], f"{prefix}{k}.")
-        elif stored.get(k) != v:
+        elif not _same_value(v, stored.get(k)):
             lost.append(f"{prefix}{k}={v!r}")
     return lost
+
+
+def _same_value(given: Any, stored: Any) -> bool:
+    """Equal, and of the type Anki keeps. Python's 0 == False and 2500.0 == 2500 hid values Anki couldn't read: for one
+    of those it puts the whole section ("new", "rev", "lapse") back to its defaults (bury 0 also reset the steps and the
+    daily limit), or stores 0 (perDay false)."""
+    if isinstance(given, list) and isinstance(stored, list):
+        return len(given) == len(stored) and all(map(_same_value, given, stored))
+    if isinstance(given, bool) != isinstance(stored, bool) or (isinstance(given, float) and isinstance(stored, int)):
+        return False
+    return given == stored
 
 
 @tool("set_deck_preset", "Make decks use a named options preset (created by cloning the first deck's preset if missing). "
@@ -1800,7 +1813,15 @@ def list_tags(col, a):
     if a.get("with_counts"):
         # Escape the tag's own _ * \ and " so they are matched literally, not as search wildcards or syntax.
         esc = lambda t: re.sub(r'([\\"_*])', r"\\\1", t)  # noqa: E731
-        return [{"tag": t, "notes": len(col.find_notes(f'"tag:{esc(t)}"'))} for t in tags]
+
+        def search(t: str) -> str:
+            # "tag:none" is Anki's word for untagged notes, and "tag:re:"/"tag:nc:" start a regex or accent-blind search:
+            # a tag really called "none" or "re:[" needs a regex that spells it out (with its children, as tag: does).
+            if t.lower() == "none" or t.lower().startswith(("re:", "nc:")):
+                exact = re.escape(t).replace('"', '\\"')
+                return f'"tag:re:^{exact}(::|$)"'
+            return f'"tag:{esc(t)}"'
+        return [{"tag": t, "notes": len(col.find_notes(search(t)))} for t in tags]
     return tags
 
 
