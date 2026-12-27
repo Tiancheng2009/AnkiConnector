@@ -981,6 +981,15 @@ check("front null keeps the front and saves the back (it failed with a raw JsonE
 check("back null keeps the back and saves the front", lambda: _side(front="{{B}}", back=None) == [("{{B}}", "new back")] or 1/0)
 check('back "" still empties it', lambda: _side(back="") == [("{{B}}", "")] or 1/0)
 
+print("== update_notes: tags written with spaces")
+_sp = mk("spaced tags", tags=["keep"])
+_st = lambda **u: call("update_notes", {"updates": [{"note_id": _sp.id, **u}]}) and sorted(col.get_note(_sp.id).tags)
+check("add_tags with a space adds two tags, as Anki splits them", lambda: _st(add_tags=["heart failure"]) == ["failure", "heart", "keep"] or 1/0)
+check("remove_tags with the same text removes them (it removed nothing and said updated)", lambda: _st(remove_tags=["heart failure"]) == ["keep"] or 1/0)
+check("... also with an ideographic space, or added in the same update", lambda: (_st(add_tags=["x\u3000z"], remove_tags=["x\u3000z"]), _st(add_tags=["a b"], remove_tags=["a"])) == (["keep"], ["b", "keep"]) or 1/0)
+check("stray spaces around a tag are ignored", lambda: _st(remove_tags=[" b ", " "]) == ["keep"] or 1/0)
+check("the remove_tags tool agrees", lambda: (_st(add_tags=["heart failure"]), call("remove_tags", {"note_ids": [_sp.id], "tags": ["heart failure"]}), col.get_note(_sp.id).tags)[2] == ["keep"] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

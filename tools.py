@@ -736,7 +736,9 @@ def _tag_list(tags: Any) -> list[str]:
     for t in items:
         if isinstance(t, bool) or not isinstance(t, (str, int, float)):  # None would become a tag named "None"
             raise ToolError(f"A tag must be text (got {type(t).__name__}).")
-    return [unicodedata.normalize("NFC", str(t)) for t in items]
+    # Anki splits tags on spaces when it saves them, so add_tags ["heart failure"] adds two; taken whole, remove_tags
+    # ["heart failure"] (or " exam ") in update_notes matched none of them and still said "updated".
+    return [t for item in items for t in re.split("[ \u3000]+", unicodedata.normalize("NFC", str(item))) if t]
 
 
 def _glob(names: list, pattern: Any, name: Callable = lambda n: n) -> list:
