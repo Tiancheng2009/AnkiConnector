@@ -1016,6 +1016,28 @@ for _bs in ({"search": "front:bracket) or (front:bracket"}, {"search": "front:br
 call("undo", {})
 check("undo then takes back the change before it", lambda: ("before_bracket" not in col.get_note(_br.id).tags) or 1/0)
 
+print("== field and card type names with characters Anki drops")
+call("create_note_type", {"name": "Dropped", "fields": ["Front", "Back"], "templates": [{"name": "Card 1", "front": "{{Front}}", "back": "x"}, {"name": "Card 2", "front": "{{Front}}{{Back}}", "back": "x"}]})
+_dn = lambda **k: call("note_type_fields", {"name": "Dropped", "confirm_full_sync": True, **k})
+_df = lambda: call("get_note_type", {"name": "Dropped"})
+for _dx in ("Back:", "{Back}", '"back"', "#Back", "/Back", "^Back", "Ba:ck"):
+    check(f"adding a field {_dx!r} next to Back is refused (it made \"Back+\")", lambda: _dn(add=[_dx]), "already has a field")
+    check(f"renaming Front to {_dx!r} is refused (it renamed the real Back to \"Back+\")", lambda: _dn(rename={"Front": _dx}), "already has a field")
+check("... and the fields are as they were", lambda: _df()["fields"] == ["Front", "Back"] or 1/0)
+check("create_note_type with fields A and A: refused", lambda: call("create_note_type", {"name": "Dr2", "fields": ["A", "A:"], "templates": [{"name": "C", "front": "{{A}}", "back": "x"}]}), "Two fields")
+check('create_note_type with card types C and "C" refused', lambda: call("create_note_type", {"name": "Dr2", "fields": ["A", "B"], "templates": [{"name": "C", "front": "{{A}}", "back": "x"}, {"name": '"C"', "front": "{{B}}", "back": "x"}]}), "Two templates")
+check('a card type can\'t be renamed onto another with quotes (it became "Card 1+")', lambda: call("update_note_type", {"name": "Dropped", "templates": [{"name": "Card 2", "new_name": '"Card 1"'}]}), "Two templates")
+check('... and an entry named "Card 1" with quotes edits Card 1 instead of adding one', lambda: call("update_note_type", {"name": "Dropped", "templates": [{"name": '"Card 1"', "back": "edited"}]}) and [t["back"] for t in _df()["templates"]] == ["edited", "x"] or 1/0)
+check("names that are really different still work", lambda: _dn(add=["Ratio: a", "C#", "a/b"])["fields"] == ["Front", "Back", "Ratio a", "C#", "a/b"] or 1/0)
+def _drops(ch, pre):
+    """Whether Anki takes "Back" with this character in front (or behind) for the field Back."""
+    m = col.models.new("probe"); [col.models.add_field(m, col.models.new_field(f)) for f in ("Back", ch + "Back" if pre else "Back" + ch)]
+    t = col.models.new_template("C"); t["qfmt"] = "{{Back}}"; col.models.add_template(m, t)
+    mid = col.models.add_dict(m).id; got = col.models.get(mid)["flds"][1]["name"]; col.models.remove(mid)
+    return got == "Back+" and ch != "+"
+check("the characters are exactly the ones Anki drops", lambda: [(c, p) for c in map(chr, range(33, 127)) if not c.isalnum() for p in (0, 1)
+      if _drops(c, p) != (tools._field_key(c + "Back" if p else "Back" + c) == "back")] == [] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
