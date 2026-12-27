@@ -990,6 +990,24 @@ check("... also with an ideographic space, or added in the same update", lambda:
 check("stray spaces around a tag are ignored", lambda: _st(remove_tags=[" b ", " "]) == ["keep"] or 1/0)
 check("the remove_tags tool agrees", lambda: (_st(add_tags=["heart failure"]), call("remove_tags", {"note_ids": [_sp.id], "tags": ["heart failure"]}), col.get_note(_sp.id).tags)[2] == ["keep"] or 1/0)
 
+print("== store_media path on Windows: files on another drive than Anki's data")
+import ntpath
+def _win(path, base="C:\\Users\\me\\AppData\\Roaming\\Anki2"):
+    """_safe_local_path with Windows' path rules; every file exists and no link is followed."""
+    was, was_base = tools.os, mw.pm.base
+    fake = types.SimpleNamespace(**{n: getattr(ntpath, n) for n in ("splitext", "dirname", "commonpath", "normcase", "sep")},
+                                 expanduser=lambda p: p, realpath=lambda p: p, isfile=lambda p: True,
+                                 abspath=lambda p: "C:\\Users\\me\\addons\\anki_connector\\tools.py")
+    tools.os, mw.pm.base = types.SimpleNamespace(path=fake, sep="\\"), base
+    try:
+        return tools._safe_local_path(path)
+    finally:
+        tools.os, mw.pm.base = was, was_base
+check("a picture on D: can be stored (it failed with \"Paths don't have the same drive\")", lambda: _win("D:\\Photos\\heart.png") == "D:\\Photos\\heart.png" or 1/0)
+check("... and one on a network share or in a folder named almost like Anki's", lambda: _win("\\\\nas\\pics\\a.png") and _win("C:\\Users\\me\\AppData\\Roaming\\Anki2-old\\a.png"))
+check("Anki's own folder is still refused, however it is capitalised", lambda: _win("c:\\users\\me\\appdata\\roaming\\ANKI2\\User 1\\collection.media\\a.png"), "Anki's data")
+check("... also when Anki's data is a whole drive", lambda: _win("E:\\User 1\\a.png", base="E:\\"), "Anki's data")
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

@@ -1931,8 +1931,10 @@ def _safe_local_path(path: str) -> str:
     if os.path.splitext(real)[1].lower() not in MEDIA_EXTENSIONS:
         raise ToolError("Only image, audio, video, PDF, font, CSS or JS files can be copied into media.")
     protected = [os.path.realpath(mw.pm.base), os.path.realpath(os.path.dirname(os.path.abspath(__file__)))]
+    parts = lambda p: os.path.normcase(p).rstrip(os.sep).split(os.sep)  # noqa: E731
     for root in protected:
-        if os.path.commonpath([real, root]) == root:
+        # Not os.path.commonpath: on Windows it fails for a file on another drive (D:, a USB stick) than Anki's data.
+        if parts(real)[:len(parts(root))] == parts(root):
             raise ToolError("Files inside Anki's data or add-on folders can't be copied into media.")
     return real
 
