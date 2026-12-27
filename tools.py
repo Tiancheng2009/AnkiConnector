@@ -1199,6 +1199,11 @@ def cards_flag(col, a):
       {**CARDS, "days": S("Day spec, e.g. '0', '5', '3-7', '10!'.")}, required=("days",), writes=True)
 def cards_set_due(col, a):
     cids = _card_ids(col, a)
+    # Anki keeps the due day in 32 bits and doesn't check: 3000000000 days from now wrapped round to millions of years
+    # ago, so the card was due at once.
+    most = 2**31 - 1 - col.sched.today
+    if any(int(n) > most for n in re.findall(r"[0-9]+", str(a["days"]))):
+        raise ToolError(f"days must be at most {most} (got {a['days']}). Nothing was changed.")
     col.sched.set_due_date(cids, a["days"])
     return {"cards": len(cids), "days": a["days"]}
 

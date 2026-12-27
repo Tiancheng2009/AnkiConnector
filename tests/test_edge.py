@@ -1038,6 +1038,14 @@ def _drops(ch, pre):
 check("the characters are exactly the ones Anki drops", lambda: [(c, p) for c in map(chr, range(33, 127)) if not c.isalnum() for p in (0, 1)
       if _drops(c, p) != (tools._field_key(c + "Back" if p else "Back" + c) == "back")] == [] or 1/0)
 
+print("== cards_set_due: more days than Anki can count")
+_fd = mk("far due").cards()[0].id
+_far = lambda d: call("cards_set_due", {"card_ids": [_fd], "days": d}) and call("get_cards", {"card_ids": [_fd]})[0]["due_in_days"]
+_most = 2**31 - 1 - col.sched.today
+for _fx in ("3000000000", "1-3000000000", "4294967295!", str(_most + 1)):
+    check(f"{_fx} refused (the card came due at once)", lambda: _far(_fx), "at most")
+check("the last day that fits, and ordinary ones, still work", lambda: (_far(str(_most)), _far("0"), _far("5!")) == (_most, 0, 5) or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
