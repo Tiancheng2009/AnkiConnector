@@ -1008,6 +1008,14 @@ check("... and one on a network share or in a folder named almost like Anki's", 
 check("Anki's own folder is still refused, however it is capitalised", lambda: _win("c:\\users\\me\\appdata\\roaming\\ANKI2\\User 1\\collection.media\\a.png"), "Anki's data")
 check("... also when Anki's data is a whole drive", lambda: _win("E:\\User 1\\a.png", base="E:\\"), "Anki's data")
 
+print("== filtered_deck: a search whose brackets only balance inside other brackets")
+_br = mk("bracket"); call("add_tags", {"note_ids": [_br.id], "tags": ["before_bracket"]})
+for _bs in ({"search": "front:bracket) or (front:bracket"}, {"search": "front:bracket", "search2": "front:x) or (front:y"}):
+    check(f"{sorted(_bs)[-1]} \"...) or (...\" is refused", lambda: raises(lambda: call("filtered_deck", {"name": "Brackets", **_bs})))
+    check("... and keeps the undo history (it was wiped)", lambda: (col.undo_status().undo, col.decks.id_for_name("Brackets")) == ("AI assistant: add_tags", None) or 1/0)
+call("undo", {})
+check("undo then takes back the change before it", lambda: ("before_bracket" not in col.get_note(_br.id).tags) or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

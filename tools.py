@@ -1604,6 +1604,9 @@ def filtered_deck(col, a):
     # Anki refuses a filtered deck no card can go into, and a refused Anki operation discards the whole undo history
     # (so undo would say "Nothing to undo"). Check first: suspended cards and cards in other filtered decks stay out.
     pool = f"(-deck:filtered OR did:{existing})" if existing else "-deck:filtered"
+    for s, _, _ in terms:
+        if s.strip():   # on its own first: "a) or (b" is a bad search that the brackets below would make a good one
+            col.build_search_string(s)
     # Every search, not just until one matches: a bad search2 behind a good search would reach Anki, whose refusal
     # also discards the undo history.
     matches = [col.find_cards(f"({s}) -is:suspended {pool}" if s.strip() else f"-is:suspended {pool}")
