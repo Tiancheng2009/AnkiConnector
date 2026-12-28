@@ -1046,6 +1046,21 @@ for _fx in ("3000000000", "1-3000000000", "4294967295!", str(_most + 1)):
     check(f"{_fx} refused (the card came due at once)", lambda: _far(_fx), "at most")
 check("the last day that fits, and ordinary ones, still work", lambda: (_far(str(_most)), _far("0"), _far("5!")) == (_most, 0, 5) or 1/0)
 
+print("== answer_card when Anki has already built its study queue")
+_qd = col.decks.id("Queue built"); _qc = [mk(f"queued {i}", deck=_qd).cards()[0].id for i in range(4)]
+col.decks.select(_qd)
+_qdue = lambda: [c["card_id"] for c in call("get_due_cards", {"deck": "Queue built"})["cards"]]
+check("get_due_cards lists the four cards in order", lambda: _qdue() == _qc or 1/0)
+call("add_tags", {"query": "queued", "tags": ["before_answer"]}); _qdue()
+check("a card that isn't the next one can be answered (it was \"not at top of queue\")", lambda: call("answer_card", {"card_id": _qc[2], "rating": 4})["type"] == "review" or 1/0)
+check("... as one undo step, with the history kept (it was wiped)", lambda: col.undo_status().undo == "AI assistant: answer_card" or 1/0)
+check("... and it has left the queue", lambda: _qdue() == [_qc[0], _qc[1], _qc[3]] or 1/0)
+call("undo", {})
+check("undo puts the card back as new", lambda: (call("get_cards", {"card_ids": [_qc[2]]})[0]["type"], col.db.scalar("select count() from revlog where cid=?", _qc[2])) == ("new", 0) or 1/0)
+check("... and the change before it can still be undone", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("the next card, and the same card twice, can be answered too", lambda: _qdue() and [call("answer_card", {"card_id": _qc[0], "rating": r})["reps"] for r in (1, 3)] == [1, 2] or 1/0)
+col.decks.select(1)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
