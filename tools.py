@@ -1332,10 +1332,13 @@ def study_stats(col, a):
     where = ""
     if query:
         where = f" and cid in ({','.join(map(str, col.find_cards(query))) or '0'})"
-    rows = col.db.all(f"select ease, type, time, lastIvl from revlog where id > ? and type < 4{where}", since)
+    rows = col.db.all(f"select ease, type, time, lastIvl, factor from revlog where id > ? and type < 4{where}", since)
     by = {r: sum(1 for x in rows if x[0] == r) for r in (1, 2, 3, 4)}
-    mature = [x for x in rows if x[1] == 1 and x[3] >= 21]
-    young = [x for x in rows if x[1] == 1 and x[3] < 21]
+    # As Anki's own statistics: every graded answer to a card already learned (last interval a day or more), so also one
+    # given early in a filtered deck (type 3), but not cramming that doesn't reschedule (type 3 without an ease).
+    learned = [x for x in rows if x[0] > 0 and not (x[1] == 3 and x[4] == 0) and (x[1] == 1 or x[3] >= 1 or x[3] <= -86400)]
+    mature = [x for x in learned if x[3] >= 21]
+    young = [x for x in learned if x[3] < 21]
     ret = lambda xs: round(sum(1 for x in xs if x[0] > 1) / len(xs), 4) if xs else None  # noqa: E731
     cq = f"({query})" if query else ""
     return {

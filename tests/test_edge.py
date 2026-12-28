@@ -1072,6 +1072,28 @@ call("cards_bury", {"card_ids": [_bo]}); call("add_tags", {"query": f"cid:{_bu}"
 check("updating a filtered deck whose cards are all buried: refused too", lambda: call("filtered_deck", {"name": "Buried only", "search": f"cid:{_bo}"}), "suspended or buried")
 check("... with the undo history kept", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 
+print("== study_stats retention, compared with Anki's own statistics")
+import time
+_rs = [mk(f"retention {i}").cards()[0].id for i in range(3)]; _rq = "retention"
+def _log(entries):
+    """Review log entries for these cards: (rating, last interval, factor, type)."""
+    col.db.execute(f"delete from revlog where cid in ({','.join(map(str, _rs))})")
+    for i, (ease, last, factor, kind) in enumerate(entries):
+        col.db.execute("insert into revlog values (?,?,-1,?,5,?,?,3000,?)", int(time.time() * 1000) - 60000 + i, _rs[i % 3], ease, last, factor, kind)
+def _anki():
+    t = col._backend.graphs(search=_rq, days=1).true_retention.today
+    share = lambda p, f: round(p / (p + f), 4) if p + f else None
+    return share(t.young_passed, t.young_failed), share(t.mature_passed, t.mature_failed)
+_ours = lambda: tuple(call("study_stats", {"query": _rq})[k] for k in ("retention_young", "retention_mature"))
+_log([(3, 40, 2500, 1), (1, 40, 2300, 3), (3, 5, 2500, 1), (1, 5, 600, 3)])
+check("early reviews in a filtered deck count (retention was 1.0 with half of them failed)", lambda: _ours() == _anki() == (0.5, 0.5) or 1/0)
+_log([(3, 40, 2500, 1), (1, 40, 0, 3), (3, 5, 2500, 1), (1, 5, 0, 3)])
+check("cramming without rescheduling doesn't", lambda: _ours() == _anki() == (1.0, 1.0) or 1/0)
+_log([(e, last, f, k) for k in range(6) for last in (-86400, -600, 0, 1, 20, 21, 60) for f in (0, 600, 2500) for e in ((1, 3, 4) if k < 4 else (0,))])
+check("every kind of entry, interval and ease: the same as Anki", lambda: _ours() == _anki() and None not in _ours() or 1/0)
+_log([])
+check("no reviews: no retention", lambda: _ours() == _anki() == (None, None) or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
