@@ -86,6 +86,7 @@ expect the same handling as sibling tools.
   - 2026-12-22: The Zero Typed With a Quill -> found `review_history` limit "0" gave no entries while 0 gives the default 500, fix `83a0f9a` (`list_media` "0" too; `get_due_cards`/`filtered_deck` "0" are refused plainly: left).
   - 2026-12-22: The Spelling Bee Held in Hindi, Thai and Broken Accents -> see S44.
   - 2026-12-23: The Immigrant From Another Add-on -> found unknown keys ignored, see S46. The Search Party Sent Out With a Blank Map -> nothing.
+  - 2026-12-28: The Letter Addressed to Someone Who Was Never Born (with C41) -> nothing new (a deck or preset id of an undone object, sent as text, makes one named after the number: listed).
 
 ### S5. Boundary values
 `limit`/`offset` of 0, -1, huge numbers and past-the-end; `days: "0"`, negative days, empty strings, a single space
@@ -122,6 +123,7 @@ Call a write twice in a row (idempotence: the second call should change nothing 
   - 2026-11-27: Rename There and Back With a Twin -> nothing.
   - 2026-12-02: The Hiccup Handshake (with S25) -> nothing (the same refresh token twice works within the grace window, as designed).
   - 2026-12-26: The Commuter Who Is Counted at Both Stations (with C43) -> nothing (11 there-and-back pairs, each done twice, end at home; only the tag list keeps an unused tag, and a rebuild reshuffles: Anki's own).
+  - 2026-12-28: The Season Ticket for Seventeen Return Trips -> see S21.
 
 ### S7. Description versus behaviour (was C4)
 Read a tool's description and check each promise in it on purpose: return fields named, defaults stated
@@ -320,6 +322,8 @@ Make a real write, then a write that is refused (bad id) or changes nothing, the
   - 2026-11-30: Blank Signature at the Refusal Desk -> nothing (blank, spaces, zero-width and "::" names in 11 tools: every refusal keeps the probe undo step).
   - 2026-12-07: Two-Lane Cram Highway (with C22) -> found `filtered_deck` with a good `search` and a bad `search2` ("deck:(") wiped the undo history: the pre-check's `any()` stopped at the first search that matched, fix `998137d`. See S33.
   - 2026-12-24: The Rejected Postcards Between Two Snapshots -> nothing (40 calls; every refusal keeps the probe undo step).
+  - 2026-12-28: The Librarian Who Checks Out Only Sleeping Books (with S41's card states) -> found `filtered_deck` with a search that finds only buried cards wiped the undo history: the pre-check left out suspended cards but
+    not buried ones, which Anki leaves out too, fix `6cc07d6`. Run a pre-check once per card state.
 
 ### S17. Blank names (was C11, new 2026-11-19)
 Pass "" and " " wherever a name is taken (deck, preset, tag, note type, field, filtered deck, media file) and
@@ -386,6 +390,7 @@ a "+" copy or rename the other object.
   - 2026-12-02: The Empty Toolbox Tune-Up (with S24) -> nothing on renames (template, field and swap renames onto twins refused; note type "basic " beside "Basic" is allowed by Anki: left).
   - 2026-12-24: The Witness Protection Office for Settings (with C21) -> found `update_deck_options` {"name": ...} could give a preset another preset's exact name (Anki's
     own screen adds a suffix), leaving two `set_deck_preset` can't tell apart, fix `63380e1`. (Case twins stay allowed, as listed.)
+  - 2026-12-28: The Season Ticket for Seventeen Return Trips (with S6) -> nothing (17 round trips, templates and sort field included, end at home; a preset made on the way stays in the list, unused).
 
 ### S22. Every write is its own undo step (was C15, new 2026-11-27)
 See C15 below for how to apply it.
@@ -403,6 +408,7 @@ must match Anki's (Anki equates "Straße" and "STRASSE" decks, but not "İstanbu
 - How to apply: create each name, then its twin, note what Anki returns; give the twin to every tool that takes or filters that kind of name.
 - Found: 2026-11-27: Straße and STRASSE at the Deck Desk -> `list_decks` filter "STRASSE"/"οδοσ" found nothing, fix `76cf303`. Tags: `add_tags` "STRASSE" joins "Straße" but `remove_tags` "strasse" removes nothing (Anki's own matcher; left).
   - 2026-12-25: The Shouting Match Between Straße and STRASSE -> nothing new (`remove_tags` "STRASSE"/"i̇x" and media/preset case twins differ: Anki's own, listed).
+  - 2026-12-28: The Fishmonger's Ligature, The Dotless i Goes to Card School -> nothing (13 pairs, incl. ﬁ, ŉ, ſ, ǅ, ı: fields, card types, decks and filters agree with Anki; `rename_tag` ß/ﬁ twins don't: Anki's own, listed).
 
 ### S24. Empty lists everywhere (new 2026-11-28, found on its first try)
 Give every list argument `[]` (and an update with no changes) right after a probe write. Siblings must agree: refuse
@@ -574,6 +580,8 @@ deck with and without rescheduling.
   1969-12-30 (same root cause as S41's find, fixed in the same commit). (Suspended and buried review cards get no `due_date`, though Anki's
   card info has one: the tool reports due dates only for cards that will come up; left.)
   - 2026-12-22: The Margin Notes in the Database -> nothing (SQL, `get_cards` and card info agree in 4 states).
+  - 2026-12-28: The Report Card Marked by Two Teachers -> found `study_stats` retention left out reviews done early in a filtered deck (1.0 where Anki's statistics said 0.75), fix `9cfb4b9`. Compare totals too:
+    `col._backend.graphs(search=, days=1)` holds the numbers of Anki's statistics screen. (Cards and review log match card info with and without FSRS.)
 
 ### S43. Null means left out (new 2026-12-22, found on its first try)
 Assistants often send every optional argument, with null for the ones they don't use. Null must act like leaving it out (or be refused), never
@@ -656,6 +664,7 @@ every time), and must match what each entry asked for.
 - Found: 2026-12-26: (sweep after The Wedding Seating Plan, The Witness Who Changes Names in the Dock) -> `update_note_type` swapping two card types' names did nothing in one order (success reported), a chain
   renamed only one, a second entry's new front went to the wrong card type, and renaming One to Two while removing Two deleted One's cards, fix `1462e14`. (`note_type_fields` refuses a swap plainly and a chain in one
   order; `update_notes` applies tags entries in the order given: left.)
+  - 2026-12-28: The Family Photo Taken in Every Possible Order (with C16) -> nothing (deck, tag and update lists in all 6 orders; a new preset is cloned from the first deck, as described).
 
 ### S53. Another computer's path rules (was C60, new 2026-12-27, found on its first try)
 The tests run on Linux, many people run Anki on Windows: drive letters, `\`, network shares and capitals that don't matter behave differently, and some `os.path` functions raise there.
@@ -663,6 +672,12 @@ The tests run on Linux, many people run Anki on Windows: drive letters, `\`, net
   `\\nas\x`, `C:x`, `..\x` and another spelling of the capitals.
 - Found: 2026-12-27: (extra check after the 10 workflows) -> `store_media` with a path on another drive than Anki's data (D:, a USB stick, a network share) always failed with "Paths don't have the same
   drive", fix `e7b9009`. (`get_media`, `delete_media`, `list_media` with Windows rules: nothing.)
+
+### S54. Warm the engine first (was C61, new 2026-12-28, found on its first try)
+Anki keeps things it has worked out (the study queue, the note type cache), and a write can behave differently once they exist. A test collection starts cold, the user's Anki is usually warm.
+- How to apply: run every write twice from the same state, once cold and once after `get_due_cards` (limit 100); the reply, notes, cards and undo step must be the same. For `answer_card` use a card that isn't the first in the queue.
+- Found: 2026-12-28: (extra check in The Queue-Jumper With a Time Machine) -> `answer_card` on any card but the next one failed with "not at top of queue" once the queue was built, and wiped the undo history. Serious. Fix `a705edd`.
+  (The 2026-12-13 false alarm called this message Anki's own; it is, but the tool promises to grade any card.) The other 24 writing tools are the same warm and cold.
 
 ## Candidate strategies (being tried; not yet proven)
 
@@ -725,6 +740,7 @@ renames, removes, counts or configures by name, and check the children are treat
   - 2026-12-02: The Family That Moved Into the Kids' Room -> nothing (`rename_deck` "Par" -> "Par::Kid::Par" makes Anki create fresh parents and moves the tree under them; reported name is right; undo kept).
   - 2026-12-07: Kid Sits in Dad's Chair, Medic Versus Med Genealogy -> nothing (renames onto parent/child get Anki's "+"; a filtered child renamed with its parent and deleted sends only outside cards home; `rename_tag`/`remove_tags` never touch "medic" for "med").
   - 2026-12-24: The Family Reunion With a Stranger Named Almost Like Us (with S7) -> nothing (rename/delete/preset/options touch the family only).
+  - 2026-12-28: The Family Photo Taken in Every Possible Order -> nothing (see S52).
 
 ### C18. Make Anki say no (new 2026-11-21)
 For each write tool, find an input the tool passes through but Anki's backend refuses (a child of a filtered deck,
@@ -863,6 +879,7 @@ can still be read by an engine: `$0`, `$1`, `${0}`, `$&`, `\1`, `$$` in a Rust/P
 - How to apply: plain-mode `find_replace` with each token as the replacement; read the stored field (it must hold the token literally).
 - Tried: 2026-12-08: (side check for The Demolition Permit) -> nothing (Anki escapes plain-mode replacements; grammar replacements are letters only).
   - 2026-12-12: Dollar Signs in the Typesetter's Tray -> nothing on group tokens (stored literally); with S15 found the null replacement, see S15.
+  - 2026-12-28: The Ransom Note Made of Regex Clippings -> nothing (16 tokens x 7 places stored literally; `\` and `^` are dropped from media names, and the reply gives the stored name).
 
 ### C38. Page walk (new 2026-12-09)
 Read a paged tool one page at a time (`limit` 5, `offset` 0, 5, 10, ...) in every sort order it offers, join the pages and compare with
@@ -886,6 +903,7 @@ After `undo` of a rename, field add, template rename, preset, note type delete o
 see the old world (old names found, new ones "not found"), never a stale Python-side cache.
 - How to apply: write, `undo`, then call the read tools and one write that depends on the undone change; snapshot cards before/after.
 - Tried: 2026-12-12: The Time Traveller Who Undoes and Then Asks Directions -> nothing (8 undone changes: reads and follow-up writes see the old names, fields, presets; cards unchanged).
+  - 2026-12-28: The Letter Addressed to Someone Who Was Never Born, The Queue-Jumper With a Time Machine -> nothing on undone objects; looking at the queue before the write led to S54.
 
 ### C42. Nothing selected means everything (new 2026-12-12) -> moved to Proven as S37 on its first try.
 
@@ -896,6 +914,7 @@ holding borrowed cards, a `Hall_*` deck, tags `x`, `x::y`, `x_y`, multi-card not
 - How to apply: one script, build the awkward collection, print every tool's number side by side.
 - Tried: 2026-12-13: Census (extra check after the 10 workflows) -> nothing (all totals agree; `list_decks` total_cards counts cards currently in that deck, so a deck whose cards a filtered deck borrowed shows fewer than `deck:` search: Anki's own; `study_stats` card_counts count suspended/buried cards under their type too: left).
   - 2026-12-26: The Commuter Who Is Counted at Both Stations -> nothing (7 tools' totals agree after every leg).
+  - 2026-12-28: The Village Where Everyone Counts the Sheep -> nothing on counts (tree, due counts and `count` agree); its retention column is S42's find.
 
 ### C44. Wrap the call in the transport's own envelope (new 2026-12-14)
 Send each tool call through `server.handle` as a raw JSON-RPC message with the wrong shape: `name` a list/number/null, `arguments` a string/list, `params` a list/string, `id` 0/false/list, a batch array, `protocolVersion` a list. Each must give an error reply (or a clear tool error), never an exception out of `handle` or a traceback with file paths.
@@ -1259,6 +1278,14 @@ Some Anki calls save a whole form (`UpdateDeckConfigs`, filtered deck, note type
 - False alarms: `Back+` is a different name from `Back` (Anki keeps the +); `cards_edit` flags 9 is stored ("written as given"); a control character such as NUL stays in a field name (Anki's own; left).
 - Harness: the checkout is shallow, so `git clone --shared` copies objects instead: write `.git/objects/info/alternates` yourself to test an uncommitted `git write-tree`. The sidebar and real-Anki suites mostly wait, so
   they can run in lanes of their own beside the quick ones.
+
+### C61. Warm the engine first (new 2026-12-28) -> moved to Proven as S54 on its first try.
+
+### 2026-12-28 log of the picks
+- Each pick is logged under its own strategy.
+- False alarms: renaming a field to "FrontSide" leaves the front blank ({{FrontSide}} is Anki's own word; Anki allows the name; left). In regex mode `$1x` is a group called `1x` (Rust; write `${1}x`).
+- Harness: `while undo: undo` also takes back the check's own setup; put `col.add_custom_undo_entry("BASE")` after the setup and stop there.
+- Harness: each full run leaves about 10 `wrangler dev` servers behind; after seven runs memory was full (load 160) and suites failed at random. Stop your own (find them by an environment variable your runner sets) after every run.
 
 ## How to update this file (each daily run)
 
