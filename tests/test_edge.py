@@ -1061,6 +1061,17 @@ check("... and the change before it can still be undone", lambda: col.undo_statu
 check("the next card, and the same card twice, can be answered too", lambda: _qdue() and [call("answer_card", {"card_id": _qc[0], "rating": r})["reps"] for r in (1, 3)] == [1, 2] or 1/0)
 col.decks.select(1)
 
+print("== filtered_deck: a search that finds only buried cards")
+_bu = mk("only buried").cards()[0].id; call("cards_bury", {"card_ids": [_bu]})
+call("add_tags", {"query": f"cid:{_bu}", "tags": ["before_buried"]})
+check("refused before Anki refuses it", lambda: call("filtered_deck", {"name": "Buried only", "search": f"cid:{_bu}"}), "suspended or buried")
+check("... and keeps the undo history (it was wiped)", lambda: (col.undo_status().undo, col.decks.id_for_name("Buried only")) == ("AI assistant: add_tags", None) or 1/0)
+_bo = mk("not buried").cards()[0].id
+check("with another card that isn't buried, that one goes in", lambda: call("filtered_deck", {"name": "Buried only", "search": f"cid:{_bu} or cid:{_bo}"})["cards"] == 1 or 1/0)
+call("cards_bury", {"card_ids": [_bo]}); call("add_tags", {"query": f"cid:{_bu}", "tags": ["before_update"]})
+check("updating a filtered deck whose cards are all buried: refused too", lambda: call("filtered_deck", {"name": "Buried only", "search": f"cid:{_bo}"}), "suspended or buried")
+check("... with the undo history kept", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
