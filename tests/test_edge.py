@@ -1,6 +1,6 @@
 exec(open(__file__.replace("test_edge.py", "test_safety.py")).read().split('print("== raw access")')[0])
 """Edge cases and safety checks: dispatch, JSON-RPC, HTTP auth, SQL, FSRS, targets, media, schema changes."""
-import base64, http.client, json, re, socket, threading, unicodedata, requests
+import base64, http.client, json, re, socket, threading, time, unicodedata, requests
 from http.server import ThreadingHTTPServer
 
 def raises(fn):
@@ -62,6 +62,9 @@ call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 0})
 check("answer_card seconds 0 records 0 seconds, like \"0\" (not the default 10)", lambda: _secs() < 1000 or 1/0)
 call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3})
 check("answer_card without seconds still records the default 10", lambda: _secs() == 10000 or 1/0)
+_uc = col.update_card; col.update_card = lambda *x, **k: (time.sleep(0.2), _uc(*x, **k))[1]   # a slow computer
+call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 20}); del col.update_card
+check("... and the time Anki takes to save isn't added to it (20 seconds were logged as 20.2)", lambda: 20000 <= _secs() < 20100 or 1/0)
 _rc = [c.id for c in _ac.cards()]
 check("cards_reposition negative start refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "start": -5}), "start must be")
 check("cards_reposition negative step refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "step": -1}), "step must be")

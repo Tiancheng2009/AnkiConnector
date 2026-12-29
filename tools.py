@@ -1327,17 +1327,18 @@ def answer_card(col, a):
     if rating not in RATING:
         raise ToolError("rating must be 1-4")
     card = _card(col, a["card_id"])
-    card.start_timer()
     # 0 seconds is 0 (as "0" already was), not the default 10.
     seconds = 10.0 if a.get("seconds") in (None, "") else float(a["seconds"])
     if not 0 <= seconds <= 3600:  # Anki would fail with "Value out of range: -999"
         raise ToolError("seconds must be between 0 and 3600.")
-    card.timer_started -= seconds
     # Once Anki has built its study queue (get_due_cards, or someone studying), it only takes an answer for the card at
     # the front of it: any other card failed with "not at top of queue", and that refusal wiped the undo history. Saving
     # the card as it is makes Anki drop the queue, which it builds again when it's next needed.
     col.update_card(col.get_card(card.id))
     states = col._backend.get_scheduling_states(card.id)
+    # Only now: started before the lines above, the time they took was logged as time spent answering.
+    card.start_timer()
+    card.timer_started -= seconds
     answer = col.sched.build_answer(card=card, states=states, rating=getattr(CardAnswer, RATING[rating]))
     col.sched.answer_card(answer)
     return _card_dict(col, col.get_card(card.id))
