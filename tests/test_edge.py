@@ -1094,6 +1094,21 @@ check("every kind of entry, interval and ease: the same as Anki", lambda: _ours(
 _log([])
 check("no reviews: no retention", lambda: _ours() == _anki() == (None, None) or 1/0)
 
+print("== a call Anki has no time for")
+import queue
+_todo = queue.Queue(); _tm = mw.taskman; mw.taskman = types.SimpleNamespace(run_on_main=_todo.put)
+_ran = []
+check("Anki busy: the app is told nothing was done", lambda: server.on_main(lambda: _ran.append("late"), timeout=0.05), "Nothing was done")
+_todo.get()()
+check("... and it isn't done after all once Anki is free (a retried add_notes added the note twice)", lambda: _ran == [] or 1/0)
+_go = threading.Event(); _worker = threading.Thread(target=lambda: _todo.get()()); _worker.start()
+check("already running when the time is up: the app is told it may still go through", lambda: server.on_main(lambda: (_go.wait(10), _ran.append("slow")), timeout=0.3), "may still go through")
+_go.set(); _worker.join(10)
+check("... and it does", lambda: _ran == ["slow"] or 1/0)
+threading.Thread(target=lambda: _todo.get()()).start()
+check("in time: the result comes back", lambda: server.on_main(lambda: 7, timeout=10) == 7 or 1/0)
+mw.taskman = _tm
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

@@ -117,8 +117,13 @@ def on_main(fn: Callable[[], Any], timeout: float = MAIN_THREAD_TIMEOUT) -> Any:
     """Run fn on Anki's main thread and wait for its result."""
     done = threading.Event()
     box: dict[str, Any] = {}
+    lock = threading.Lock()
 
     def run() -> None:
+        with lock:
+            if "given_up" in box:   # the app was told this didn't happen, and may have sent it again
+                return
+            box["started"] = True
         try:
             box["value"] = fn()
         except BaseException as e:  # noqa: BLE001 - re-raised on the server thread
@@ -128,7 +133,13 @@ def on_main(fn: Callable[[], Any], timeout: float = MAIN_THREAD_TIMEOUT) -> Any:
 
     mw.taskman.run_on_main(run)
     if not done.wait(timeout):
-        raise TimeoutError("Anki did not respond in time (is a modal dialog open?).")
+        with lock:
+            if not done.is_set() and "started" not in box:
+                box["given_up"] = True
+                raise TimeoutError("Anki did not respond in time (is a modal dialog open?). Nothing was done.")
+        if not done.is_set():
+            raise TimeoutError("Anki is still working on this, and it may still go through. Check what changed before "
+                               "trying again.")
     if "error" in box:
         raise box["error"]
     return box["value"]
