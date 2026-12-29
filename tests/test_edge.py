@@ -776,10 +776,19 @@ check("half-emoji inside a note: refused naming where it is", lambda: "notes[0].
 check("... and nothing was added", lambda: col.find_notes("Front:ok") == [] or 1/0)
 check("half-emoji tool name still gets a reply", lambda: half("nope\ud83d", {})[1]["result"]["isError"] or 1/0)
 check("half-emoji method name still gets -32601", lambda: post({"id": 1, "method": "x\ud83d"})[1]["error"]["code"] == -32601 or 1/0)
+_deep = b"[" * 100_000 + b"]" * 100_000   # too deep for Python's JSON reader: a RecursionError, not a ValueError
+def _answered(fn, status):
+    """fn() gives this HTTP status; a dropped connection is a plain failure."""
+    try: return fn() == status
+    except (http.client.HTTPException, OSError, RecursionError, TypeError): return False
+check("JSON nested too deep -> 400 (the connection was dropped without a reply)", lambda: _answered(lambda: post(None, raw=_deep)[0], 400) or 1/0)
+check("a token with a non-ASCII character -> 401 (no reply either)", lambda: _answered(lambda: post({"id": 1, "method": "ping"}, token="ték")[0], 401) or 1/0)
 remote = load("remote")
 va, remote._valid_access, remote.handle_mcp = remote._valid_access, (lambda auth: "An app"), server.handle
 r = remote.handle_request({"base": "https://r/u/i", "relay": "https://r", "id": "i"}, {"path": "/mcp", "method": "POST", "headers": {"Authorization": "Bearer x"},
                           "body": base64.b64encode(json.dumps({"id": 1, "method": "x\ud83d"}).encode()).decode()})
+_relayed = lambda path: remote.handle_request({"base": "https://r/u/i", "relay": "https://r", "id": "i"}, {"path": path, "method": "POST", "headers": {}, "raw": _deep})[0]
+check("relay path: JSON nested too deep -> 400 for a message and for an app's registration", lambda: _answered(lambda: _relayed("/mcp"), 400) and _answered(lambda: _relayed("/register"), 400) or 1/0)
 remote._valid_access = va
 check("relay path: half-emoji method name still gets a JSON reply", lambda: r[0] == 200 and json.loads(r[2])["error"]["code"] == -32601 or 1/0)
 httpd.shutdown(); httpd.server_close()

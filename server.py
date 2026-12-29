@@ -232,7 +232,8 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
         if host not in ("127.0.0.1", "localhost") or self.headers.get("Origin"):
             return False
-        return hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {_token}")
+        # As bytes: compare_digest raises for text with a non-ASCII character, and the app then got no reply at all.
+        return hmac.compare_digest(self.headers.get("Authorization", "").encode("utf-8", "replace"), f"Bearer {_token}".encode())
 
     def do_POST(self) -> None:
         if self.path.rstrip("/") != "/mcp":
@@ -241,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(401, {"error": "unauthorized"})
         try:
             msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-        except ValueError:
+        except (ValueError, RecursionError):   # RecursionError: brackets nested too deep to read
             return self._reply(400, _error(None, -32700, "Parse error"))
         if isinstance(msg, list):
             out: Any = [r for r in map(handle, msg) if r is not None] or None
