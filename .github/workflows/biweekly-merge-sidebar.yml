@@ -20,7 +20,8 @@
 # - main is only pushed if the merge went through, never force-pushed; the branch is never deleted.
 # - The merge is one merge commit, so it can be undone in one step: `git revert -m 1 <commit>` (the commit is in the
 #   run summary).
-# - The run fails if the merge was dropped, so GitHub sends a notification. The run summary says why.
+# - The run fails if the merge was dropped for a code problem (a conflict, or tests failing after the merge), so GitHub
+#   sends a notification. Left out only for changing workflow files is a warning, not a failure. The summary says why.
 #
 # It shares the "weekly-merge" concurrency group with weekly-merge.yml, so the two never push main at the same time.
 
@@ -154,7 +155,7 @@ jobs:
           changed=$(git diff --name-only HEAD...origin/"$BRANCH")
           echo "Files changed on $BRANCH since it last matched main:"; echo "$changed"
           if grep -q '^\.github/workflows/' <<< "$changed"; then
-            result="skipped: changes .github/workflows/, which the Actions token cannot push; merge it by hand with a pull request"
+            result="by hand: changes .github/workflows/, which the Actions token cannot push; merge it with a pull request"
           else
             echo "::group::Baseline tests on main"
             baseline=$(failing)
@@ -189,6 +190,8 @@ jobs:
           echo "\`$BRANCH\`: $result" >> "$summary"
           case "$result" in
             merged*) ;;
+            # Not a code problem (the token just isn't allowed to push workflow files): a warning, not a failure email.
+            "by hand"*) echo "::warning::$BRANCH needs merging by hand: $result" ;;
             *) echo "::error::$BRANCH was not merged: $result"; exit 1 ;;
           esac
 

@@ -13,7 +13,9 @@
 # if it conflicts with main, if it makes any suite fail that passed on main before the merge (a new suite must pass),
 # or if it changes files under .github/workflows/ (the built-in token is not allowed to push those). main is pushed
 # only if at least one branch merged, and never force-pushed. Branches are never deleted. The run summary lists every
-# branch and what happened to it, and the run fails if any branch was skipped, so GitHub sends a notification.
+# branch and what happened to it. The run fails (and GitHub emails) only for a code problem: a merge conflict or tests that
+# fail after merging. A branch left out only because it changes workflow files is not a failure: the run stays green with
+# a warning and a "merge it by hand" line in the summary.
 #
 # Why Friday and Saturday: GitHub starts scheduled runs hours late (on this repo 6-17 hours, in a window that opens around
 # 11:00 Chicago time and recently drifted into the evening), and sometimes may not start one. A Sunday schedule could not be
@@ -174,13 +176,13 @@ jobs:
           echo "| Branch | Result |" >> "$summary"
           echo "|---|---|" >> "$summary"
 
-          merged=0; skipped=0
+          merged=0; skipped=0; by_hand=0
           for b in $branches; do
             echo "::group::$b"
             result=""
             changed=$(git diff --name-only HEAD...origin/"$b")
             if grep -q '^\.github/workflows/' <<< "$changed"; then
-              result="skipped: changes .github/workflows/, which the Actions token cannot push; merge it by hand"
+              result="by hand: changes .github/workflows/, which the Actions token cannot push; merge it with a pull request"
             elif ! git merge --no-ff "origin/$b" -m "Merge $b: weekly weird-workflow fixes"; then
               git merge --abort
               result="skipped: merge conflict with main"
@@ -201,7 +203,7 @@ jobs:
             echo "$b: $result"
             echo "::endgroup::"
             echo "| \`$b\` | $result |" >> "$summary"
-            case "$result" in merged*) merged=$((merged + 1)) ;; *) skipped=$((skipped + 1)) ;; esac
+            case "$result" in merged*) merged=$((merged + 1)) ;; "by hand"*) by_hand=$((by_hand + 1)) ;; *) skipped=$((skipped + 1)) ;; esac
           done
 
           if [ "$merged" -gt 0 ]; then
@@ -209,7 +211,12 @@ jobs:
             echo >> "$summary"
             echo "Pushed main at $(git rev-parse --short HEAD)." >> "$summary"
           fi
-          echo "$merged merged, $skipped skipped."
+          echo "$merged merged, $by_hand to merge by hand, $skipped skipped."
+          # Not a code problem, so no failure (and no email): the token just isn't allowed to push workflow files.
+          if [ "$by_hand" -gt 0 ]; then
+            echo "::warning::$by_hand branch(es) change workflow files and need merging by hand with a pull request; see the run summary."
+          fi
+          # A merge conflict or tests failing after the merge is a code problem: fail so GitHub sends a notification.
           if [ "$skipped" -gt 0 ]; then
             echo "::error::$skipped branch(es) were skipped; see the run summary."
             exit 1
