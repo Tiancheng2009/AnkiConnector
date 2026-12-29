@@ -576,9 +576,10 @@ On a Mac, start Anki from Terminal the first time: **Head gestures** shows the c
 
 ### Deck list buttons
 
-Hover over a deck in Anki's deck list and three small buttons appear to the right:
+Hover over a deck in Anki's deck list and small buttons appear to the right:
 
-- the clipboard button copies the deck's full name (for example `Medicine::Cardio::Week 3`);
+- the card dividers button (only while Anki is connected to the AI sidebar's AI, ChatGPT or Claude) sends the deck to
+  that AI to sort into subdecks of about 15-25 cards that build on each other; open the sidebar for the answer;
 - the play button unsuspends every suspended card in the deck and its subdecks;
 - the pause button suspends every card in the deck and its subdecks.
 

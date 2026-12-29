@@ -20,6 +20,12 @@ check("... and not the AnKing finder's", not any(s.startswith("test_anking") for
 check("a sidebar change is far fewer than every suite", len(sidebar) <= len(st.suites()) // 2, sidebar)
 check("the real-Anki driver runs the real-Anki suite", "test_real_anki" in st.select(["tests/real_anki_driver/__init__.py"]))
 check("a changed test file runs itself", "test_sidebar" in st.select(["tests/test_sidebar.py"]))
+deck = st.select(["deck_actions.py"])
+check("a deck-list button change runs the deck suites and the sidebar suite (the sort button sends through it)",
+      {"test_deck_actions", "test_real_anki_decks", "test_sidebar"} <= set(deck), deck)
+paste = st.select(["sidebar_paste.js"])
+check("the sidebar's page code runs the sidebar suite and the site check (which loads the same code)",
+      paste != "ALL" and {"test_sidebar", "test_site_check"} <= set(paste), paste)
 check("documentation alone runs nothing", st.select(["README.md", "docs/install/step1.png", "CHANGELOG.md"]) == "NONE")
 check("agent files and CLAUDE.md run nothing", st.select([".claude/agents/feature-test-writer.md", "CLAUDE.md"]) == "NONE")
 untested = []

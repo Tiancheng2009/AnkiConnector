@@ -884,6 +884,187 @@ check("the panel stays open with the message in view", dock.isVisible() and dock
 check("a failed Explain on someone else's page doesn't start watching for the next key", not sidebar._keeper.armed)
 
 
+# ---------------------------------------------------------------- the deck list's 🗂️ sends the deck, panel closed
+
+print("deck list: when Anki is connected to the sidebar's AI, 🗂️ sends the deck to it without opening the panel")
+_setup_mod = sys.modules["claude_anki_mcp.setup"]; _remote_mod = sys.modules["claude_anki_mcp.remote"]
+_saved_client, _saved_apps = _setup_mod._client, _remote_mod.connected_apps
+_approved = [{"client_id": "c1", "name": "Claude", "since": 0}]
+_remote_mod.connected_apps = lambda: list(_approved)
+config["remote_access"] = True
+_setup_mod._client = types.SimpleNamespace(status="online", connected_at=None, error="")
+set_site("claude")
+check("connected: remote access online and the sidebar's AI (Claude) approved", sidebar.connected_ai() == "Claude",
+      sidebar.connected_ai())
+set_site("chatgpt")
+check("not connected when the sidebar's AI (ChatGPT) isn't one of the approved apps", sidebar.connected_ai() is None)
+_approved.append({"client_id": "c2", "name": "ChatGPT", "since": 0})
+check("connected once ChatGPT is approved too", sidebar.connected_ai() == "ChatGPT")
+set_site("gemini")
+check("never Gemini (it can't use connectors)", sidebar.connected_ai() is None)
+set_site("claude")
+_setup_mod._client.status = "connecting"
+check("not connected while remote access is still connecting", sidebar.connected_ai() is None)
+_setup_mod._client.status = "online"; config["remote_access"] = False
+check("not connected with remote access off", sidebar.connected_ai() is None)
+config["remote_access"] = True
+check("the message is the deck's full name, then the request, word for word",
+      sidebar.deck_message("Med::Pharm::Cardio") ==
+      'Deck name: Med::Pharm::Cardio\n\nLook at the provided anki deck based on the name.\n\n'
+      'Pull data from just the first 2 fields.\n\nOrganize conceptually into subdecks of around 15-25 cards and '
+      'order the subdecks so that they conceptually build on each other. Only pull the text field and the text in '
+      'the "extra" field.', sidebar.deck_message("Med::Pharm::Cardio"))
+
+# The panel is closed, Anki has the keyboard on the deck list.
+mw.state = "deckBrowser"
+dock.hide(); pump(0.2)
+open_page(chat_page())
+mw.activateWindow(); reviewer_web.setFocus(); pump(0.2)
+_shown = []
+dock.visibilityChanged.connect(lambda v: v and _shown.append(1))
+def own_clipboard():
+    m = QMimeData(); m.setText("the user's own clipboard"); QApplication.clipboard().setMimeData(m)
+own_clipboard()
+def quiet(text, timeout=40):
+    res = {}
+    sidebar.send_quietly(text, lambda sent, why: res.update(sent=sent, why=why))
+    wait_until(lambda: res, timeout)
+    pump(0.2)
+    return res
+res = quiet(sidebar.deck_message("Med::Pharm"))
+sent = js("window.sent")
+check("sent once, the deck's name first, then the request", res.get("sent") is True and len(sent) == 1
+      and sent[0]["text"].startswith("Deck name: Med::Pharm") and "subdecks of around 15-25 cards" in sent[0]["text"]
+      and '"extra" field.' in sent[0]["text"], (res, sent))
+check("the panel never opened", not _shown and not dock.isVisible(), _shown)
+check("the page went back into the (closed) panel afterwards", dock.holder is None
+      and dock.view.parent() is dock.widget(), (dock.holder, dock.view.parent()))
+check("the user's clipboard wasn't touched", QApplication.clipboard().text() == "the user's own clipboard",
+      QApplication.clipboard().text())
+check("Anki kept the keyboard", focus_in_reviewer() and mw.isActiveWindow(), QApplication.focusWidget())
+check("nothing armed to close the panel at the next key", not sidebar._keeper.armed)
+check("no status left in the panel for next time", dock.status.text() == "", dock.status.text())
+dock.show(); pump(0.4)
+check("opening the panel afterwards shows the chat with the answer (page in the panel, full size)",
+      dock.view.isVisible() and (js("window.innerWidth") or 0) > 100 and len(js("window.sent")) == 1,
+      (dock.view.isVisible(), js("window.innerWidth")))
+dock.hide(); pump(0.2)
+_shown.clear()
+
+print("deck list: a draft in the box is never sent along")
+open_page(chat_page())
+js("(document.getElementById('prompt-textarea').innerText = 'my own draft', 1)")
+res = quiet(sidebar.deck_message("Med::Pharm"))
+check("not sent, and says why", res.get("sent") is False and "already has text" in res.get("why", "")
+      and js("window.sent") == [], res)
+check("the draft is left as it was", js("document.getElementById('prompt-textarea').innerText.trim()") == "my own draft")
+check("the page went back into the panel after a failure too", dock.holder is None and not dock.isVisible())
+
+print("deck list: a site where Enter doesn't send uses the send button")
+set_site("claude", submit=["#send"])
+open_page(chat_page(enter="false"))
+res = quiet(sidebar.deck_message("Med::Pharm"), 60)
+sent = js("window.sent")
+check("sent with the send button", res.get("sent") is True and len(sent) == 1 and "Deck name: Med::Pharm" in sent[0]["text"],
+      (res, sent))
+
+print("deck list: not signed in")
+open_page("<html><body><h1>Welcome</h1></body></html>")
+res = quiet(sidebar.deck_message("Med::Pharm"))
+check("not sent, and says to sign in to Claude in the AI sidebar", res.get("sent") is False
+      and "sign in to Claude in the AI sidebar" in res.get("why", ""), res)
+check("the panel still didn't open", not dock.isVisible() and not _shown)
+
+print("deck list: busy with an Explain")
+dock.sender = "reading the card"
+res = quiet("x", 2)
+check("waits its turn: not sent, says the sidebar is busy", res == {"sent": False,
+      "why": "the AI sidebar is busy with another message."}, res)
+dock.sender = None
+
+print("deck list: opening the panel while it's sending")
+open_page(chat_page())
+res = {}
+sidebar.send_quietly(sidebar.deck_message("Med::Pharm"), lambda sent, why: res.update(sent=sent, why=why))
+pump(0.05)
+dock.show()
+wait_until(lambda: res, 40); pump(0.2)
+check("still sent once", res.get("sent") is True and len(js("window.sent")) == 1, (res, js("window.sent")))
+check("and the page is in the open panel", dock.isVisible() and dock.holder is None and dock.view.parent() is dock.widget()
+      and dock.view.isVisible())
+dock.hide(); pump(0.2)
+
+print("deck list: the 🗂️ button")
+deck_actions = load("deck_actions")
+from aqt.deckbrowser import DeckBrowser
+import aqt.utils as _aqt_utils
+_tips = []
+_saved_tooltip = _aqt_utils.tooltip
+_aqt_utils.tooltip = lambda msg, *a, **k: _tips.append(msg)
+_saved_decks = getattr(mw.col, "decks", None)
+mw.col.decks = types.SimpleNamespace(name_if_exists=lambda did: {7: "Med::<Pharm>"}.get(did))
+browser = DeckBrowser.__new__(DeckBrowser)
+ask = lambda: deck_actions._on_js_message((False, None), deck_actions.AI_QUERY, browser)
+check("connected: the deck list's bar is told to show the 🗂️ button for Claude", ask() == (True, "Claude"), ask())
+check("there's no copy-the-deck-name button any more", "Copy the full deck name" not in deck_actions.deck_js()
+      and "copy" not in [b[0] for b in deck_actions.buttons()] and deck_actions.parse("aiconnector:deck:copy:7") is None)
+open_page(chat_page())
+own_clipboard()
+handled = deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
+wait_until(lambda: any("Sent" in t for t in _tips), 40); pump(0.2)
+sent = js("window.sent")
+check("clicking it sends the deck's full name to Claude", handled == (True, None) and len(sent) == 1
+      and sent[0]["text"].startswith("Deck name: Med::<Pharm>"), (handled, sent))
+check("... says so (deck name escaped in the note), and leaves the clipboard alone",
+      any("Sent Med::&lt;Pharm&gt; to Claude" in t for t in _tips)
+      and QApplication.clipboard().text() == "the user's own clipboard", (_tips, QApplication.clipboard().text()))
+check("... without opening the panel", not dock.isVisible())
+_tips.clear()
+open_page("<html><body><h1>Welcome</h1></body></html>")
+deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
+wait_until(lambda: any("wasn't sent" in t for t in _tips), 40)
+check("when it can't be sent, the note says why, and nothing is copied",
+      any("wasn't sent to Claude" in t and "sign in" in t for t in _tips)
+      and QApplication.clipboard().text() == "the user's own clipboard", (_tips, QApplication.clipboard().text()))
+_tips.clear()
+_setup_mod._client.status = "error"
+check("not connected: the bar is told there's no AI, so no 🗂️ button", ask() == (True, ""), ask())
+set_site("chatgpt"); _approved[:] = [{"client_id": "c1", "name": "Claude", "since": 0}]; _setup_mod._client.status = "online"
+check("connected, but to an AI other than the sidebar's: no 🗂️ button either", ask() == (True, ""), ask())
+set_site("claude")
+open_page(chat_page())
+_setup_mod._client.status = "error"
+deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
+pump(0.5)
+check("a click after the connection dropped (bar still showing) sends nothing and says so",
+      js("window.sent") == [] and len(_tips) == 1 and "isn't connected" in _tips[0], (_tips, js("window.sent")))
+set_site("claude"); _setup_mod._client.status = "online"; _tips.clear()
+open_page(chat_page())
+_names = {7: "Med::Pharm (renamed)"}
+mw.col.decks = types.SimpleNamespace(name_if_exists=lambda did: _names.get(did))
+deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
+wait_until(lambda: any("Sent" in t for t in _tips), 40); pump(0.2)
+check("the deck's name is looked up fresh at the click (renamed after the list was drawn: the new name goes)",
+      (js("window.sent") or [{}])[0].get("text", "").startswith("Deck name: Med::Pharm (renamed)"), js("window.sent"))
+_names.clear(); _tips.clear()
+deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
+pump(0.3)
+check("a deck deleted after the list was drawn: nothing sent, says so", _tips == ["That deck no longer exists."]
+      and len(js("window.sent")) == 1, _tips)
+mw.state = "review"
+
+config["remote_access"] = False
+_aqt_utils.tooltip = _saved_tooltip
+if _saved_decks is None:
+    del mw.col.decks
+else:
+    mw.col.decks = _saved_decks
+_setup_mod._client, _remote_mod.connected_apps = _saved_client, _saved_apps
+sidebar._sites = sidebar_sites.load()
+mw.state = "review"
+dock.show(); pump(0.2)
+
+
 # ---------------------------------------------------------------- signing in safely
 
 print("signing in: only the AI and its official sign-in pages, ever")

@@ -179,6 +179,16 @@ out = run([STEP], "test_sidebar test_sidebar_attacks")
 check("... and when both ran: ok", "status=0" in out)
 out = run(["sidebar.py=STEP_PYCMD_OLD = 1\ndef move_to_step_deck_old(): pass"], "")
 check("To Step Deck's symbols are matched as whole words only", "status=0" in out)
+# The deck list's sort button (send the deck to the AI, panel closed): its suites are demanded only where the code has it.
+out = run(["sidebar.py=def send_card(): pass", "deck_actions.py=COPY = 'copy'"], "")
+check("without the deck sort button: test_deck_actions isn't demanded", "status=0" in out
+      and "test_deck_actions" not in out)
+SORT = ["sidebar.py=def send_quietly(text, done): pass", "deck_actions.py=AI_QUERY = PREFIX + 'ai'"]
+out = run(SORT, "")
+check("with it: test_sidebar and test_deck_actions must run", "status=1" in out
+      and "test_sidebar.py did not run" in out and "test_deck_actions.py did not run" in out)
+out = run(SORT, "test_sidebar test_deck_actions")
+check("... and when both ran: ok", "status=0" in out)
 # Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
 # uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.
 up = re.search(r'- name: Keep the screenshots\n.*?name: ([^\n]+)', wf, re.S)

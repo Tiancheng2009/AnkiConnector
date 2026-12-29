@@ -8,6 +8,12 @@ Each version's section is kept here; the GitHub release page carries only the in
   it doesn't exist). A card already in it or its subdecks stays put; one **Edit > Undo** puts it back. Choose another
   deck in **AI sidebar settings...** (`step_deck`) and the button names it (`Med::Pharm` shows **To Pharm**); change the shortcut with `step_deck_shortcut`.
 
+- **New 🗂️ deck list button: sort a deck into subdecks with your AI.** It replaces the copy-deck-name button and
+  appears only while Anki is connected to the AI sidebar's AI (ChatGPT or Claude, through remote access). It sends
+  the deck's full name and asks the AI to organise the deck into subdecks of about 15-25 cards that build on each
+  other, using the text and Extra fields. The sidebar stays closed (open it for the answer); if it can't be sent, a
+  note says why.
+
 ## 0.4.0
 
 - **Fixed the install instructions:** they no longer say ChatGPT needs a paid plan (the README, the release's Download text and
