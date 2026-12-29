@@ -1,4 +1,4 @@
-"""The deck list's hover buttons (copy name, unsuspend all, suspend all, toggle new cards) in real Anki: Anki's own main window and deck
+"""The deck list's hover buttons (sort into subdecks with the AI, unsuspend all, suspend all, toggle new cards) in real Anki: Anki's own main window and deck
 browser page, the add-on installed from the release package (scripts/package.py), real hover and clicks on the page,
 a real collection, Edit > Undo. A test-only add-on (tests/real_anki_driver/, DRIVER_MODE=decks) does the clicking and
 records what happened. Offline. Needs `pip install aqt==<Anki version>` and, on Linux, libegl1, libnss3, libxkbfile1.
@@ -78,8 +78,8 @@ for THEME in THEMES:
     check("one hidden button bar before hover", b4["bars"] == 1 and b4["display"] == "none", b4)
     h = S["hover"]["probe"]
     check("hovering a row shows it", h["display"] == "flex", h)
-    check("with copy, unsuspend, suspend and new-cards buttons, in that order",
-          [x.split("|")[1] for x in h["buttons"]] == ["Copy the full deck name", "Unsuspend all cards in this deck",
+    check("not connected to an AI: unsuspend, suspend and new-cards buttons, in that order (no sort button, no copy button)",
+          [x.split("|")[1] for x in h["buttons"]] == ["Unsuspend all cards in this deck",
                                                         "Suspend all cards in this deck",
                                                         "Suspend or unsuspend all new cards in this deck"], h)
     check("outside the deck table's border and inside the window", h["outside"] is True and h["barRight"] <= h["innerWidth"], h)
@@ -105,7 +105,9 @@ for THEME in THEMES:
         print("  note this platform's headless screen grab doesn't include the web page's pixels, so the symbols'"
                   " colours were not judged from a screenshot (their size and position were checked in the page)")
     print("the actions")
-    check("copy puts the full deck name on the clipboard", S["copy"]["clipboard"] == "Med::Pharm", S["copy"])
+    check("Anki answers the bar's 'is an AI connected?' question (here: no AI)", S["ai query"]["answer"] == "",
+          S["ai query"])
+    check("the sort button, clicked while not connected, copies nothing", S["send"]["clipboard"] == "clipboard before", S["send"])
     s = S["suspend"]
     check("suspend: the deck and its subdeck are suspended", s["pharm_tree"] == [-1, -1, -1], s)
     check("and nothing else is (other deck, similarly named deck)", s["other"] == [0] and s["pharm2"] == [0], s)

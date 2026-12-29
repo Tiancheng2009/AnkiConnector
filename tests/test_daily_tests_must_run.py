@@ -180,6 +180,31 @@ check("sidebar with them: test_sidebar and test_real_anki must run",
       "status=1" in out and "test_real_anki" in out)
 out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
 check("... and when both ran: ok", "status=0" in out)
+# To Step Deck (the card into the AnKing Step Deck): its sidebar suite and the attacks suite (a card's script
+# pressing it) are demanded only where sidebar.py has the feature.
+out = run(["sidebar.py=def send_card(): pass"], "")
+check("sidebar without To Step Deck: test_sidebar_attacks isn't demanded", "status=0" in out
+      and "test_sidebar_attacks" not in out)
+STEP = "sidebar.py=STEP_PYCMD = 'aiconnector:step_deck'\ndef move_to_step_deck(): pass"
+out = run([STEP], "")
+check("sidebar with To Step Deck: test_sidebar and test_sidebar_attacks must run",
+      "status=1" in out and "test_sidebar.py did not run" in out and "test_sidebar_attacks.py did not run" in out)
+out = run([STEP], "test_sidebar")
+check("... the attacks suite too", "status=1" in out and "test_sidebar_attacks.py did not run" in out)
+out = run([STEP], "test_sidebar test_sidebar_attacks")
+check("... and when both ran: ok", "status=0" in out)
+out = run(["sidebar.py=STEP_PYCMD_OLD = 1\ndef move_to_step_deck_old(): pass"], "")
+check("To Step Deck's symbols are matched as whole words only", "status=0" in out)
+# The deck list's sort button (send the deck to the AI, panel closed): its suites are demanded only where the code has it.
+out = run(["sidebar.py=def send_card(): pass", "deck_actions.py=COPY = 'copy'"], "")
+check("without the deck sort button: test_deck_actions isn't demanded", "status=0" in out
+      and "test_deck_actions" not in out)
+SORT = ["sidebar.py=def send_quietly(text, done): pass", "deck_actions.py=AI_QUERY = PREFIX + 'ai'"]
+out = run(SORT, "")
+check("with it: test_sidebar and test_deck_actions must run", "status=1" in out
+      and "test_sidebar.py did not run" in out and "test_deck_actions.py did not run" in out)
+out = run(SORT, "test_sidebar test_deck_actions")
+check("... and when both ran: ok", "status=0" in out)
 # Large images in pieces (remote.py <-> relay): test_remote_pieces is demanded only where remote.py has _assemble.
 out = run(["remote.py=def handle_request(state, item): pass"], "")
 check("remote.py without pieces: test_remote_pieces isn't demanded", "status=0" in out and "test_remote_pieces" not in out)

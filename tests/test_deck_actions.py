@@ -1,10 +1,11 @@
-"""Deck list hover buttons (deck_actions.py): copy name, suspend all, unsuspend all, toggle new cards, on a real collection, plus the
+"""Deck list hover buttons (deck_actions.py): send the deck to the AI to sort (only when connected), suspend all,
+unsuspend all, toggle new cards, on a real collection, plus the
 message parsing, the injected hover script (real Qt WebEngine, no screen) and the hook wiring.
 Needs `pip install anki aqt==<Anki version>`. Run from the repo root."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
-import importlib.util, sys, tempfile, types
+import importlib.util, json, sys, tempfile, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from anki.collection import Collection
@@ -33,10 +34,10 @@ queue = lambda cid: col.get_card(cid).queue
 
 # parsing
 check("parse suspend", da.parse("aiconnector:deck:suspend:123") == ("suspend", 123))
-check("parse copy", da.parse("aiconnector:deck:copy:5") == ("copy", 5))
+check("parse send", da.parse("aiconnector:deck:send:5") == ("send", 5))
 check("parse unsuspend", da.parse("aiconnector:deck:unsuspend:9") == ("unsuspend", 9))
 check("parse new", da.parse("aiconnector:deck:new:42") == ("new", 42))
-for bad in ("aiconnector:deck:delete:1", "aiconnector:deck:new:", "aiconnector:deck:newer:1", "aiconnector:deck:suspend:x", "opts:1", "aiconnector:deck:suspend:1;x", None):
+for bad in ("aiconnector:deck:copy:1", "aiconnector:deck:delete:1", "aiconnector:deck:new:", "aiconnector:deck:newer:1", "aiconnector:deck:suspend:x", "opts:1", "aiconnector:deck:suspend:1;x", None):
     check(f"parse rejects {bad!r}", da.parse(bad) is None)
 
 # full name
@@ -129,9 +130,37 @@ js("document.querySelector('tr.deck').dispatchEvent(new MouseEvent('mouseenter')
 check("buttons shown on hover", js("getComputedStyle(document.getElementById('aic-deck-tools')).display") == "flex")
 check("buttons outside table border", js("document.getElementById('aic-deck-tools').getBoundingClientRect().left >= "
                                          "document.getElementById('t').getBoundingClientRect().right"))
-check("four buttons", js("document.querySelectorAll('#aic-deck-tools button').length") == 4)
-check("fourth button is the new-cards toggle", js("(() => { const b = document.querySelectorAll('#aic-deck-tools button')[3];"
-      " return b.dataset.action + '|' + b.title; })()") == "new|Suspend or unsuspend all new cards in this deck")
+VISIBLE = ("[...document.querySelectorAll('#aic-deck-tools button')].filter(b => getComputedStyle(b).display !== 'none')"
+           ".map(b => b.dataset.action + '|' + b.textContent + '|' + b.title).join('\\n')")
+check("before Anki answers, no sort button: only unsuspend, suspend and the new-cards toggle",
+      js(VISIBLE).split("\n") == ["unsuspend|▶️|Unsuspend all cards in this deck", "suspend|⏸️|Suspend all cards in this deck",
+                                   "new|\U0001F195|Suspend or unsuspend all new cards in this deck"],
+      ) or print(js(VISIBLE))
+# Anki answers the bar's question on every hover (pycmd with a callback), so it follows the connection live.
+js("window.answer = ''; window.asked = 0; window.pycmd = function (m, cb) { if (m === %s) { window.asked++; cb(window.answer); } };"
+   % json.dumps(da.AI_QUERY))
+def rehover():
+    js("document.querySelector('tr.deck').dispatchEvent(new MouseEvent('mouseleave'));"
+       " document.querySelector('tr.deck').dispatchEvent(new MouseEvent('mouseenter'))")
+rehover()
+check("each hover asks Anki whether an AI is connected", js("window.asked") == 1)
+check("not connected: still no sort button", "send|" not in js(VISIBLE))
+js("window.answer = 'Claude'"); rehover()
+check("connected: the sort button (card dividers) comes first, its tooltip naming the AI, without redrawing the list",
+      js(VISIBLE).split("\n") == ["send|\U0001F5C2\ufe0f|Send this deck to Claude to sort into subdecks",
+                                   "unsuspend|▶️|Unsuspend all cards in this deck", "suspend|⏸️|Suspend all cards in this deck",
+                                   "new|\U0001F195|Suspend or unsuspend all new cards in this deck"],
+      ) or print(js(VISIBLE))
+check("connected: all four buttons fit inside the window",
+      js("document.getElementById('aic-deck-tools').getBoundingClientRect().right <= innerWidth"))
+js("window.answer = ''"); rehover()
+check("connection gone: the next hover hides it again", "send|" not in js(VISIBLE))
+js("window.answer = 'ChatGPT'"); rehover()
+check("names whichever AI is connected", "Send this deck to ChatGPT to sort into subdecks" in js(VISIBLE))
+js("window.calls = []; var _p = window.pycmd; window.pycmd = function (m, cb) { if (cb) return _p(m, cb); calls.push(m); };"
+   " document.querySelector('#aic-deck-tools button[data-action=send]').click()")
+check("clicking it sends only the deck's id (its name is looked up fresh then)",
+      js("window.calls") == ["aiconnector:deck:send:11"])
 check("bar inside the window", js("document.getElementById('aic-deck-tools').getBoundingClientRect().right <= innerWidth"))
 js("document.querySelector('tr.deck').dispatchEvent(new MouseEvent('mouseleave'))")
 check("buttons hide after leaving", wait(lambda: js("getComputedStyle(document.getElementById('aic-deck-tools')).display") == "none"))
@@ -149,6 +178,9 @@ class WC: body = ""
 w1 = WC(); da._inject(w1, object.__new__(DeckBrowser)); check("script added to deck browser", "aic-deck-tools" in w1.body)
 w2 = WC(); da._inject(w2, object()); check("script not added elsewhere", w2.body == "")
 check("foreign message passes through", da._on_js_message((False, None), "opts:1", object.__new__(DeckBrowser)) == (False, None))
+check("the bar's question is answered on the deck list: no AI connected here", da._on_js_message(
+      (False, None), da.AI_QUERY, object.__new__(DeckBrowser)) == (True, ""))
+check("... and not from other pages", da._on_js_message((False, None), da.AI_QUERY, object()) == (False, None))
 check("our message from other page ignored", da._on_js_message((False, None), "aiconnector:deck:suspend:1", object()) == (False, None))
 
 # the README documents the buttons (they're easy to miss: they only appear on hover), with the symbols they show
@@ -156,7 +188,8 @@ readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
 section = readme.split("## Deck list buttons", 1)[1].split("\n## ", 1)[0] if "## Deck list buttons" in readme else ""
 check("README has a Deck list buttons section, linked from the overview",
       bool(section) and "(#deck-list-buttons)" in readme.split("## Install", 1)[0])
-check("README shows each button's symbol", all(f"**{sym}**" in section for _a, sym, _t in da.BUTTONS))
+check("README shows each button's symbol", all(f"**{sym}**" in section for _a, sym, _t in da.buttons()))
+check("README says the sort button is only there while connected", "only while Anki is connected" in section)
 check("README says buried cards are left alone and Undo works", "Buried cards are left alone" in section
       and "Edit > Undo" in section)
 
