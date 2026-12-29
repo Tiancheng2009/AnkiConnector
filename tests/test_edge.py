@@ -1109,6 +1109,21 @@ threading.Thread(target=lambda: _todo.get()()).start()
 check("in time: the result comes back", lambda: server.on_main(lambda: 7, timeout=10) == 7 or 1/0)
 mw.taskman = _tm
 
+print("== cards_reposition past Anki's highest position")
+_rp = [mk(f"position {i}", nt="Basic (and reversed card)") for i in range(3)]; _rc = [c.id for x in _rp for c in x.cards()]
+_pos = lambda: [col.get_card(c).due for c in _rc]; _was = _pos(); _top = 2**31 - 1
+call("add_tags", {"note_ids": [_rp[0].id], "tags": ["before_position"]})
+for _what, _args in (("start", {"start": 2**32 - 1}), ("start, for the last note only", {"start": _top - 1}), ("step", {"step": 2**31})):
+    check(f"{_what} too high refused (the positions became negative, so the cards came first)", lambda: call("cards_reposition", {"card_ids": _rc, **_args}), "the highest is 2147483647")
+check("... and nothing moved, with the undo history kept", lambda: (_pos(), col.undo_status().undo) == (_was, "AI assistant: add_tags") or 1/0)
+check("up to the highest position works (three notes of two cards take three positions)", lambda: call("cards_reposition", {"card_ids": _rc, "start": _top - 2}) and _pos() == [_top - 2, _top - 2, _top - 1, _top - 1, _top, _top] or 1/0)
+check("shifting a card there further up refused too", lambda: call("cards_reposition", {"card_ids": _rc[:2], "start": 5, "shift_existing": True}), "the highest is 2147483647")
+check("without the shift it's fine", lambda: call("cards_reposition", {"card_ids": _rc, "start": 5, "step": 10}) and _pos() == [5, 5, 15, 15, 25, 25] or 1/0)
+check("and an ordinary shift still works", lambda: call("cards_reposition", {"card_ids": _rc[4:], "start": 5, "step": 10, "shift_existing": True}) and _pos() == [25, 25, 35, 35, 5, 5] or 1/0)
+call("cards_reposition", {"card_ids": _rc[:2], "start": _top - 20})
+check("a shift that ends exactly at the highest position works", lambda: call("cards_reposition", {"card_ids": _rc[4:], "start": 5, "step": 10, "shift_existing": True}) and _pos()[:2] == [_top, _top] or 1/0)
+check("... and one position more is refused", lambda: call("cards_reposition", {"card_ids": _rc[4:], "start": 5, "step": 1, "shift_existing": True}), "the highest is 2147483647")
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

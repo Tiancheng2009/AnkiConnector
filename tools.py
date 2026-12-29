@@ -1241,6 +1241,17 @@ def cards_reposition(col, a):
     for what, v in (("start", start), ("step", step)):   # Anki stores 32-bit unsigned numbers: else a bare "out of range"
         if not 0 <= v < 2**32:
             raise ToolError(f"{what} must be between 0 and {2**32 - 1} (got {v}). Nothing was changed.")
+    # Anki keeps a position in 32 bits and doesn't check: past 2147483647 it wrapped round to a negative one, so the
+    # cards meant to come last came first. Each note takes one position; shift_existing moves the
+    # others up by one step per card.
+    ids = ",".join(map(str, cids)) or "0"
+    n_notes, n_cards = col.db.first(f"select count(distinct nid), count() from cards where type = 0 and id in ({ids})")
+    last = start + step * max(n_notes - 1, 0)
+    if a.get("shift_existing"):
+        last = max(last, step * n_cards + (col.db.scalar("select max(due) from cards where type = 0 and due >= ?", start) or 0))
+    if last >= 2**31:
+        raise ToolError(f"This would put a card at position {last}; the highest is {2**31 - 1}. Use a lower start or "
+                        "step. Nothing was changed.")
     out = col.sched.reposition_new_cards(card_ids=cids, starting_from=start,
                                          step_size=step, randomize=bool(a.get("randomize")),
                                          shift_existing=bool(a.get("shift_existing")))
