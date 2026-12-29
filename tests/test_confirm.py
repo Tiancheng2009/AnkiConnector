@@ -287,6 +287,39 @@ _o, _l, _d = _trade(_swap[:1], remove_templates=["Two"])
 check("One takes the name of the removed Two: Two's 1 card goes, not One's 2, and the prompt says so", (_o, _l) == ([("Two", "F {{F}}")], 2) and "deleting 1 card" in _d)
 check("an entry for a card type by its new name still edits it", _trade([{"name": "One", "new_name": "New"}, {"name": "New", "front": "z {{F}}"}])[0][0] == ("New", "z {{F}}"))
 
+print("== another call changes things while the question is on screen")
+answers.clear()
+def _meanwhile(name, args, do):
+    """Ask, let another app's call run while the prompt is open, then click Allow."""
+    def prompt(app, title, details, can_undo):
+        asked.append({"title": title, "details": details}); tools.ask_change = ask
+        assert not call_as("ChatGPT", *do)["result"]["isError"]
+        return True
+    tools.ask_change = prompt
+    try: return call_as("Claude", name, args)["result"]
+    finally: tools.ask_change = ask
+_junk = [note(f"junk {i}", "Junk") for i in range(3)]; _late = note("precious", "Kept")
+for _j in _junk: _j.tags = ["junk"]; col.update_note(_j)
+_r = _meanwhile("delete_notes", {"query": "tag:junk"}, ("add_tags", {"note_ids": [_late.id], "tags": ["junk"]}))
+check("a note tagged meanwhile isn't deleted: the person said yes to 3 (it deleted 4)", asked[-1]["title"].startswith("delete 3 notes")
+      and '"deleted_notes": 3' in _r["content"][0]["text"] and col.find_notes(f"nid:{_late.id}"))
+_junk = [note(f"more {i}", "Junk") for i in range(3)]; _late = note("precious too", "Kept")
+_r = _meanwhile("delete_decks", {"decks": ["Junk"]}, ("cards_move", {"card_ids": [_late.cards()[0].id], "deck": "Junk"}))
+check("a deck that got another card meanwhile isn't deleted", _r["isError"] and "changed while Anki was asking" in _r["content"][0]["text"]
+      and col.decks.id_for_name("Junk") and len(col.find_cards("deck:Junk")) == 4)
+check("... and the other call's change is still the one to undo", col.undo_status().undo == "AI assistant: cards_move")
+answers.append(True); _r = call_as("Claude", "delete_decks", {"decks": ["Junk"]})
+check("... asked again, it says 4 cards and deletes them", asked[-1]["title"] == "delete 1 deck and the 4 cards in them" and not col.decks.id_for_name("Junk"))
+_nt("Used later", [("A", "F")])
+_r = _meanwhile("delete_note_type", {"name": "Used later", "confirm_full_sync": True},
+                ("add_notes", {"notes": [{"note_type": "Used later", "fields": {"F": "new"}}]}))
+check("a note type that got its first note meanwhile isn't deleted (the prompt said 0 notes)", _r["isError"] and col.models.by_name("Used later") is not None)
+_late = note("goes away", "Kept")
+_r = _meanwhile("delete_decks", {"decks": ["Kept"]}, ("rename_deck", {"deck": "Kept", "new_name": "Renamed"}))
+check("a deck renamed meanwhile: refused, nothing deleted", _r["isError"] and "Nothing was changed" in _r["content"][0]["text"] and col.find_notes(f"nid:{_late.id}"))
+_r = _meanwhile("delete_decks", {"decks": ["Renamed"]}, ("add_tags", {"note_ids": [_late.id], "tags": ["elsewhere"]}))
+check("a change that doesn't touch what was asked about doesn't get in the way", not _r["isError"] and not col.decks.id_for_name("Renamed"))
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

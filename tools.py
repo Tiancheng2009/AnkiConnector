@@ -340,19 +340,32 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
     return None
 
 
-def _confirm(col, name: str, args: dict, app: str) -> None:
+def _confirm(col, name: str, args: dict, app: str) -> dict:
+    """Ask the person about a change that needs it. Returns the arguments to run the tool with."""
     # The full-sync check comes first, so you're not asked about something that would be refused anyway.
     if name in ("delete_note_type", "change_note_type", "note_type_fields"):
         _require_full_sync_ok(args, name)
     summary = describe_change(col, name, args)
     if summary is None:
-        return
+        return args
+    if name == "delete_notes" and not args.get("note_ids"):
+        # Delete the notes the person is asked about, not whatever the search finds once they've answered.
+        args = {**args, "note_ids": _note_ids(col, args)}
     title, details, undoable = summary
     if ask_change is None:
         raise ToolError("This change needs the user's OK in Anki, and Anki couldn't ask. Nothing was changed.")
     if not ask_change(app, title, details, undoable):
         raise ToolError(f"The user said no in Anki (\"{title}\"). Nothing was changed. Don't try to make this "
                         "change another way; ask the user what they'd like instead.")
+    # Anki keeps running other calls (from this app or another) while the question is on screen: a deck that got more
+    # cards meanwhile was deleted with them, though the person had said yes to fewer.
+    now = None
+    with contextlib.suppress(Exception):   # e.g. the deck is gone by now, or the profile was closed
+        now = describe_change(col, name, args) if mw.col is col else None
+    if now != summary:
+        raise ToolError(f"The collection changed while Anki was asking the user (\"{title}\"), so their yes no longer "
+                        "fits. Nothing was changed. Call again to ask about it as it is now.")
+    return args
 
 
 SURROGATE = re.compile("[\ud800-\udfff]")
@@ -393,7 +406,7 @@ def call(name: str, args: dict, app: str = "An AI app") -> Any:
     if col is None:
         raise ToolError("No Anki profile is open.")
     if name in ASK_FIRST:
-        _confirm(col, name, args, app)
+        args = _confirm(col, name, args, app)
     if t.destructive:
         _auto_backup(col)
     if not t.writes:
