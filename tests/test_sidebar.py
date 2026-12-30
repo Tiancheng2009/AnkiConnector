@@ -1613,9 +1613,24 @@ def check_settings_layout(d):
     g = {x.title(): x for x in d.findChildren(QGroupBox)}
     tip = next((l for t, l in labels.items() if t.startswith("Explain: ")), None)
     if len(g) == 3 and tip is not None:
-        y = lambda w: w.mapTo(d, w.rect().topLeft()).y()
-        seen["order"] = (y(g["Sidebar"]) < y(g["What Explain asks"]) < y(g["To Step Deck button"]) < y(tip)
-                         < y(d.findChild(QDialogButtonBox)))
+        from aqt.qt import QScrollArea
+        sa = d.findChild(QScrollArea)
+        inner = sa.widget() if sa is not None else d
+        y = lambda w, to=d: w.mapTo(to, w.rect().topLeft()).y()
+        # The groups scroll inside the window; the tip and Save/Cancel sit below the scroll area.
+        seen["order"] = (y(g["Sidebar"], inner) < y(g["What Explain asks"], inner) < y(g["To Step Deck button"], inner)
+                         and (sa is None or y(sa) + sa.height() <= y(tip)) and y(tip) < y(d.findChild(QDialogButtonBox)))
+    # Save is reachable: the window fits on the screen and the button is inside it, not scrolled away.
+    from aqt.qt import QScrollArea
+    screen = d.screen().availableGeometry()
+    frame = d.frameGeometry()
+    sb = save_button(d)
+    sp = sb.mapTo(d, sb.rect().bottomRight())
+    seen["fits"] = (frame.height() <= screen.height() and d.height() >= 200, (frame.height(), screen.height()))
+    seen["save_visible"] = (sb.isVisible() and 0 <= sp.y() <= d.height() and 0 <= sp.x() <= d.width()
+                            and _group_of(sb) is None and not any(sa.isAncestorOf(sb) for sa in d.findChildren(QScrollArea)),
+                            (sp.y(), d.height()))
+    seen["scrolls"] = any(sa.isAncestorOf(g.get("Sidebar")) for sa in d.findChildren(QScrollArea)) if g else False
 def fill_settings():
     d = settings_dialog()
     check_settings_layout(d)
@@ -1665,6 +1680,10 @@ for _what, _group in _want_group.items():
     check(f"settings: {_what} is " + (f"in the {_group} group" if _group else "below both groups"),
           seen.get("in_group", {}).get(_what, "missing") == _group, seen.get("in_group", {}).get(_what, "missing"))
 check("the groups come in order, with the tip and Save/Cancel below them all", seen.get("order") is True, seen.get("order"))
+check("the settings window is no taller than the screen", seen.get("fits", (False,))[0] is True, seen.get("fits"))
+check("Save is inside the window, pinned below the groups (not scrolled off the bottom)",
+      seen.get("save_visible", (False,))[0] is True, seen.get("save_visible"))
+check("the groups scroll when the window is shorter than the settings", seen.get("scrolls") is True)
 check("Reset to default is on the same row as the Instructions label", seen.get("reset_row") is True)
 check("Reset to default is not an auto-default button, so Enter doesn't reset the instructions",
       seen.get("reset_default") == (False, False) and seen.get("save_default") is True,
