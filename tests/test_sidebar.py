@@ -16,7 +16,7 @@ import importlib.util, json, sys, tempfile, time, traceback, types
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
 from aqt.qt import (QApplication, QComboBox, QCheckBox, QCoreApplication, QDialog, QImage, QLineEdit, QMainWindow,
-                    QMimeData, QObject, Qt, QTimer, QUrl, pyqtSignal)
+                    QMimeData, QObject, Qt, QTimer, QToolButton, QUrl, QWidget, pyqtSignal)
 from aqt.qt import QWebEngineView  # noqa: F401 - must load before the QApplication exists
 
 QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
@@ -1605,6 +1605,13 @@ def check_settings_layout(d):
     reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
     seen["reset_default"] = (reset.autoDefault(), reset.isDefault())
     seen["save_default"] = save_button(d).isDefault() or save_button(d).autoDefault()
+    # The instructions and the preview are folded away under their heading until it is clicked.
+    fold = d.findChild(QToolButton, "edit_instructions")
+    panel = d.findChild(QWidget, "instructions_panel")
+    seen["fold"] = (fold is not None and fold.text() == sidebar.INSTRUCTIONS_FOLD and panel.isHidden()
+                    and panel.isAncestorOf(reset))
+    fold.click(); app.processEvents()
+    seen["fold_open"] = not panel.isHidden()
     # Reset sits on the same row as its label: both in one horizontal layout.
     lab = labels.get("Instructions to the AI:")
     seen["reset_row"] = lab is not None and abs(lab.geometry().center().y() - reset.geometry().center().y()) < 12 \
@@ -1651,6 +1658,7 @@ def fill_settings():
         b.setChecked(False)
     seen["prompt_general"] = box.toPlainText()
     box.setPlainText("My own words")
+    seen["fold_own"] = d.findChild(QToolButton, "edit_instructions").text()
     for b in histo_box:
         b.setChecked(True)
     seen["prompt_own"] = box.toPlainText()
@@ -1684,6 +1692,11 @@ check("the settings window is no taller than the screen", seen.get("fits", (Fals
 check("Save is inside the window, pinned below the groups (not scrolled off the bottom)",
       seen.get("save_visible", (False,))[0] is True, seen.get("save_visible"))
 check("the groups scroll when the window is shorter than the settings", seen.get("scrolls") is True)
+check("the instructions and what's sent are folded under 'Edit the instructions and see what's sent', closed at first",
+      seen.get("fold") is True)
+check("clicking that heading shows them", seen.get("fold_open") is True)
+check("the heading says '(your own)' once the instructions aren't the built-in ones",
+      seen.get("fold_own") == sidebar.INSTRUCTIONS_FOLD + " (your own)")
 check("Reset to default is on the same row as the Instructions label", seen.get("reset_row") is True)
 check("Reset to default is not an auto-default button, so Enter doesn't reset the instructions",
       seen.get("reset_default") == (False, False) and seen.get("save_default") is True,

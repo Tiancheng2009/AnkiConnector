@@ -4,6 +4,11 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **AI sidebar settings fit on the screen.** The instructions to the AI and the preview of what Explain sends are
+  folded under **Edit the instructions and see what's sent** (it says "(your own)" when you've changed them), so the
+  window no longer needs scrolling. The **Stay signed in** tooltip now says that unticking it signs you out when you
+  save.
+
 - **To Step Deck button beside Explain.** While reviewing, **To Step Deck** (or **Ctrl+Shift+Y**) moves the card you're on, only that one (a note's other clozes stay), into your **AnKing Step Deck** (made if
   it doesn't exist). A card already in it or its subdecks stays put; one **Edit > Undo** puts it back. Choose another
   deck in **AI sidebar settings...** (`step_deck`) and the button names it (`Med::Pharm` shows **To Pharm**); change the shortcut with `step_deck_shortcut`.
