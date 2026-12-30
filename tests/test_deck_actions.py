@@ -133,9 +133,16 @@ check("buttons outside table border", js("document.getElementById('aic-deck-tool
 VISIBLE = ("[...document.querySelectorAll('#aic-deck-tools button')].filter(b => getComputedStyle(b).display !== 'none')"
            ".map(b => b.dataset.action + '|' + b.textContent + '|' + b.title).join('\\n')")
 check("before Anki answers, no sort button: only unsuspend, suspend and the new-cards toggle",
-      js(VISIBLE).split("\n") == ["unsuspend|▶️|Unsuspend all cards in this deck", "suspend|⏸️|Suspend all cards in this deck",
-                                   "new|\U0001F195|Suspend or unsuspend all new cards in this deck"],
+      js(VISIBLE).split("\n") == ["unsuspend|▶️|Unsuspend every card in this deck and its subdecks", "suspend|⏸️|Suspend every card in this deck and its subdecks",
+                                   "new|\U0001F195|New cards only: suspend them all, or unsuspend them if they're all suspended already"],
       ) or print(js(VISIBLE))
+check("the note after a click counts the cards, says how to undo, and says so when there was nothing to do",
+      da.done_text(da.SUSPEND, 3, "Pharm") == "Suspended 3 cards in Pharm. Edit > Undo puts them back."
+      and da.done_text(da.UNSUSPEND, 1, "Pharm", True) == "Unsuspended 1 new card in Pharm. Edit > Undo puts it back."
+      and da.done_text(da.SUSPEND, 0, "Pharm", True) == "No new cards to suspend in Pharm."
+      and da.done_text(da.UNSUSPEND, 1234, "P") == "Unsuspended 1,234 cards in P. Edit > Undo puts them back.")
+check("not connected: the note names the menu that connects (AIConnector > Connect to AI...)",
+      "AIConnector > Connect to AI..." in da.NOT_CONNECTED and "Tools >" not in da.NOT_CONNECTED)
 # Anki answers the bar's question on every hover (pycmd with a callback), so it follows the connection live.
 js("window.answer = ''; window.asked = 0; window.pycmd = function (m, cb) { if (m === %s) { window.asked++; cb(window.answer); } };"
    % json.dumps(da.AI_QUERY))
@@ -148,8 +155,8 @@ check("not connected: still no sort button", "send|" not in js(VISIBLE))
 js("window.answer = 'Claude'"); rehover()
 check("connected: the sort button (card dividers) comes first, its tooltip naming the AI, without redrawing the list",
       js(VISIBLE).split("\n") == ["send|\U0001F5C2\ufe0f|Send this deck to Claude to sort into subdecks",
-                                   "unsuspend|▶️|Unsuspend all cards in this deck", "suspend|⏸️|Suspend all cards in this deck",
-                                   "new|\U0001F195|Suspend or unsuspend all new cards in this deck"],
+                                   "unsuspend|▶️|Unsuspend every card in this deck and its subdecks", "suspend|⏸️|Suspend every card in this deck and its subdecks",
+                                   "new|\U0001F195|New cards only: suspend them all, or unsuspend them if they're all suspended already"],
       ) or print(js(VISIBLE))
 check("connected: all four buttons fit inside the window",
       js("document.getElementById('aic-deck-tools').getBoundingClientRect().right <= innerWidth"))
@@ -182,6 +189,36 @@ check("the bar's question is answered on the deck list: no AI connected here", d
       (False, None), da.AI_QUERY, object.__new__(DeckBrowser)) == (True, ""))
 check("... and not from other pages", da._on_js_message((False, None), da.AI_QUERY, object()) == (False, None))
 check("our message from other page ignored", da._on_js_message((False, None), "aiconnector:deck:suspend:1", object()) == (False, None))
+
+
+# a click on the deck list, end to end: the change runs as an undoable CollectionOp and the note says what happened
+import aqt, aqt.operations, aqt.utils
+notes = []
+class FakeOp:
+    def __init__(self, parent, op): self.op = op
+    def success(self, f): self.f = f; return self
+    def run_in_background(self): self.f(self.op(col))
+saved = (getattr(aqt, "mw", None), aqt.utils.tooltip, aqt.operations.CollectionOp)
+aqt.mw = types.SimpleNamespace(col=col)
+aqt.utils.tooltip = lambda text, *a, **k: notes.append((text, k.get("period")))
+aqt.operations.CollectionOp = FakeOp
+html_deck = col.decks.id("Med::A<b>B")
+h = add(html_deck, "h")
+DB = object.__new__(DeckBrowser)
+click = lambda action, did: (notes.clear(), da._on_js_message((False, None), f"aiconnector:deck:{action}:{did}", DB))[1]
+check("suspend click: handled, card suspended, note counts it and says how to undo (deck name escaped)",
+      click("suspend", html_deck) == (True, None) and queue(h) == -1
+      and notes == [("Suspended 1 card in Med::A&lt;b&gt;B. Edit > Undo puts it back.", 4000)])
+check("suspend click again: the note says there was nothing to suspend",
+      click("suspend", html_deck) == (True, None) and notes == [("No cards to suspend in Med::A&lt;b&gt;B.", 4000)])
+check("new-cards toggle on an all-suspended deck unsuspends and says 'new card'",
+      click("new", html_deck) == (True, None) and queue(h) == 0
+      and notes == [("Unsuspended 1 new card in Med::A&lt;b&gt;B. Edit > Undo puts it back.", 4000)])
+check("send click while not connected: nothing sent, the note names AIConnector > Connect to AI...",
+      click("send", html_deck) == (True, None) and notes == [(da.NOT_CONNECTED, 6000)])
+check("click on a deck that's gone: says so", click("suspend", 987654321) == (True, None)
+      and notes == [("That deck no longer exists.", None)])
+aqt.mw, aqt.utils.tooltip, aqt.operations.CollectionOp = saved
 
 # the README documents the buttons (they're easy to miss: they only appear on hover), with the symbols they show
 readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
