@@ -1164,6 +1164,18 @@ check("the first deletion in the other profile backs it up (the first profile's 
 check("the next one, within 10 minutes, doesn't again", lambda: call("delete_notes", {"query": "precious"})["deleted_notes"] == 1 and _backups() == 1 or 1/0)
 _col2.close(); mw.col, mw.pm = col, _pm
 
+print("== German card types: 'Karte 1' with a no-break space")
+anki.lang.set_lang("de")
+_de = Collection(os.path.join(tmp, "second", "german.anki2")); mw.col = _de
+_dm = lambda: next(m for m in _de.models.all() if len(m["tmpls"]) == 2 and m["type"] == 0 and len(m["flds"]) == 2)
+_dn = _dm()["name"]; _dt = lambda: [t["name"] for t in _dm()["tmpls"]]
+check("Anki names them with a no-break space", lambda: _dt() == ["Karte\u00a01", "Karte\u00a02"] or 1/0)
+_front = "Neu: {{" + _dm()["flds"][0]["name"] + "}}"
+check("editing 'Karte 1' edits it (it asked for a full sync to add a second 'Karte 1')", lambda: call("update_note_type", {"name": _dn, "templates": [{"name": "Karte 1", "front": _front}]}) and _dm()["tmpls"][0]["qfmt"] == _front and len(_dt()) == 2 or 1/0)
+check("... also with the full sync agreed to (it added one)", lambda: call("update_note_type", {"name": _dn, "templates": [{"name": "Karte 1", "front": _front}], "confirm_full_sync": True}) and len(_dt()) == 2 or 1/0)
+check("renaming and removing by that name work too", lambda: call("update_note_type", {"name": _dn, "templates": [{"name": "Karte 1", "new_name": "Vorn"}], "remove_templates": ["Karte 2"], "confirm_full_sync": True})["templates"] == ["Vorn"] or 1/0)
+_de.close(); mw.col = col; anki.lang.set_lang("en")
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

@@ -727,7 +727,11 @@ def _template(m: dict, name: Any) -> dict | None:
     "card 1" next to "Card 1" as "card 1+"), so fall back to a case-insensitive match."""
     exact = next((t for t in m["tmpls"] if t["name"] == name), None)
     # Also a decomposed (NFD) "Kärtchen" or one with stray spaces: Anki would add it as "Kärtchen+".
-    return exact or next((t for t in m["tmpls"] if _name_key(t["name"]) == _name_key(name)), None)
+    # Last, one that differs only in the kind of space: in German Anki's own card types are "Karte\u00a01", which everyone
+    # types (and sees) as "Karte 1"; an edit of it was read as adding a second card type.
+    plain = lambda n: re.sub(r"\s", " ", _name_key(n))  # noqa: E731
+    return exact or next((t for t in m["tmpls"] if _name_key(t["name"]) == _name_key(name)), None) \
+        or next((t for t in m["tmpls"] if plain(t["name"]) == plain(name)), None)
 
 
 # Anki drops these from a field when it saves the note: every ASCII control character but tab and line feed.
