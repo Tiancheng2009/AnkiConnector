@@ -2128,12 +2128,13 @@ TOMORROW = "prop:due=1 -is:suspended"
 WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 # Spans that are never edited: comments, styles/scripts, HTML tags, entities, image occlusion shapes, cloze
 # markers/hints, Anki's own [anki:...] tags, media, LaTeX/MathJax, URLs. A tag ends at the first ">" outside a quoted
-# attribute value (alt="a > b" doesn't end it), so the src after it stays protected too.
+# attribute value (alt="a > b" doesn't end it), so the src after it stays protected too. A URL ends at a tag or &nbsp;, not
+# only at a space: "https://a.org<br>Teh cat" hid "Teh" from the check.
 PROTECTED = re.compile(
     r"<!--.*?-->|<(style|script|anki-mathjax)\b[^>]*>.*?</\1\s*>|"
     r"<(?:[^>=]|=\s*\"[^\"]*\"|=\s*'[^']*'|=(?!\s*(?:\"[^\"]*\"|'[^']*')))*>|&[#\w]+;|"
     r"\{\{c\d+(?:,\d+)*::image-occlusion:.*?\}\}|\[/?anki:[^\]]*\]|\{\{c\d+(?:,\d+)*::|::[^{}]*?\}\}|\}\}|\[sound:[^\]]*\]|\[\$\$?\].*?\[/\$\$?\]|"
-    r"\[latex\].*?\[/latex\]|\\\(.*?\\\)|\\\[.*?\\\]|https?://\S+|www\.\S+", re.I | re.S)
+    r"\[latex\].*?\[/latex\]|\\\(.*?\\\)|\\\[.*?\\\]|(?:https?://|www\.)(?:(?!&nbsp;)[^\s<])+", re.I | re.S)
 
 
 def grammar_check_enabled() -> bool:

@@ -137,6 +137,14 @@ r = G([fx(t12.id, "Front", "river", "River"), fx(t12.id, "Back", "nile", "Nile",
 check("a spelling 3 other notes really use is still left alone", lambda: ("'river' is spelled this way in 3 other" in r[0]["reason"]) or 1/0)
 check("a medical capital no other note has still needs the user", lambda: ("can't be confirmed" in r[1]["reason"]) or 1/0)
 
+print("== words right after a web address")
+t13 = add("See https://a.org/somthing<br>Somthing cat, www.b.org/x&nbsp;flwer", '<a href="https://c.org/recieve">https://c.org/recieve?a=1&amp;b=recieve</a><div>recieve it</div>', 1)
+_shown = next(x for x in call("grammar_check_cards", {"limit": 0})["notes"] if x["note_id"] == t13.id)["fields"]
+check("they are shown (\"Somthing\", \"flwer\" and the next line's first word were left out)", lambda: _shown == {"Front": "See Somthing cat, flwer", "Back": "recieve it"} or 1/0)
+r = G([fx(t13.id, "Front", "Somthing", "Something"), fx(t13.id, "Front", "somthing", "something"), fx(t13.id, "Front", "flwer", "flower"), fx(t13.id, "Back", "recieve", "receive")]); t13.load()
+check("... and can be fixed, while the addresses stay as they are", lambda: (t13["Front"], t13["Back"]) == ("See https://a.org/somthing<br>Something cat, www.b.org/x&nbsp;flower",
+      '<a href="https://c.org/recieve">https://c.org/recieve?a=1&amp;b=recieve</a><div>receive it</div>') or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
