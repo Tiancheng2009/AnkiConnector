@@ -16,7 +16,7 @@ import importlib.util, json, sys, tempfile, time, traceback, types
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
 from aqt.qt import (QApplication, QComboBox, QCheckBox, QCoreApplication, QDialog, QImage, QLineEdit, QMainWindow,
-                    QMimeData, QObject, Qt, QTimer, QUrl, pyqtSignal)
+                    QMimeData, QObject, Qt, QTimer, QToolButton, QUrl, QWidget, pyqtSignal)
 from aqt.qt import QWebEngineView  # noqa: F401 - must load before the QApplication exists
 
 QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
@@ -1605,6 +1605,13 @@ def check_settings_layout(d):
     reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
     seen["reset_default"] = (reset.autoDefault(), reset.isDefault())
     seen["save_default"] = save_button(d).isDefault() or save_button(d).autoDefault()
+    # The instructions and the preview are folded away under their heading until it is clicked.
+    fold = d.findChild(QToolButton, "edit_instructions")
+    panel = d.findChild(QWidget, "instructions_panel")
+    seen["fold"] = (fold is not None and fold.text() == sidebar.INSTRUCTIONS_FOLD and panel.isHidden()
+                    and panel.isAncestorOf(reset))
+    fold.click(); app.processEvents()
+    seen["fold_open"] = not panel.isHidden()
     # Reset sits on the same row as its label: both in one horizontal layout.
     lab = labels.get("Instructions to the AI:")
     seen["reset_row"] = lab is not None and abs(lab.geometry().center().y() - reset.geometry().center().y()) < 12 \
@@ -1651,6 +1658,7 @@ def fill_settings():
         b.setChecked(False)
     seen["prompt_general"] = box.toPlainText()
     box.setPlainText("My own words")
+    seen["fold_own"] = d.findChild(QToolButton, "edit_instructions").text()
     for b in histo_box:
         b.setChecked(True)
     seen["prompt_own"] = box.toPlainText()
@@ -1684,6 +1692,11 @@ check("the settings window is no taller than the screen", seen.get("fits", (Fals
 check("Save is inside the window, pinned below the groups (not scrolled off the bottom)",
       seen.get("save_visible", (False,))[0] is True, seen.get("save_visible"))
 check("the groups scroll when the window is shorter than the settings", seen.get("scrolls") is True)
+check("the instructions and what's sent are folded under 'Edit the instructions and see what's sent', closed at first",
+      seen.get("fold") is True)
+check("clicking that heading shows them", seen.get("fold_open") is True)
+check("the heading says '(your own)' once the instructions aren't the built-in ones",
+      seen.get("fold_own") == sidebar.INSTRUCTIONS_FOLD + " (your own)")
 check("Reset to default is on the same row as the Instructions label", seen.get("reset_row") is True)
 check("Reset to default is not an auto-default button, so Enter doesn't reset the instructions",
       seen.get("reset_default") == (False, False) and seen.get("save_default") is True,
@@ -1745,6 +1758,102 @@ check("the add-on never downloads its site list (fixes ship in releases)",
       and "urlopen" not in open(sidebar.__file__).read())
 
 # ---------------------------------------------------------------- settings: what Explain sends
+
+# ---------------------------------------------------------------- settings: the folded instructions
+print("settings: the instructions fold away")
+from aqt.qt import QRect, QScrollArea as _QSA
+_fold_saved = {k: config.get(k) for k in ("sidebar_prompt", "sidebar_histology_mode")}
+_fit = sidebar._fit_on_screen
+class _Screen900:
+    """A 1440x900 laptop screen (the test platform's own screen is smaller)."""
+    def availableGeometry(self):
+        return QRect(0, 0, 1440, 900)
+def _fit_900(d, content, scroll):
+    d.screen = lambda: _Screen900()
+    return _fit(d, content, scroll)
+def _own_box(d):
+    return next(b for b in d.findChildren(QPlainTextEdit) if not b.isReadOnly())
+def _fold_parts(d):
+    return d.findChild(QToolButton, "edit_instructions"), d.findChild(QWidget, "instructions_panel")
+def _fold_run(act):
+    out = {}
+    def run():
+        d = settings_dialog()
+        try:
+            act(d, out)
+        except Exception as e:  # noqa: BLE001 - reported by the checks, and the window still closes
+            out["error"] = repr(e)
+        if d.isVisible():
+            d.reject()
+    QTimer.singleShot(300, run)
+    sidebar.show_settings()
+    return out
+config["sidebar_prompt"] = "Quiz me on this:"; config["sidebar_histology_mode"] = False
+sidebar._fit_on_screen = _fit_900
+def look_fold(d, out):
+    fold, panel = _fold_parts(d)
+    app.processEvents()
+    sa = d.findChild(_QSA)
+    out["size"] = (d.height(), sa.verticalScrollBar().maximum())
+    out["own_at_open"] = (fold.text(), panel.isHidden(), fold.arrowType())
+    fold.click(); app.processEvents()
+    out["opened"] = (panel.isHidden(), fold.arrowType())
+    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
+    reset.click()
+    out["after_reset"] = fold.text()
+    _own_box(d).setPlainText("Mine again")
+    out["typed_again"] = fold.text()
+    fold.click(); app.processEvents()
+    out["closed"] = (panel.isHidden(), fold.arrowType())
+try:
+    seen3 = _fold_run(look_fold)
+finally:
+    sidebar._fit_on_screen = _fit
+check("(fold) no error in the settings window", "error" not in seen3, seen3.get("error"))
+check("(fold) with the instructions folded, the settings fit a 900px-high screen without a scroll bar",
+      seen3.get("size", (9999, 1))[0] <= 900 - 60 and seen3.get("size", (0, 1))[1] == 0, seen3.get("size"))
+check("(fold) saved instructions of your own: the heading says '(your own)' when the window opens, still folded",
+      seen3.get("own_at_open") == (sidebar.INSTRUCTIONS_FOLD + " (your own)", True, Qt.ArrowType.RightArrow),
+      seen3.get("own_at_open"))
+check("(fold) opening it shows the panel and turns the arrow down",
+      seen3.get("opened") == (False, Qt.ArrowType.DownArrow), seen3.get("opened"))
+check("(fold) Reset to default drops '(your own)' from the heading", seen3.get("after_reset") == sidebar.INSTRUCTIONS_FOLD,
+      seen3.get("after_reset"))
+check("(fold) typing your own words again brings it back",
+      seen3.get("typed_again") == sidebar.INSTRUCTIONS_FOLD + " (your own)", seen3.get("typed_again"))
+check("(fold) clicking the heading again folds it away, arrow right",
+      seen3.get("closed") == (True, Qt.ArrowType.RightArrow), seen3.get("closed"))
+
+# Saving with the fold closed still saves the instructions and Histology mode.
+def save_folded(d, out):
+    fold, panel = _fold_parts(d)
+    out["folded"] = panel.isHidden() and not fold.isChecked()
+    next(b for b in d.findChildren(QCheckBox) if b.text().startswith("Histology mode")).setChecked(True)
+    _own_box(d).setPlainText("Folded words")
+    out["still_folded"] = panel.isHidden()
+    save_button(d).click(); app.processEvents()
+    out["closed"] = not d.isVisible()
+seen4 = _fold_run(save_folded)
+check("(fold) saving with the instructions folded closes the window", seen4.get("closed") is True
+      and seen4.get("folded") is True and seen4.get("still_folded") is True, seen4)
+check("(fold) and saves the instructions and Histology mode",
+      config.get("sidebar_prompt") == "Folded words" and config.get("sidebar_histology_mode") is True,
+      {k: config.get(k) for k in ("sidebar_prompt", "sidebar_histology_mode")})
+def save_folded_untouched(d, out):
+    next(b for b in d.findChildren(QCheckBox) if b.text().startswith("Histology mode")).setChecked(False)
+    out["folded"] = _fold_parts(d)[1].isHidden()
+    save_button(d).click(); app.processEvents()
+seen5 = _fold_run(save_folded_untouched)
+check("(fold) unticking Histology mode with it folded saves that and keeps your own words",
+      seen5.get("folded") is True and config.get("sidebar_histology_mode") is False
+      and config.get("sidebar_prompt") == "Folded words",
+      (seen5, {k: config.get(k) for k in ("sidebar_prompt", "sidebar_histology_mode")}))
+def look_tooltip(d, out):
+    out["tip"] = next(b for b in d.findChildren(QCheckBox) if b.text() == "Stay signed in").toolTip()
+seen6 = _fold_run(look_tooltip)
+check("(fold) Stay signed in's tooltip says unticking it signs you out on save",
+      "saving signs you out now" in seen6.get("tip", ""), seen6.get("tip"))
+config.update(_fold_saved)
 
 print("settings: what Explain sends to the AI")
 from PyQt6.QtTest import QTest as _QTest

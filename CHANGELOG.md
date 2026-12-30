@@ -4,6 +4,10 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **AI sidebar settings fit on the screen.** The instructions to the AI and the preview of what Explain sends are
+  folded under **Edit the instructions and see what's sent** (it says "(your own)" when you've changed them), so the
+  window no longer needs scrolling. The **Stay signed in** tooltip now says that unticking it signs you out when you
+  save.
 - **Find matching AnKing cards is easier to read.** The steps are one line at the top, with the details (what green
   and purple mean, what Move to subdeck does) folded under **How it works**. Above the results, the bold lines say
   only what matched and what's selected; the cutoff and where Move to subdeck goes are in smaller grey text under

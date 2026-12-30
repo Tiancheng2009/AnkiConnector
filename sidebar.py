@@ -816,7 +816,7 @@ def deck_message(name: str) -> str:
 
 def connected_ai() -> str | None:
     """The sidebar's AI (its name) if it can read this Anki right now: remote access is online and that AI is one of
-    the apps approved to use it (Tools > AIConnector > Remote access). None otherwise (Gemini never: it can't use
+    the apps approved to use it (AIConnector > Connect to AI...). None otherwise (Gemini never: it can't use
     connectors)."""
     from . import remote, setup
 
@@ -1346,8 +1346,11 @@ def _fit_on_screen(dialog, content, scroll) -> None:
     dialog.resize(min(want_w, screen.width() - 40), max(200, min(want_h, room)))
 
 
+INSTRUCTIONS_FOLD = "Edit the instructions and see what's sent"
+
+
 def show_settings() -> None:
-    from aqt.qt import QFrame, QGroupBox, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QWidget
+    from aqt.qt import QFrame, QGroupBox, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QToolButton, QWidget
 
     dialog = QDialog(mw)
     dialog.setWindowTitle("AI sidebar settings")
@@ -1410,7 +1413,7 @@ def show_settings() -> None:
     stay_open.setChecked(keep_open())
     layout.addWidget(stay_open)
     keep = QCheckBox("Stay signed in", dialog)
-    keep.setToolTip("Off: closing Anki signs you out.")
+    keep.setToolTip("Off: saving signs you out now, and closing Anki signs you out each time.")
     keep.setChecked(stay_signed_in())
     layout.addWidget(keep)
 
@@ -1421,6 +1424,20 @@ def show_settings() -> None:
     histology.setToolTip("Also asks what to look for on a histology image or slide.")
     histology.setChecked(histology_mode())
     layout.addWidget(histology)
+    # The instructions and the preview of what's sent are folded away (most people never change them): a heading
+    # shows them; it says "(your own)" when the instructions aren't the built-in ones.
+    edit_fold = QToolButton(dialog)
+    edit_fold.setObjectName("edit_instructions")
+    edit_fold.setCheckable(True)
+    edit_fold.setAutoRaise(True)
+    edit_fold.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    edit_fold.setArrowType(Qt.ArrowType.RightArrow)
+    layout.addWidget(edit_fold)
+    edit_panel = QWidget(dialog)
+    edit_panel.setObjectName("instructions_panel")
+    layout.addWidget(edit_panel)
+    layout = QVBoxLayout(edit_panel)
+    layout.setContentsMargins(0, 0, 0, 0)
     heading = QHBoxLayout()
     heading.addWidget(QLabel("Instructions to the AI:"))
     heading.addStretch()
@@ -1457,6 +1474,18 @@ def show_settings() -> None:
     histology.toggled.connect(mode_switched)
     prompt.textChanged.connect(show_sent)
     show_sent()
+
+    def name_fold() -> None:
+        own = prompt.toPlainText().strip() not in STANDARD_PROMPTS
+        edit_fold.setText(INSTRUCTIONS_FOLD + (" (your own)" if own else ""))
+
+    def fold(on: bool) -> None:
+        edit_fold.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        edit_panel.setVisible(on)
+    prompt.textChanged.connect(name_fold)
+    edit_fold.toggled.connect(fold)
+    name_fold()
+    fold(False)
 
     def got_card(front: tuple[str, list[str]] | None, _why: str) -> None:
         if front is None:
