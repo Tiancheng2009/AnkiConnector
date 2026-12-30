@@ -1145,6 +1145,13 @@ check("only a review card, with shift_existing: nothing to place, so the new car
 check("a search that matches nothing: the new cards aren't re-saved (each would sync)", lambda: call("cards_reposition", {"query": "deck:no_such_deck", "start": 0, "step": 10, "shift_existing": True}) == {"repositioned": 0} and _line() == _lw or 1/0)
 check("a new and a review card: the others move up by one step, not two", lambda: call("cards_reposition", {"card_ids": [_nr, _nn[0]], "start": 1000, "step": 10, "shift_existing": True}) == {"repositioned": 1} and [x[0] for x in _line()] == [1000, 1011, 1012] or 1/0)
 
+print("== a media file copied into the folder under a decomposed name")
+_mac = "gro\u0308\u00dfe foto.txt"; _mf = os.path.join(col.media.dir(), _mac)
+with open(_mf, "wb") as f: f.write(b"from a Mac")
+check("list_media shows it as it is on the disk", lambda: _mac in call("list_media", {"pattern": "*foto.txt"})["files"] or 1/0)
+check("get_media reads it by that name (it said there was no such file)", lambda: base64.b64decode(call("get_media", {"filename": _mac})["data_base64"]) == b"from a Mac" or 1/0)
+check("delete_media trashes it by that name", lambda: call("delete_media", {"filenames": [_mac]}) == {"trashed": 1, "not_found": []} and not os.path.exists(_mf) or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

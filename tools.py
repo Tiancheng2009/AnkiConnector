@@ -2065,11 +2065,18 @@ def store_media(col, a):
 MAX_BASE64_REPLY = 790_000
 
 
+def _media_name(folder: str, name: str) -> str:
+    """The name to look a media file up by. Anki stores names in NFC (store_media turns a decomposed "é" into one
+    character), but a file someone copied into the folder keeps the name it came with until Check Media: list_media
+    shows it decomposed, so a file with exactly this name comes first."""
+    return name if os.path.isfile(os.path.join(folder, name)) else unicodedata.normalize("NFC", name)
+
+
 @tool("get_media", "Read a media file. Images are returned as images; other files as base64 (up to about 590 KB).",
       {"filename": S("File name in the media folder.")}, required=("filename",))
 def get_media(col, a):
-    # Anki stores media names in NFC (store_media turns a decomposed "é" into one character), so look them up that way.
-    path = os.path.join(col.media.dir(), os.path.basename(unicodedata.normalize("NFC", a["filename"])))
+    folder = col.media.dir()
+    path = os.path.join(folder, _media_name(folder, os.path.basename(a["filename"])))
     if not os.path.isfile(path):  # "", "." and "a/" end up at the folder itself
         raise ToolError(f"No media file {a['filename']}")
     with open(path, "rb") as f:
@@ -2091,7 +2098,7 @@ def delete_media(col, a):
     folder = col.media.dir()
     existing, not_found = [], []
     for f in a["filenames"]:
-        name = os.path.normpath(unicodedata.normalize("NFC", f))
+        name = _media_name(folder, os.path.normpath(f))
         # Only files directly in the media folder (Anki ignores names like "../x"), each counted once.
         if os.path.dirname(name) == "" and os.path.isfile(os.path.join(folder, name)):
             if name not in existing:
