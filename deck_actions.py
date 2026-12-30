@@ -1,5 +1,11 @@
-"""Deck list hover buttons: when you hover a deck row, three buttons appear just outside its right edge:
-copy the deck's full name, unsuspend every card in the deck, suspend every card in the deck.
+"""Deck list hover buttons: when you hover a deck row, buttons appear just outside its right edge: send the deck to
+the AI to sort into subdecks, unsuspend every card in the deck, suspend every card in the deck, and suspend or
+unsuspend the deck's new cards (cards not yet learned) only: if any new card is still active they are all suspended,
+otherwise every suspended new card is unsuspended. Learning and review cards are never touched by that button.
+The send button is there only while Anki is connected to the AI sidebar's AI (remote access online and that AI
+approved to use it): each time a row is hovered the bar asks Anki (AI_QUERY), so it follows the connection without
+the list being redrawn. A click sends the deck's id; its full name is looked up fresh then and sent, with
+sidebar.DECK_PROMPT, to that AI without opening the sidebar. The AI reads the deck itself through the connector.
 Subdecks are included (the same cards Anki's `deck:"name"` search finds). Buried cards are never touched."""
 
 from __future__ import annotations
@@ -9,19 +15,23 @@ import re
 from typing import Any
 
 PREFIX = "aiconnector:deck:"
-COPY, SUSPEND, UNSUSPEND = "copy", "suspend", "unsuspend"
-ACTIONS = (COPY, SUSPEND, UNSUSPEND)
-_ARG = re.compile(r"^(copy|suspend|unsuspend):(\d+)$")
+SEND, SUSPEND, UNSUSPEND, NEW = "send", "suspend", "unsuspend", "new"
+ACTIONS = (SEND, SUSPEND, UNSUSPEND, NEW)
+_ARG = re.compile(r"^(send|suspend|unsuspend|new):(\d+)$")
+CARD_TYPE_NEW = 0
+AI_QUERY = PREFIX + "ai"  # the bar asks which AI the send button sends to ("" = none: the button is hidden)
+SEND_LABEL = "Send this deck to {ai} to sort into subdecks"
+SEND_SYMBOL = "\U0001F5C2\ufe0f"  # 🗂️ card index dividers: the deck sorted into subdecks
 
-BUTTONS = [  # (action, symbol, tooltip)
-    (COPY, "\U0001F4CB", "Copy the full deck name"),
+BUTTONS = [  # (action, symbol, tooltip); the send button goes before them (buttons())
     (UNSUSPEND, "▶️", "Unsuspend all cards in this deck"),
     (SUSPEND, "⏸️", "Suspend all cards in this deck"),
+    (NEW, "\U0001F195", "Suspend or unsuspend all new cards in this deck"),
 ]
 
 DECK_JS = """
 <style>
-body { padding-right: 84px; box-sizing: border-box; }  /* room for the buttons beside the table */
+body { padding-right: 112px; box-sizing: border-box; }  /* room for the buttons beside the table */
 #aic-deck-tools { position: absolute; display: none; gap: 2px; z-index: 50; align-items: center; }
 #aic-deck-tools button { all: unset; cursor: pointer; font-size: 15px; line-height: 1; padding: 3px 4px;
   border-radius: 5px; }
@@ -29,13 +39,15 @@ body { padding-right: 84px; box-sizing: border-box; }  /* room for the buttons b
 </style>
 <script>
 (function () {
-  var BUTTONS = %(buttons)s, PREFIX = %(prefix)s;
+  var SEND_TITLE = %(send_title)s;
+  var BUTTONS = %(buttons)s, PREFIX = %(prefix)s, AI_QUERY = %(ai_query)s, SEND = %(send)s;
   var bar = document.createElement("div");
   bar.id = "aic-deck-tools";
-  var current = null, hideTimer = null;
+  var current = null, hideTimer = null, send = null;
   BUTTONS.forEach(function (b) {
     var el = document.createElement("button");
     el.textContent = b[1]; el.title = b[2]; el.setAttribute("data-action", b[0]);
+    if (b[0] === SEND) { send = el; el.style.display = "none"; }  // until Anki says an AI is connected
     el.onclick = function (e) {
       e.stopPropagation();
       if (current) pycmd(PREFIX + b[0] + ":" + current.id);
@@ -51,6 +63,12 @@ body { padding-right: 84px; box-sizing: border-box; }  /* room for the buttons b
     bar.style.display = "flex";
     bar.style.left = (t.right + window.scrollX + 6) + "px";   // outside the deck table's border
     bar.style.top = (r.top + window.scrollY + (r.height - bar.offsetHeight) / 2) + "px";
+    // Whether the AI is connected right now: the send button follows it, whenever the list was drawn.
+    if (typeof pycmd === "function") pycmd(AI_QUERY, function (ai) {
+      if (!send) return;
+      send.style.display = ai ? "" : "none";
+      if (ai) send.title = SEND_TITLE.replace("{ai}", ai);
+    });
   }
   function hideSoon() { hideTimer = setTimeout(function () { bar.style.display = "none"; current = null; }, 150); }
   document.querySelectorAll("tr.deck").forEach(function (row) {
@@ -64,8 +82,28 @@ body { padding-right: 84px; box-sizing: border-box; }  /* room for the buttons b
 """
 
 
+def send_label(ai: str) -> str:
+    return SEND_LABEL.format(ai=ai)
+
+
+def buttons() -> list[tuple[str, str, str]]:
+    """All the buttons; the page shows the send button only while the AI is connected (it asks on every hover)."""
+    return [(SEND, SEND_SYMBOL, SEND_LABEL)] + list(BUTTONS)
+
+
 def deck_js() -> str:
-    return DECK_JS % {"buttons": json.dumps(BUTTONS), "prefix": json.dumps(PREFIX)}
+    return DECK_JS % {"buttons": json.dumps(buttons()), "prefix": json.dumps(PREFIX), "ai_query": json.dumps(AI_QUERY),
+                      "send": json.dumps(SEND), "send_title": json.dumps(SEND_LABEL)}
+
+
+def sending_ai() -> str | None:
+    """The AI the send button sends to right now, or None (no send button)."""
+    try:
+        from . import sidebar
+
+        return sidebar.connected_ai()
+    except Exception:  # noqa: BLE001 - can't tell, so no button
+        return None
 
 
 def parse(message: str) -> tuple[str, int] | None:
@@ -97,6 +135,24 @@ def _targets(col: Any, deck_id: int, action: str) -> list[int]:
     return [c for c in cids if col.get_card(c).queue == -1]
 
 
+def new_card_toggle(col: Any, deck_id: int) -> tuple[str, list[int]]:
+    """What the new-cards button does: (SUSPEND, ids) when any new card is neither suspended nor buried, else
+    (UNSUSPEND, ids of the suspended new cards). Only new cards (type new) are ever chosen."""
+    cards = [col.get_card(c) for c in deck_card_ids(col, deck_id)]
+    new = [c for c in cards if c.type == CARD_TYPE_NEW]
+    active = [c.id for c in new if c.queue not in (-1, -2, -3)]
+    if active:
+        return SUSPEND, active
+    return UNSUSPEND, [c.id for c in new if c.queue == -1]
+
+
+def toggle_new(col: Any, deck_id: int) -> tuple[str, int]:
+    action, cids = new_card_toggle(col, deck_id)
+    if cids:
+        (col.sched.suspend_cards if action == SUSPEND else col.sched.unsuspend_cards)(cids)
+    return action, len(cids)
+
+
 def suspend(col: Any, deck_id: int) -> int:
     cids = _targets(col, deck_id, SUSPEND)
     if cids:
@@ -120,14 +176,15 @@ def _inject(web_content: Any, context: Any) -> None:
 
 def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tuple[bool, Any]:
     parsed = parse(message)
-    if parsed is None:
+    if parsed is None and message != AI_QUERY:
         return handled
     from aqt.deckbrowser import DeckBrowser
 
     if not isinstance(context, DeckBrowser):
         return handled
+    if parsed is None:  # the bar asking whether to show the send button
+        return True, sending_ai() or ""
     from aqt import mw
-    from aqt.qt import QApplication
     from aqt.utils import tooltip
 
     action, did = parsed
@@ -136,23 +193,54 @@ def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tup
     if name is None:
         tooltip("That deck no longer exists.")
         return True, None
-    if action == COPY:
-        QApplication.clipboard().setText(name)
-        tooltip(f"Copied: {name}")
+    if action == SEND:
+        ai = sending_ai()
+        if ai:
+            send_deck(name, ai)
+        else:  # the connection went while the bar was showing
+            tooltip("Not sent: Anki isn't connected to the AI sidebar's AI right now (Tools > AIConnector > Remote "
+                    "access).", period=6000)
         return True, None
 
     from aqt.operations import CollectionOp
 
-    verb = "Suspended" if action == SUSPEND else "Unsuspended"
-    changed: list[int] = []
+    changed: list[tuple[str, int]] = []
 
     def op(c: Any) -> Any:
-        cids = _targets(c, did, action)
-        changed.append(len(cids))
-        return c.sched.suspend_cards(cids) if action == SUSPEND else c.sched.unsuspend_cards(cids)
+        if action == NEW:
+            what, cids = new_card_toggle(c, did)
+        else:
+            what, cids = action, _targets(c, did, action)
+        changed.append((what, len(cids)))
+        return c.sched.suspend_cards(cids) if what == SUSPEND else c.sched.unsuspend_cards(cids)
 
-    CollectionOp(mw, op).success(lambda _: tooltip(f"{verb} {changed[0]} card(s) in {name}")).run_in_background()
+    def done(_: Any) -> None:
+        what, n = changed[0]
+        verb = "Suspended" if what == SUSPEND else "Unsuspended"
+        tooltip(f"{verb} {n} {'new ' if action == NEW else ''}card(s) in {name}")
+
+    CollectionOp(mw, op).success(done).run_in_background()
     return True, None
+
+
+def send_deck(name: str, ai: str) -> None:
+    """Send the deck's name and the sort-into-subdecks request to the AI, panel closed; the tooltip says how it went."""
+    from aqt.utils import tooltip
+
+    from html import escape
+
+    from . import sidebar
+
+    shown = escape(name)
+    tooltip(f"Sending {shown} to {ai}...")
+
+    def done(sent: bool, why: str) -> None:
+        if sent:
+            tooltip(f"Sent {shown} to {ai}. Open the AI sidebar to read the answer.", period=4000)
+            return
+        tooltip(f"{shown} wasn't sent to {ai}: {escape(why)}", period=8000)
+
+    sidebar.send_quietly(sidebar.deck_message(name), done)
 
 
 def init() -> None:

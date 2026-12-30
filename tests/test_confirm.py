@@ -102,6 +102,146 @@ tools.ask_change = ask
 
 print("== the app's name comes from its sign-in")
 check("local connections are named as such", server.handle.__defaults__ == ("An app on this computer",))
+
+print("== awkward names in the prompt's card counts")
+for d in ('Hall "quoted"', "Hall\\back", "A_B", "AxB", "Lab*", "Labrador"):
+    note(f"in {d}", d)
+for d in ('Hall "quoted"', "Hall\\back", "A_B", "Lab*"):
+    answers.append(False)
+    r = call_as("Claude", "delete_decks", {"decks": [d]})
+    check(f"deck named {d!r}: asks, saying 1 card (no search crash, no AxB/Labrador cards counted)",
+          "said no" in result_text(r) and asked[-1]["title"] == "delete 1 deck and the 1 card in them"
+          and d in asked[-1]["details"])
+answers.append(True)
+r = call_as("Claude", "delete_decks", {"decks": ['Hall "quoted"']})
+check("Allow: a deck with quotes in its name can be deleted", not r["result"]["isError"]
+      and not col.decks.id_for_name('Hall "quoted"'))
+for ntn, tn in (("T_1", "C_1"), ("TX1", "CX1")):
+    m = col.models.new(ntn); col.models.add_field(m, col.models.new_field("F"))
+    for t in (tn, "Other"):
+        tt = col.models.new_template(t); tt["qfmt"] = "{{F}}" + t; tt["afmt"] = "a"; col.models.add_template(m, tt)
+    col.models.add(m)
+    for i in range(2):
+        x = col.new_note(col.models.by_name(ntn)); x["F"] = f"v{i}"; col.add_note(x, 1)
+answers.append(False)
+r = call_as("Claude", "update_note_type", {"name": "T_1", "remove_templates": ["C_1"], "confirm_full_sync": True})
+check("removing card type C_1 of T_1 counts only its 2 cards (not TX1's CX1 cards too)",
+      "deleting 2 cards" in asked[-1]["details"])
+
+print("== a change that needs confirm_full_sync is refused before asking")
+for args, what in (({"name": "T_1", "remove_templates": ["Other"]}, "removing a card type"),
+                   ({"name": "T_1", "templates": [{"name": "Third", "front": "{{F}}3", "back": "a"}]}, "adding a card type"),
+                   ({"name": "Basic", "sort_field": "Back"}, "a new sort field")):
+    n_asked = len(asked)
+    answers.append(True)
+    r = call_as("Claude", "update_note_type", args)
+    answers.clear()
+    check(f"update_note_type {what} without confirm_full_sync: refused without asking the person",
+          len(asked) == n_asked and r["result"]["isError"] and "confirm_full_sync" in result_text(r))
+answers.append(False)
+r = call_as("Claude", "update_note_type", {"name": "Basic", "sort_field": "Back", "confirm_full_sync": True})
+check("a new sort field with confirm_full_sync asks, and says it needs a full upload",
+      len(asked) == n_asked + 1 and "upload your whole collection" in asked[-1]["details"])
+n_asked = len(asked)
+answers.append(True)
+r = call_as("Claude", "delete_decks", {"decks": []})
+answers.clear()
+check("delete_decks [] is refused without asking the person to \"delete 0 decks\"",
+      len(asked) == n_asked and r["result"]["isError"] and "at least one deck" in result_text(r))
+
+print("== change_note_type: the prompt lists the fields the conversion really empties")
+opt = note("Opt front", nt="Basic (optional reversed card)")
+opt["Back"] = "Opt back"; col.update_note(opt)
+to = "Basic (and reversed card)"
+answers.append(False)
+call_as("Claude", "change_note_type", {"note_ids": [opt.id], "new_note_type": to, "confirm_full_sync": True,
+                                       "field_map": {"front": "Front", "back": "Back"}})
+check("field_map in other case ({'front': 'Front'}): the prompt doesn't say Front and Back would be emptied",
+      "Front" not in asked[-1]["details"] and "Back" not in asked[-1]["details"].split("emptied:")[-1].split("\n")[0]
+      and "Add Reverse" in asked[-1]["details"])
+for empty in (None, ""):
+    answers.append(False)
+    call_as("Claude", "change_note_type", {"note_ids": [opt.id], "new_note_type": to, "confirm_full_sync": True,
+                                           "field_map": {"Front": "Front", "Back": empty}})
+    check(f"field_map Back -> {empty!r}: the prompt says Back would be emptied",
+          "emptied" in asked[-1]["details"] and "Back" in asked[-1]["details"].split("emptied:")[-1].split("\n")[0])
+answers.append(True)
+call_as("Claude", "change_note_type", {"note_ids": [opt.id], "new_note_type": to, "confirm_full_sync": True,
+                                       "field_map": {"Front": "Front", "Back": None}})
+check("... and Allow does empty Back (what the prompt said)", col.get_note(opt.id)["Back"] == ""
+      and col.get_note(opt.id)["Front"] == "Opt front")
+answers.clear()
+
+print("== update_note_type: an entry naming a template an earlier entry renamed edits it, it adds nothing")
+scm, n_asked = col.db.scalar("select scm from col"), len(asked)
+answers.append(True)
+r = call_as("Claude", "update_note_type", {"name": "T_1", "templates": [{"name": "C_1", "new_name": "Ask"},
+                                                                         {"name": "Ask", "front": "{{F}}Ask"}]})
+answers.clear()
+t1 = col.models.by_name("T_1")
+check("rename C_1 -> Ask, then edit Ask: done without confirm_full_sync (no template is added)",
+      not r["result"]["isError"] and [t["name"] for t in t1["tmpls"]] == ["Ask", "Other"]
+      and t1["tmpls"][0]["qfmt"] == "{{F}}Ask" and col.db.scalar("select scm from col") == scm)
+check("... and the prompt says it edits Ask, not that it adds it or needs a full upload",
+      len(asked) == n_asked + 1 and 'edit the card type "Ask"' in asked[-1]["details"]
+      and "add the card type" not in asked[-1]["details"] and "upload" not in asked[-1]["details"])
+n_asked = len(asked)
+answers.append(True)
+r = call_as("Claude", "update_note_type", {"name": "T_1", "templates": [{"name": "Ask", "new_name": "C_1"},
+                                                                         {"name": "Ask", "front": "{{F}}new", "back": "b"}]})
+answers.clear()
+check("rename Ask away, then name Ask again: that adds a template, so it's refused before asking",
+      len(asked) == n_asked and r["result"]["isError"] and "confirm_full_sync" in result_text(r)
+      and [t["name"] for t in col.models.by_name("T_1")["tmpls"]] == ["Ask", "Other"])
+print("== delete_decks: a filtered deck only borrows its cards")
+for i in range(3): note(f"Borrowed {i}", "Lender")
+note("Stays home", "Lender::Kid")
+col.sched.set_due_date(col.find_cards("deck:Lender"), "0")
+answers.clear()
+call_as("Claude", "filtered_deck", {"name": "Trip::Cram", "search": "deck:Lender -deck:Lender::Kid"})
+call_as("Claude", "delete_decks", {"decks": ["Trip::Cram"]})
+check("deleting a filtered deck: the prompt says 0 cards are deleted (it said 3)",
+      asked[-1]["title"] == "delete 1 deck and the 0 cards in them" and "3 cards in a filtered deck will go back" in asked[-1]["details"])
+call_as("Claude", "delete_decks", {"decks": ["Trip"]})
+check("... the same for its normal parent deck", asked[-1]["title"] == "delete 1 deck and the 0 cards in them" and "3 cards" in asked[-1]["details"])
+call_as("Claude", "delete_decks", {"decks": ["Lender", "Trip"]})
+check("deleting the home deck too: its 4 cards, borrowed or not, are counted once and none goes back",
+      asked[-1]["title"] == "delete 2 decks and the 4 cards in them" and "go back" not in asked[-1]["details"])
+for _decks, _n in ((["Trip"], 0), (["Lender"], 4)):
+    _b = col.card_count(); answers.append(True); call_as("Claude", "delete_decks", {"decks": _decks}); answers.clear()
+    check(f"Allow on {_decks[0]}: exactly the {_n} cards the prompt named are gone", _b - col.card_count() == _n
+          and f"the {_n} cards" in asked[-1]["title"])
+
+print("== change_note_type says how many cards it deletes")
+answers.clear()
+def _nt(name, tmpls, cloze=False):
+    m = col.models.new(name); m["type"] = int(cloze)
+    for f in ("F", "G"): col.models.add_field(m, col.models.new_field(f))
+    for t, f in tmpls:
+        tt = col.models.new_template(t); tt["qfmt"] = ("{{cloze:F}}" if cloze else f + " {{" + f + "}}"); tt["afmt"] = "{{cloze:F}}" if cloze else "a"; col.models.add_template(m, tt)
+    col.models.add_dict(m)
+_nt("Two sided", [("A", "F"), ("B", "G")]); _nt("Turned", [("B", "F"), ("A", "G")]); _nt("Only B", [("B", "G")])
+_nt("Only Z", [("Z", "F")]); _nt("Gaps", [("C", "F")], cloze=True)
+for _src, _dst, _gone in (("Two sided", "Only B", 1), ("Two sided", "Only Z", 1), ("Two sided", "Turned", 0), ("Two sided", "Gaps", 0),
+                          ("Gaps", "Only Z", 2), ("Gaps", "Two sided", 1)):
+    _x = col.new_note(col.models.by_name(_src)); _x["F"] = "{{c1::a}} {{c2::b}} {{c3::c}}"; _x["G"] = "g"; col.add_note(_x, 1)
+    _was = set(_x.card_ids()); answers.append(True)
+    _r = __import__("json").loads(result_text(call_as("Claude", "change_note_type", {"note_ids": [_x.id], "new_note_type": _dst, "confirm_full_sync": True})))
+    _lost = len(_was - set(col.get_note(_x.id).card_ids())); _d = asked[-1]["details"]
+    check(f"{_src} -> {_dst}: the prompt and the reply name the {_gone} deleted card(s)", _lost == _gone == _r.get("cards_deleted")
+          and ((f"{_gone} card{'s' * (_gone > 1)} would be deleted" in _d) if _gone else "deleted" not in _d))
+_x = col.new_note(col.models.by_name("Two sided")); _x["F"] = "f"; _x["G"] = "g"; col.add_note(_x, 1); answers.append(True)
+_b = next(c.id for c in _x.cards() if c.template()["name"] == "B")
+call_as("Claude", "change_note_type", {"note_ids": [_x.id], "new_note_type": "Turned", "confirm_full_sync": True})
+check("cards go to the template of the same name, as the description says (it said by position)", col.get_card(_b).template()["name"] == "B"
+      and "same name" in tools.TOOLS["change_note_type"].description)
+
+print("== a deck named twice is one deck in the prompt")
+answers.clear(); note("twice", "Twice"); _td = col.decks.id_for_name("Twice")
+call_as("Claude", "delete_decks", {"decks": ["Twice", "twice", str(_td)]})
+check("delete_decks [Twice, twice, its id] asks about 1 deck, named once (it said 3 decks)",
+      asked[-1]["title"] == "delete 1 deck and the 1 card in them" and asked[-1]["details"].count("Twice") == 1)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

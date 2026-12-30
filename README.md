@@ -12,16 +12,16 @@ Once the add-on is installed (Parts 1 and 2 below), you have:
 | --- | --- | --- |
 | **Chat with your cards** | **AIConnector > Connect to AI...** | ChatGPT and Claude read and change your cards. Needs Parts 3 and 4 below. |
 | [**AI sidebar: Explain**](#ai-sidebar-explain) | **Explain** button while reviewing | Asks ChatGPT, Claude or Gemini about the card you're on, in a panel beside it. No API key. |
-| [**Match your deck with AnKing**](#match-your-deck-with-anking-optional) | **AIConnector > Find matching AnKing cards...** | Finds the AnKing Step 1 cards that cover your own deck's facts and moves them into a subdeck. |
+| [**Match your deck with AnKing**](#match-your-deck-with-anking) | **AIConnector > Find matching AnKing cards...** | Finds the AnKing Step 1 cards that cover your own deck's facts and moves them into a subdeck. |
 | [**Filter an AnKing subdeck by your lectures**](#filter-an-anking-subdeck-by-your-lectures) | **AIConnector > Filter AnKing subdeck by lectures...** | Finds the cards in an AnKing subdeck that your lecture PDFs don't cover. |
 | [**Head gestures**](#head-gestures) | **AIConnector > Head gestures** | Answer cards by nodding or turning your head in front of the camera. |
-| [**Deck list buttons**](#deck-list-buttons) | Hover over a deck in the deck list | Copy the deck's name, or suspend or unsuspend all its cards, in one click. |
+| [**Deck list buttons**](#deck-list-buttons) | Hover over a deck in the deck list | Sort a deck into subdecks with your AI (when connected), or suspend or unsuspend all its cards, in one click. |
 
 Everything except the first works without Parts 3 and 4.
 
 ## Install
 
-It takes about 5 minutes. You need Anki on a computer (Windows, Mac or Linux) and a Claude or ChatGPT account.
+It takes about 5 minutes. You need Anki 26.9 or newer on a computer (Windows, Mac or Linux) and a Claude or ChatGPT account.
 
 #### Part 1: Download the add-on
 
@@ -74,25 +74,24 @@ Now follow the part for the chat you use: **Claude** or **ChatGPT**. You don't n
 
 Open Claude: the website (claude.ai), the desktop app or the phone app. Then:
 
-1. Click your name, in the bottom left corner.
-2. Click **Settings**.
-3. Click **Connectors**.
-4. Click **Add custom connector**. A small form with two boxes opens.
+1. Click **Customize**, then click **Connectors**.
+2. Click **+ Add**, then click **Add custom connector**.
 
-![In Claude, click your name, then Settings, then Connectors, then Add custom connector](docs/install/claude-1-settings.png)
+![In Claude, click Customize, then Connectors, then + Add, then Add custom connector](docs/install/claude-1-settings.png)
 
 Fill in the form:
 
-1. In the first box (**Name**), type `Anki`.
-2. Click the second box (the **URL**, which means web address). Paste your address: press **Ctrl+V** on Windows, or
-   **⌘V** on a Mac.
-3. Click **Add**.
+1. Click the box for the server **URL** (URL means web address). Paste your address: press **Ctrl+V** on Windows, or
+   **⌘V** on a Mac. Click **Continue**.
+2. Check the name Claude fills in. `Anki` is a good name.
+3. If it asks for a sign-in method, choose **OAuth** and leave the other options as they are.
+4. Click **Add**.
 
-![Type Anki as the name, paste your address as the URL, then click Add](docs/install/claude-2-add.png)
+![Paste your address as the URL, click Continue, check the name Anki, then click Add](docs/install/claude-2-add.png)
 
 Let Claude in:
 
-1. Claude opens a new page and waits. If no page opens, click **Connect** next to **Anki** in **Settings >
+1. Claude opens a new page and waits. If no page opens, click **Connect** next to **Anki** in **Customize >
    Connectors**.
 2. Go back to Anki. A box asks if Claude may use your Anki. Click **Allow**. (No answer within 2 minutes counts as
    **Deny**. Then just click **Connect** in Claude again.)
@@ -100,27 +99,26 @@ Let Claude in:
 ![In Anki, the box says Claude is asking to use your Anki; click Allow](docs/install/6-allow-claude.png)
 
 Done! In a Claude chat, try "Quiz me on 5 cards from my Biology deck". If Claude doesn't use Anki in a chat, click
-**+** in that chat and turn on **Anki**.
+**+** in that chat, click **Connectors**, and turn on **Anki**.
 
 <details>
 <summary>More about Claude</summary>
 
 - Using the Claude desktop app and want it to work without the internet? Skip Part 3 and Part 4: download
   **anki-plus.mcpb** from the same release page and double-click it.
+- Free Claude accounts can add one custom connector.
 - Work or school account? Your admin may have to allow custom connectors first.
 </details>
 
 #### Part 4 for ChatGPT: add Anki to ChatGPT
 
-This needs a paid ChatGPT plan. Open ChatGPT. Then:
+Open ChatGPT. Then:
 
-1. Click your name, in the bottom left corner.
-2. Click **Settings**.
-3. Click **Apps**. (In some versions it's called **Connectors**.)
-4. Click **Create**. No **Create** button? In **Settings > Apps**, open **Advanced settings**, turn on
-   **Developer mode**, and look again.
+1. Open **Settings**, then look for **Apps**. (In some versions it's called **Connectors**.)
+2. Click **Create**. No **Create** button? Look for **Developer mode** in the same area (often under **Advanced
+   settings**), turn it on, and look again.
 
-![In ChatGPT, click your name, then Settings, then Apps, then Create](docs/install/chatgpt-1-settings.png)
+![In ChatGPT, open Settings, then Apps, then click Create](docs/install/chatgpt-1-settings.png)
 
 Fill in the form:
 
@@ -142,10 +140,10 @@ Let ChatGPT in:
 
 Turn Anki on in your chat (do this in each new chat where you want Anki):
 
-1. Click **+**, next to where you type.
+1. Open the tools menu next to where you type (often a **+**).
 2. Turn on **Anki**.
 
-![In a ChatGPT chat, click +, then turn on Anki](docs/install/chatgpt-3-chat.png)
+![In a ChatGPT chat, open the tools menu, then turn on Anki](docs/install/chatgpt-3-chat.png)
 
 Done! Try "Quiz me on 5 cards from my Biology deck".
 
@@ -174,7 +172,7 @@ in it.
   "connector", "app" or "custom MCP server" (all mean the same thing here).
 - **Try asking:** "Quiz me on 5 cards from my Biology deck" or "Fix the typos in tomorrow's cards".
 
-## Match your deck with AnKing (optional)
+## Match your deck with AnKing
 
 This is for medical students who use the **AnKing Step 1** deck. If you have a deck of your own (for example cards
 from a lecture), this finds the AnKing cards that cover the same facts. It takes about 2 minutes. You need the AnKing
@@ -205,7 +203,8 @@ Nothing has changed yet: finding matches only looks at your cards. If you like t
 
 6. Nothing is selected at the start. Click each AnKing card you want to move: it turns green. (Purple means that
    AnKing card matches several of your cards, so it turns purple on all their rows.) Click it again to unselect it.
-   Then click **Move to subdeck** at the bottom.
+   Cramming a deck? Click **Cram picks** instead: it selects the single surest AnKing match for each of your cards,
+   and you can still click matches to change it. Then click **Move to subdeck** at the bottom.
 
 ![Click the AnKing matches you want to move (they turn green), then click Move to subdeck](docs/install/anking-4-move.png)
 
@@ -240,7 +239,7 @@ More about it, for the curious: [How AnKing matching works](#how-anking-matching
 ## How AnKing matching works
 
 This is the detail behind **AIConnector > Find matching AnKing cards...** (the steps are in
-[Match your deck with AnKing](#match-your-deck-with-anking-optional) above). It compares one of your own decks with
+[Match your deck with AnKing](#match-your-deck-with-anking) above). It compares one of your own decks with
 **AnKing Step 1 v12**.
 
 **Which decks.** You pick your deck. Matches always go to your AnKing deck, found by the name AnKing downloads as
@@ -317,7 +316,8 @@ It needs an internet connection.
 1. Pick the **AnKing subdeck** (any deck under your AnKing deck).
 2. Click **Add PDFs...** and choose your lecture PDFs (slides or notes). Each PDF is read once, on your computer:
    its text, and the text inside its pictures (labelled diagrams, tables pasted as images) with OCR. No PDF or picture
-   leaves your computer, and the result is kept so the same PDF isn't read again. A long lecture full of pictures can
+   leaves your computer. Add the same PDF again before you close Anki and it isn't read a second time; the saved
+   reading is deleted when you close Anki or switch profiles. A long lecture full of pictures can
    take a few minutes on an older laptop; the window shows which page it's on. The list shows each PDF's pages and the not-assessed labels found:
    a label in a heading covers that section, a label standing alone on a slide covers the slide, a label inside a
    sentence covers that sentence. If a PDF marks material another way (a red box, a strikethrough), type those pages
@@ -352,8 +352,8 @@ Find it in three places: the **AI** link in Anki's top toolbar (after Sync) open
 
 The panel is the AI's own chat page, so it looks and works like the normal chat. It stays out of the way until you
 press Explain. Close it with its **×**, by clicking the **AI** link in the top toolbar again, or by unticking
-**Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you start reviewing, tick that box in the
-settings.
+**Tools > 🤖 AI sidebar > Show AI sidebar**. To have it open every time you start reviewing, tick **Open when I start
+reviewing** in the settings.
 
 After Explain, your keyboard stays on the card: Space, 1–4 and Anki's other keys keep working. The next key or click
 on the review screen (showing the answer, answering, moving to the next card) closes the panel. Clicking in the panel
@@ -397,8 +397,8 @@ never to this add-on:
   cookie, kept in a separate browser profile apart from Anki's own pages (where card templates run their own
   scripts). It's stored in `user_files/sidebar_browser`, a folder only your computer account can open.
 - **Sign out any time:** **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in from this computer.
-  Or untick **Keep me signed in after closing Anki** in the settings: then nothing about your sign-in is ever written
-  to disk, and closing Anki signs you out.
+  Or untick **Stay signed in** in the settings: then nothing about your sign-in is ever written to disk, and closing
+  Anki signs you out.
 - **Card text is only ever text:** it's never built into code that runs on the AI's page, and never inserted as HTML,
   so a card can't run anything on the AI's site with your sign-in.
 - **Pages in the panel can't** read your clipboard, paste by script, open pop-ups without a click, use your camera,
@@ -428,7 +428,9 @@ macOS and Linux.
 1. **AIConnector > Head gestures** turns it on. Head tracking (Google's MediaPipe) comes with the add-on and runs
    on your computer, so it works offline; no picture leaves it.
 2. Start reviewing. A small camera window opens in the corner; look straight at the screen for a moment until it
-   says **Ready**. A dot shows where your head points; past the dashed circle is a gesture.
+   says **Ready**. A dot shows where your head points; when it reaches the dashed ring, that's a gesture. The ring
+   slowly follows your face, so you don't have to sit in the middle of the picture (untick **Keep the ring on my
+   face** in the settings to keep it in the middle).
 3. What each gesture does is up to you, in **AIConnector > Head gesture settings...**. The defaults (left and
    right are *your* left and right):
 
@@ -464,11 +466,18 @@ macOS and Linux.
 
 ## Deck list buttons
 
-Hover over a deck in Anki's deck list and three small buttons appear just to the right of the list:
+Hover over a deck in Anki's deck list and small buttons appear just to the right of the list:
 
-- **📋** copies the deck's full name (for example `Medicine::Cardio::Week 3`), ready to paste into a search or a chat.
+- **🗂️** sends the deck to your AI to sort into subdecks. It's there only while Anki is connected to the AI you chose
+  for the [AI sidebar](#ai-sidebar-explain): ChatGPT or Claude, with [remote access](#how-remote-access-works) on and that AI
+  approved. It sends the deck's full name and asks the AI to read the deck through this add-on (only its first 2
+  fields: the text and Extra) and organise it into subdecks of about 15-25 cards, ordered so each builds on the last.
+  The sidebar stays closed; open it to read the answer. If it can't be sent (you aren't signed in there, or its
+  message box already has text), a note says why.
 - **▶️** unsuspends every suspended card in the deck and its subdecks.
 - **⏸️** suspends every card in the deck and its subdecks.
+- **🆕** suspends every new card in the deck and its subdecks, or, when they're all suspended already,
+  unsuspends them. Learning and review cards are never touched.
 
 Buried cards are left alone either way. A small message says how many cards changed, and **Edit > Undo** puts them
 back.
@@ -535,8 +544,9 @@ When remote access is on, the add-on keeps one WebSocket open to the **AIConnect
   drops; if a second copy of Anki connects with the same address, the first one pauses instead of fighting
   and takes the address back once the other copy closes.
 - The relay only passes messages along; it keeps no content, and it answers "Anki isn't open" when the add-on
-  isn't connected. Limits: 120 requests a minute per address, 1 MB per message, 10 new addresses an hour per
-  network.
+  isn't connected. Limits: 120 requests a minute per address, 32 MB per request or answer (so large images
+  pass through; messages over 512 KB travel down the connection in pieces), 10 new addresses an hour per network.
+  An add-on older than this keeps the old 1 MB limit for requests and is told to update.
 - Sign-in is OAuth 2.1 with PKCE (S256) and dynamic client registration, and it's served by the **add-on**
   (`remote.py`), not the relay. Every new app needs approval in Anki (at most 5 prompts per 10 minutes; no answer in
   2 minutes means Deny). Access tokens last an hour; refresh tokens last 60 days and work once each. Codes, tokens
@@ -575,10 +585,17 @@ The setting is ignored on Windows and Linux.
   concept check, and `anking_embed.py` runs the two bundled embedding models (stdlib only, no Anki). `anking_bundle/` holds the vendored AnKing Step 1
   v12 matcher (`anking_match.py`, `cardbreakdown.py`, `anking_index.bin.gz`); refresh it by copying a new
   `addon_bundle/` over it.
+- `sapbert_client.py` – talks to the matching service (`sapbert_server/`, reached through the relay) for Find
+  matching AnKing cards and Filter AnKing subdeck by lectures. `anking_feedback.py` keeps the finder's tuning log
+  (`user_files/anking_feedback.jsonl`).
+- `anking_scope.py` – AIConnector > Filter AnKing subdeck by lectures. `anking_pdf.py` reads the lecture PDFs on this
+  computer, in a hidden page (`pdf_read.html`) with PDF.js and Tesseract OCR from `pdf_bundle/`.
+- `deck_actions.py` – the deck list's hover buttons (sort into subdecks with the AI, unsuspend all, suspend all).
 - `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
-  button and attachments are; `sidebar_sites.py` loads it and fetches newer copies from this repository's `main`.
+  button and attachments are; `sidebar_sites.py` loads it (it ships with the add-on and is never downloaded; the
+  site addresses and sign-in pages the panel may show are fixed in its code).
 - `head_gestures.py` – AIConnector > Head gestures: the camera window and turning head movements into reviewer
   buttons. `head_gestures.html` is the window's page, served by Anki's own web server; MediaPipe's Face Landmarker
   tracks the head there. `head_gestures_bundle/` holds MediaPipe itself (Apache 2.0, unchanged; pinned SHA-256s in
@@ -623,10 +640,15 @@ finder's `test_anking.py`, `test_anking_isolation.py` and `test_anking_concept.p
 the Actions tab.
 
 The "Find matching AnKing cards" feature is developed on its own branch, `matchAnKingDeck`, so a change that breaks
-something stays off `main`. Every other Sunday at 15:37 New York time `.github/workflows/biweekly-merge-anking.yml`
-merges it into `main`, but only if every test suite still passes after the merge (the run fails, and main is left
-alone, otherwise). Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull
-request. Undo a merge with `git revert -m 1 <commit>` (the commit is in the run summary).
+something stays off `main`. `.github/workflows/weekly-merge.yml` merges the daily "weird workflow fixes" branch. It is scheduled three times, Friday
+12:23, Saturday 00:23 and Saturday 12:23 UTC, because GitHub starts scheduled runs hours late (or not at all): a run whose
+branch has nothing new ends in seconds, so the extra slots only catch up a late or dropped one and everything is done before
+Sunday. When it finishes, `.github/workflows/biweekly-merge-anking.yml` starts by itself and (every other week) merges `matchAnKingDeck`
+into `main`, but only if every test suite still passes after the merge (the run fails, and main is left alone, otherwise).
+Changes to `.github/workflows/` on that branch can't be merged by the workflow and need a pull request. Undo a merge with
+`git revert -m 1 <commit>` (the commit is in the run summary). The AI sidebar's branch, `AISideBar`, is merged the same
+way right after it (`.github/workflows/biweekly-merge-sidebar.yml`). Each can also be started by hand from the Actions tab
+(a manual run doesn't start the next one).
 
 ## Credits
 

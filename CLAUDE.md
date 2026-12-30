@@ -29,9 +29,10 @@ Development happens off `main`, but a feature's tests move with it:
 
 Whenever the version changes (`python scripts/package.py --set-version X.Y.Z`, or any edit to `human_version` in
 `manifest.json`), run the `release-instructions-updater` agent before committing or pushing the bump. It brings the
-release's Download text (`RELEASE_NOTES` in `scripts/package.py`), the README's Install section, the `.mcpb` README
-and the CHANGELOG section in line with the new version, written step by step for beginners with an annotated
-screenshot for each step (retaken in `docs/install/` by `scripts/make_install_screenshots.py`), then records the version in
+release's Download text (`RELEASE_NOTES` in `scripts/package.py`), the short quick start (`QUICK_START`, for busy med
+students), the README's Install section, the `.mcpb` README and the CHANGELOG section in line with the new version.
+Every release carries two PDFs, both with a clickable contents list: the quick start (two pages, no pictures) and the
+full guide (which also describes every feature; `tests/test_release_pdf.py` fails when a menu item or tool isn't covered), written step by step for beginners with an annotated screenshot for each step (retaken in `docs/install/` by `scripts/make_install_screenshots.py`), then records the version in
 `.claude/release-instructions-version`. This runs by itself: a Stop hook (`.claude/settings.json`) has Claude run the
 agent before a session ends whenever `manifest.json`'s version and that file disagree, and a daily scheduled Claude
 session does the same for bumps made outside Claude. The Release workflow enforces it too: it won't publish a new
@@ -58,22 +59,31 @@ that test it; a changed file no suite tests runs nothing and is listed as "untes
 push into "run everything" (no `.github/` or unknown-file catch-alls); if something isn't covered, write the suite that
 names it. Only scheduled and manual runs run everything.
 
-## Cloudflare: test locally, deploy only what passed
+## Cloudflare: test locally, then a Preview, deploy only what passed
 
-Cloudflare bills a preview or staging deployment the same as production (and the relay and the SapBERT service use
-Durable Objects, which get no preview URLs), so there is no cheap "test environment" there. Test locally by default:
+Cloudflare bills a Preview the same as production (its requests and Durable Object use count toward the account), so
+test locally by default and use Cloudflare only when local testing can't show it (real memory, message-size or network
+limits):
 
 - SapBERT service (`sapbert_server/`): `python scripts/sapbert_local_check.py` builds the image and checks it in Docker
   at `wrangler.toml`'s size. The **SapBERT image check** workflow runs it on pushes; **Deploy SapBERT** runs it first.
 - Relay (`relay/`): `tests/test_remote.py` and `tests/test_sapbert_relay.py` run it with `wrangler dev`; **Deploy
   relay** runs them before deploying.
-- Never deploy to Cloudflare to try something out, and don't add `[env.*]` staging Workers or preview deploys. Deploy
-  only when the user asks, after the local checks pass.
+- Relay on Cloudflare without touching production: the manual **Preview relay** workflow
+  (`.github/workflows/preview-relay.yml`). It runs the local suite first, then makes a Cloudflare Preview
+  (`wrangler preview`, configured by the `[previews]` block in `relay/wrangler.toml`), which has its own URL and its
+  own empty Durable Objects, runs `tests/test_remote.py` against it and deletes it. Suggest it when a relay change
+  depends on Cloudflare's real limits; it runs only when the user starts it (or asks you to). Keep it that way: never
+  on push or on a schedule.
+- Don't use version URLs (`wrangler versions upload`) or `wrangler dev --remote` for the relay: Durable Object Workers
+  get no version URLs (and they'd share production's Durable Objects), and `--remote` isn't documented to work with
+  Durable Objects. Don't add `[env.*]` staging Workers.
+- Deploy to production only when the user asks, after the local checks pass.
 
 ## Playwright ↔ GitHub Actions compatibility
 
 The **Playwright compatibility** workflow (`.github/workflows/playwright-compat.yml`, `scripts/playwright_compat.py`)
-checks every day that the pinned Playwright still installs and starts Chromium on GitHub's current runner.
+checks every Sunday that the pinned Playwright still installs and starts Chromium on GitHub's current runner.
 
 - When that workflow is red, a change touches Playwright (a `playwright==` pin in `.github/workflows/`,
   `scripts/watch_sidebar_sites.py`, `tests/test_site_check.py`), or a workflow run warns that Playwright's Chromium
@@ -81,4 +91,4 @@ checks every day that the pinned Playwright still installs and starts Chromium o
 - If its report ends with `HANDOFF: workflow-fixer "<Workflow>" — <reason>`, immediately run the `workflow-fixer`
   agent with that workflow name and the reason/evidence from the report. After workflow-fixer pushes, run
   `playwright-compat-checker` once more to confirm `VERDICT: COMPATIBLE`.
-- Keep every workflow on the same `playwright==` pin; the daily check fails when they differ.
+- Keep every workflow on the same `playwright==` pin; the weekly check fails when they differ.

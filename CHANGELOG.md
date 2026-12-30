@@ -1,9 +1,31 @@
 # Changelog
 
-Each version's section becomes the "What's new" part of its GitHub release.
+Each version's section is kept here; the GitHub release page carries only the install instructions.
 
 ## Unreleased
 
+- **To Step Deck button beside Explain.** While reviewing, **To Step Deck** (or **Ctrl+Shift+Y**) moves the card you're on, only that one (a note's other clozes stay), into your **AnKing Step Deck** (made if
+  it doesn't exist). A card already in it or its subdecks stays put; one **Edit > Undo** puts it back. Choose another
+  deck in **AI sidebar settings...** (`step_deck`) and the button names it (`Med::Pharm` shows **To Pharm**); change the shortcut with `step_deck_shortcut`.
+
+- **New 🗂️ deck list button: sort a deck into subdecks with your AI.** It replaces the copy-deck-name button and
+  appears only while Anki is connected to the AI sidebar's AI (ChatGPT or Claude, through remote access). It sends
+  the deck's full name and asks the AI to organise the deck into subdecks of about 15-25 cards that build on each
+  other, using the text and Extra fields. The sidebar stays closed (open it for the answer); if it can't be sent, a
+  note says why.
+
+- **Large images pass through remote access:** the relay now carries requests and answers of up to 32 MB (it was
+  1 MB), so ChatGPT and Claude can store or read large images in your media folder through your address. Big
+  messages travel in 512 KB pieces. Needs the updated relay and this add-on version; an older add-on keeps the
+  1 MB limit and is told to update.
+
+## 0.4.0
+
+- **Fixed the install instructions:** they no longer say ChatGPT needs a paid plan (the README, the release's Download text and
+  the Connect to AI window). The Claude and ChatGPT steps now match the current menus, and Anki 26.9 or newer is
+  stated as the minimum.
+- **Two instruction PDFs with clickable contents:** every release now carries a two-page quick start for busy
+  students and the full step-by-step guide with pictures. The release page and both PDFs leave out the "Is it safe?" and "What's new" sections. The full guide now also describes every feature (the menu, what the assistant can do, settings, AI sidebar, lecture filter, head gestures, deck buttons), and the quick start has a short part on the high-yield ones. The Explain steps now say to sign in to the AI first. Both PDFs are styled, with a title banner, tappable section buttons, section bars and numbered steps.
 - **Head gestures: set how big a movement counts with the ring.** The Less / More sensitive choice is gone: **Head
   gesture settings...** now shows the camera window's ring, and a gesture counts when the dot reaches it. Drag its
   sides for how far you turn and its top or bottom for how far you nod, or use the tick sliders beside it; turns and

@@ -327,6 +327,16 @@ def customize(d):
     seen["follow"] = follow.isChecked()
     follow.setChecked(False)
     seen["ring_visible"] = ring.isVisible() and ring.width() >= 240
+    # Layout at the dialog's natural size: a word-wrapped hint above the ring made Qt size the window too short, so the
+    # ring was squeezed and drawn over the Turn slider.
+    rg = ring.geometry().translated(ring.parentWidget().mapTo(d, ring.parentWidget().rect().topLeft()))
+    tg = turn.geometry().translated(turn.parentWidget().mapTo(d, turn.parentWidget().rect().topLeft()))
+    ng = nod.geometry().translated(nod.parentWidget().mapTo(d, nod.parentWidget().rect().topLeft()))
+    seen["layout"] = {"ring": (rg.top(), rg.bottom() + 1, rg.left(), rg.right() + 1), "turn_top": tg.top(),
+                      "nod_left": ng.left(), "ring_h": ring.height(), "ring_min_h": ring.minimumHeight(),
+                      "dialog": (d.width(), d.height()), "hint": (d.sizeHint().width(), d.sizeHint().height())}
+    hints = [lb for lb in ring.parentWidget().findChildren(QLabel) if lb.text() == getattr(hg, "SIZE_HINT", None)]
+    seen["size_hint_label"] = [(lb.text(), lb.wordWrap()) for lb in hints]
     # Dragging the ring's right side out to the biggest tick: the turn slider follows, the nod one doesn't.
     c = ring.frame().center()
     rx, ry = ring.radii(4, 4)
@@ -344,7 +354,7 @@ def customize(d):
     seen["after_sliders"] = (ring.turn, ring.nod)
     ring.grab()   # paints it, so a mistake in drawing shows up here
     d.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
-from aqt.qt import QWidget, QSlider, QPointF, QMouseEvent, QEvent, QCheckBox
+from aqt.qt import QWidget, QSlider, QPointF, QMouseEvent, QEvent, QCheckBox, QLabel
 def drag(widget, frm, to):
     def ev(kind, pos, buttons):
         return QMouseEvent(kind, pos, widget.mapToGlobal(pos), Qt.MouseButton.LeftButton, buttons,
@@ -363,6 +373,19 @@ check("settings: the ring, with a ticked turn slider (horizontal) and nod slider
       seen.get("ring_visible") and seen.get("sliders") == [(1, 7, 4, 1, True, Qt.Orientation.Horizontal),
                                                            (1, 7, 4, 1, True, Qt.Orientation.Vertical)],
       (seen.get("ring_visible"), seen.get("sliders")))
+lay = seen.get("layout", {})
+check("settings at natural size: the ring ends above the Turn slider (no overlap)",
+      lay and lay["ring"][1] <= lay["turn_top"], lay)
+check("settings at natural size: the ring gets at least its minimum height",
+      lay and lay["ring_h"] >= lay["ring_min_h"] >= 180, lay)
+check("settings at natural size: the Nod slider is right of the ring, not over it",
+      lay and lay["nod_left"] >= lay["ring"][3], lay)
+check("settings: the ring's explanation is SIZE_HINT, one line, not word-wrapped",
+      seen.get("size_hint_label") == [(getattr(hg, "SIZE_HINT", "(missing)"), False)], seen.get("size_hint_label"))
+check("README's head gestures step names the 'Keep the ring on my face' setting as the dialog does",
+      "Keep the ring on my face" in __import__("re").sub(r"\s+", " ", open(os.path.join(ROOT, "README.md"),
+                                                                            encoding="utf-8").read())
+      and "Keep the ring on my face" in open(os.path.join(ROOT, "head_gestures.py"), encoding="utf-8").read())
 check("dragging the ring's side sets how far a turn goes (snapping to the biggest tick), not the nod",
       seen.get("after_turn_drag") == (7, 4, 7, 4), seen.get("after_turn_drag"))
 check("dragging the ring's top sets how far a nod goes (snapping to the smallest tick)",

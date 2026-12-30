@@ -1,7 +1,6 @@
 """scripts/changed_vs_main.py and the workflows that use it: a path-filtered workflow runs on a branch push only when what
 the branch changed compared with main touches its paths. A push that merges main in (bringing SapBERT, Playwright or
-packaging changes that main already had) no longer starts the SapBERT image check, Playwright compatibility or Head
-gestures. Checked with real git repositories and the real workflow files. Run from the repo root."""
+packaging changes that main already had) no longer starts the SapBERT image check or Head gestures. Checked with real git repositories and the real workflow files. Run from the repo root."""
 import ast
 import os
 import re
@@ -29,9 +28,8 @@ def check(name, cond, detail=""):
 
 # The gated workflows (named in full, so a change to any of them runs this suite) and the jobs the gate holds back.
 FILES = {"sapbert-image-check": ".github/workflows/sapbert-image-check.yml",
-         "playwright-compat": ".github/workflows/playwright-compat.yml",
          "head-gestures": ".github/workflows/head-gestures.yml"}
-GATED = {"sapbert-image-check": ["check"], "playwright-compat": ["check"], "head-gestures": ["test"]}
+GATED = {"sapbert-image-check": ["check"], "head-gestures": ["test"]}
 WF = {n: os.path.join(ROOT, f) for n, f in FILES.items()}
 TEXT = {n: open(p, encoding="utf-8").read() for n, p in WF.items()}
 
@@ -133,15 +131,15 @@ with tempfile.TemporaryDirectory() as d:
     out, why, _ = decide_in(repo, "sapbert-image-check")
     check("the branch itself changes sapbert_server/: the SapBERT image check runs", out == "run=true", (out, why))
     check("... and says which file", "sapbert_server/app.py" in why, why)
-    check("... while Playwright compatibility and Head gestures still don't",
-          decide_in(repo, "playwright-compat")[0] == decide_in(repo, "head-gestures")[0] == "run=false")
+    check("... while Head gestures still doesn't",
+          decide_in(repo, "head-gestures")[0] == "run=false")
 
     write(repo, ".github/workflows/head-gestures.yml", "changed\n"); git(repo, "add", "-A")
     git(repo, "commit", "-qm", "edit the workflow")
     check("the branch edits a workflow's own file: that workflow runs", decide_in(repo, "head-gestures")[0] == "run=true")
 
     git(repo, "remote", "remove", "origin")
-    out, why, _ = decide_in(repo, "playwright-compat")
+    out, why, _ = decide_in(repo, "head-gestures")
     check("no main to compare with: runs", out == "run=true", (out, why))
 
 print("the workflows: the gate job, and every other job waits for it")
@@ -160,9 +158,9 @@ for name, held in GATED.items():
               (needs(js.get(job, "")), condition(js.get(job, ""))))
     check(f"{name}: no job left ungated (the cleanup lock aside, which only waits)",
           set(js) - {"cleanup-lock"} == {"changed", *held}, sorted(js))
-_pw = jobs(TEXT["playwright-compat"])
-check("Playwright compatibility: the gate and the check both wait for the monthly cleanup lock",
-      needs(_pw.get("changed", "")) == ["cleanup-lock"] and "cleanup-lock" in needs(_pw.get("check", "")), sorted(_pw))
+_pw = jobs(open(os.path.join(ROOT, ".github", "workflows", "playwright-compat.yml"), encoding="utf-8").read())
+check("Playwright compatibility: no gate (it runs weekly or by hand, never on a push), and the check waits for the cleanup lock",
+      "changed" not in _pw and "cleanup-lock" in needs(_pw.get("check", "")) and condition(_pw.get("check", "")) is None, sorted(_pw))
 check("the script needs no packages (it runs before any setup step)",
       not re.search(r"^\s*(import|from)\s+(?!os\b|re\b|subprocess\b|sys\b)", open(SCRIPT).read(), re.M))
 

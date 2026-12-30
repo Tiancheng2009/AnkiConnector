@@ -7,7 +7,7 @@
 //
 // Only submit() sends anything; the sidebar normally sends by pressing Enter in the box like a person would.
 (() => {
-  if (window.__aic && window.__aic.v === 2) return;
+  if (window.__aic && window.__aic.v === 3) return;
 
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -111,7 +111,7 @@
   const out = (v) => JSON.stringify(v);
 
   window.__aic = {
-    v: 2,
+    v: 3,
     // Focus the message box with the caret at the end. {found, guessed, box, length (text already in it)}
     focus(selectors) {
       const f = find(selectors);
@@ -125,6 +125,14 @@
       const f = find(selectors);
       const a = document.activeElement;
       return out({ focused: !!f && document.hasFocus() && !!a && (a === f.el || f.el.contains(a)) });
+    },
+    // Whether the message box is the page's focused element, whether or not the window has the keyboard (the deck
+    // list's button sends with the panel closed, so the window never has it). Key presses sent to the page go to
+    // this element. {active}
+    holds(selectors) {
+      const f = find(selectors);
+      const a = document.activeElement;
+      return out({ active: !!f && !!a && (a === f.el || f.el.contains(a)) });
     },
     // While the add-on pastes, frames on the page (other sites' content) can't take the focus: they are made
     // inert, and so is any frame added meanwhile. guard(false) undoes exactly what guard(true) did.
