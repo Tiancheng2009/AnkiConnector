@@ -2177,11 +2177,13 @@ def _plain(html: str) -> str:
 
 def _notes_using(col, word: str, exclude: int, exact_case: bool = False) -> int:
     nids = [nid for nid in col.find_notes(f'"w:{word}"') if nid != exclude]
-    if not exact_case:
-        return len(nids)
-    # Anki's w: search ignores case, so notes with the right "Paris" counted as uses of "paris".
-    return sum(1 for flds in col.db.list(f"select flds from notes where id in ({','.join(map(str, nids))})")
-               if _editable_matches(flds, word))
+    fields = col.db.list(f"select flds from notes where id in ({','.join(map(str, nids))})")
+    if exact_case:   # Anki's w: search ignores case, so notes with the right "Paris" counted as uses of "paris"
+        return sum(1 for flds in fields if _editable_matches(flds, word))
+    # With "Ignore accents in search" on (Anki's preferences) it also finds "Sjögren" for "Sjogren": those notes passed
+    # as proof of the wrong medical spelling, and as uses of the misspelled one.
+    whole = re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.I)
+    return sum(1 for flds in fields if whole.search(flds))
 
 
 @tool("grammar_check_cards", "Grammar check, step 1 (only when the user turned grammar_check on): returns the text "

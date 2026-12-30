@@ -145,6 +145,18 @@ r = G([fx(t13.id, "Front", "Somthing", "Something"), fx(t13.id, "Front", "somthi
 check("... and can be fixed, while the addresses stay as they are", lambda: (t13["Front"], t13["Back"]) == ("See https://a.org/somthing<br>Something cat, www.b.org/x&nbsp;flower",
       '<a href="https://c.org/recieve">https://c.org/recieve?a=1&amp;b=recieve</a><div>receive it</div>') or 1/0)
 
+print("== Anki's preference 'Ignore accents in search'")
+from anki.config import Config
+for i in range(3): add(f"Sjögren syndrome {i}", "a résumé of it")
+t14 = add("dry eyes in Sjogrn", "my resumé", 1)
+_acc = lambda: [x["reason"].split(";")[0] for x in G([fx(t14.id, "Front", "Sjogrn", "Sjogren", True), fx(t14.id, "Back", "resumé", "resume")])["refused"]]
+_off = _acc(); t14.load(); t14["Back"] = "my resumé"; col.update_note(t14)
+col.set_config_bool(Config.Bool.IGNORE_ACCENTS_IN_SEARCH, True); _on = _acc(); t14.load()
+col.set_config_bool(Config.Bool.IGNORE_ACCENTS_IN_SEARCH, False)
+check("'Sjögren' in other notes doesn't confirm the medical spelling 'Sjogren' (it was applied)", lambda: "Sjogrn" in t14["Front"] and "isn't used in any other note" in _on[0] or 1/0)
+check("'résumé' in 3 other notes isn't a use of 'resumé', so that fix still goes through", lambda: t14["Back"] == "my resume" or 1/0)
+check("the answers are the same with the preference off and on", lambda: _off == _on and len(_on) == 1 or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
