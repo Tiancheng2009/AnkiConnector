@@ -4,6 +4,13 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **Find matching AnKing cards is easier to read.** The steps are one line at the top, with the details (what green
+  and purple mean, what Move to subdeck does) folded under **How it works**. Above the results, the bold lines say
+  only what matched and what's selected; the cutoff and where Move to subdeck goes are in smaller grey text under
+  them. Online, the **Score** column is now called **Match chance**, the same words the headline uses.
+- **Filter AnKing subdeck by lectures is laid out in three numbered steps:** 1. pick the subdeck, 2. add your PDFs,
+  3. check scope and suspend or tag the ticked cards, each in its own box, with a shorter explanation at the top.
+
 - **To Step Deck button beside Explain.** While reviewing, **To Step Deck** (or **Ctrl+Shift+Y**) moves the card you're on, only that one (a note's other clozes stay), into your **AnKing Step Deck** (made if
   it doesn't exist). A card already in it or its subdecks stays put; one **Edit > Undo** puts it back. Choose another
   deck in **AI sidebar settings...** (`step_deck`) and the button names it (`Med::Pharm` shows **To Pharm**); change the shortcut with `step_deck_shortcut`.

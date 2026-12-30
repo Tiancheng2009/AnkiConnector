@@ -150,7 +150,9 @@ QTimer.singleShot(50, drive)
 af.show_window()
 
 rows = seen.get("rows", {})
-check("the table's headers are COLUMNS, Subdeck 3rd", seen.get("columns") == af.COLUMNS)
+check("the table's headers are COLUMNS (Score reads Match chance online), Subdeck 3rd",
+      seen.get("columns") in (af.COLUMNS, [af.SCORE_HEADER["sapbert"] if c == "Score" else c for c in af.COLUMNS])
+      and af.COLUMNS[2] == "Subdeck")
 check("the Subdeck header explains the column", "subdeck" in seen.get("header_tip", "").lower())
 check("deep match: the Subdeck cell shows the last 3 levels",
       rows.get("AnKing deep", ("",))[0] == "Cardio::Drugs::Beta blockers")

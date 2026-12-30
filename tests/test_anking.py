@@ -228,9 +228,9 @@ check("the matched AnKing note's text is shown when it's in the AnKing deck",
 check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing note {digoxin_best} (not in your AnKing deck)"
       for r in seen["rows"]) and not any(r[1].startswith("Digoxin copy") for r in seen["rows"]))
 import re as _re
-_m = _re.search(r"matched (\d+) AnKing notes? · top: ([^\n]*)", seen["headline"])
+_m = _re.search(r"matched (\d+) AnKing notes? · mostly ([^\n]*)", seen["headline"])
 check("headline names the best fitting systems, each AnKing note counted once",
-      "3/4 notes matched" in seen["headline"] and _m and "Cardio (" in _m.group(2) and "Renal (" in _m.group(2)
+      "3 of your 4 notes matched" in seen["headline"] and _m and "Cardio (" in _m.group(2) and "Renal (" in _m.group(2)
       and sum(int(x) for x in _re.findall(r"\((\d+)\)", _m.group(2))) <= int(_m.group(1)))
 check("no Show in Browser, Copy results or second-deck checkbox (only the show-in-target one)", seen["no_extras"])
 check("Advanced is folded by default and unfolds", seen["advanced_folded"] and seen["advanced_open"])

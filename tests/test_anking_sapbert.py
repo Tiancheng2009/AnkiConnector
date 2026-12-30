@@ -178,6 +178,10 @@ def with_sapbert(p, seen):
     seen["rows"] = [(t.item(r, 0).text(), t.item(r, 1).text(), t.item(r, af.COLUMNS.index("Score")).text()) for r in range(t.rowCount())]
     seen["headline"] = p["headline"]()
     seen["move"] = p["buttons"]["Move to subdeck"].isEnabled()
+    _score = t.horizontalHeaderItem(af.COLUMNS.index("Score"))
+    seen["score_header"] = (_score.text(), _score.toolTip())
+    _fine = p["dialog"].findChild(QLabel, "headline_details") if "dialog" in p else None
+    seen["fine"] = (_fine.text(), _fine.isHidden(), _fine.styleSheet()) if _fine is not None else None
     # Raise the cutoff: matches drop out at once, with no new request to SapBERT; lower it: they come back.
     n = len(requests_seen)
     p["cutoff"].setValue(0.99); app.processEvents()
@@ -204,7 +208,7 @@ check("banner still says Online after a SapBERT search", seen["banner_after"].st
 check("the offline-only Concept match column is hidden for SapBERT results", seen["concept_hidden"])
 check("cutoff 0.99: the matches drop out at once; Move to subdeck stays on only to unsuspend your unmatched cards",
       all(t in ("No close match", "No AnKing match for the same concept") for t in seen["high"])
-      and seen["high_move"] and "Match chance 0.99+" in seen["high_headline"]
+      and seen["high_move"] and "match chance 0.99 and up" in seen["high_headline"]
       and "unsuspends your unmatched cards" in seen["high_headline"])
 check("cutoff back to 0.15: they come back, each AnKing note on its own row",
       {t.split("\n")[0] for t in seen["low"][:2]} == {af.plain(anking_text[digoxin_true]), af.plain(anking_text[digoxin_also])}
@@ -214,8 +218,13 @@ check("the cutoffs aren't written to the add-on's config (each window starts at 
 check("image occlusion ids aren't shown as card text",
       af.plain("804ebe4b7bdc446089cd6ca5c1e1e32b-ao-1 Lymph Node - Paracortex") == "Lymph Node - Paracortex")
 check("Find matches asked SapBERT (whole-AnKing search)", "/match" in requests_seen)
+check("online: the Score column reads Match chance (the headline's own words), with its meaning as the tooltip",
+      seen.get("score_header", ("", ""))[0] == "Match chance" and "same fact" in seen["score_header"][1])
+check("online: the cutoff and where Move to subdeck goes are in the grey fine print, not the bold headline",
+      seen.get("fine") is not None and "match chance 0.15 and up" in seen["fine"][0]
+      and "Move to subdeck" in seen["fine"][0] and not seen["fine"][1] and "gray" in seen["fine"][2])
 check("the headline says which cutoffs are in use, and the matches were checked with MedCPT",
-      "Match chance 0.15+." in seen["headline"] and "if already in another subdeck" not in seen["headline"]
+      "match chance 0.15 and up." in seen["headline"] and "if already in another subdeck" not in seen["headline"]
       and "Not checked with MedCPT" not in seen["headline"])
 check("Find matches asked the reranker too", requests_seen.count("/match") >= 2)
 check("every request of that Find matches carried one job id (the service counts runs, not requests)",
@@ -263,7 +272,7 @@ def in_subdeck(p, seen):
     seen["requests"] = len(requests_seen) - n
     seen["after_cutoff"] = texts()
     import re as _re
-    counts = lambda: tuple(map(int, _re.search(r"(\d+)/(\d+) notes matched (\d+) AnKing", p["headline"]()).groups()))
+    counts = lambda: tuple(map(int, _re.search(r"(\d+) of your (\d+) notes matched (\d+) AnKing", p["headline"]()).groups()))
     picked = lambda: tuple(map(int, _re.search(r"Selected to move: (\d+) of (\d+)", p["headline"]()).groups()))
     seen["counts_start"], seen["picked_start"] = counts(), picked()
     seen["nothing_moved"] = moved_now()
@@ -323,7 +332,7 @@ def no_reranker(p, seen):
     seen["texts"] = [t.item(r, 1).text() for r in range(t.rowCount())]
 seen = open_window(no_reranker)
 check("the headline says matches weren't checked with MedCPT", "Not checked with MedCPT" in seen["headline"]
-      and "Match chance 0.15+" in seen["headline"])
+      and "match chance 0.15 and up" in seen["headline"])
 check("... and the matches still come (from SapBERT alone)", af.plain(anking_text[lithium_true]) in seen["texts"])
 old_srv.shutdown(); old_srv.server_close()
 config["sapbert_url"] = URL
@@ -438,7 +447,7 @@ check("no request to SapBERT", seen["calls"] == 0)
 check("offline results show the Concept match column", not seen["concept_hidden"])
 check("the defaults: keep from 0.15, tick subdeck matches from 0.50", (af.NEW_CUTOFF, af.SUBDECK_CUTOFF) == (0.15, 0.50))
 check("banner: Offline, nothing is sent", seen["banner"].startswith("<b>Offline.") and "nothing is sent" in seen["banner"])
-check("offline results", "Match chance 0." not in seen["headline"] and "unavailable" not in seen["headline"]
+check("offline results", "match chance 0." not in seen["headline"] and "unavailable" not in seen["headline"]
       and "matched" in seen["headline"])
 check("the collection is still unchanged", snapshot() == before)
 

@@ -486,8 +486,8 @@ def deck_note(new_cutoff: float, subdeck_cutoff: float, rerank_note: str = "", t
     found, and why matches weren't checked with MedCPT when they weren't (the match chance then comes from SapBERT
     alone)."""
     # Matches already in another subdeck are shown from the lower of the two cutoffs (apply_cutoffs).
-    text = f"Match chance {new_cutoff:.2f}+" + (f" ({subdeck_cutoff:.2f}+ if already in another subdeck)."
-                                                 if subdeck_cutoff < new_cutoff else ".")
+    text = f"Showing match chance {new_cutoff:.2f} and up" + (
+        f" ({subdeck_cutoff:.2f} and up if already in another subdeck)." if subdeck_cutoff < new_cutoff else ".")
     if tag_found:
         text += f" {tag_found} found through AnKing tags."
     return text + (f" Not checked with MedCPT: {rerank_note}." if rerank_note else "")
@@ -503,8 +503,9 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
     if not best:
         return " ".join(filter(None, [f"No close AnKing matches for your {n_cards} cards.", dropped]))
     top = ", ".join(f"{s} ({n})" for s, n in best[:3])
-    lines = [f"{n_cards - n_unmatched}/{n_cards} notes matched {n_notes} AnKing note{'s' if n_notes != 1 else ''}"
-             f" · top: {top}"]
+    matched = (f"All {n_cards} of your notes" if n_unmatched == 0 and n_cards > 1
+               else f"{n_cards - n_unmatched} of your {n_cards} note{'s' if n_cards != 1 else ''}")
+    lines = [f"{matched} matched {n_notes} AnKing note{'s' if n_notes != 1 else ''} · mostly {top}"]
     if n_present < n_notes:
         lines.append(f"{n_notes - n_present} not in your AnKing deck.")
     if dropped:
@@ -542,9 +543,19 @@ def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
     """The AnKing notes matched by 2 or more of your notes: {AnKing note id: how many of your notes it matches}."""
     count: collections.Counter = collections.Counter(n for picks in per_card for n in set(picks))
     return {n: k for n, k in count.items() if k >= 2}
-INTRO = ("1. Pick your deck and click Find matches.  2. Click each AnKing match you want to move (it turns green, or purple if it "
-         "matches 2+ of your cards).  3. Click Move to subdeck.\nNothing starts selected. To keep one of your own matched cards unsuspended, "
-         "click it too.")
+INTRO = "1. Pick your deck and click Find matches.  2. Click the AnKing matches you want.  3. Click Move to subdeck."
+# Folded under "How it works" below the one-line INTRO: what the colours mean and what Move to subdeck does.
+INTRO_MORE = ("Nothing starts selected. A match you click turns green (purple if it matches 2+ of your cards: then it "
+              "turns purple on all their rows); click it again to unselect.\n"
+              "Move to subdeck moves the selected AnKing cards into a subdeck named after your deck, suspends your "
+              "cards whose match ends up there and unsuspends the rest. It asks first, and Edit > Undo puts it back.\n"
+              "To keep one of your own matched cards unsuspended anyway, click it in the Your card column (it turns "
+              "green).")
+SCORE_HEADER = {"sapbert": "Match chance", "offline": "Score"}   # the Score column's header, by engine
+SCORE_TIP = {"sapbert": "How likely the AnKing card tests the same fact as yours, from 0 to 1. Closer to 1 = surer "
+                        "match.",
+             "offline": "How close the two cards are (offline matching), from 0 to 1. Closer to 1 = surer match."}
+
 CRAM_TIP = ("Cramming? Selects one AnKing match per card of yours, its surest one (online: match chance 0.50 or more; "
             "offline: its best concept match), and unselects the rest. Cards with no sure match stay unsuspended for "
             "you to study. Click matches afterwards to change it. Nothing moves until Move to subdeck.")
@@ -1379,9 +1390,27 @@ def show_window() -> None:
     dialog.setWindowTitle("AIConnector: Find matching AnKing cards")
     layout = QVBoxLayout(dialog)
 
+    intro_row = QHBoxLayout()
     intro = QLabel(INTRO)
     intro.setWordWrap(True)
-    layout.addWidget(intro)
+    intro_row.addWidget(intro, 1)
+    how = QToolButton()
+    how.setObjectName("how_it_works")
+    how.setText("How it works")
+    how.setCheckable(True)
+    how.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    how.setArrowType(Qt.ArrowType.RightArrow)
+    how.setAutoRaise(True)
+    intro_row.addWidget(how, 0, Qt.AlignmentFlag.AlignTop)
+    layout.addLayout(intro_row)
+    intro_more = QLabel(INTRO_MORE)
+    intro_more.setObjectName("intro_more")
+    intro_more.setWordWrap(True)
+    intro_more.setStyleSheet("color: gray")
+    intro_more.hide()
+    layout.addWidget(intro_more)
+    how.toggled.connect(lambda on: (how.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow),
+                                    intro_more.setVisible(on)))
     mode_banner = QLabel()
     mode_banner.setObjectName("mode_banner")
     mode_banner.setWordWrap(True)
@@ -1414,6 +1443,14 @@ def show_window() -> None:
     headline.setWordWrap(True)
     headline.setStyleSheet("font-weight: bold")
     results_layout.addWidget(headline)
+    # Under the bold headline (what matched, what's selected): the finer print, in grey (the cutoffs in use, where
+    # Move to subdeck goes and what it does, Cram picks).
+    details = QLabel("")
+    details.setObjectName("headline_details")
+    details.setWordWrap(True)
+    details.setStyleSheet("color: gray")
+    details.hide()
+    results_layout.addWidget(details)
     table = QTableWidget(0, len(COLUMNS))
     table.setHorizontalHeaderLabels(COLUMNS)
     for i, name in enumerate(COLUMNS):
@@ -1671,6 +1708,10 @@ def show_window() -> None:
         state["row_mine"] = row_mine
         fill_table(rows)
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
+        engine = "sapbert" if found.get("engine") == "sapbert" else "offline"
+        score_header = table.horizontalHeaderItem(COLUMNS.index("Score"))
+        score_header.setText(SCORE_HEADER[engine])   # online it is the match chance, the words the headline uses
+        score_header.setToolTip(SCORE_TIP[engine])
         # The two cut-offs (Advanced) only steer online matching: offline, grey them out and say so, rather than show a
         # 0.70 cut-off next to kept matches scoring 0.37.
         state["cutoffs_apply"] = found.get("engine") == "sapbert"
@@ -1706,7 +1747,8 @@ def show_window() -> None:
                 if note is not None and state["row_moves"][r] and note not in state["picked"]}
 
     def update_headline() -> None:
-        """The headline for the results shown, and how many matches are selected to move and notes kept."""
+        """The headline for the results shown (bold: what matched and what's selected), and under it, in grey, the
+        finer print (cutoffs, where Move to subdeck goes and what it does)."""
         if not state.get("shown"):
             return
         texts, found, lookup = state["shown"]
@@ -1714,28 +1756,31 @@ def show_window() -> None:
         present = [n for n in selection["note_ids"] if n in lookup]
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
                             len(selection["note_ids"]), len(present), found.get("concept_dropped", 0))
+        fine: list[str] = []
         if found.get("engine") == "sapbert":
-            text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"], found.get("rerank_note", ""),
-                                            tag_found_count(found))
+            fine.append(deck_note(found["min_score"], found["subdeck_min_score"], found.get("rerank_note", ""),
+                                  tag_found_count(found)))
         elif state.get("offline_note"):
             text = state["offline_note"] + "\n" + text
         movable = {note for r, note in enumerate(state["row_notes"]) if note is not None and state["row_moves"][r]}
+        k = len(movable & state["picked"])
         if movable:
-            k = len(movable & state["picked"])
             text += f"\nSelected to move: {k} of {len(movable)} AnKing note{'s' if len(movable) != 1 else ''}."
         kept = len(set(state["keep"]) & {m for m in state["row_mine"] if m is not None})
         if kept:
             text += f"\nKept unsuspended: {kept} note{'s' if kept != 1 else ''} of yours."
         if state.get("cram_line"):
-            text += "\n" + state["cram_line"]
+            fine.append(state["cram_line"])
         if state["present"]:
             target_name = f"{anking[0]}::{state['deck']}" if anking else state["deck"]
-            text += (f'\nMove to subdeck → "{target_name.split("::")[-1]}"'
-                     + (" (suspends your matched cards, unsuspends the rest)." if texts else "."))
+            fine.append(f'Move to subdeck → "{target_name.split("::")[-1]}"'
+                        + (" (suspends your matched cards, unsuspends the rest)." if texts else "."))
             headline.setToolTip(target_name)
         elif texts:
-            text += "\nMove to subdeck unsuspends your unmatched cards."
+            fine.append("Move to subdeck unsuspends your unmatched cards.")
         headline.setText(text)
+        details.setText("\n".join(fine))
+        details.setVisible(bool(fine))
 
     def run() -> None:
         if state["running"] or mw.col is None:
@@ -1745,6 +1790,7 @@ def show_window() -> None:
         nids = _deck_note_ids(mw.col, deck)
         texts, answers = _note_parts(mw.col, nids)
         table.setRowCount(0)
+        details.hide()                          # the last results' fine print
         state["deck"] = deck
         state["shown"] = None
         state["picked"] = set()                 # new matches: nothing selected yet
@@ -1918,6 +1964,7 @@ def show_window() -> None:
         record_try(True)
         _refresh_anki(mw)
         state["shown"] = None   # keep saying what was moved, even if something is clicked afterwards
+        details.hide()
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
         cram.setEnabled(False)
