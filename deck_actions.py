@@ -24,10 +24,20 @@ SEND_LABEL = "Send this deck to {ai} to sort into subdecks"
 SEND_SYMBOL = "\U0001F5C2\ufe0f"  # 🗂️ card index dividers: the deck sorted into subdecks
 
 BUTTONS = [  # (action, symbol, tooltip); the send button goes before them (buttons())
-    (UNSUSPEND, "▶️", "Unsuspend all cards in this deck"),
-    (SUSPEND, "⏸️", "Suspend all cards in this deck"),
-    (NEW, "\U0001F195", "Suspend or unsuspend all new cards in this deck"),
+    (UNSUSPEND, "▶️", "Unsuspend every card in this deck and its subdecks"),
+    (SUSPEND, "⏸️", "Suspend every card in this deck and its subdecks"),
+    (NEW, "\U0001F195", "New cards only: suspend them all, or unsuspend them if they're all suspended already"),
 ]
+NOT_CONNECTED = ("Not sent: Anki isn't connected to the AI sidebar's AI right now (AIConnector > Connect to AI...).")
+
+
+def done_text(what: str, n: int, name: str, new_only: bool = False) -> str:
+    """The note after a suspend / unsuspend click: how many cards changed and how to undo it, or that none needed to."""
+    kind = "new card" if new_only else "card"
+    if n == 0:
+        return f"No {kind}s to {'suspend' if what == SUSPEND else 'unsuspend'} in {name}."
+    verb = "Suspended" if what == SUSPEND else "Unsuspended"
+    return f"{verb} {n:,} {kind}{'s' if n != 1 else ''} in {name}. Edit > Undo puts {'it' if n == 1 else 'them'} back."
 
 DECK_JS = """
 <style>
@@ -198,9 +208,10 @@ def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tup
         if ai:
             send_deck(name, ai)
         else:  # the connection went while the bar was showing
-            tooltip("Not sent: Anki isn't connected to the AI sidebar's AI right now (Tools > AIConnector > Remote "
-                    "access).", period=6000)
+            tooltip(NOT_CONNECTED, period=6000)
         return True, None
+
+    from html import escape
 
     from aqt.operations import CollectionOp
 
@@ -216,8 +227,7 @@ def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tup
 
     def done(_: Any) -> None:
         what, n = changed[0]
-        verb = "Suspended" if what == SUSPEND else "Unsuspended"
-        tooltip(f"{verb} {n} {'new ' if action == NEW else ''}card(s) in {name}")
+        tooltip(done_text(what, n, escape(name), action == NEW), period=4000)
 
     CollectionOp(mw, op).success(done).run_in_background()
     return True, None
