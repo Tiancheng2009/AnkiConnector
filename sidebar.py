@@ -1197,12 +1197,33 @@ def _typed_step_deck(text: str) -> str:
     return "" if name in ("", STEP_DECK) else name
 
 
+def _fit_on_screen(dialog, content, scroll) -> None:
+    """Size the settings window to show everything, but never taller than the screen (the groups scroll then)."""
+    hint = dialog.sizeHint()
+    # The scroll area's own hint is small: add what its content needs to show without a scroll bar.
+    want_h = hint.height() - scroll.sizeHint().height() + content.sizeHint().height()
+    want_w = max(hint.width(), content.sizeHint().width() + scroll.verticalScrollBar().sizeHint().width())
+    screen = (dialog.screen() or mw.screen()).availableGeometry()
+    room = screen.height() - 60  # the title bar and a little margin
+    dialog.resize(min(want_w, screen.width() - 40), max(200, min(want_h, room)))
+
+
 def show_settings() -> None:
-    from aqt.qt import QGroupBox, QHBoxLayout, QPlainTextEdit, QPushButton
+    from aqt.qt import QFrame, QGroupBox, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QWidget
 
     dialog = QDialog(mw)
     dialog.setWindowTitle("AI sidebar settings")
-    outer = QVBoxLayout(dialog)
+    window = QVBoxLayout(dialog)
+    # The groups scroll; the tip and Save/Cancel stay pinned below them, so they are on screen even when the
+    # settings are taller than the screen (a laptop, or Windows scaled to 150%).
+    scroll = QScrollArea(dialog)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    content = QWidget(scroll)
+    outer = QVBoxLayout(content)
+    outer.setContentsMargins(0, 0, 0, 0)
+    scroll.setWidget(content)
+    window.addWidget(scroll)
     # Two groups: the panel itself (which AI, when it opens, sign-in), then what Explain asks.
     panel_box = QGroupBox("Sidebar", dialog)
     layout = QVBoxLayout(panel_box)
@@ -1336,9 +1357,9 @@ def show_settings() -> None:
     layout.addWidget(step_error)
     tip = QLabel(f"Explain: {_shortcut()} or the Explain button while reviewing.")
     tip.setWordWrap(True)
-    outer.addWidget(tip)
+    window.addWidget(tip)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-    outer.addWidget(buttons)
+    window.addWidget(buttons)
     dialog.setMinimumWidth(520)
 
     def save() -> None:
@@ -1368,7 +1389,7 @@ def show_settings() -> None:
 
     buttons.accepted.connect(save)
     buttons.rejected.connect(dialog.reject)
-    dialog.resize(dialog.sizeHint())  # tall enough for every line of the wrapped text
+    _fit_on_screen(dialog, content, scroll)
     if dialog.exec() == QDialog.DialogCode.Accepted:
         if keep.isChecked() != stay_signed_in():
             # Switching starts a fresh browser; switching off also deletes what was saved.
