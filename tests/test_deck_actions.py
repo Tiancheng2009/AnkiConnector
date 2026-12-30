@@ -133,9 +133,16 @@ check("buttons outside table border", js("document.getElementById('aic-deck-tool
 VISIBLE = ("[...document.querySelectorAll('#aic-deck-tools button')].filter(b => getComputedStyle(b).display !== 'none')"
            ".map(b => b.dataset.action + '|' + b.textContent + '|' + b.title).join('\\n')")
 check("before Anki answers, no sort button: only unsuspend, suspend and the new-cards toggle",
-      js(VISIBLE).split("\n") == ["unsuspend|▶️|Unsuspend all cards in this deck", "suspend|⏸️|Suspend all cards in this deck",
-                                   "new|\U0001F195|Suspend or unsuspend all new cards in this deck"],
+      js(VISIBLE).split("\n") == ["unsuspend|▶️|Unsuspend every card in this deck and its subdecks", "suspend|⏸️|Suspend every card in this deck and its subdecks",
+                                   "new|\U0001F195|New cards only: suspend them all, or unsuspend them if they're all suspended already"],
       ) or print(js(VISIBLE))
+check("the note after a click counts the cards, says how to undo, and says so when there was nothing to do",
+      da.done_text(da.SUSPEND, 3, "Pharm") == "Suspended 3 cards in Pharm. Edit > Undo puts them back."
+      and da.done_text(da.UNSUSPEND, 1, "Pharm", True) == "Unsuspended 1 new card in Pharm. Edit > Undo puts it back."
+      and da.done_text(da.SUSPEND, 0, "Pharm", True) == "No new cards to suspend in Pharm."
+      and da.done_text(da.UNSUSPEND, 1234, "P") == "Unsuspended 1,234 cards in P. Edit > Undo puts them back.")
+check("not connected: the note names the menu that connects (AIConnector > Connect to AI...)",
+      "AIConnector > Connect to AI..." in da.NOT_CONNECTED and "Tools >" not in da.NOT_CONNECTED)
 # Anki answers the bar's question on every hover (pycmd with a callback), so it follows the connection live.
 js("window.answer = ''; window.asked = 0; window.pycmd = function (m, cb) { if (m === %s) { window.asked++; cb(window.answer); } };"
    % json.dumps(da.AI_QUERY))
@@ -148,8 +155,8 @@ check("not connected: still no sort button", "send|" not in js(VISIBLE))
 js("window.answer = 'Claude'"); rehover()
 check("connected: the sort button (card dividers) comes first, its tooltip naming the AI, without redrawing the list",
       js(VISIBLE).split("\n") == ["send|\U0001F5C2\ufe0f|Send this deck to Claude to sort into subdecks",
-                                   "unsuspend|▶️|Unsuspend all cards in this deck", "suspend|⏸️|Suspend all cards in this deck",
-                                   "new|\U0001F195|Suspend or unsuspend all new cards in this deck"],
+                                   "unsuspend|▶️|Unsuspend every card in this deck and its subdecks", "suspend|⏸️|Suspend every card in this deck and its subdecks",
+                                   "new|\U0001F195|New cards only: suspend them all, or unsuspend them if they're all suspended already"],
       ) or print(js(VISIBLE))
 check("connected: all four buttons fit inside the window",
       js("document.getElementById('aic-deck-tools').getBoundingClientRect().right <= innerWidth"))

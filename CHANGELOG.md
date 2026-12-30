@@ -4,6 +4,16 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **Connect to AI is shorter once you're set up.** The steps for adding your address to Claude or ChatGPT are under
+  their own heading: open while no app is connected, folded away once one is (click the heading to see them again).
+  The note on what passes through the relay is folded under **What passes through the relay?**. More help for Claude
+  now names the same menu as the steps (**Customize > Connectors**). The window grows to show what's open instead of
+  cutting text off.
+- **Deck list buttons say what they did.** After ▶️, ⏸️ or 🆕 the note counts the cards ("Suspended 12 cards in
+  Pharm"), says **Edit > Undo** puts them back, and says so when there was nothing to change. Their tooltips say
+  subdecks are included, and what 🆕 will do. If the 🗂️ button can't send, the note points to **AIConnector >
+  Connect to AI...** (it named a menu that no longer exists).
+
 - **To Step Deck button beside Explain.** While reviewing, **To Step Deck** (or **Ctrl+Shift+Y**) moves the card you're on, only that one (a note's other clozes stay), into your **AnKing Step Deck** (made if
   it doesn't exist). A card already in it or its subdecks stays put; one **Edit > Undo** puts it back. Choose another
   deck in **AI sidebar settings...** (`step_deck`) and the button names it (`Med::Pharm` shows **To Pharm**); change the shortcut with `step_deck_shortcut`.

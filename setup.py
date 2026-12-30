@@ -255,6 +255,25 @@ def ask_change(app: str, title: str, details: str, can_undo: bool) -> bool:
 
 # ---------------------------------------------------------------- the window
 
+STEPS_TITLE = "How to add your address to Claude or ChatGPT"
+PRIVACY_TITLE = "What passes through the relay?"
+
+
+def _fold_button(title: str, bold: bool = True) -> Any:
+    """A flat heading that folds the section below it in and out (▸ closed, ▾ open); the caller shows the section.
+    Drawn like the window's other headings (bold, no button frame or fill, even while open)."""
+    from aqt.qt import QPushButton
+
+    button = QPushButton(f"{title} ▸")
+    button.setCheckable(True)
+    button.setFlat(True)
+    button.setAutoDefault(False)
+    button.setStyleSheet("QPushButton { text-align: left; padding: 2px 0; border: none; background: transparent;"
+                         + (" font-weight: bold;" if bold else "") + " }")
+    button.toggled.connect(lambda on: button.setText(f"{title} {'▾' if on else '▸'}"))
+    return button
+
+
 PRIVACY = ("When this is on, what ChatGPT or Claude reads from your cards passes through the AIConnector relay on "
            "its way to them. The relay doesn't keep it. It's sent to OpenAI or Anthropic just like anything you "
            "type in a chat.")
@@ -301,6 +320,27 @@ def show_connect_window() -> None:
     keeps.setWordWrap(True)
     keeps.setStyleSheet("color: gray")
     on_layout.addWidget(keeps)
+    def fit() -> None:
+        """Resize to the shown sections once Qt has laid out the wrapped text (sizing at once can clip it)."""
+        from aqt.qt import QTimer
+
+        def size() -> None:
+            # adjustSize() stops at 2/3 of the screen's height, which clips the text once a few sections are
+            # open: size to the content instead, up to the screen's usable height.
+            screen = dialog.screen() or mw.screen()
+            room = screen.availableGeometry().height() - 60 if screen is not None else 10_000
+            layout.activate()
+            want = (layout.totalHeightForWidth(dialog.width()) if layout.hasHeightForWidth()
+                    else dialog.sizeHint().height())
+            dialog.resize(dialog.width(), max(120, min(want, room)))
+
+        size()
+        QTimer.singleShot(0, size)
+
+    # How to add the address: unfolded until an app is connected, then folded away under its heading (click to show).
+    how = _fold_button(STEPS_TITLE)
+    how.setObjectName("how_to_add")
+    on_layout.addWidget(how)
     steps = []                           # one label per app, added straight to the window so each wraps properly
     for text in ("<b>For Claude:</b> Customize &gt; Connectors &gt; + Add &gt; Add custom connector. Paste your "
                  "address, click Continue, name it Anki, click Add.",
@@ -309,32 +349,49 @@ def show_connect_window() -> None:
                  "<b>Then:</b> when Anki asks, click <b>Allow</b>."):
         line = QLabel(text)
         line.setWordWrap(True)
+        line.setContentsMargins(14, 0, 0, 0)
         steps.append(line)
-    exact = QPushButton("More help ▸")
-    exact.setCheckable(True)
-    exact.setFlat(True)
-    exact.setAutoDefault(False)
-    exact.setStyleSheet("text-align: left; padding: 2px 0")
-    exact_text = QLabel("<b>Claude:</b> if no sign-in page opens, click Connect next to Anki in Settings &gt; "
+    exact = _fold_button("More help", bold=False)
+    exact_text = QLabel("<b>Claude:</b> if no sign-in page opens, click Connect next to Anki in Customize &gt; "
                         "Connectors. Works on the website, desktop and phone apps.<br><br>"
                         "<b>ChatGPT:</b> don't see Create? Turn on Developer mode under Settings "
                         "&gt; Apps &gt; Advanced settings. In some versions Apps is called Connectors.<br><br>"
                         "Menus look different? Look for \"connector\" or \"custom MCP server\".")
     exact_text.setWordWrap(True)
+    exact_text.setContentsMargins(14, 0, 0, 0)
     exact_text.setVisible(False)
-    exact.toggled.connect(lambda on: (exact_text.setVisible(on),
-                                      exact.setText("More help ▾" if on else "More help ▸"),
-                                      dialog.adjustSize()))
+    exact.setContentsMargins(14, 0, 0, 0)
+    exact.setStyleSheet(exact.styleSheet().replace("padding: 2px 0", "padding: 2px 0 2px 14px"))
+    exact.toggled.connect(lambda on: (exact_text.setVisible(on and how.isChecked()), fit()))
     for line in steps:
         on_layout.addWidget(line)
     on_layout.addWidget(exact)
     on_layout.addWidget(exact_text)
+
+    def show_steps(on: bool) -> None:
+        """Each step is its own widget in the window (a box around them would clip their wrapped text)."""
+        for w in steps + [exact]:
+            w.setVisible(on)
+        exact_text.setVisible(on and exact.isChecked())
+    how_state = {"chosen": None}          # None: follow the apps (open while none); True/False: the user's click
+
+    def how_toggled(on: bool) -> None:
+        show_steps(on)
+        fit()
+    how.toggled.connect(how_toggled)
+    how.clicked.connect(lambda on: how_state.update(chosen=on))
     on_layout.addWidget(QLabel("<b>Connected apps</b>"))
     apps_slot = QVBoxLayout()           # holds one widget listing the apps; rebuilt on every refresh
     on_layout.addLayout(apps_slot)
+    privacy_fold = _fold_button(PRIVACY_TITLE)
+    privacy_fold.setObjectName("privacy")
+    on_layout.addWidget(privacy_fold)
     privacy = QLabel(PRIVACY)
     privacy.setWordWrap(True)
     privacy.setStyleSheet("color: gray")
+    privacy.setContentsMargins(14, 0, 0, 0)
+    privacy.setVisible(False)
+    privacy_fold.toggled.connect(lambda on: (privacy.setVisible(on), fit()))
     on_layout.addWidget(privacy)
     layout.addWidget(on_box)
 
@@ -379,6 +436,9 @@ def show_connect_window() -> None:
         apps_box.setContentsMargins(0, 0, 0, 0)
         apps_slot.addWidget(holder)
         apps = remote.connected_apps()
+        open_steps = how_state["chosen"] if how_state["chosen"] is not None else not apps
+        how.setChecked(open_steps)
+        show_steps(open_steps)
         if not apps:
             none = QLabel("None yet.")
             none.setStyleSheet("color: gray")

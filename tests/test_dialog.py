@@ -175,6 +175,10 @@ def turn_on(d):
                     buttons["Get a new address..."].isDefault(), d.focusWidget() is buttons["Copy"])
     buttons["Copy"].click(); seen["clip"] = QApplication.clipboard().text()
     buttons["More help ▸"].click(); pump(); seen["exact"] = parts(d)[3]
+    seen["privacy_hidden"] = "passes through the AIConnector relay" not in parts(d)[3]
+    buttons[setup.PRIVACY_TITLE + " ▸"].click(); pump(); seen["privacy"] = parts(d)[3]
+    seen["steps_open"] = (d.findChild(QPushButton, "how_to_add").isChecked(),
+                          d.findChild(QPushButton, "how_to_add").text() == setup.STEPS_TITLE + " ▾")
 with_window(turn_on)
 check("setting saved as on", config["remote_access"] is True)
 check("after turning on, Connection Status is still in the menu", visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards...", "Revert last AnKing subdeck move...", "Filter AnKing subdeck by lectures..."])
@@ -187,7 +191,11 @@ check("separate, plain steps for Claude and for ChatGPT", "For Claude:" in seen[
       and "Add custom connector" in seen["labels"] and "Allow" in seen["labels"])
 check("extra help starts hidden", "Developer mode" not in seen["labels"])
 check("More help reveals the extra details for each app", "Developer mode" in seen["exact"] and "click Connect" in seen["exact"])
-check("privacy note shown", "passes through the AIConnector relay" in seen["labels"])
+check("with no app connected yet, the steps to add the address are unfolded", seen["steps_open"] == (True, True))
+check("the privacy note is folded under its own heading, and clicking it shows the note",
+      seen["privacy_hidden"] and "passes through the AIConnector relay" in seen["privacy"])
+check("More help for Claude names the same menu as the steps (Customize > Connectors, not Settings)",
+      "Customize &gt; Connectors" in seen["exact"] and "Settings &gt; Connectors" not in seen["exact"])
 check("Copy copies the address", seen["clip"] == seen["address"])
 check("Enter copies the address and Copy has the focus; Enter can never press Get a new address",
       seen["keys"] == (True, False, False, True))
@@ -268,10 +276,15 @@ import aqt.utils
 aqt.utils.askUser = lambda *a, **k: True
 def apps_view(d):
     seen["labels"] = parts(d)[3]
+    how = d.findChild(QPushButton, "how_to_add")
+    seen["steps_folded"] = (not how.isChecked(), "For Claude:" not in seen["labels"])
+    how.click(); pump(); seen["steps_reopened"] = "For Claude:" in parts(d)[3]
     parts(d)[2]["Remove"].click(); pump()
     seen["after"] = parts(d)[3]
 with_window(apps_view)
 check("connected app listed with its exact time", "ChatGPT" in seen["labels"] and _re.search(r"since \w{3}, \w{3} \d{1,2}, \d{4} at \d{1,2}:\d{2}:\d{2} [AP]M", seen["labels"]) is not None)
+check("once an app is connected the steps fold away under their heading", seen["steps_folded"] == (True, True))
+check("clicking the heading shows the steps again", seen["steps_reopened"])
 check("Remove takes it away", "None yet." in seen["after"] and remote.connected_apps() == [])
 
 print("== new address")
