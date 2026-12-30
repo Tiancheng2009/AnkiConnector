@@ -1152,6 +1152,18 @@ check("list_media shows it as it is on the disk", lambda: _mac in call("list_med
 check("get_media reads it by that name (it said there was no such file)", lambda: base64.b64decode(call("get_media", {"filename": _mac})["data_base64"]) == b"from a Mac" or 1/0)
 check("delete_media trashes it by that name", lambda: call("delete_media", {"filenames": [_mac]}) == {"trashed": 1, "not_found": []} and not os.path.exists(_mf) or 1/0)
 
+print("== the automatic backup after switching profiles")
+os.makedirs(os.path.join(tmp, "backups"), exist_ok=True); os.makedirs(os.path.join(tmp, "second", "backups"))
+_pm = mw.pm; _backups = lambda: len(os.listdir(os.path.join(tmp, "second", "backups")))
+call("create_backup", {})
+_col2 = Collection(os.path.join(tmp, "second", "collection.anki2"))
+mw.col, mw.pm = _col2, types.SimpleNamespace(base=tmp, backupFolder=lambda: os.path.join(tmp, "second", "backups"))
+for _f in ("precious", "also precious"):
+    _n2 = _col2.new_note(_col2.models.by_name("Basic")); _n2["Front"] = _f; _col2.add_note(_n2, 1)
+check("the first deletion in the other profile backs it up (the first profile's backup counted for both)", lambda: call("delete_notes", {"query": "front:precious"})["deleted_notes"] == 1 and _backups() == 1 or 1/0)
+check("the next one, within 10 minutes, doesn't again", lambda: call("delete_notes", {"query": "precious"})["deleted_notes"] == 1 and _backups() == 1 or 1/0)
+_col2.close(); mw.col, mw.pm = col, _pm
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

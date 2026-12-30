@@ -169,15 +169,20 @@ CONFIRM = {"confirm_full_sync": B("Set true only after the user agreed to the on
 # ---------------------------------------------------------------- dispatch
 
 _last_backup = 0.0
+_last_backup_of = ""   # the collection it was of: after File > Switch Profile, the other profile has no backup yet
+
+
+def _backed_up(col: anki.collection.Collection) -> None:
+    global _last_backup, _last_backup_of
+    _last_backup, _last_backup_of = time.time(), col.path
 
 
 def _auto_backup(col: anki.collection.Collection) -> None:
-    global _last_backup
-    if time.time() - _last_backup < 600:
+    if time.time() - _last_backup < 600 and _last_backup_of == col.path:
         return
     with contextlib.suppress(Exception):
         col.create_backup(backup_folder=mw.pm.backupFolder(), force=True, wait_for_completion=True)
-        _last_backup = time.time()
+        _backed_up(col)
 
 
 def _refresh_gui() -> None:
@@ -840,9 +845,8 @@ def sql_execute(col, a):
 
 @tool("create_backup", "Write a full collection backup now (to Anki's backup folder).")
 def create_backup(col, a):
-    global _last_backup
     col.create_backup(backup_folder=mw.pm.backupFolder(), force=True, wait_for_completion=True)
-    _last_backup = time.time()
+    _backed_up(col)
     return {"backup_folder": mw.pm.backupFolder()}
 
 
