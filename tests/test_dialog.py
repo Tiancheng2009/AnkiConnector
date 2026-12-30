@@ -287,6 +287,72 @@ check("once an app is connected the steps fold away under their heading", seen["
 check("clicking the heading shows the steps again", seen["steps_reopened"])
 check("Remove takes it away", "None yet." in seen["after"] and remote.connected_apps() == [])
 
+print("== steps heading across refreshes")
+def add_app():
+    st = remote.load_state()
+    st["clients"] = {"c2": {"label": "Claude", "host": "claude.ai", "known": True, "redirect_uris": [],
+                            "created": 1, "approved_at": 1793750000}}
+    st["tokens"] = {"h2": {"client_id": "c2", "kind": "refresh", "expires": int(time.time()) + 3600}}
+    remote.save_state(st)
+def steps_shown(d):
+    how = d.findChild(QPushButton, "how_to_add")
+    return how.isChecked(), "For Claude:" in parts(d)[3]
+def follows_apps(d):
+    seen["auto_before"] = steps_shown(d)
+    add_app(); setup._refresh_dialog(); pump()
+    seen["auto_after"] = steps_shown(d)
+    remote.remove_app("c2"); setup._refresh_dialog(); pump()
+with_window(follows_apps)
+check("no click: the steps are open with no app, and fold by themselves once an app connects",
+      seen["auto_before"] == (True, True) and seen["auto_after"] == (False, False))
+def keeps_click(d):
+    d.findChild(QPushButton, "how_to_add").click(); pump()
+    seen["clicked_shut"] = steps_shown(d)
+    add_app(); setup._refresh_dialog(); pump()
+    seen["shut_after_app"] = steps_shown(d)
+    remote.remove_app("c2"); setup._refresh_dialog(); pump()
+    seen["shut_after_remove"] = steps_shown(d)
+    d.findChild(QPushButton, "how_to_add").click(); pump()
+    add_app(); setup._refresh_dialog(); pump()
+    seen["open_after_app"] = steps_shown(d)
+    remote.remove_app("c2"); setup._refresh_dialog(); pump()
+with_window(keeps_click)
+check("folding the steps by hand sticks when an app connects and when it's removed",
+      seen["clicked_shut"] == (False, False) and seen["shut_after_app"] == (False, False)
+      and seen["shut_after_remove"] == (False, False))
+check("opening the steps by hand sticks when an app connects", seen["open_after_app"] == (True, True))
+
+print("== window fits what's open")
+def room(d):
+    screen = d.screen()
+    return screen.availableGeometry().height() - 60 if screen is not None else 10_000
+def fits(d):
+    lay = d.layout(); lay.activate()
+    want = lay.totalHeightForWidth(d.width()) if lay.hasHeightForWidth() else d.sizeHint().height()
+    return d.height() >= min(want, room(d)), d.height(), want, room(d)
+def all_open(d):
+    buttons = parts(d)[2]
+    seen["fit_steps"] = fits(d)
+    buttons["More help ▸"].click(); pump()
+    buttons[setup.PRIVACY_TITLE + " ▸"].click(); pump()
+    seen["fit_all"] = fits(d)
+    seen["all_shown"] = all(t in parts(d)[3] for t in ("For Claude:", "Developer mode", "passes through the AIConnector relay"))
+    setup._refresh_dialog(); pump()
+    seen["fit_refresh"] = fits(d)
+    add_app(); setup._refresh_dialog(); pump()
+    d.findChild(QPushButton, "how_to_add").click(); pump()
+    seen["fit_app"] = fits(d)
+    seen["within_screen"] = d.height() <= room(d) or room(d) < 120
+    remote.remove_app("c2"); setup._refresh_dialog(); pump()
+with_window(all_open)
+check("with the steps open the whole window fits (no clipped text)", seen["fit_steps"][0])
+for k in ("fit_steps", "fit_all", "fit_refresh", "fit_app"):
+    seen[k][0] or print(f"    {k}: height {seen[k][1]}, content {seen[k][2]}, screen room {seen[k][3]}")
+check("with every section open (steps, More help, privacy) the window grows to fit them", seen["all_shown"] and seen["fit_all"][0])
+check("a refresh keeps every open section in view", seen["fit_refresh"][0])
+check("with an app listed and every section open it still fits, and never outgrows the screen",
+      seen["fit_app"][0] and seen["within_screen"])
+
 print("== new address")
 def new_address(d):
     before = parts(d)[1].text()
