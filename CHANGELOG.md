@@ -4,6 +4,12 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **Find matching AnKing cards is easier to read.** The steps are one line at the top, with the details (what green
+  and purple mean, what Move to subdeck does) folded under **How it works**. Above the results, the bold lines say
+  only what matched and what's selected; the cutoff and where Move to subdeck goes are in smaller grey text under
+  them. Online, the **Score** column is now called **Match chance**, the same words the headline uses.
+- **Filter AnKing subdeck by lectures is laid out in three numbered steps:** 1. pick the subdeck, 2. add your PDFs,
+  3. check scope and suspend or tag the ticked cards, each in its own box, with a shorter explanation at the top.
 - **Connect to AI is shorter once you're set up.** The steps for adding your address to Claude or ChatGPT are under
   their own heading: open while no app is connected, folded away once one is (click the heading to see them again).
   The note on what passes through the relay is folded under **What passes through the relay?**. More help for Claude

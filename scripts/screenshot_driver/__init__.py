@@ -279,7 +279,7 @@ def step_anking_window(next_step):
     def results(dialog, move) -> None:
         table = dialog.findChildren(QTableWidget)[0]
         labels = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
-        score = labels.index("Score")
+        score = next(i for i, t in enumerate(labels) if t in ("Score", "Match chance"))
         row = table.rowViewportPosition(0)
         height = table.rowHeight(0)
         view = table.viewport()
