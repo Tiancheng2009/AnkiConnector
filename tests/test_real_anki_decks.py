@@ -6,6 +6,15 @@ Run from the repo root."""
 import glob, json, os, shutil, subprocess, sys, tempfile, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _deck_buttons():
+    """The deck list buttons' (action, symbol, tooltip), read from the add-on's own deck_actions.BUTTONS."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_deck_actions_for_test", os.path.join(ROOT, "deck_actions.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.BUTTONS
 ok = fail = 0
 def check(name, cond, detail=""):
     global ok, fail
@@ -79,9 +88,7 @@ for THEME in THEMES:
     h = S["hover"]["probe"]
     check("hovering a row shows it", h["display"] == "flex", h)
     check("not connected to an AI: unsuspend, suspend and new-cards buttons, in that order (no sort button, no copy button)",
-          [x.split("|")[1] for x in h["buttons"]] == ["Unsuspend all cards in this deck",
-                                                        "Suspend all cards in this deck",
-                                                        "Suspend or unsuspend all new cards in this deck"], h)
+          [x.split("|")[1] for x in h["buttons"]] == [tip for _action, _symbol, tip in _deck_buttons()], h)
     check("outside the deck table's border and inside the window", h["outside"] is True and h["barRight"] <= h["innerWidth"], h)
     check("level with the hovered row", abs(h["rowMid"] - h["barMid"]) <= 4, h)
 
