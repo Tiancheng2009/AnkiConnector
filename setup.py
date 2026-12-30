@@ -456,7 +456,7 @@ def show_connect_window() -> None:
             line.addWidget(remove)
             apps_box.addLayout(line)
         holder.show()                    # filled first, then shown, so everything appears at once
-        dialog.adjustSize()
+        fit()
 
     def turn_on() -> None:
         url = relay_url()
