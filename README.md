@@ -15,7 +15,7 @@ Once the add-on is installed (Parts 1 and 2 below), you have:
 | [**Match your deck with AnKing**](#match-your-deck-with-anking) | **AIConnector > Find matching AnKing cards...** | Finds the AnKing Step 1 cards that cover your own deck's facts and moves them into a subdeck. |
 | [**Filter an AnKing subdeck by your lectures**](#filter-an-anking-subdeck-by-your-lectures) | **AIConnector > Filter AnKing subdeck by lectures...** | Finds the cards in an AnKing subdeck that your lecture PDFs don't cover. |
 | [**Head gestures**](#head-gestures) | **AIConnector > Head gestures** | Answer cards by nodding or turning your head in front of the camera. |
-| [**Deck list buttons**](#deck-list-buttons) | Hover over a deck in the deck list | Copy the deck's name, or suspend or unsuspend all its cards, in one click. |
+| [**Deck list buttons**](#deck-list-buttons) | Hover over a deck in the deck list | Sort a deck into subdecks with your AI (when connected), or suspend or unsuspend all its cards, in one click. |
 
 Everything except the first works without Parts 3 and 4.
 
@@ -466,9 +466,14 @@ macOS and Linux.
 
 ## Deck list buttons
 
-Hover over a deck in Anki's deck list and four small buttons appear just to the right of the list:
+Hover over a deck in Anki's deck list and small buttons appear just to the right of the list:
 
-- **📋** copies the deck's full name (for example `Medicine::Cardio::Week 3`), ready to paste into a search or a chat.
+- **🗂️** sends the deck to your AI to sort into subdecks. It's there only while Anki is connected to the AI you chose
+  for the [AI sidebar](#ai-sidebar-explain): ChatGPT or Claude, with [remote access](#how-remote-access-works) on and that AI
+  approved. It sends the deck's full name and asks the AI to read the deck through this add-on (only its first 2
+  fields: the text and Extra) and organise it into subdecks of about 15-25 cards, ordered so each builds on the last.
+  The sidebar stays closed; open it to read the answer. If it can't be sent (you aren't signed in there, or its
+  message box already has text), a note says why.
 - **▶️** unsuspends every suspended card in the deck and its subdecks.
 - **⏸️** suspends every card in the deck and its subdecks.
 - **🆕** suspends every new card in the deck and its subdecks, or, when they're all suspended already,
@@ -585,7 +590,7 @@ The setting is ignored on Windows and Linux.
   (`user_files/anking_feedback.jsonl`).
 - `anking_scope.py` – AIConnector > Filter AnKing subdeck by lectures. `anking_pdf.py` reads the lecture PDFs on this
   computer, in a hidden page (`pdf_read.html`) with PDF.js and Tesseract OCR from `pdf_bundle/`.
-- `deck_actions.py` – the deck list's hover buttons (copy name, unsuspend all, suspend all).
+- `deck_actions.py` – the deck list's hover buttons (sort into subdecks with the AI, unsuspend all, suspend all).
 - `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send

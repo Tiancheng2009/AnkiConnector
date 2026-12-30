@@ -399,7 +399,7 @@ def decks_scenario():
              " const t = row.closest('table').getBoundingClientRect(); const r = row.getBoundingClientRect();"
              " const b = bar ? bar.getBoundingClientRect() : null;"
              " return {bars: document.querySelectorAll('#aic-deck-tools').length, display: bar && getComputedStyle(bar).display,"
-             " buttons: bar ? [...bar.querySelectorAll('button')].map(x => x.textContent + '|' + x.title) : [],"
+             " buttons: bar ? [...bar.querySelectorAll('button')].filter(x => getComputedStyle(x).display !== 'none').map(x => x.textContent + '|' + x.title) : [],"
              " outside: b ? b.left >= t.right : null, rowMid: r.top + r.height / 2, barMid: b ? b.top + b.height / 2 : null,"
              " barRight: b ? b.right : null, innerWidth: innerWidth, rows: document.querySelectorAll('tr.deck').length}; })()")
     HOVER = "(() => { document.getElementById('%d').dispatchEvent(new MouseEvent('mouseenter')); return 1; })()"
@@ -411,7 +411,7 @@ def decks_scenario():
     results.append({"step": "hover", "probe": (yield ("js", web, PROBE % pharm))})
     shot("decks-hover-" + ("dark" if theme_manager.night_mode else "light"))
     results.append({"step": "theme", **(yield ("js", web, "(() => { const c = getComputedStyle(document.body).backgroundColor.match(/\\d+/g).map(Number);"
-        " const b = document.querySelector('#aic-deck-tools button'); const was = getComputedStyle(b).backgroundColor;"
+        " const b = [...document.querySelectorAll('#aic-deck-tools button')].find(x => getComputedStyle(x).display !== 'none'); const was = getComputedStyle(b).backgroundColor;"
         " return {bg: c, bg_luma: 0.299*c[0] + 0.587*c[1] + 0.114*c[2], btn_font_px: parseFloat(getComputedStyle(b).fontSize),"
         " bar: (() => { const r = document.getElementById('aic-deck-tools').getBoundingClientRect();"
         " return [r.left, r.top, r.width, r.height]; })()}; })()")), "night": bool(theme_manager.night_mode)})
@@ -444,10 +444,15 @@ def decks_scenario():
     t["grab_attempts"] = attempt + 1
     t["grab_info"] = {"size": [img.width(), img.height()], "dpr": ratio, "bar_px": [x, y, w, h], "off": [off.x(), off.y()]}
     img.save(os.path.join(OUT, "grab-" + ("dark" if theme_manager.night_mode else "light") + ".png")); 
-    # real mouse: move the pointer over the row, then over the bar's copy button, and click it with Qt events
-    yield ("js", web, CLICK % "copy"); yield ("sleep", 0.5)
+    # The bar asks Anki on each hover whether an AI is connected; Anki must really answer (here: none).
+    yield ("js", web, "(() => { window.__aiAns = null; pycmd('aiconnector:deck:ai', (a) => { window.__aiAns = a; }); return 1; })()")
+    yield ("sleep", 0.5)
+    results.append({"step": "ai query", "answer": (yield ("js", web, "window.__aiAns"))})
+    # Not connected to an AI here: the (hidden) sort button sends nothing and copies nothing if clicked anyway.
     from aqt.qt import QApplication
-    results.append({"step": "copy", "clipboard": QApplication.clipboard().text()})
+    QApplication.clipboard().setText("clipboard before")
+    yield ("js", web, CLICK % "send"); yield ("sleep", 0.5)
+    results.append({"step": "send", "clipboard": QApplication.clipboard().text()})
     yield ("js", web, CLICK % "suspend"); yield ("sleep", 1.5)
     results.append({"step": "suspend", "pharm_tree": queues("Med::Pharm"), "other": queues("Med::Other"),
                     "pharm2": queues("Pharm2")})
@@ -497,7 +502,7 @@ def decks_scenario():
     # a deck deleted behind the page's back: clicking must not crash
     yield ("js", web, HOVER % other)
     col.decks.remove([other])
-    yield ("js", web, CLICK % "copy"); yield ("sleep", 0.8)
+    yield ("js", web, CLICK % "send"); yield ("sleep", 0.8)
     results.append({"step": "deleted deck", "alive": True})
     finish()
 
