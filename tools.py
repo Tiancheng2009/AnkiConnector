@@ -1245,7 +1245,14 @@ def cards_reposition(col, a):
     # cards meant to come last came first. Each note takes one position; shift_existing moves the
     # others up by one step per card.
     ids = ",".join(map(str, cids)) or "0"
-    n_notes, n_cards = col.db.first(f"select count(distinct nid), count() from cards where type = 0 and id in ({ids})")
+    # Only the new cards go to Anki: with shift_existing it moves the others up by one step for every card it's given, so
+    # review cards (which it can't place) left gaps, and with no new card at all it still shifted and re-saved the others.
+    new = set(col.db.list(f"select id from cards where type = 0 and id in ({ids})"))
+    cids = [c for c in cids if c in new]
+    if not cids:
+        return {"repositioned": 0}
+    ids = ",".join(map(str, cids))
+    n_notes, n_cards = col.db.first(f"select count(distinct nid), count() from cards where id in ({ids})")
     last = start + step * max(n_notes - 1, 0)
     if a.get("shift_existing"):
         last = max(last, step * n_cards + (col.db.scalar("select max(due) from cards where type = 0 and due >= ?", start) or 0))

@@ -1136,6 +1136,15 @@ call("cards_reposition", {"card_ids": _rc[:2], "start": _top - 20})
 check("a shift that ends exactly at the highest position works", lambda: call("cards_reposition", {"card_ids": _rc[4:], "start": 5, "step": 10, "shift_existing": True}) and _pos()[:2] == [_top, _top] or 1/0)
 check("... and one position more is refused", lambda: call("cards_reposition", {"card_ids": _rc[4:], "start": 5, "step": 1, "shift_existing": True}), "the highest is 2147483647")
 
+print("== cards_reposition with cards that aren't new")
+_nn = [mk(f"in line {i}").cards()[0].id for i in range(3)]; _nr = mk("already learned").cards()[0].id
+call("cards_reposition", {"card_ids": _rc, "start": 5}); call("cards_set_due", {"card_ids": [_nr], "days": "5"}); call("cards_reposition", {"card_ids": _nn, "start": 1000, "step": 1})
+_line = lambda: [tuple(col.db.first("select due, mod, usn from cards where id = ?", c)) for c in _nn]
+col.db.execute(f"update cards set mod = 1 where id in ({','.join(map(str, _nn))})"); _lw = _line()
+check("only a review card, with shift_existing: nothing to place, so the new cards stay put (they moved up by 10)", lambda: call("cards_reposition", {"card_ids": [_nr], "start": 0, "step": 10, "shift_existing": True}) == {"repositioned": 0} and _line() == _lw or 1/0)
+check("a search that matches nothing: the new cards aren't re-saved (each would sync)", lambda: call("cards_reposition", {"query": "deck:no_such_deck", "start": 0, "step": 10, "shift_existing": True}) == {"repositioned": 0} and _line() == _lw or 1/0)
+check("a new and a review card: the others move up by one step, not two", lambda: call("cards_reposition", {"card_ids": [_nr, _nn[0]], "start": 1000, "step": 10, "shift_existing": True}) == {"repositioned": 1} and [x[0] for x in _line()] == [1000, 1011, 1012] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
