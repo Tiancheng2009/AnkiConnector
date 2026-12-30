@@ -71,10 +71,12 @@ check("its run never shows up: 'timed-out' (a warning), not a failure",
       got == {"main": "timed-out"} and "never found" in url, (got, url))
 
 print("rounds and exit codes")
+merges = []
 def fake(results):
     calls = []
-    def one_round(refs, suites, workflow_ref, tag, wait_min, poll=30):
+    def one_round(refs, suites, workflow_ref, tag, wait_min, poll=30, merge_main=False):
         calls.append((list(refs), tag))
+        merges.append(merge_main)
         got = results[len(calls) - 1]
         return {r: got[r] for r in refs}, f"https://x/{tag}"
     md.one_round = one_round
@@ -94,11 +96,19 @@ calls = fake([{"main": "passed", "beta-dev": "no-runner"}, {"beta-dev": "failed"
 check("... also when it shows up on the second try", md.main(ARGS) == 1)
 calls = fake([{"main": "timed-out", "beta-dev": "passed"}])
 check("the macOS run didn't finish in time: warning, not a failure", md.main(ARGS) == 0 and len(calls) == 1)
+merges.clear()
+calls = fake([{"main": "passed", "beta-dev": "passed"}])
+md.main(ARGS)
+check("without --merge-main (scheduled runs) the macOS job isn't asked to merge main", merges == [False], merges)
+merges.clear()
+calls = fake([{"DeckFeatures": "no-runner"}, {"DeckFeatures": "passed"}])
+md.main(["--refs", '["DeckFeatures"]', "--workflow-ref", "DeckFeatures", "--tag", "42-1", "--merge-main"])
+check("--merge-main (a push) asks every round, retries included, to merge main", merges == [True, True], merges)
 def broken(*a, **k):
     raise OSError("HTTP 502")
 md.one_round = broken
 check("GitHub's API unreachable: warning, not a failure", md.main(ARGS) == 0)
-def fails_then_breaks(refs, suites, workflow_ref, tag, wait_min, poll=30):
+def fails_then_breaks(refs, suites, workflow_ref, tag, wait_min, poll=30, merge_main=False):
     if tag.endswith("-1"):
         return {"main": "failed", "beta-dev": "no-runner"}, "https://x/1"
     raise OSError("HTTP 502")

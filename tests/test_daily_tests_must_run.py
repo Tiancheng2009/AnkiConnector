@@ -84,6 +84,13 @@ check("finder with Cram picks: test_anking_cram must run",
       "status=1" in out and "test_anking_cram.py did not run" in out)
 out = run([SUSP + "\ndef cram_picks(found, movable): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cram")
 check("... and when it ran: ok", "status=0" in out)
+# Cancelling changes nothing (a failed move is rolled back): demanded only where anking_finder.py has _roll_back.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without the move roll-back: test_anking_cancel isn't demanded", "status=0" in out and "test_anking_cancel" not in out)
+out = run([SUSP + "\ndef _roll_back(col, pos, before): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_cancel must run", "status=1" in out and "test_anking_cancel.py did not run" in out)
+out = run([SUSP + "\ndef _roll_back(col, pos, before): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cancel")
+check("... and when it ran: ok", "status=0" in out)
 # The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
 out = run(["sapbert_server/app.py=def match(): pass"], "")
 check("SapBERT service without the container split: its suite isn't demanded",
@@ -150,6 +157,15 @@ check("branch with the macOS judge: test_mac_desktop must run",
       "status=1" in out and "test_mac_desktop.py did not run" in out)
 out = run([MAC + "=def verdict(job): pass"], "test_mac_desktop")
 check("... and when it ran: ok", "status=0" in out)
+# Testing a push merged with main: demanded where its script exists.
+MERGE = "scripts/merge_" + "main.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the merge-main script: test_merge_main isn't demanded", "status=0" in out and "test_merge_main" not in out)
+out = run([MERGE + "=def merge_main(): pass"], "")
+check("branch with the merge-main script: test_merge_main must run",
+      "status=1" in out and "test_merge_main.py did not run" in out)
+out = run([MERGE + "=def merge_main(): pass"], "test_merge_main")
+check("... and when it ran: ok", "status=0" in out)
 out = run(["scripts/package.py=def build(): pass"], "")
 check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
 out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
@@ -179,6 +195,24 @@ out = run([STEP], "test_sidebar test_sidebar_attacks")
 check("... and when both ran: ok", "status=0" in out)
 out = run(["sidebar.py=STEP_PYCMD_OLD = 1\ndef move_to_step_deck_old(): pass"], "")
 check("To Step Deck's symbols are matched as whole words only", "status=0" in out)
+# The deck list's sort button (send the deck to the AI, panel closed): its suites are demanded only where the code has it.
+out = run(["sidebar.py=def send_card(): pass", "deck_actions.py=COPY = 'copy'"], "")
+check("without the deck sort button: test_deck_actions isn't demanded", "status=0" in out
+      and "test_deck_actions" not in out)
+SORT = ["sidebar.py=def send_quietly(text, done): pass", "deck_actions.py=AI_QUERY = PREFIX + 'ai'"]
+out = run(SORT, "")
+check("with it: test_sidebar and test_deck_actions must run", "status=1" in out
+      and "test_sidebar.py did not run" in out and "test_deck_actions.py did not run" in out)
+out = run(SORT, "test_sidebar test_deck_actions")
+check("... and when both ran: ok", "status=0" in out)
+# Large images in pieces (remote.py <-> relay): test_remote_pieces is demanded only where remote.py has _assemble.
+out = run(["remote.py=def handle_request(state, item): pass"], "")
+check("remote.py without pieces: test_remote_pieces isn't demanded", "status=0" in out and "test_remote_pieces" not in out)
+out = run(["remote.py=def _assemble(assembling, item): pass"], "")
+check("remote.py with _assemble: test_remote_pieces must run",
+      "status=1" in out and "test_remote_pieces.py did not run" in out)
+out = run(["remote.py=def _assemble(assembling, item): pass"], "test_remote_pieces")
+check("... and when it ran: ok", "status=0" in out)
 # Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
 # uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.
 up = re.search(r'- name: Keep the screenshots\n.*?name: ([^\n]+)', wf, re.S)

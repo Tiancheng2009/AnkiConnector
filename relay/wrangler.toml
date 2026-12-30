@@ -32,3 +32,24 @@ enabled = false   # don't keep request logs
 # AnKing finder feedback (optional): the secret FEEDBACK_ADMIN_KEY lets the Sunday job (anking-weekly-fit.yml) collect and
 # delete the weekly batches. Without it nobody can read them (the routes answer 404). Set it with:
 #   npx wrangler@4 secret put FEEDBACK_ADMIN_KEY      (and the same value as the GitHub secret FEEDBACK_ADMIN_KEY)
+
+# Previews (`wrangler preview`, run only by the manual "Preview relay" workflow): a test copy of the relay on Cloudflare
+# with its own URL and its own, empty Durable Objects, so production addresses are never touched. Previews don't
+# inherit production settings: the bindings are repeated here, and no secrets are given (SapBERT and the feedback
+# routes stay off in a preview). `wrangler deploy` and `wrangler dev` ignore this block.
+[previews]
+
+[previews.observability]
+enabled = false
+
+[[previews.durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[previews.durable_objects.bindings]]
+name = "LIMITS"
+class_name = "Limits"
+
+[[previews.durable_objects.bindings]]
+name = "FEEDBACK"
+class_name = "Feedback"

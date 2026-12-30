@@ -20,6 +20,12 @@ check("... and not the AnKing finder's", not any(s.startswith("test_anking") for
 check("a sidebar change is far fewer than every suite", len(sidebar) <= len(st.suites()) // 2, sidebar)
 check("the real-Anki driver runs the real-Anki suite", "test_real_anki" in st.select(["tests/real_anki_driver/__init__.py"]))
 check("a changed test file runs itself", "test_sidebar" in st.select(["tests/test_sidebar.py"]))
+deck = st.select(["deck_actions.py"])
+check("a deck-list button change runs the deck suites and the sidebar suite (the sort button sends through it)",
+      {"test_deck_actions", "test_real_anki_decks", "test_sidebar"} <= set(deck), deck)
+paste = st.select(["sidebar_paste.js"])
+check("the sidebar's page code runs the sidebar suite and the site check (which loads the same code)",
+      paste != "ALL" and {"test_sidebar", "test_site_check"} <= set(paste), paste)
 check("documentation alone runs nothing", st.select(["README.md", "docs/install/step1.png", "CHANGELOG.md"]) == "NONE")
 check("agent files and CLAUDE.md run nothing", st.select([".claude/agents/feature-test-writer.md", "CLAUDE.md"]) == "NONE")
 untested = []
@@ -28,7 +34,7 @@ check("... and is reported as untested", untested == [UNKNOWN], untested)
 wf_suites = st.select([".github/workflows/daily-tests.yml"])
 check("a change to the Daily tests workflow runs only the suites that test it",
       wf_suites != "ALL" and {"test_select_tests", "test_daily_tests_must_run"} <= set(wf_suites)
-      and len(wf_suites) <= 6, wf_suites)  # a handful of CI suites, never the whole tests/ folder
+      and len(wf_suites) <= 8, wf_suites)  # a handful of suites that read the workflow, never the whole tests/ folder
 check("a workflow no suite tests runs nothing", st.select([".github/workflows/brand-" + "new-flow.yml"]) == "NONE")
 check("a change to the selector itself runs its own suite, not everything",
       st.select(["scripts/select_tests.py"]) == ["test_select_tests"], st.select(["scripts/select_tests.py"]))
@@ -37,7 +43,9 @@ check("no single changed file outside the shared core runs everything",
                                              ".github/workflows/release.yml", "sapbert_server/app.py"]))
 relay = st.select(["relay/src/index.js"])
 check("the relay's JavaScript runs the suites that start the relay (named by its folder)",
-      relay != "ALL" and "test_remote" in relay and len(relay) <= 8, relay)
+      relay != "ALL" and "test_remote" in relay and len(relay) <= 9, relay)
+check("... including the fast pieces suite for large images (relay/src/index.js and remote.py)",
+      "test_remote_pieces" in relay and "test_remote_pieces" in st.select(["remote.py"]), relay)
 check("... and not suites that only use the word 'relay' as a dict key", "test_diagnostics" not in relay, relay)
 check("a requirements file is code, not documentation (sapbert_server/requirements.txt -> the SapBERT suites)",
       "test_sapbert" in st.select(["sapbert_server/" + "requirements.txt"]))

@@ -56,10 +56,13 @@ def find_run(runs, title):
     return max(hits, key=lambda r: r["id"]) if hits else None
 
 
-def one_round(refs, suites, workflow_ref, tag, wait_min, poll=30):
-    """Start the macOS workflow for `refs` and wait for it. Returns ({ref: verdict}, run url)."""
-    call("POST", f"/actions/workflows/{WORKFLOW}/dispatches",
-         {"ref": workflow_ref, "inputs": {"refs": json.dumps(refs), "suites": suites, "tag": tag}})
+def one_round(refs, suites, workflow_ref, tag, wait_min, poll=30, merge_main=False):
+    """Start the macOS workflow for `refs` and wait for it. Returns ({ref: verdict}, run url). With merge_main (a push),
+    the macOS job merges origin/main into the branch before testing (scripts/merge_main.py)."""
+    inputs = {"refs": json.dumps(refs), "suites": suites, "tag": tag}
+    if merge_main:
+        inputs["merge_main"] = "true"
+    call("POST", f"/actions/workflows/{WORKFLOW}/dispatches", {"ref": workflow_ref, "inputs": inputs})
     title = f"Desktop tests (macOS) {tag}"
     deadline = time.time() + wait_min * 60
     run = None
@@ -86,6 +89,8 @@ def main(argv=None):
     ap.add_argument("--tag", required=True, help="unique per Daily tests run, e.g. its run id")
     ap.add_argument("--tries", type=int, default=2, help="rounds for jobs that got no Mac")
     ap.add_argument("--wait-minutes", type=float, default=60, help="per round")
+    ap.add_argument("--merge-main", action="store_true",
+                    help="a push: test each branch merged with origin/main (scripts/merge_main.py)")
     a = ap.parse_args(argv)
     todo = json.loads(a.refs)
     final, urls = {}, []
@@ -93,7 +98,7 @@ def main(argv=None):
         if not todo:
             break
         try:
-            got, url = one_round(todo, a.suites, a.workflow_ref, f"{a.tag}-{n}", a.wait_minutes)
+            got, url = one_round(todo, a.suites, a.workflow_ref, f"{a.tag}-{n}", a.wait_minutes, merge_main=a.merge_main)
         except urllib.error.HTTPError as e:
             if e.code == 404 and a.workflow_ref == "main":
                 # main has desktop-mac.yml (it came with this script), so GitHub not finding it is a broken setup

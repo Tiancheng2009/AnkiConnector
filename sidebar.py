@@ -79,6 +79,7 @@ TIME_LIMIT_MS = 60000  # an Explain never runs longer than this, whatever the pa
 PRESS_GAP_S = 2.0      # presses of the button closer together than this count as one
 SIDEBAR_MIN_WIDTH = 320
 SIDEBAR_START_WIDTH = 480  # the panel's usual width (the daily site check looks at the sites at this width too)
+PARKED_HEIGHT = 800        # the page's height while it works with the panel closed (SidebarDock.park)
 
 _dock: Any = None
 _sites: dict | None = None
@@ -486,6 +487,8 @@ class SidebarDock(QDockWidget):
         self.view = QWebEngineView(body)
         layout.addWidget(self.view, 1)
         self.setWidget(body)
+        self.body_layout = layout
+        self.holder: Any = None  # while the panel is closed and something is sent, the page is drawn off screen here
         # Created after the view, so Qt deletes the page before the profile when Anki closes.
         self.profile = _make_profile(self)
         self.site_key = ""
@@ -500,6 +503,31 @@ class SidebarDock(QDockWidget):
         self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
         self.visibilityChanged.connect(_sync_menu)
         self.visibilityChanged.connect(lambda visible: visible or setattr(_keeper, "armed", False))
+        self.visibilityChanged.connect(lambda visible: visible and self.unpark())
+
+    def park(self) -> None:
+        """Let the page work with the panel closed. A hidden web view is a 0x0 page with nothing on it to type into,
+        so the view moves into a window that Qt lays out and draws but never puts on the screen (and that never takes
+        the keyboard), at the panel's usual size. unpark() puts it back; opening the panel does that by itself."""
+        if self.holder is not None or self.isVisible():
+            return
+        holder = QWidget(self, Qt.WindowType.Window)
+        holder.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        holder.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        holder.resize(SIDEBAR_START_WIDTH, PARKED_HEIGHT)
+        box = QVBoxLayout(holder)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(self.view)
+        self.holder = holder
+        holder.show()
+
+    def unpark(self) -> None:
+        if self.holder is None:
+            return
+        holder, self.holder = self.holder, None
+        self.body_layout.addWidget(self.view, 1)
+        holder.hide()
+        holder.deleteLater()
 
     def _url_changed(self, url: Any) -> None:
         _show_address(self.address, url.toString(), self.site_key)
@@ -768,6 +796,114 @@ class _Sender:
             # The card was going into the page, so the keyboard is there: give it back, or Anki's review keys (Space,
             # 1-4, a phone remote) would go to the chat page and do nothing in Anki. The message stays in view.
             _focus_reviewer()
+
+
+# ---------------------------------------------------------------- sending from the deck list, panel closed
+
+# What the deck list's 🗂️ button sends (deck_actions.py; it's shown only while Anki is connected to the sidebar's AI).
+# The AI reads the deck itself through this add-on's connector, so only the name goes.
+DECK_PROMPT = (
+    "Look at the provided anki deck based on the name.\n\n"
+    "Pull data from just the first 2 fields.\n\n"
+    "Organize conceptually into subdecks of around 15-25 cards and order the subdecks so that they conceptually "
+    "build on each other. Only pull the text field and the text in the \"extra\" field."
+)
+
+
+def deck_message(name: str) -> str:
+    return f"Deck name: {name}\n\n{DECK_PROMPT}"
+
+
+def connected_ai() -> str | None:
+    """The sidebar's AI (its name) if it can read this Anki right now: remote access is online and that AI is one of
+    the apps approved to use it (Tools > AIConnector > Remote access). None otherwise (Gemini never: it can't use
+    connectors)."""
+    from . import remote, setup
+
+    name = sidebar_sites.SITES[chosen_site()]["name"]
+    try:
+        if setup.status()[0] != "online":
+            return None
+        if not any(app.get("name") == name for app in remote.connected_apps()):
+            return None
+    except Exception:  # noqa: BLE001 - can't tell, so not connected
+        return None
+    return name
+
+
+class _QuietSender(_Sender):
+    """Sends text to the AI without opening the panel (the deck list's 🗂️ button). The same checks as Explain (only
+    on the AI's own chat page, only into an empty box, frames made inert, a time limit), but it never touches the
+    clipboard or the keyboard focus: the text is put straight into the box and Enter is sent to the page, which works
+    while the page is drawn off screen (SidebarDock.park). `done(sent, why)` is called once, with why it wasn't."""
+
+    def __init__(self, dock: SidebarDock, text: str, done: Callable[[bool, str], None]) -> None:
+        super().__init__(dock, text, [])
+        self.done = done
+
+    def start(self) -> None:
+        self.dock.park()
+        super().start()
+
+    def _focus_page(self) -> None:
+        pass  # the keyboard stays where the user is
+
+    def _guarded(self) -> None:
+        self.guarded = True
+        self._js(f"window.__aic.insertText({self.args}, {json.dumps(self.text)})", self._typed)
+
+    def _enter(self) -> None:
+        def press(r: dict) -> None:
+            if not r.get("active"):
+                return self._finish(f"{self.site['name']}'s message box lost its place.", error=True)
+            self.enters += 1
+            self.dock.press_enter()
+            self.waited = 0
+            self._later(SEND_POLL_MS, lambda: self._contains(self._sent_checked))
+
+        if not self.dock.on_chat_page():
+            return self._finish("The page changed while the text was going in.", error=True)
+        self._js(f"window.__aic.focus({self.args})", lambda _r: self._js(f"window.__aic.holds({self.args})", press))
+
+    def _finish(self, message: str, error: bool = False) -> None:
+        if self.over:
+            return
+        self.over = True
+        try:
+            self.dock.view.loadStarted.disconnect(self._page_left)
+        except (TypeError, RuntimeError):
+            pass
+        if self.guarded:
+            self.dock.run_js("window.__aic.guard(false)", lambda _r: None)
+        self.dock.sender = None
+        self.dock.say("")  # Explain's "Asking..." isn't left for the next time the panel opens
+        if not self.dock.isVisible():
+            self.dock.unpark()  # stop drawing the page off screen
+        self.done(not error, _reason(message, self.site["name"]) if error else "")
+
+
+def _reason(message: str, site_name: str) -> str:
+    """Explain's messages say what to do next in the panel. With the panel closed, say it for the deck list."""
+    low = message.lower()
+    if "sign in" in low or "signing in" in low:
+        return f"sign in to {site_name} in the AI sidebar first (Tools > 🤖 AI sidebar > Show AI sidebar)."
+    if "already has text" in low:
+        return f"{site_name}'s message box in the AI sidebar already has text in it. Send or clear it first."
+    if "isn't one of your own" in low:
+        return f"the AI sidebar is on a page that isn't one of your own {site_name} chats. Start a new chat there."
+    if "too long" in low:
+        return "it took too long."
+    return message.split(". ")[0].rstrip(".") + "."
+
+
+def send_quietly(text: str, done: Callable[[bool, str], None]) -> None:
+    """Send text to the sidebar's AI without opening the panel; the panel's browser starts (off screen) if it hasn't
+    yet. done(sent, why_not) is called once."""
+    dock = _dock if _dock is not None else show(False)
+    if dock.sender is not None:
+        return done(False, "the AI sidebar is busy with another message.")
+    dock.sender = _QuietSender(dock, text, done)
+    dock.sender.start()
 
 
 # ---------------------------------------------------------------- the front of the card, as the user sees it
@@ -1043,6 +1179,8 @@ def show(visible: bool = True) -> SidebarDock:
         # Edit / Explain / More buttons (it hides them below 584px).
         width = max(SIDEBAR_MIN_WIDTH, min(SIDEBAR_START_WIDTH, mw.width() - 600))
         mw.resizeDocks([_dock], [width], Qt.Orientation.Horizontal)
+    if visible:
+        _dock.unpark()
     _dock.setVisible(visible)
     if visible:
         _dock.raise_()

@@ -894,6 +894,7 @@ def execute_move(col: Any, plan: dict) -> int:
     many cards moved."""
     if not has_changes(plan):
         return 0
+    before = _state_before(col, plan)
     pos = col.add_custom_undo_entry(UNDO_LABEL)
     moved = 0
     try:
@@ -903,9 +904,84 @@ def execute_move(col: Any, plan: dict) -> int:
             col.set_deck(cids, int(did))
             moved += len(cids)
         set_suspended(col, plan.get("suspend", []), plan.get("unsuspend", []))
-    finally:
-        col.merge_undo_entries(pos)
+    except BaseException:
+        _roll_back(col, pos, before)   # a move that doesn't finish leaves nothing changed, AnKing deck included
+        raise
+    col.merge_undo_entries(pos)
     return moved
+
+
+def _roll_back(col: Any, pos: int, before: dict) -> None:
+    """Undo a move that stopped partway. Anki's own undo puts the cards back exactly as they were (modified time
+    included, so nothing syncs as changed); if that can't be used, _restore_state puts back decks and queues."""
+    try:
+        col.merge_undo_entries(pos)
+        if col.undo_status().undo == UNDO_LABEL:
+            col.undo()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        now = _state_before(col, {"move": {"": list(before["decks"])}, "suspend": list(before["queues"])})
+        undone = now["decks"] == before["decks"] and now["queues"] == before["queues"] \
+            and not any(col.decks.id_for_name(t) for t in before["created"])
+    except Exception:  # noqa: BLE001
+        undone = False
+    if not undone:
+        _restore_state(col, before)
+
+
+def _state_before(col: Any, plan: dict) -> dict:
+    """What execute_move could change, as it is now: the deck of every card it moves, the queue of every card it
+    suspends or unsuspends, and the target subdecks that don't exist yet."""
+    decks: dict[int, int] = {}
+    queues: dict[int, int] = {}
+    moving = [int(c) for cids in plan.get("move", {}).values() for c in cids]
+    changing = [int(c) for c in list(plan.get("suspend", [])) + list(plan.get("unsuspend", []))]
+    for ids, sql, into in ((moving, "select id, did from cards where id in ({})", decks),
+                           (changing, "select id, queue from cards where id in ({})", queues)):
+        for start in range(0, len(ids), 500):
+            chunk = ",".join(map(str, ids[start:start + 500]))
+            for cid, value in col.db.all(sql.format(chunk)):
+                into[int(cid)] = int(value)
+    return {"decks": decks, "queues": queues,
+            "created": [t for t in plan.get("move", {}) if not col.decks.id_for_name(t)]}
+
+
+def _restore_state(col: Any, before: dict) -> None:
+    """Put back what _state_before saw: cards into their decks, suspended / buried / active as they were, and the
+    subdecks that didn't exist removed again (if empty). Best effort: each part is tried even if another fails."""
+    by_deck: dict[int, list[int]] = {}
+    for cid, did in before["decks"].items():
+        by_deck.setdefault(did, []).append(cid)
+    for did, cids in by_deck.items():
+        try:
+            col.set_deck(cids, did)
+        except Exception:  # noqa: BLE001
+            pass
+    if before["queues"]:
+        try:
+            ids = ",".join(map(str, before["queues"]))
+            now = {int(c): int(q) for c, q in col.db.all(f"select id, queue from cards where id in ({ids})")}
+            was_suspended = [c for c, q in before["queues"].items() if q == -1 and now.get(c, -1) != -1]
+            now_suspended = [c for c, q in before["queues"].items() if q != -1 and now.get(c) == -1]
+            if now_suspended:
+                col.sched.unsuspend_cards(now_suspended)
+            if was_suspended:
+                col.sched.suspend_cards(was_suspended)
+            for bury_q, manual in ((-2, False), (-3, True)):   # unsuspending doesn't bring back a bury
+                buried = [c for c in now_suspended if before["queues"][c] == bury_q]
+                if buried:
+                    col.sched.bury_cards(buried, manual=manual)
+        except Exception:  # noqa: BLE001
+            pass
+    for name in before["created"]:
+        try:
+            did = col.decks.id_for_name(name)
+            if did and not list(col.decks.children(did)) and \
+                    not col.db.scalar("select count() from cards where did = ? or odid = ?", did, did):
+                col.decks.remove([did])
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ---------------------------------------------------------------- undo the last Move to subdeck (from the menu)
@@ -968,12 +1044,20 @@ def clear_snapshot(path: str | None = None) -> None:
 def move_and_remember(col: Any, plan: dict) -> int:
     """Save how the AnKing deck looks now (replacing the last move's snapshot), then move, so the menu can revert the
     most recent move."""
-    if has_changes(plan):
-        try:
-            save_snapshot(snapshot_move(col, plan))
-        except Exception:  # noqa: BLE001 - not being able to revert later must not stop the move
-            clear_snapshot()   # never leave an older move's snapshot to be "reverted" by mistake
-    return execute_move(col, plan)
+    if not has_changes(plan):
+        return 0
+    try:
+        snapshot = snapshot_move(col, plan)
+    except Exception:  # noqa: BLE001 - not being able to revert later must not stop the move
+        snapshot = None
+    moved = execute_move(col, plan)   # if this fails, nothing changed and the last move's snapshot stays as it was
+    try:
+        if snapshot is None:
+            raise ValueError("no snapshot")
+        save_snapshot(snapshot)
+    except Exception:  # noqa: BLE001
+        clear_snapshot()   # never leave an older move's snapshot to be "reverted" by mistake
+    return moved
 
 
 def revert_text(snap: dict) -> str:
@@ -1788,8 +1872,14 @@ def show_window() -> None:
                                                     defaultno=True))   # Enter never moves cards by accident
         if not confirm(move_text(plan)):
             return
+        try:
+            moved = move_and_remember(mw.col, plan)
+        except Exception as e:  # noqa: BLE001 - the move put everything back; say so instead of crashing
+            _refresh_anki(mw)
+            headline.setText(f"Move to subdeck stopped ({type(e).__name__}: {e}). Nothing was changed: "
+                             "your deck and the AnKing deck are as they were.")
+            return
         record_try(True)
-        moved = move_and_remember(mw.col, plan)
         _refresh_anki(mw)
         state["shown"] = None   # keep saying what was moved, even if something is clicked afterwards
         headline.setText(done_text(moved, plan))
