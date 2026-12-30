@@ -193,7 +193,7 @@ The pictures use made-up sample cards. Yours will show your own.
 ![Click the box next to Your deck and choose your deck, then click Find matches](docs/install/anking-2-window.png)
 
 5. The results appear. Each row has one of your cards and, next to it, the AnKing card that tests the same fact.
-   (A card can have more than one match: the extra ones are on the rows below it.) **Score** is the match chance:
+   (A card can have more than one match: the extra ones are on the rows below it.) The **Match chance** column says
    how likely it is that the AnKing card tests the same fact as yours, from 0 to 1. The closer to 1, the surer the
    match. **No close match** means AnKing has nothing for that card.
 
@@ -249,7 +249,7 @@ This is the detail behind **AIConnector > Find matching AnKing cards...** (the s
 
 - **Online (green, the normal case):** SapBERT, a biomedical meaning model, compares each of your cards with *all*
   of AnKing on the add-on's own service. MedCPT, a second medical model, then reads each card with its top matches
-  and gives the **Score**, the match chance: how likely (0 to 1) the AnKing card tests the same fact as yours. About a
+  and gives the **Match chance**: how likely (0 to 1) the AnKing card tests the same fact as yours. About a
   minute for a 2,400-card deck. If MedCPT can't run, the score comes from SapBERT alone and the window says so. Your
   deck's card text is sent to the service, which keeps nothing.
 - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so the results come
@@ -478,6 +478,7 @@ Hover over a deck in Anki's deck list and small buttons appear just to the right
 - **⏸️** suspends every card in the deck and its subdecks.
 - **🆕** suspends every new card in the deck and its subdecks, or, when they're all suspended already,
   unsuspends them. Learning and review cards are never touched.
+- After ▶️, ⏸️ or 🆕 a note says how many cards changed; **Edit > Undo** puts them back.
 
 Buried cards are left alone either way. A small message says how many cards changed, and **Edit > Undo** puts them
 back.

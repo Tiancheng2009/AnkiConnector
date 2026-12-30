@@ -558,6 +558,9 @@ def drive():
         seen["count"] = "6 notes" in labels()
         buttons["Check scope"].click()
         seen["needs_pdf"] = "Add at least one lecture PDF" in labels()
+        from aqt.qt import QGroupBox
+        seen["steps"] = [g.title() for g in d.findChildren(QGroupBox)]
+        seen["pdf_in_step2"] = d.findChild(QGroupBox, "step_pdfs").isAncestorOf(d.findChild(QTableWidget, "pdf_table"))
         pdfs = d.findChild(QTableWidget, "pdf_table")
         buttons["Add PDFs..."].click()
         pump(lambda: pdfs.rowCount() == 1 and buttons["Check scope"].isEnabled())
@@ -741,6 +744,10 @@ check("no container reads PDFs: no Docling image, binding or /parse route",
 relay = open(os.path.join(ROOT, "relay", "src", "index.js")).read()
 check("the relay has no PDF route (/agent/sapbert/parse, PARSE_*)", "/agent/sapbert/parse" not in relay
       and "PARSE_" not in relay and "application/pdf" not in relay)
+
+check("the window is three numbered steps: subdeck, PDFs, then check and results",
+      seen.get("steps") == ["1. Pick an AnKing subdeck", "2. Add your lecture PDFs",
+                            "3. Check scope, then suspend or tag the ticked cards"] and seen.get("pdf_in_step2") is True)
 
 col.close()
 s.clear_cache()

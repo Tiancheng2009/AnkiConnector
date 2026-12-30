@@ -12,7 +12,7 @@ import importlib.util, json, sys, tempfile, time, types
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
 from anki.collection import Collection
-from aqt.qt import (QApplication, QComboBox, QDialog, QLabel, QMainWindow, QObject, QPushButton, QTableWidget, QTimer,
+from aqt.qt import (QApplication, QComboBox, QDialog, QLabel, QMainWindow, QObject, QPushButton, QTableWidget, QTimer, QToolButton,
                     Qt, pyqtSignal)
 
 app = QApplication.instance() or QApplication(["test"])
@@ -118,6 +118,11 @@ def window_one():
     try:
         d, table, buttons = open_and_find()
         seen["intro_shown"] = any(l.text() == af.INTRO and l.wordWrap() for l in d.findChildren(QLabel))
+        how, more = d.findChild(QToolButton, "how_it_works"), d.findChild(QLabel, "intro_more")
+        hidden = lambda: more.isHidden()
+        first = not hidden(); how.click(); app.processEvents(); opened = not hidden()
+        how.click(); app.processEvents()
+        seen["how"] = (first, opened and more.text() == af.INTRO_MORE, not hidden())
         seen["headers"] = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
         seen["header_tip"] = table.horizontalHeaderItem(0).toolTip()
         seen["boxes"] = keep_boxes(table)
@@ -154,12 +159,16 @@ def window_two():
         for r in range(table.rowCount()):             # select every AnKing match (nothing starts selected)
             if table.item(r, 1).text().startswith("AnKing"):
                 click(table, r, 1)
+        _fine = d.findChild(QLabel, "headline_details")
+        seen["fine_before_move"] = (not _fine.isHidden() and "Move to subdeck" in _fine.text()) if _fine else None
         asked = []
         af.ask_move = lambda text: (asked.append(text), True)[1]
         buttons["Move to subdeck"].click(); app.processEvents()
         af.ask_move = None
         seen["asked"] = asked[0] if asked else ""
         seen["done"] = " ".join(l.text() for l in d.findChildren(QLabel))
+        fine = d.findChild(QLabel, "headline_details")
+        seen["fine_after_move"] = fine.isHidden() if fine is not None else None
     finally:
         if d is not None:
             d.accept()
@@ -169,14 +178,17 @@ QTimer.singleShot(50, window_one)
 af.show_window()
 path_key = os.path.abspath(col.path)
 check("the window's intro is INTRO (wrapped), shown above the results", seen.get("intro_shown") is True)
-check("INTRO gives numbered steps: Find matches, click matches (green), Move to subdeck",
-      all(s in af.INTRO for s in ("1. ", "Find matches", "2. ", "turns green", "3. ", "Move to subdeck"))
-      and af.INTRO.index("1. ") < af.INTRO.index("2. ") < af.INTRO.index("3. "))
-check("INTRO says nothing starts selected and how to keep your own card unsuspended",
-      "Nothing starts selected" in af.INTRO and "unsuspended" in af.INTRO and "click it too" in af.INTRO)
-check("INTRO briefly explains purple: an AnKing card matching 2+ of your cards",
-      "or purple if it matches 2+ of your cards" in af.INTRO and len(af.INTRO) < 300)
-check("INTRO mentions no tick boxes", "tick" not in af.INTRO.lower())
+check("INTRO gives numbered steps on one line: Find matches, click matches, Move to subdeck",
+      all(s in af.INTRO for s in ("1. ", "Find matches", "2. ", "3. ", "Move to subdeck"))
+      and af.INTRO.index("1. ") < af.INTRO.index("2. ") < af.INTRO.index("3. ") and "\n" not in af.INTRO
+      and len(af.INTRO) < 120)
+check("How it works (INTRO_MORE) says nothing starts selected, green, and how to keep your own card unsuspended",
+      "Nothing starts selected" in af.INTRO_MORE and "turns green" in af.INTRO_MORE
+      and "unsuspended" in af.INTRO_MORE and "Your card" in af.INTRO_MORE)
+check("How it works briefly explains purple: an AnKing card matching 2+ of your cards",
+      "purple if it matches 2+ of your cards" in af.INTRO_MORE and len(af.INTRO_MORE) < 600)
+check("How it works is folded away until clicked, then shown", seen.get("how") == (False, True, False))
+check("INTRO and How it works mention no tick boxes", "tick" not in (af.INTRO + af.INTRO_MORE).lower())
 check("no Keep unsuspended column: the Your card header says to click it to keep it unsuspended",
       "Keep unsuspended" not in seen.get("headers", []) and len(seen.get("headers", [])) == len(af.COLUMNS)
       and "keep it unsuspended" in seen.get("header_tip", ""))
@@ -227,6 +239,8 @@ check("your unmatched note is unsuspended", all(queue(c) >= 0 for c in cids(M2))
 check("the selected AnKing cards moved into the subdeck", all(col.decks.name(col.get_card(c).did) == "AnKing Step Deck::Mine"
                                                      for n in (A, B, C) for c in cids(n)))
 check("the done text says so", "kept 2 matched cards of yours unsuspended" in seen.get("done", "").lower())
+check("before the move, the grey fine print says where Move to subdeck goes", seen.get("fine_before_move") is True)
+check("after the move, that fine print is hidden (only the done text is left)", seen.get("fine_after_move") is True)
 check("the kept note is still saved for later moves", saved() == {path_key: [M1]})
 
 col.close()

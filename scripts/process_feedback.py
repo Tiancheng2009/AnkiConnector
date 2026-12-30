@@ -40,6 +40,26 @@ def _open(req: urllib.request.Request) -> bytes:
                      "(Cloudflare: the worker's Settings > Variables and Secrets)",
                 403: "Cloudflare refused the request before it reached the relay (bot protection or a WAF rule)"}
         raise SystemExit(f"The relay answered {e.code} for {req.full_url}: {hint.get(e.code, 'see its answer')}.\n{body}")
+    except urllib.error.URLError as e:
+        # No answer at all, most often a RELAY_URL whose host doesn't exist (the 2026-12-14 and 12-20 runs failed with
+        # "Name or service not known"). GitHub masks the secret in the log, so say whether it is the add-on's relay.
+        raise SystemExit(f"Couldn't reach the relay ({e.reason}). {_relay_hint(req.full_url)}")
+
+
+def _relay_hint(url: str) -> str:
+    """What to check when url's host can't be reached, comparing it with the add-on's relay (config.json relay_url)."""
+    import urllib.parse
+    host = urllib.parse.urlsplit(url).hostname or ""
+    try:
+        cfg = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.json"),
+                             encoding="utf-8"))
+        known = cfg.get("relay_url", "").rstrip("/")
+    except (OSError, ValueError):
+        known = ""
+    if known and host == urllib.parse.urlsplit(known).hostname:
+        return f"RELAY_URL is the add-on's relay ({known}): is it deployed, or is the network down?"
+    return ("RELAY_URL's host was not found: set the repository secret RELAY_URL to "
+            f"{known or 'https://<your relay>'} (Settings > Secrets and variables > Actions).")
 
 
 def parse(text: str) -> list[dict]:
