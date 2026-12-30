@@ -159,12 +159,16 @@ def window_two():
         for r in range(table.rowCount()):             # select every AnKing match (nothing starts selected)
             if table.item(r, 1).text().startswith("AnKing"):
                 click(table, r, 1)
+        _fine = d.findChild(QLabel, "headline_details")
+        seen["fine_before_move"] = (not _fine.isHidden() and "Move to subdeck" in _fine.text()) if _fine else None
         asked = []
         af.ask_move = lambda text: (asked.append(text), True)[1]
         buttons["Move to subdeck"].click(); app.processEvents()
         af.ask_move = None
         seen["asked"] = asked[0] if asked else ""
         seen["done"] = " ".join(l.text() for l in d.findChildren(QLabel))
+        fine = d.findChild(QLabel, "headline_details")
+        seen["fine_after_move"] = fine.isHidden() if fine is not None else None
     finally:
         if d is not None:
             d.accept()
@@ -235,6 +239,8 @@ check("your unmatched note is unsuspended", all(queue(c) >= 0 for c in cids(M2))
 check("the selected AnKing cards moved into the subdeck", all(col.decks.name(col.get_card(c).did) == "AnKing Step Deck::Mine"
                                                      for n in (A, B, C) for c in cids(n)))
 check("the done text says so", "kept 2 matched cards of yours unsuspended" in seen.get("done", "").lower())
+check("before the move, the grey fine print says where Move to subdeck goes", seen.get("fine_before_move") is True)
+check("after the move, that fine print is hidden (only the done text is left)", seen.get("fine_after_move") is True)
 check("the kept note is still saved for later moves", saved() == {path_key: [M1]})
 
 col.close()
