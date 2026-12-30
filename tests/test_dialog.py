@@ -366,6 +366,21 @@ started = time.time()
 check("no answer in time counts as Deny", setup.ask_change("ChatGPT", "delete 1 deck", "", True) is False
       and time.time() - started < 5)
 tools_mod.ASK_TIMEOUT = 120
+def label_shown(ask):
+    """How Qt shows the prompt's text: (its format, the text)."""
+    def look():
+        box = next(w for w in app.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible())
+        label = box.findChild(QLabel, "qt_msgbox_label")
+        seen["label"] = (label.textFormat(), label.text())
+        next(b for b in box.buttons() if b.text() == "Deny").click()
+    QTimer.singleShot(50, look)
+    ask()
+    return seen["label"]
+shown = label_shown(lambda: setup.ask_change("Claude", 'delete the note type "Cards <b>new</b>" and all 3 notes that use it', "Line 2", True))
+check("a note type name with HTML in it is shown as it is, on its own lines (Qt read the whole question as HTML)",
+      Qt.mightBeRichText(shown[1]) and shown[0] == Qt.TextFormat.PlainText and "<b>new</b>" in shown[1])
+shown = label_shown(lambda: ask("<h1>Claude</h1>", "evil.example", False))
+check("so is the name an unknown app gives itself", shown[0] == Qt.TextFormat.PlainText and "<h1>Claude</h1>" in shown[1])
 
 print("== replacing a retired relay address")
 OLD_RELAY = "https://aiconnector-relay.tiancheng2009.workers.dev"
