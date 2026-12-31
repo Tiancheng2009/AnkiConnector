@@ -51,6 +51,15 @@ When you hit an issue during any development and would ask the user to test some
 instead: reproduce it, try fixes, and prove the fix with a test. Ask the user only for what can't be tested here (their
 real collection, accounts or computer), and then say what you tried and give one specific thing to check.
 
+## Pushes run the relevant tests first
+
+Before Claude runs `git push`, a PreToolUse hook (`.claude/hooks/pre_push_tests.py`, set in `.claude/settings.json`)
+runs the suites `scripts/select_tests.py` picks for everything the branch changes compared with `main`, committed or
+not, and refuses the push if one fails. Documentation counts: a README or CLAUDE.md change runs the suites that check
+its words. Fix the failure and push again; don't work around the hook. Only when a suite can't pass in this container
+and is shown to fail the same way on `main` may the push carry `SKIP_PUSH_TESTS=1` in its command, and then tell the
+user which suite and why.
+
 ## Pull requests into main run only the relevant tests
 
 Any branch with a pull request into `main` triggers only the tests relevant to what it changed, never every suite. The
