@@ -1204,6 +1204,15 @@ check("set_deck_preset on 40 decks is one undo step", lambda: call("set_deck_pre
 check("... which puts all 40 back (it put back one)", lambda: call("undo", {}) and _uc() == {1} and col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 col.decks.remove(_ud)
 
+print("== get_due_cards for another deck once Anki has cleared its undo history")
+col.decks.select(1); _du = col.decks.id("Due after sync"); mk("due after sync", deck=_du)
+call("add_tags", {"note_ids": [e1.id], "tags": ["before_clear"]}); col.db.execute("update cards set mod = mod")   # clears it, as a sync or Check Media does
+check("the undo history is empty", lambda: col.undo_status().undo == "" or 1/0)
+check("get_due_cards works (it failed with UndoEmpty)", lambda: call("get_due_cards", {"deck": "Due after sync"})["new"] == 1 or 1/0)
+check("... and leaves no undo step and the current deck as it was", lambda: col.undo_status().undo == "" and col.decks.get_current_id() == 1 or 1/0)
+call("add_tags", {"note_ids": [e1.id], "tags": ["after_clear"]})
+check("... also after the next write, which stays the undo step", lambda: call("get_due_cards", {"deck": "Due after sync"}) and col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

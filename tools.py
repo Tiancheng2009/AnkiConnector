@@ -1336,14 +1336,17 @@ def get_due_cards(col, a):
     status = col.undo_status()
     if did != prev:
         col.decks.select(did)
+    first = col.undo_status().last_step
     try:
         q = col.sched.get_queued_cards(fetch_limit=limit)
     finally:
         if did != prev:
             col.decks.select(prev)
             # Selecting a deck is an undo step of its own; drop the ones we added (Anki's last_step is a counter
-            # that grows on undo too, so it can't be used as a merge target after an earlier undo).
-            for _ in range(col.undo_status().last_step - status.last_step):
+            # that grows on undo too, so it can't be used as a merge target after an earlier undo). Count from the first
+            # one: with an empty undo history (after a sync, Check Media, Check Database) last_step says 0 while the
+            # counter goes on, so this undid too often and failed with "UndoEmpty".
+            for _ in range(col.undo_status().last_step - first + (first != status.last_step)):
                 col.undo()
     return {"new": q.new_count, "learning": q.learning_count, "review": q.review_count,
             "cards": [_card_dict(col, col.get_card(qc.card.id), bool(a.get("render"))) for qc in q.cards]}
