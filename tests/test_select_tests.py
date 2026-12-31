@@ -110,5 +110,13 @@ check("macOS/Windows start only when a deck suite is needed", "needs.select.outp
 check("... and the desktop trigger lists both deck suites and ALL",
       all('*" %s "*' % n in wf for n in ("ALL", "test_deck_actions", "test_real_anki_decks")))
 check("the workflow checks out the whole history to compare with main", "fetch-depth: 0" in wf)
+# The feature-test-writer agent runs the suites the daily run will pick, and treats user-facing text as tested.
+agent = " ".join(open(os.path.join(ROOT, ".claude", "agents", "feature-test-writer.md"), encoding="utf-8").read().split())
+check("the feature-test-writer agent runs every suite select_tests.py picks for the branch before it reports",
+      "run each suite that `python scripts/select_tests.py --files <those files>` prints" in agent
+      and "git diff --name-only origin/main...HEAD" in agent)
+check("... and doesn't skip README, release text or UI strings as \"just docs\"",
+      "Ignore pure comments/docs" not in agent and "user-facing text is not \"just docs\"" in agent
+      and "the old wording of every sentence you changed or removed" in agent)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
