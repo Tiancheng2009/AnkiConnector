@@ -48,23 +48,36 @@ tip; never force-push; never push to `main`).
 
 1. **Find what changed.** `git status`, `git diff` (and `git diff origin/<branch>...HEAD` / `git log` if the work is
    already committed). List the user-visible behaviours that were added or modified: new functions, changed
-   conditions, new settings, new menu items, new scripts, new workflow steps. Ignore pure comments/docs.
-2. **Find existing coverage.** `Grep` `tests/` for the changed module, functions and strings. Decide per behaviour:
-   already covered and still right (leave), covered but now stale (update), not covered (add).
+   conditions, new settings, new menu items, new scripts, new workflow steps. Code comments need nothing, but
+   user-facing text is not "just docs": the README, release text (`scripts/package.py`), CHANGELOG, window and dialog
+   strings are checked word for word by suites such as `tests/test_install_screenshots.py` and
+   `tests/test_release_pdf.py`, so a changed behaviour usually means changed text, and the text's tests change with
+   it.
+2. **Find existing coverage.** `Grep` `tests/` for the changed module, functions and strings, and for the old wording
+   of every sentence you changed or removed (in the README, release text and UI strings): a test that still asserts
+   the old text is stale. Also look for other places in the docs that describe the same behaviour (for example a
+   README "how it works" section as well as the install steps) and update them too. Decide per behaviour: already
+   covered and still right (leave), covered but now stale (update), not covered (add).
 3. **Write the tests.** Prefer extending the feature's existing suite; create `tests/test_<feature>.py` only for a
    genuinely new feature. Cover: the normal case, each changed branch/condition, edge and empty inputs, and the
    failure case the change is meant to handle (a regression test for any bug fix: it must fail without the fix).
    Keep them deterministic and fast.
 4. **Run them.** `python tests/test_<name>.py` for each touched or new suite, then the neighbouring suites for the
-   same module. For a regression test, confirm it fails on the old code (e.g. via `git stash` of the fix only) when
-   that's cheap. If a dependency is missing, `pip install` the pinned versions above.
+   same module. Then run every suite the daily run will pick for this branch, the same way it picks them: list every
+   file the branch changed compared with `main`, committed or not (`git diff --name-only origin/main...HEAD` plus
+   `git status --short`), and run each suite that `python scripts/select_tests.py --files <those files>` prints (all
+   of them when it prints `ALL`). Every one must pass before you report; a failing one that the change made stale is
+   yours to fix (the suite or the text), not something to leave for the daily run. For a regression test, confirm it
+   fails on the old code (e.g. via `git stash` of the fix only) when that's cheap. If a dependency is missing, `pip
+   install` the pinned versions above.
 5. **Wire into the daily tests.** Confirm the new file matches `tests/test_*.py` (so the loop picks it up). If the
    feature is branch-specific and must not be skipped, add the `suite:module[:symbol]` pair to the must-run loop in
    `.github/workflows/daily-tests.yml` and a case to `tests/test_daily_tests_must_run.py`. If the suite needs new
    packages or system libraries, add them to the workflow's install step. If the workflow header comment lists the
    covered suites, keep it accurate. Run `python tests/test_daily_tests_must_run.py`.
-6. **Report.** Say which behaviours now have tests, which files you added/changed, how each was run (pass/fail
-   counts), and anything you could not test and why. Be honest about failures and skipped checks.
+6. **Report.** Say which behaviours now have tests, which files you added/changed, which suites
+   `scripts/select_tests.py` picked, how each was run (pass/fail counts), and anything you could not test and why. Be
+   honest about failures and skipped checks.
 
 ## When something goes wrong: you test it, not the user
 
