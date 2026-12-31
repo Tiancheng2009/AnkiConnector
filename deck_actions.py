@@ -8,7 +8,10 @@ the list being redrawn. A click sends the deck's id; its full name is looked up 
 sidebar.DECK_PROMPT, to that AI without opening the sidebar. On Claude it first picks Haiku in the chat's model menu
 (Sonnet if the menu has no Haiku; sidebar_sites.DECK_MODEL: both free, where Opus isn't) and sends nothing if the page
 doesn't then show the model it picked. The AI reads the deck itself through the connector.
-Subdecks are included (the same cards Anki's `deck:"name"` search finds). Buried cards are never touched."""
+Subdecks are included (the same cards Anki's `deck:"name"` search finds). Buried cards are never touched.
+
+The buttons are easy to reach: the bar touches the table edge (no gap to cross), stays a moment after the pointer
+leaves, and does not jump to a row the pointer only cuts across on its way to the buttons."""
 
 from __future__ import annotations
 
@@ -44,7 +47,10 @@ def done_text(what: str, n: int, name: str, new_only: bool = False) -> str:
 DECK_JS = """
 <style>
 body { padding-right: 112px; box-sizing: border-box; }  /* room for the buttons beside the table */
-#aic-deck-tools { position: absolute; display: none; gap: 2px; z-index: 50; align-items: center; }
+/* The bar starts right at the table's edge; its transparent left padding is the visual gap, so the pointer never
+   leaves the row or the bar on its way to a button. */
+#aic-deck-tools { position: absolute; display: none; gap: 2px; z-index: 50; align-items: center;
+  padding: 0 4px 0 6px; box-sizing: border-box; }
 #aic-deck-tools button { all: unset; cursor: pointer; font-size: 15px; line-height: 1; padding: 3px 4px;
   border-radius: 5px; }
 #aic-deck-tools button:hover { background: rgba(127,127,127,.3); }
@@ -53,9 +59,11 @@ body { padding-right: 112px; box-sizing: border-box; }  /* room for the buttons 
 (function () {
   var SEND_TITLE = %(send_title)s;
   var BUTTONS = %(buttons)s, PREFIX = %(prefix)s, AI_QUERY = %(ai_query)s, SEND = %(send)s;
+  var HIDE_DELAY = 400;    // ms the bar stays after the pointer leaves the row and the bar
+  var SWITCH_DELAY = 350;  // ms before the bar follows a row the pointer only passes through on its way to the bar
   var bar = document.createElement("div");
   bar.id = "aic-deck-tools";
-  var current = null, hideTimer = null, send = null;
+  var current = null, hideTimer = null, switchTimer = null, pending = null, last = null, prev = null, send = null;
   BUTTONS.forEach(function (b) {
     var el = document.createElement("button");
     el.textContent = b[1]; el.title = b[2]; el.setAttribute("data-action", b[0]);
@@ -68,13 +76,16 @@ body { padding-right: 112px; box-sizing: border-box; }  /* room for the buttons 
     bar.appendChild(el);
   });
   document.body.appendChild(bar);
+  function visible() { return bar.style.display === "flex"; }
+  function cancelSwitch() { clearTimeout(switchTimer); switchTimer = null; pending = null; }
   function show(row) {
-    clearTimeout(hideTimer);
+    clearTimeout(hideTimer); cancelSwitch();
     current = row;
     var table = row.closest("table"), r = row.getBoundingClientRect(), t = (table || row).getBoundingClientRect();
     bar.style.display = "flex";
-    bar.style.left = (t.right + window.scrollX + 6) + "px";   // outside the deck table's border
-    bar.style.top = (r.top + window.scrollY + (r.height - bar.offsetHeight) / 2) + "px";
+    bar.style.left = (t.right + window.scrollX) + "px";   // outside the deck table's border
+    bar.style.height = r.height + "px";                    // the bar covers the row's full height
+    bar.style.top = (r.top + window.scrollY) + "px";
     // Whether the AI is connected right now: the send button follows it, whenever the list was drawn.
     if (typeof pycmd === "function") pycmd(AI_QUERY, function (ai) {
       if (!send) return;
@@ -82,12 +93,46 @@ body { padding-right: 112px; box-sizing: border-box; }  /* room for the buttons 
       if (ai) send.title = SEND_TITLE.replace("{ai}", ai);
     });
   }
-  function hideSoon() { hideTimer = setTimeout(function () { bar.style.display = "none"; current = null; }, 150); }
-  document.querySelectorAll("tr.deck").forEach(function (row) {
-    row.addEventListener("mouseenter", function () { show(row); });
-    row.addEventListener("mouseleave", hideSoon);
+  function hide() { cancelSwitch(); bar.style.display = "none"; current = null; }
+  function hideSoon() { clearTimeout(hideTimer); hideTimer = setTimeout(hide, HIDE_DELAY); }
+  // Heading for the bar: moving right, and more right than up or down (the way a hand moves to the buttons).
+  function headingForBar() {
+    if (!last || !prev) return false;
+    var dx = last.x - prev.x, dy = last.y - prev.y;
+    return dx > 0 && dx >= Math.abs(dy) * 0.5;
+  }
+  var rows = Array.prototype.slice.call(document.querySelectorAll("tr.deck"));
+  document.addEventListener("mousemove", function (e) {
+    if (!last || last.x !== e.clientX || last.y !== e.clientY) { prev = last; last = {x: e.clientX, y: e.clientY}; }
+    // In the strip beside the table (where the bar goes) but not on the bar: show the bar of the row the pointer is
+    // level with, so a path that drifted over a neighbouring row still ends at the buttons beside the row aimed at.
+    if (!rows.length || bar.contains(e.target)) return;
+    var t = (rows[0].closest("table") || rows[0]).getBoundingClientRect(), w = bar.offsetWidth || 112;
+    if (e.clientX < t.right || e.clientX > t.right + w + 8) return;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i].getBoundingClientRect();
+      if (e.clientY >= r.top && e.clientY < r.bottom) { if (rows[i] !== current || !visible()) show(rows[i]); hideSoon(); return; }
+    }
+  }, true);
+  function enterRow(row) {
+    clearTimeout(hideTimer);
+    if (row === current) { show(row); return; }  // back on the same row: still re-ask Anki about the AI (show)
+    if (visible() && current && headingForBar()) {
+      // Probably cutting across this row toward the buttons of the one before: wait, and give up if the pointer
+      // reaches the bar first. If it settles on this row instead, the bar moves here.
+      pending = row; clearTimeout(switchTimer);
+      switchTimer = setTimeout(function () { var r = pending; cancelSwitch(); if (r && r.matches("tr:hover")) show(r); },
+                               SWITCH_DELAY);
+      return;
+    }
+    show(row);
+  }
+  rows.forEach(function (row) {
+    row.addEventListener("mouseenter", function () { enterRow(row); });
+    row.addEventListener("mousemove", function () { if (pending === row && !headingForBar()) show(row); });
+    row.addEventListener("mouseleave", function () { if (pending === row) cancelSwitch(); hideSoon(); });
   });
-  bar.addEventListener("mouseenter", function () { clearTimeout(hideTimer); });
+  bar.addEventListener("mouseenter", function () { clearTimeout(hideTimer); cancelSwitch(); });
   bar.addEventListener("mouseleave", hideSoon);
 })();
 </script>
