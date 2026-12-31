@@ -1807,6 +1807,12 @@ def create_note_type(col, a):
         mm.add_template(m, tmpl)
     if a.get("css"):
         m["css"] = _css_text(a["css"])
+    elif a.get("cloze"):
+        # A new note type starts with Basic's styling, which has no .cloze rule: the answer looked like the text around it.
+        from anki.stdmodels import StockNotetypeKind
+        from anki.utils import from_json_bytes
+
+        m["css"] = from_json_bytes(col._backend.get_stock_notetype_legacy(StockNotetypeKind.KIND_CLOZE))["css"]
     _check_notetype(m)
     out = mm.add_dict(m)
     nid = getattr(out, "id", None)

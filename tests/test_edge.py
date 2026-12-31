@@ -1237,6 +1237,11 @@ check("answer_card of card 0 is refused plainly (it said the database was incons
 check("... and the earlier write can still be undone (the undo history was gone)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 check("get_cards of card 0 too", lambda: call("get_cards", {"card_ids": [0]}), "Card not found: 0")
 
+print("== styling of a new cloze note type")
+_ct = lambda name, **k: call("create_note_type", {"name": name, "fields": ["Text"], "cloze": True, "templates": [{"name": "Cloze", "front": "{{cloze:Text}}", "back": "{{cloze:Text}}"}], **k})
+check("without css it gets Anki's cloze styling (the answer wasn't highlighted)", lambda: _ct("Styled cloze") and col.models.by_name("Styled cloze")["css"] == col.models.by_name("Cloze")["css"] and ".cloze" in col.models.by_name("Styled cloze")["css"] or 1/0)
+check("css that is given is used as it is", lambda: _ct("Own cloze", css=".card { color: red; }") and col.models.by_name("Own cloze")["css"] == ".card { color: red; }" or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
