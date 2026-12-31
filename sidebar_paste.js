@@ -7,7 +7,7 @@
 //
 // Only submit() sends anything; the sidebar normally sends by pressing Enter in the box like a person would.
 (() => {
-  if (window.__aic && window.__aic.v === 3) return;
+  if (window.__aic && window.__aic.v === 4) return;
 
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -108,10 +108,52 @@
     };
   }
 
+
+  // The model menu (Claude's deck sort picks a model before sending). A model button is only one whose text names a
+  // model family, so no other button on the page is ever pressed.
+  const MODEL_WORD = /\b(opus|sonnet|haiku|fable)\b/i;
+  const wordIn = (want, text) => new RegExp("\\b" + want.replace(/[^\w ]/g, "") + "\\b", "i").test(text || "");
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 &&
+    getComputedStyle(el).visibility !== "hidden" && getComputedStyle(el).display !== "none"; };
+  function modelButton(selectors) {
+    const ok = (b) => b && shown(b) && MODEL_WORD.test(b.textContent || b.getAttribute("aria-label") || "")
+      && !b.closest("nav, aside, [role=\"menu\"], [role=\"listbox\"]");
+    for (const sel of selectors || []) {
+      let found;
+      try { found = document.querySelectorAll(sel); } catch (e) { continue; }
+      for (const b of found) if (ok(b)) return b;
+    }
+    for (const b of document.querySelectorAll('button[aria-haspopup], [role="combobox"]')) if (ok(b)) return b;
+    return null;
+  }
+  // A press the way a mouse makes one: menus open on pointerdown (Radix) or on click (most others).
+  function press(el) {
+    const at = el.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, pointerType: "mouse",
+                pointerId: 1, isPrimary: true, clientX: at.left + at.width / 2, clientY: at.top + at.height / 2 };
+    for (const t of ["pointerover", "pointerenter", "pointermove"]) el.dispatchEvent(new PointerEvent(t, o));
+    el.dispatchEvent(new PointerEvent("pointerdown", o));
+    el.dispatchEvent(new MouseEvent("mousedown", o));
+    el.dispatchEvent(new PointerEvent("pointerup", { ...o, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent("mouseup", { ...o, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent("click", { ...o, buttons: 0 }));
+  }
+  const MORE = /^\s*(more|other) models\b/i;
+  function menuItems(selectors) {
+    const seen = [];
+    for (const sel of selectors || []) {
+      let found;
+      try { found = document.querySelectorAll(sel); } catch (e) { continue; }
+      for (const el of found) if (!seen.includes(el) && shown(el)) seen.push(el);
+    }
+    return seen;
+  }
+  const off = (el) => el.getAttribute("aria-disabled") === "true" || el.hasAttribute("data-disabled") || el.disabled;
+
   const out = (v) => JSON.stringify(v);
 
   window.__aic = {
-    v: 3,
+    v: 4,
     // Focus the message box with the caret at the end. {found, guessed, box, length (text already in it)}
     focus(selectors) {
       const f = find(selectors);
@@ -220,6 +262,40 @@
         try { document.querySelectorAll(sel).forEach((el) => seen.add(el)); } catch (e) { /* invalid */ }
       }
       return out({ count: seen.size });
+    },
+    // The model the chat page is set to: {found, label}. Only Claude's deck sort uses the model functions.
+    model(buttonSelectors) {
+      const b = modelButton(buttonSelectors);
+      return out({ found: !!b, label: b ? norm(b.textContent || b.getAttribute("aria-label")) : "" });
+    },
+    // Press the model button to open its menu. {pressed}
+    openModels(buttonSelectors) {
+      if (signInPage()) return out({ pressed: false });
+      const b = modelButton(buttonSelectors);
+      if (b) press(b);
+      return out({ pressed: !!b });
+    },
+    // In the open model menu: press the first enabled option whose text has the word `want` ("Sonnet"), or, if none
+    // shows, the "More models" entry once (more: true) so the next call sees its options. Never anything else.
+    // {chosen, more, label, items}
+    chooseModel(optionSelectors, want, moreTried) {
+      if (signInPage()) return out({ chosen: false, more: false, items: 0 });
+      const items = menuItems(optionSelectors);
+      const pick = items.find((el) => !off(el) && !MORE.test(el.textContent) && wordIn(want, el.textContent));
+      if (pick) { press(pick); return out({ chosen: true, more: false, label: norm(pick.textContent), items: items.length }); }
+      const more = moreTried ? null : items.find((el) => !off(el) && MORE.test(el.textContent));
+      if (more) {
+        press(more);
+        more.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+        return out({ chosen: false, more: true, items: items.length });
+      }
+      return out({ chosen: false, more: false, items: items.length });
+    },
+    // Close an open menu without choosing anything (Escape, as a person would).
+    closeMenu() {
+      const t = document.activeElement || document.body;
+      t.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
+      return out({ ok: true });
     },
     // Every visible text box on the page, for the site check's report when the site has changed.
     candidates() {
