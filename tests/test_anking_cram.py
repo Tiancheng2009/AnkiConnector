@@ -105,12 +105,12 @@ check("online: a sure match in done covers the card", af.cram_picks(on, {3, 4, 5
 
 line = af.cram_text(2, 3, 6, True)
 check("cram_text online", line == "Cram picks: 2 AnKing notes selected, one per card (match chance 0.50 or more), "
-      "covering 3 of your 6 cards. The other 3 stay unsuspended for you to study.", line)
+      "covering 3 of your 6 cards. The other 3 are left as they are.", line)
 line = af.cram_text(1, 1, 1, False)
 check("cram_text offline, singular", line == "Cram picks: 1 AnKing note selected, one per card (its best concept "
-      "match), covering 1 of your 1 cards. The other 0 stay unsuspended for you to study.", line)
+      "match), covering 1 of your 1 cards. The other 0 are left as they are.", line)
 check("cram_text with nothing picked", af.cram_text(0, 0, 4, True).startswith("Cram picks: 0 AnKing notes selected")
-      and "The other 4 stay unsuspended" in af.cram_text(0, 0, 4, True))
+      and "The other 4 are left as they are" in af.cram_text(0, 0, 4, True))
 
 # ---------------------------------------------------------------------------------------------------------------------
 print("== the window: the Cram picks button")
@@ -274,12 +274,13 @@ check("Move to subdeck after Cram picks moves the picked notes into the subdeck"
 check("... and only them (B, C, F, G stay in the master deck; E was already there)",
       [deck_of(n) for n in (B, C, F, G)] == [{"AnKing Step Deck"}] * 4 and deck_of(E) == {"AnKing Step Deck::Mine"},
       [deck_of(n) for n in (B, C, F, G, E)])
-check("your cards covered by a pick or by the subdeck are suspended (M0, M2, M4)",
-      all(queue(c) == -1 for n in (M0, M2, M4) for c in cids(n)),
-      {n: [queue(c) for c in cids(n)] for n in (M0, M2, M4)})
-check("your cards with no sure match, no match, or kept green stay unsuspended (M1, M3, M5)",
-      all(queue(c) >= 0 for n in (M1, M3, M5) for c in cids(n)),
-      {n: [queue(c) for c in cids(n)] for n in (M1, M3, M5)})
+check("your cards whose match Cram picks selected are suspended (M0, M2)",
+      all(queue(c) == -1 for n in (M0, M2) for c in cids(n)),
+      {n: [queue(c) for c in cids(n)] for n in (M0, M2)})
+check("your other cards are left as they are: no sure match, no match, kept green, or covered only by a match "
+      "already in the subdeck that nobody selected (M1, M3, M4, M5)",
+      all(queue(c) >= 0 for n in (M1, M3, M4, M5) for c in cids(n)),
+      {n: [queue(c) for c in cids(n)] for n in (M1, M3, M4, M5)})
 check("Cram picks is disabled after the move", seen.get("cram_after_move") is False)
 col.close()
 

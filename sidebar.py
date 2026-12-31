@@ -73,6 +73,8 @@ FOCUS_LOST = "The card wasn't sent: click once on the card or in Anki, then pres
 IMAGE_DELAY_MS = 900   # images take longer: the site reads and uploads them
 FIND_TRIES = 16        # a just-opened page needs a few seconds before its chat box exists
 SEND_POLL_MS = 300     # how often to look whether the card has gone out
+MODEL_POLL_MS = 400    # the deck sort's model pick: how long to let the page's model menu react between steps
+MODEL_LOOKS = 12       # ...and how many looks before giving up (about 5 s)
 SEND_WAIT_MS = 5000    # how long the box may keep the card after Enter before pressing again (slow sites, uploads)
 MAX_ENTERS = 6
 TIME_LIMIT_MS = 60000  # an Explain never runs longer than this, whatever the page does
@@ -498,6 +500,7 @@ class SidebarDock(QDockWidget):
         self.view.loadStarted.connect(lambda: setattr(self, "loaded", False))
         self.view.loadFinished.connect(self._load_finished)
         self.sign_in_note = False  # a note about the sign-in window, cleared once the chat page is reached
+        self.sign_in_prompt = False  # the user just chose an AI that asks to sign in right away (prompt_sign_in)
         self.view.urlChanged.connect(self._url_changed)
         self.open_site(chosen_site())
         self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
@@ -536,6 +539,17 @@ class SidebarDock(QDockWidget):
     def _load_finished(self, _ok: bool) -> None:
         self.loaded = True
         self._clear_sign_in_note()
+        self._ask_to_sign_in()
+
+    def _ask_to_sign_in(self) -> None:
+        """Right after the user chose an AI in SIGN_IN_RIGHT_AWAY: once its page has loaded, ask them to sign in
+        if it isn't on the chat (its sign-in page). Already signed in: nothing is said."""
+        if not self.sign_in_prompt or not self.loaded:
+            return
+        self.sign_in_prompt = False
+        if not self.on_chat_page():
+            self.say(sign_in_prompt_text(self.site_key), error=True)
+            self.sign_in_note = True  # cleared once the chat page is reached
 
     def _clear_sign_in_note(self) -> None:
         if self.sign_in_note and self.on_chat_page():
@@ -816,7 +830,7 @@ def deck_message(name: str) -> str:
 
 def connected_ai() -> str | None:
     """The sidebar's AI (its name) if it can read this Anki right now: remote access is online and that AI is one of
-    the apps approved to use it (Tools > AIConnector > Remote access). None otherwise (Gemini never: it can't use
+    the apps approved to use it (AIConnector > Connect to AI...). None otherwise (Gemini never: it can't use
     connectors)."""
     from . import remote, setup
 
@@ -850,7 +864,68 @@ class _QuietSender(_Sender):
 
     def _guarded(self) -> None:
         self.guarded = True
+        self.want = sidebar_sites.DECK_MODEL.get(self.dock.site_key)
+        if not self.want:
+            return self._type()
+        self.model_looks = self.menu_opens = 0
+        self._model_state()
+
+    def _type(self) -> None:
         self._js(f"window.__aic.insertText({self.args}, {json.dumps(self.text)})", self._typed)
+
+    # ---- picking the model first (sidebar_sites.DECK_MODEL): nothing is sent unless the page shows that model
+
+    def _has_want(self, label: str) -> bool:
+        return re.search(rf"\b{re.escape(self.want)}\b", label or "", re.I) is not None
+
+    def _no_model(self, why: str) -> None:
+        self._js("window.__aic.closeMenu()", lambda _r: None)
+        self._finish(f"{why}, so nothing was sent (it would have used a model other than {self.want}).", error=True)
+
+    def _model_state(self) -> None:
+        buttons = json.dumps(self.site.get("model_button", []))
+
+        def seen(r: dict) -> None:
+            if r.get("found") and self._has_want(r.get("label", "")):
+                self.model = r["label"]
+                return self._type()
+            if not r.get("found"):
+                self.model_looks += 1
+                if self.model_looks < MODEL_LOOKS:  # the composer is drawn before its model button
+                    return self._later(MODEL_POLL_MS, self._model_state)
+                return self._no_model(f"Couldn't find {self.site['name']}'s model menu to pick {self.want}")
+            if self.menu_opens >= 2:
+                return self._no_model(f"{self.site['name']} stayed on {r.get('label')} instead of {self.want}")
+            self._open_models()
+
+        self._js(f"window.__aic.model({buttons})", seen)
+
+    def _open_models(self) -> None:
+        self.menu_opens += 1
+        self.option_looks = 0
+        self.more_tried = False
+        self._js(f"window.__aic.openModels({json.dumps(self.site.get('model_button', []))})",
+                 lambda r: self._later(MODEL_POLL_MS, self._choose) if r.get("pressed") else self._model_state())
+
+    def _choose(self) -> None:
+        call = (f"window.__aic.chooseModel({json.dumps(self.site.get('model_option', []))}, "
+                f"{json.dumps(self.want)}, {json.dumps(self.more_tried)})")
+
+        def chose(r: dict) -> None:
+            if r.get("chosen"):
+                self.model_looks = 0
+                return self._later(MODEL_POLL_MS, self._model_state)  # checks the page now shows it
+            if r.get("more"):
+                self.more_tried = True
+                return self._later(MODEL_POLL_MS, self._choose)
+            self.option_looks += 1
+            if self.option_looks < MODEL_LOOKS // 2 and not (r.get("items") and self.more_tried):
+                return self._later(MODEL_POLL_MS, self._choose)  # the menu is still opening
+            if not r.get("items") and self.menu_opens < 2:
+                return self._open_models()  # the press didn't open it: try once more
+            self._no_model(f"{self.want} isn't in {self.site['name']}'s model menu")
+
+        self._js(call, chose)
 
     def _enter(self) -> None:
         def press(r: dict) -> None:
@@ -1170,6 +1245,27 @@ def sign_out(ask: bool = True) -> bool:
 
 # ---------------------------------------------------------------- showing it
 
+# AIs whose sidebar opens as soon as the user chooses them, asking them to sign in there and then, so the first
+# Explain doesn't stop at a sign-in page.
+SIGN_IN_RIGHT_AWAY = ("claude",)
+
+
+def sign_in_prompt_text(key: str) -> str:
+    name = sidebar_sites.SITES[key]["name"]
+    return f"Sign in to {name} here now, so Explain can send your cards to it. You only need to do this once."
+
+
+def prompt_sign_in(key: str) -> None:
+    """The user chose this AI: if it's one that asks for sign-in right away, open the sidebar on it now and ask
+    them to sign in (unless they already are)."""
+    if key not in SIGN_IN_RIGHT_AWAY or key != chosen_site():
+        return
+    dock = show(True)
+    dock.open_site(key)
+    dock.sign_in_prompt = True
+    dock._ask_to_sign_in()  # the page may already be loaded (it was open on this AI)
+
+
 def show(visible: bool = True) -> SidebarDock:
     global _dock
     if _dock is None:
@@ -1346,8 +1442,11 @@ def _fit_on_screen(dialog, content, scroll) -> None:
     dialog.resize(min(want_w, screen.width() - 40), max(200, min(want_h, room)))
 
 
+INSTRUCTIONS_FOLD = "Edit the instructions and see what's sent"
+
+
 def show_settings() -> None:
-    from aqt.qt import QFrame, QGroupBox, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QWidget
+    from aqt.qt import QFrame, QGroupBox, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QToolButton, QWidget
 
     dialog = QDialog(mw)
     dialog.setWindowTitle("AI sidebar settings")
@@ -1371,6 +1470,7 @@ def show_settings() -> None:
     for key, site in sidebar_sites.SITES.items():
         choice.addItem(site["name"], key)
     choice.setCurrentIndex(list(sidebar_sites.SITES).index(chosen_site()))
+    chosen_before = chosen_site()
     layout.addWidget(choice)
 
     # The project with the user's lecture PDFs, one per AI.
@@ -1410,7 +1510,7 @@ def show_settings() -> None:
     stay_open.setChecked(keep_open())
     layout.addWidget(stay_open)
     keep = QCheckBox("Stay signed in", dialog)
-    keep.setToolTip("Off: closing Anki signs you out.")
+    keep.setToolTip("Off: saving signs you out now, and closing Anki signs you out each time.")
     keep.setChecked(stay_signed_in())
     layout.addWidget(keep)
 
@@ -1421,6 +1521,20 @@ def show_settings() -> None:
     histology.setToolTip("Also asks what to look for on a histology image or slide.")
     histology.setChecked(histology_mode())
     layout.addWidget(histology)
+    # The instructions and the preview of what's sent are folded away (most people never change them): a heading
+    # shows them; it says "(your own)" when the instructions aren't the built-in ones.
+    edit_fold = QToolButton(dialog)
+    edit_fold.setObjectName("edit_instructions")
+    edit_fold.setCheckable(True)
+    edit_fold.setAutoRaise(True)
+    edit_fold.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    edit_fold.setArrowType(Qt.ArrowType.RightArrow)
+    layout.addWidget(edit_fold)
+    edit_panel = QWidget(dialog)
+    edit_panel.setObjectName("instructions_panel")
+    layout.addWidget(edit_panel)
+    layout = QVBoxLayout(edit_panel)
+    layout.setContentsMargins(0, 0, 0, 0)
     heading = QHBoxLayout()
     heading.addWidget(QLabel("Instructions to the AI:"))
     heading.addStretch()
@@ -1457,6 +1571,18 @@ def show_settings() -> None:
     histology.toggled.connect(mode_switched)
     prompt.textChanged.connect(show_sent)
     show_sent()
+
+    def name_fold() -> None:
+        own = prompt.toPlainText().strip() not in STANDARD_PROMPTS
+        edit_fold.setText(INSTRUCTIONS_FOLD + (" (your own)" if own else ""))
+
+    def fold(on: bool) -> None:
+        edit_fold.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        edit_panel.setVisible(on)
+    prompt.textChanged.connect(name_fold)
+    edit_fold.toggled.connect(fold)
+    name_fold()
+    fold(False)
 
     def got_card(front: tuple[str, list[str]] | None, _why: str) -> None:
         if front is None:
@@ -1542,6 +1668,8 @@ def show_settings() -> None:
                      sidebar_prompt=text if text and text not in STANDARD_PROMPTS else "",
                      sidebar_projects={k: sidebar_sites.project_url(v, k) for k, v in typed.items() if v})
         apply_config()
+        if choice.currentData() != chosen_before:
+            prompt_sign_in(choice.currentData())
 
 
 # ---------------------------------------------------------------- menu and hooks
@@ -1608,6 +1736,7 @@ def choose_ai(key: str) -> None:
     if key != chosen_site():
         _save_config(sidebar_ai=key)
     apply_config()
+    prompt_sign_in(key)
 
 
 def _sync_ai_menu() -> None:

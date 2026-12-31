@@ -359,7 +359,7 @@ The pictures use made-up sample cards. Yours will show your own.
 ![Click the box next to Your deck and choose your deck, then click Find matches](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-2-window.png)
 
 5. The results appear. Each row has one of your cards and, next to it, the AnKing card that tests the same fact.
-   (A card can have more than one match: the extra ones are on the rows below it.) **Score** is the match chance:
+   (A card can have more than one match: the extra ones are on the rows below it.) The **Match chance** column says
    how likely it is that the AnKing card tests the same fact as yours, from 0 to 1. The closer to 1, the surer the
    match. **No close match** means AnKing has nothing for that card.
 
@@ -376,9 +376,9 @@ Nothing has changed yet: finding matches only looks at your cards. If you like t
 
 7. Anki asks what it is about to do, in plain words. It moves the AnKing cards you selected into a **subdeck** (a
    deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards whose AnKing
-   match is now in that subdeck, so they stop coming up when you study. (To keep one of them un-paused anyway, click
-   it in the **Your card** column before you move: it turns green.) All your other cards in the deck are un-paused,
-   so you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
+   match you selected is now in that subdeck, so they stop coming up when you study. (To keep one of them un-paused
+   anyway, click it in the **Your card** column before you move: it turns green.) Your other cards are left exactly
+   as they are, and AnKing cards are never paused. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
    accident.)
 
 ![Anki asks what it will do; click Yes](https://github.com/Tiancheng2009/AnkiConnector/raw/v{version}/docs/install/anking-5-confirm.png)
@@ -397,8 +397,9 @@ Good to know:
 
 - To find matches, the text of the cards in the deck you pick is sent over the internet to a matching service, which
   doesn't keep it.
-- Only the cards in the deck you pick (paused or un-paused) and the AnKing cards you selected (moved) change. If you
-  had paused some of your own cards on purpose and none of their matches ends up in the subdeck, they are un-paused.
+- Only the cards you clicked change: your cards whose AnKing match you selected (paused), your green cards
+  (un-paused) and the AnKing cards you selected (moved). Cards you paused on purpose stay paused, and an AnKing card
+  is never paused, even one you moved into your own deck.
 
 """
 
@@ -542,7 +543,7 @@ After Explain your keyboard stays on the card (Space, 1 to 4 and other keys keep
 
 What Explain asks, and the extras in the settings:
 
-- It asks for an explanation in at most 3 big main points. You can change that wording under **What Explain asks**.
+- It asks for an explanation in at most 3 big main points. You can change that wording under **What Explain asks** (click **Edit the instructions and see what's sent**).
 - **Histology mode** (off): for a histology picture it also asks for the 3 main things to look for.
 - **Your lecture PDFs:** upload them once to a ChatGPT project, Claude project or Gemini Gem, and paste its address into **AI sidebar settings...**. Explain then answers with your lectures at hand.
 - **To Step Deck:** the button just right of Explain (or **Ctrl+Shift+Y**) moves the card you are reviewing into your **AnKing Step Deck**. Only that card moves: if the note has several clozes, the others stay where they are. A card already in it or its subdecks stays put. One **Edit > Undo** puts it back. To send cards to another deck, choose it under **To Step Deck button** in **AI sidebar settings...**; the button then names that deck (for example **To Pharm**).

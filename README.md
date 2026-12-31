@@ -193,7 +193,7 @@ The pictures use made-up sample cards. Yours will show your own.
 ![Click the box next to Your deck and choose your deck, then click Find matches](docs/install/anking-2-window.png)
 
 5. The results appear. Each row has one of your cards and, next to it, the AnKing card that tests the same fact.
-   (A card can have more than one match: the extra ones are on the rows below it.) **Score** is the match chance:
+   (A card can have more than one match: the extra ones are on the rows below it.) The **Match chance** column says
    how likely it is that the AnKing card tests the same fact as yours, from 0 to 1. The closer to 1, the surer the
    match. **No close match** means AnKing has nothing for that card.
 
@@ -210,9 +210,9 @@ Nothing has changed yet: finding matches only looks at your cards. If you like t
 
 7. Anki asks what it is about to do, in plain words. It moves the AnKing cards you selected into a **subdeck** (a
    deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards whose AnKing
-   match is now in that subdeck, so they stop coming up when you study. (To keep one of them un-paused anyway, click
-   it in the **Your card** column before you move: it turns green.) All your other cards in the deck are un-paused,
-   so you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
+   match you selected is now in that subdeck, so they stop coming up when you study. (To keep one of them un-paused
+   anyway, click it in the **Your card** column before you move: it turns green.) Your other cards are left exactly
+   as they are, and AnKing cards are never paused. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
    accident.)
 
 ![Anki asks what it will do; click Yes](docs/install/anking-5-confirm.png)
@@ -231,8 +231,9 @@ Good to know:
 
 - To find matches, the text of the cards in the deck you pick is sent over the internet to a matching service, which
   doesn't keep it.
-- Only the cards in the deck you pick (paused or un-paused) and the AnKing cards you selected (moved) change. If you
-  had paused some of your own cards on purpose and none of their matches ends up in the subdeck, they are un-paused.
+- Only the cards you clicked change: your cards whose AnKing match you selected (paused), your green cards
+  (un-paused) and the AnKing cards you selected (moved). Cards you paused on purpose stay paused, and an AnKing card
+  is never paused, even one you moved into your own deck.
 
 More about it, for the curious: [How AnKing matching works](#how-anking-matching-works) below.
 
@@ -249,7 +250,7 @@ This is the detail behind **AIConnector > Find matching AnKing cards...** (the s
 
 - **Online (green, the normal case):** SapBERT, a biomedical meaning model, compares each of your cards with *all*
   of AnKing on the add-on's own service. MedCPT, a second medical model, then reads each card with its top matches
-  and gives the **Score**, the match chance: how likely (0 to 1) the AnKing card tests the same fact as yours. About a
+  and gives the **Match chance**: how likely (0 to 1) the AnKing card tests the same fact as yours. About a
   minute for a 2,400-card deck. If MedCPT can't run, the score comes from SapBERT alone and the window says so. Your
   deck's card text is sent to the service, which keeps nothing.
 - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so the results come
@@ -269,9 +270,10 @@ several of your notes). Click one of your own cards to keep it unsuspended even 
 remembered for later moves). The text above the table counts what's selected.
 
 **Move to subdeck** moves the selected AnKing cards into a subdeck of the AnKing deck named after your deck (matches
-for `Pharm` go to `AnKing Step Deck::Pharm`). The same click tidies your deck: your cards with a match in that
-subdeck afterwards (moved now, or already there) are **suspended**, and your other cards are **unsuspended**. Only cards in the deck you picked change,
-a buried card stays buried, and cards in a filtered deck are left alone. It asks first (the question defaults to
+for `Pharm` go to `AnKing Step Deck::Pharm`). The same click tidies your deck: your cards whose selected match is in
+that subdeck afterwards (moved by this click) are **suspended**, and your green cards are **unsuspended**.
+Every other card keeps its state (cards you paused on purpose stay paused), an AnKing card is never suspended, a
+buried card stays buried, and cards in a filtered deck are left alone. It asks first (the question defaults to
 **No**) and is one **Edit > Undo** step.
 
 **Revert.** **AIConnector > Revert last AnKing subdeck move...** puts the cards from the most recent move back,
@@ -360,7 +362,7 @@ on the review screen (showing the answer, answering, moving to the next card) cl
 to read or scroll doesn't take the keyboard away from the card; clicking in its chat box does, so you can type a
 follow-up question. To keep the panel open instead, tick **Keep the sidebar open after Explain** in the settings.
 
-**What Explain asks for** (you can change it in the settings):
+**What Explain asks for** (to change it, open the settings and click **Edit the instructions and see what's sent**, under **What Explain asks**):
 
 - An explanation of the card in **at most 3 big main points**.
 - **Histology mode** (off by default; tick it in the settings, under **What Explain asks**): for a histology image or diagram, also the **3 main
@@ -472,12 +474,15 @@ Hover over a deck in Anki's deck list and small buttons appear just to the right
   for the [AI sidebar](#ai-sidebar-explain): ChatGPT or Claude, with [remote access](#how-remote-access-works) on and that AI
   approved. It sends the deck's full name and asks the AI to read the deck through this add-on (only its first 2
   fields: the text and Extra) and organise it into subdecks of about 15-25 cards, ordered so each builds on the last.
+  On Claude it first picks **Sonnet** in the chat's model menu (Sonnet is on Claude's free plan, Opus isn't), and
+  sends nothing if it can't: the note says so instead of letting the request run on another model.
   The sidebar stays closed; open it to read the answer. If it can't be sent (you aren't signed in there, or its
   message box already has text), a note says why.
 - **▶️** unsuspends every suspended card in the deck and its subdecks.
 - **⏸️** suspends every card in the deck and its subdecks.
 - **🆕** suspends every new card in the deck and its subdecks, or, when they're all suspended already,
   unsuspends them. Learning and review cards are never touched.
+- After ▶️, ⏸️ or 🆕 a note says how many cards changed; **Edit > Undo** puts them back.
 
 Buried cards are left alone either way. A small message says how many cards changed, and **Edit > Undo** puts them
 back.

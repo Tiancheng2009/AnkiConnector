@@ -84,6 +84,36 @@ check("finder with Cram picks: test_anking_cram must run",
       "status=1" in out and "test_anking_cram.py did not run" in out)
 out = run([SUSP + "\ndef cram_picks(found, movable): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cram")
 check("... and when it ran: ok", "status=0" in out)
+# Never suspending an AnKing card: demanded only where anking_finder.py has anking_card_ids.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without the AnKing-card guard: test_anking_never_suspend_anking isn't demanded",
+      "status=0" in out and "test_anking_never_suspend_anking" not in out)
+out = run([SUSP + "\ndef anking_card_ids(col, cids, anking=None): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_never_suspend_anking must run",
+      "status=1" in out and "test_anking_never_suspend_anking.py did not run" in out)
+out = run([SUSP + "\ndef anking_card_ids(col, cids, anking=None): pass", "anking_concept.py"],
+          ALL_SUSP + " test_anking_never_suspend_anking")
+check("... and when it ran: ok", "status=0" in out)
+# Suspending only the notes you clicked: demanded only where the move passes selected=state["picked"].
+CLICKED = SUSP + '\nmatched = matched_after_move(col, plan, anking, deck, picks, selected=state["picked"])'
+out = run([SUSP + "\ndef matched_after_move(col, plan, anking, deck, picks): pass", "anking_concept.py"], ALL_SUSP)
+check("finder that still counts every match (main): test_anking_clicked_only isn't demanded",
+      "status=0" in out and "test_anking_clicked_only" not in out)
+out = run([CLICKED, "anking_concept.py"], ALL_SUSP)
+check("finder counting only your clicks: test_anking_clicked_only must run",
+      "status=1" in out and "test_anking_clicked_only.py did not run" in out)
+out = run([CLICKED, "anking_concept.py"], ALL_SUSP + " test_anking_clicked_only")
+check("... and when it ran: ok", "status=0" in out)
+# The Subdeck column (the match's subdeck, last 3 levels): demanded only where anking_finder.py has subdeck_names.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without the Subdeck column: test_anking_subdeck_column isn't demanded",
+      "status=0" in out and "test_anking_subdeck_column" not in out)
+out = run([SUSP + "\ndef subdeck_names(col, anking, note_ids): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with the Subdeck column: test_anking_subdeck_column must run",
+      "status=1" in out and "test_anking_subdeck_column.py did not run" in out)
+out = run([SUSP + "\ndef subdeck_names(col, anking, note_ids): pass", "anking_concept.py"],
+          ALL_SUSP + " test_anking_subdeck_column")
+check("... and when it ran: ok", "status=0" in out)
 # Cancelling changes nothing (a failed move is rolled back): demanded only where anking_finder.py has _roll_back.
 out = run([SUSP, "anking_concept.py"], ALL_SUSP)
 check("finder without the move roll-back: test_anking_cancel isn't demanded", "status=0" in out and "test_anking_cancel" not in out)
@@ -180,6 +210,14 @@ check("sidebar with them: test_sidebar and test_real_anki must run",
       "status=1" in out and "test_real_anki" in out)
 out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
 check("... and when both ran: ok", "status=0" in out)
+# Deck list buttons under a real mouse (they vanished before they could be clicked): demanded only where
+# deck_actions.py has SWITCH_DELAY (the fix), so a branch with the older buttons isn't failed for lacking the suite.
+out = run(["deck_actions.py=HIDE_DELAY = 150"], "")
+check("deck buttons without the reachability fix: test_deck_hover isn't demanded", "status=0" in out)
+out = run(["deck_actions.py=var SWITCH_DELAY = 350;"], "")
+check("deck buttons with it: test_deck_hover must run", "status=1" in out and "test_deck_hover.py did not run" in out)
+out = run(["deck_actions.py=var SWITCH_DELAY = 350;"], "test_deck_hover")
+check("... and when it ran: ok", "status=0" in out)
 # To Step Deck (the card into the AnKing Step Deck): its sidebar suite and the attacks suite (a card's script
 # pressing it) are demanded only where sidebar.py has the feature.
 out = run(["sidebar.py=def send_card(): pass"], "")
@@ -205,6 +243,15 @@ check("with it: test_sidebar and test_deck_actions must run", "status=1" in out
       and "test_sidebar.py did not run" in out and "test_deck_actions.py did not run" in out)
 out = run(SORT, "test_sidebar test_deck_actions")
 check("... and when both ran: ok", "status=0" in out)
+# Choosing Claude asks to sign in right away: test_sidebar is demanded only where sidebar.py has SIGN_IN_RIGHT_AWAY.
+out = run(["sidebar.py=def choose_ai(key): pass"], "")
+check("sidebar without the sign-in-right-away prompt: test_sidebar isn't demanded for it", "status=0" in out)
+out = run(['sidebar.py=SIGN_IN_RIGHT_AWAY = ("claude",)'], "")
+check("sidebar with it: test_sidebar must run", "status=1" in out and "test_sidebar.py did not run" in out)
+out = run(['sidebar.py=SIGN_IN_RIGHT_AWAY = ("claude",)'], "test_sidebar")
+check("... and when it ran: ok", "status=0" in out)
+out = run(['sidebar.py=SIGN_IN_RIGHT_AWAY_OLD = ()'], "")
+check("its symbol is matched as a whole word only", "status=0" in out)
 # Large images in pieces (remote.py <-> relay): test_remote_pieces is demanded only where remote.py has _assemble.
 out = run(["remote.py=def handle_request(state, item): pass"], "")
 check("remote.py without pieces: test_remote_pieces isn't demanded", "status=0" in out and "test_remote_pieces" not in out)
@@ -212,6 +259,17 @@ out = run(["remote.py=def _assemble(assembling, item): pass"], "")
 check("remote.py with _assemble: test_remote_pieces must run",
       "status=1" in out and "test_remote_pieces.py did not run" in out)
 out = run(["remote.py=def _assemble(assembling, item): pass"], "test_remote_pieces")
+check("... and when it ran: ok", "status=0" in out)
+# Claude's pre-push test hook: test_pre_push_hook is demanded only where the hook exists (a branch without it, like main
+# before the hook arrives, isn't failed). Name built in pieces, as above.
+PUSH_HOOK = ".claude/hooks/pre_push_" + "tests.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the pre-push hook: test_pre_push_hook isn't demanded",
+      "status=0" in out and "test_pre_push_hook" not in out)
+out = run([PUSH_HOOK + "=def main(): pass"], "")
+check("branch with the pre-push hook: test_pre_push_hook must run",
+      "status=1" in out and "test_pre_push_hook.py did not run" in out)
+out = run([PUSH_HOOK + "=def main(): pass"], "test_pre_push_hook")
 check("... and when it ran: ok", "status=0" in out)
 # Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
 # uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.

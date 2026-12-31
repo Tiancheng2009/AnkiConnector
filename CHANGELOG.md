@@ -4,6 +4,39 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **Choosing Claude asks you to sign in right away.** Picking Claude (Tools > 🤖 AI sidebar > Use Claude, or in AI
+  sidebar settings) opens the sidebar on Claude at once; if you aren't signed in yet, a note asks you to sign in there
+  and then, so your first Explain doesn't stop at a sign-in page. Already signed in, nothing is said.
+- **🗂️ sorts with Sonnet on Claude.** Before sending the deck, the button picks **Sonnet** in Claude's model menu
+  (free, faster, and lighter on usage than Opus) with the sidebar still closed. If Sonnet can't be picked (the menu
+  isn't there, Sonnet is greyed out, or the chat stays on another model), nothing is sent and the note says why.
+  Picking it changes the model Claude's own menu shows for that chat, as choosing it yourself would.
+- **Find matching AnKing cards never pauses an AnKing card, and changes only what you clicked.** Move to subdeck
+  used to pause every card in the deck you picked that had a match, AnKing cards included: an AnKing card you had
+  moved into your own deck (or that a filtered deck you picked held) could be paused, and so could a card of yours
+  whose only match was hidden because it was already in the subdeck. Now an AnKing card is never paused. Move to
+  subdeck pauses only your cards whose match you selected, un-pauses only your green ones, and leaves every other
+  card as it is (it no longer un-pauses cards you paused on purpose). Answering No still changes nothing.
+- **AI sidebar settings fit on the screen.** The instructions to the AI and the preview of what Explain sends are
+  folded under **Edit the instructions and see what's sent** (it says "(your own)" when you've changed them), so the
+  window no longer needs scrolling. The **Stay signed in** tooltip now says that unticking it signs you out when you
+  save.
+- **Find matching AnKing cards is easier to read.** The steps are one line at the top, with the details (what green
+  and purple mean, what Move to subdeck does) folded under **How it works**. Above the results, the bold lines say
+  only what matched and what's selected; the cutoff and where Move to subdeck goes are in smaller grey text under
+  them. Online, the **Score** column is now called **Match chance**, the same words the headline uses.
+- **Filter AnKing subdeck by lectures is laid out in three numbered steps:** 1. pick the subdeck, 2. add your PDFs,
+  3. check scope and suspend or tag the ticked cards, each in its own box, with a shorter explanation at the top.
+- **Connect to AI is shorter once you're set up.** The steps for adding your address to Claude or ChatGPT are under
+  their own heading: open while no app is connected, folded away once one is (click the heading to see them again).
+  The note on what passes through the relay is folded under **What passes through the relay?**. More help for Claude
+  now names the same menu as the steps (**Customize > Connectors**). The window grows to show what's open instead of
+  cutting text off.
+- **Deck list buttons say what they did.** After ▶️, ⏸️ or 🆕 the note counts the cards ("Suspended 12 cards in
+  Pharm"), says **Edit > Undo** puts them back, and says so when there was nothing to change. Their tooltips say
+  subdecks are included, and what 🆕 will do. If the 🗂️ button can't send, the note points to **AIConnector >
+  Connect to AI...** (it named a menu that no longer exists).
+
 - **To Step Deck button beside Explain.** While reviewing, **To Step Deck** (or **Ctrl+Shift+Y**) moves the card you're on, only that one (a note's other clozes stay), into your **AnKing Step Deck** (made if
   it doesn't exist). A card already in it or its subdecks stays put; one **Edit > Undo** puts it back. Choose another
   deck in **AI sidebar settings...** (`step_deck`) and the button names it (`Med::Pharm` shows **To Pharm**); change the shortcut with `step_deck_shortcut`.

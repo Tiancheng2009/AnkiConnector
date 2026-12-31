@@ -16,7 +16,7 @@ import importlib.util, json, sys, tempfile, time, traceback, types
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
 from aqt.qt import (QApplication, QComboBox, QCheckBox, QCoreApplication, QDialog, QImage, QLineEdit, QMainWindow,
-                    QMimeData, QObject, Qt, QTimer, QUrl, pyqtSignal)
+                    QMimeData, QObject, Qt, QTimer, QToolButton, QUrl, QWidget, pyqtSignal)
 from aqt.qt import QWebEngineView  # noqa: F401 - must load before the QApplication exists
 
 QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
@@ -230,6 +230,31 @@ for desc, mutate in [("missing site", lambda d: d["sites"].pop("gemini")),
         sidebar_sites.validate(d); check(f"rejects {desc}", False)
     except ValueError:
         check(f"rejects {desc}", True)
+
+# The model menu's selectors (Claude's deck sort picks Sonnet): optional, but checked like the others when present.
+check("the shipped Claude entry keeps its model menu selectors through validate",
+      bundled["sites"]["claude"].get("model_button") == raw["sites"]["claude"]["model_button"]
+      and bundled["sites"]["claude"].get("model_option") == raw["sites"]["claude"]["model_option"])
+check("... and only the sites with a deck-sort model have them", all(
+      "model_button" not in bundled["sites"][k] and "model_option" not in bundled["sites"][k]
+      for k in bundled["sites"] if k not in sidebar_sites.DECK_MODEL))
+d = json.loads(json.dumps(raw)); d["sites"]["claude"].pop("model_button"); d["sites"]["claude"].pop("model_option")
+v = sidebar_sites.validate(d)["sites"]["claude"]
+check("a file without them is still accepted (they're optional), and none are made up",
+      "model_button" not in v and "model_option" not in v)
+d = json.loads(json.dumps(raw)); d["sites"]["claude"]["model_button"] = ["  #m  "]
+check("model selectors are trimmed like the others", sidebar_sites.validate(d)["sites"]["claude"]["model_button"] == ["#m"])
+d = json.loads(json.dumps(raw)); d["sites"]["claude"]["model_secret"] = ["#x"]
+check("a part that isn't one of the known ones is dropped", "model_secret" not in sidebar_sites.validate(d)["sites"]["claude"])
+for part in sidebar_sites.MODEL_PARTS:
+    for desc, value in [("empty", []), ("not a list", "#m"), ("not text", [5]), ("blank", ["  "]),
+                        ("multi-line", ["a\nb"]), ("too long", ["x" * (sidebar_sites.MAX_SELECTOR_LEN + 1)]),
+                        ("too many", ["#m"] * (sidebar_sites.MAX_SELECTORS + 1)), ("null", None)]:
+        d = json.loads(json.dumps(raw)); d["sites"]["claude"][part] = value
+        try:
+            sidebar_sites.validate(d); check(f"rejects {part} {desc}", False)
+        except ValueError as e:
+            check(f"rejects {part} {desc}", f"claude.{part}" in str(e), str(e))
 
 
 # ---------------------------------------------------------------- menu
@@ -546,8 +571,49 @@ document.getElementById('send').addEventListener('click', send);
 </script></body></html>"""
 
 
-def chat_page(enter="true", boxid="prompt-textarea", handle_paste="true"):
-    return CHAT % {"enter": enter, "boxid": boxid, "handle_paste": handle_paste}
+# A model menu like claude.ai's (a Radix dropdown): the button opens it on pointerdown only, the options pop up in a
+# role=menu at the end of the page, a "More models" entry opens a second menu, Escape closes it. A pick changes the
+# button's text unless stuck. window.picked lists what was chosen, window.menuOpens how often it opened.
+MODEL_MENU = """<button type=button data-testid="model-selector-dropdown" aria-haspopup="menu" id=model
+ style="position:absolute;top:10px;left:10px;width:160px;height:30px">%(model)s</button>
+<script>
+(() => {
+  const cfg = %(cfg)s, btn = document.getElementById('model');
+  window.picked = []; window.menuOpens = 0;
+  const close = () => document.querySelectorAll('[data-menu]').forEach((m) => m.remove());
+  function menu(names, top) {
+    const m = document.createElement('div'); m.setAttribute('role', 'menu'); m.setAttribute('data-menu', '');
+    m.style.cssText = 'position:absolute;left:' + (top ? 10 : 200) + 'px;top:50px;width:180px';
+    for (const n of names) {
+      const it = document.createElement('div'); it.setAttribute('role', 'menuitem');
+      it.style.cssText = 'height:24px'; it.innerHTML = '<span>' + n + '</span><small> a model</small>';
+      if ((cfg.disabled || []).includes(n)) { it.setAttribute('aria-disabled', 'true'); it.setAttribute('data-disabled', ''); }
+      it.addEventListener('click', () => {
+        if (it.hasAttribute('data-disabled')) return;
+        if (n === 'More models') { if (!document.querySelector('[data-sub]')) { const s = menu(cfg.more || [], false); s.setAttribute('data-sub', ''); } return; }
+        window.picked.push(n); if (!cfg.stuck) btn.textContent = n; close();
+      });
+      m.appendChild(it);
+    }
+    setTimeout(() => document.body.appendChild(m), 150);  // React draws it a moment later
+    return m;
+  }
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (document.querySelector('[data-menu]')) return close();
+    window.menuOpens++; menu(cfg.items, true);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); }, true);
+})();
+</script>"""
+
+
+def chat_page(enter="true", boxid="prompt-textarea", handle_paste="true", model=None, **menu):
+    page = CHAT % {"enter": enter, "boxid": boxid, "handle_paste": handle_paste}
+    if model is None:
+        return page
+    cfg = {"items": ["Opus 4.5", "Sonnet 4.5", "Haiku 4.5", "More models"], "more": ["Opus 4.1", "Sonnet 4"], **menu}
+    return page.replace("</body>", MODEL_MENU % {"model": model, "cfg": json.dumps(cfg)} + "</body>")
 
 
 dock = sidebar.show(True)
@@ -918,7 +984,7 @@ check("the message is the deck's full name, then the request, word for word",
 # The panel is closed, Anki has the keyboard on the deck list.
 mw.state = "deckBrowser"
 dock.hide(); pump(0.2)
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 mw.activateWindow(); reviewer_web.setFocus(); pump(0.2)
 _shown = []
 dock.visibilityChanged.connect(lambda v: v and _shown.append(1))
@@ -952,7 +1018,7 @@ dock.hide(); pump(0.2)
 _shown.clear()
 
 print("deck list: a draft in the box is never sent along")
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 js("(document.getElementById('prompt-textarea').innerText = 'my own draft', 1)")
 res = quiet(sidebar.deck_message("Med::Pharm"))
 check("not sent, and says why", res.get("sent") is False and "already has text" in res.get("why", "")
@@ -962,7 +1028,7 @@ check("the page went back into the panel after a failure too", dock.holder is No
 
 print("deck list: a site where Enter doesn't send uses the send button")
 set_site("claude", submit=["#send"])
-open_page(chat_page(enter="false"))
+open_page(chat_page(enter="false", model="Opus 4.5"))
 res = quiet(sidebar.deck_message("Med::Pharm"), 60)
 sent = js("window.sent")
 check("sent with the send button", res.get("sent") is True and len(sent) == 1 and "Deck name: Med::Pharm" in sent[0]["text"],
@@ -983,7 +1049,7 @@ check("waits its turn: not sent, says the sidebar is busy", res == {"sent": Fals
 dock.sender = None
 
 print("deck list: opening the panel while it's sending")
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 res = {}
 sidebar.send_quietly(sidebar.deck_message("Med::Pharm"), lambda sent, why: res.update(sent=sent, why=why))
 pump(0.05)
@@ -993,6 +1059,55 @@ check("still sent once", res.get("sent") is True and len(js("window.sent")) == 1
 check("and the page is in the open panel", dock.isVisible() and dock.holder is None and dock.view.parent() is dock.widget()
       and dock.view.isVisible())
 dock.hide(); pump(0.2)
+
+print("deck list: on Claude it picks Sonnet first (free, where Opus isn't), and sends nothing on any other model")
+dock.hide(); pump(0.2)
+def model_run(**page):
+    open_page(chat_page(**page))
+    res = quiet(sidebar.deck_message("Med::Pharm"))
+    return res, js("window.sent"), js("document.getElementById('model').textContent"), js("window.picked")
+res, sent, label, picked = model_run(model="Opus 4.5")
+check("an Opus chat: Sonnet is picked in the model menu (opened on pointerdown, like claude.ai), then it's sent",
+      res.get("sent") is True and len(sent) == 1 and label == "Sonnet 4.5" and picked == ["Sonnet 4.5"], (res, label, picked))
+check("... the menu is closed again and the panel stayed closed", js("document.querySelectorAll('[data-menu]').length") == 0
+      and not dock.isVisible())
+res, sent, label, picked = model_run(model="Sonnet 4.5")
+check("already on Sonnet: sent without touching the menu", res.get("sent") is True and len(sent) == 1
+      and js("window.menuOpens") == 0 and picked == [], (res, picked))
+res, sent, label, picked = model_run(model="Opus 4.5", items=["Opus 4.5", "Haiku 4.5", "More models"],
+                                     more=["Opus 4.1", "Sonnet 4"])
+check("Sonnet only under More models: found there, then sent", res.get("sent") is True and len(sent) == 1
+      and label == "Sonnet 4" and picked == ["Sonnet 4"], (res, label, picked))
+res, sent, label, picked = model_run(model="Opus 4.5", disabled=["Sonnet 4.5"], more=["Opus 4.1"])
+check("Sonnet greyed out in the menu: nothing sent, says why, no other model picked, menu closed",
+      res.get("sent") is False and sent == [] and picked == [] and "Sonnet isn't in Claude's model menu" in res.get("why", "")
+      and js("document.querySelectorAll('[data-menu]').length") == 0, (res, picked))
+res, sent, label, picked = model_run(model="Opus 4.5", stuck=True)
+check("the page doesn't switch to Sonnet after the pick: nothing sent, says it stayed on Opus",
+      res.get("sent") is False and sent == [] and "stayed on Opus 4.5" in res.get("why", ""), res)
+check("... and the text never went into the box", js("document.getElementById('prompt-textarea').innerText.trim()") == "")
+res, sent, label, picked = model_run()
+check("no model menu on the page (Claude changed it): nothing sent, says so, rather than going on an unknown model",
+      res.get("sent") is False and sent == [] and "model menu" in res.get("why", "") and "Sonnet" in res.get("why", ""), res)
+check("the page went back into the closed panel after that too", dock.holder is None and not dock.isVisible())
+open_page(chat_page(model="Opus 4.5").replace('data-testid="model-selector-dropdown" aria-haspopup="menu"', 'data-x=1'))
+res = quiet(sidebar.deck_message("Med::Pharm"))
+check("a button that isn't a menu, even one reading Opus, is never pressed", res.get("sent") is False
+      and js("window.menuOpens") == 0, res)
+open_page(chat_page(model="Opus 4.5") + '<button aria-haspopup=menu style="position:absolute;top:60px;width:90px;height:20px" '
+          'onpointerdown="window.wrong=1">Share chat</button>')
+res = quiet(sidebar.deck_message("Med::Pharm"))
+check("only the button naming a model is pressed, never another menu button", res.get("sent") is True
+      and not js("window.wrong"), res)
+set_site("chatgpt"); _approved.append({"client_id": "c2", "name": "ChatGPT", "since": 0})
+open_page(chat_page(model="GPT-5"))
+res = quiet(sidebar.deck_message("Med::Pharm"))
+check("ChatGPT: no model step (the setting is Claude's only), sent as before", res.get("sent") is True
+      and js("window.menuOpens") == 0, res)
+_approved.pop(); set_site("claude")
+check("Claude is the only site with a deck-sort model, and it's Sonnet", sidebar_sites.DECK_MODEL == {"claude": "Sonnet"})
+check("the shipped Claude selectors include the model menu", sidebar.sites()["sites"]["claude"].get("model_button")
+      and sidebar.sites()["sites"]["claude"].get("model_option"))
 
 print("deck list: the 🗂️ button")
 deck_actions = load("deck_actions")
@@ -1008,7 +1123,7 @@ ask = lambda: deck_actions._on_js_message((False, None), deck_actions.AI_QUERY, 
 check("connected: the deck list's bar is told to show the 🗂️ button for Claude", ask() == (True, "Claude"), ask())
 check("there's no copy-the-deck-name button any more", "Copy the full deck name" not in deck_actions.deck_js()
       and "copy" not in [b[0] for b in deck_actions.buttons()] and deck_actions.parse("aiconnector:deck:copy:7") is None)
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 own_clipboard()
 handled = deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
 wait_until(lambda: any("Sent" in t for t in _tips), 40); pump(0.2)
@@ -1016,7 +1131,7 @@ sent = js("window.sent")
 check("clicking it sends the deck's full name to Claude", handled == (True, None) and len(sent) == 1
       and sent[0]["text"].startswith("Deck name: Med::<Pharm>"), (handled, sent))
 check("... says so (deck name escaped in the note), and leaves the clipboard alone",
-      any("Sent Med::&lt;Pharm&gt; to Claude" in t for t in _tips)
+      any("Sent Med::&lt;Pharm&gt; to Claude (Sonnet)" in t for t in _tips)
       and QApplication.clipboard().text() == "the user's own clipboard", (_tips, QApplication.clipboard().text()))
 check("... without opening the panel", not dock.isVisible())
 _tips.clear()
@@ -1032,14 +1147,14 @@ check("not connected: the bar is told there's no AI, so no 🗂️ button", ask(
 set_site("chatgpt"); _approved[:] = [{"client_id": "c1", "name": "Claude", "since": 0}]; _setup_mod._client.status = "online"
 check("connected, but to an AI other than the sidebar's: no 🗂️ button either", ask() == (True, ""), ask())
 set_site("claude")
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 _setup_mod._client.status = "error"
 deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
 pump(0.5)
 check("a click after the connection dropped (bar still showing) sends nothing and says so",
       js("window.sent") == [] and len(_tips) == 1 and "isn't connected" in _tips[0], (_tips, js("window.sent")))
 set_site("claude"); _setup_mod._client.status = "online"; _tips.clear()
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 _names = {7: "Med::Pharm (renamed)"}
 mw.col.decks = types.SimpleNamespace(name_if_exists=lambda did: _names.get(did))
 deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
@@ -1605,6 +1720,13 @@ def check_settings_layout(d):
     reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
     seen["reset_default"] = (reset.autoDefault(), reset.isDefault())
     seen["save_default"] = save_button(d).isDefault() or save_button(d).autoDefault()
+    # The instructions and the preview are folded away under their heading until it is clicked.
+    fold = d.findChild(QToolButton, "edit_instructions")
+    panel = d.findChild(QWidget, "instructions_panel")
+    seen["fold"] = (fold is not None and fold.text() == sidebar.INSTRUCTIONS_FOLD and panel.isHidden()
+                    and panel.isAncestorOf(reset))
+    fold.click(); app.processEvents()
+    seen["fold_open"] = not panel.isHidden()
     # Reset sits on the same row as its label: both in one horizontal layout.
     lab = labels.get("Instructions to the AI:")
     seen["reset_row"] = lab is not None and abs(lab.geometry().center().y() - reset.geometry().center().y()) < 12 \
@@ -1651,6 +1773,7 @@ def fill_settings():
         b.setChecked(False)
     seen["prompt_general"] = box.toPlainText()
     box.setPlainText("My own words")
+    seen["fold_own"] = d.findChild(QToolButton, "edit_instructions").text()
     for b in histo_box:
         b.setChecked(True)
     seen["prompt_own"] = box.toPlainText()
@@ -1684,6 +1807,11 @@ check("the settings window is no taller than the screen", seen.get("fits", (Fals
 check("Save is inside the window, pinned below the groups (not scrolled off the bottom)",
       seen.get("save_visible", (False,))[0] is True, seen.get("save_visible"))
 check("the groups scroll when the window is shorter than the settings", seen.get("scrolls") is True)
+check("the instructions and what's sent are folded under 'Edit the instructions and see what's sent', closed at first",
+      seen.get("fold") is True)
+check("clicking that heading shows them", seen.get("fold_open") is True)
+check("the heading says '(your own)' once the instructions aren't the built-in ones",
+      seen.get("fold_own") == sidebar.INSTRUCTIONS_FOLD + " (your own)")
 check("Reset to default is on the same row as the Instructions label", seen.get("reset_row") is True)
 check("Reset to default is not an auto-default button, so Enter doesn't reset the instructions",
       seen.get("reset_default") == (False, False) and seen.get("save_default") is True,
@@ -1745,6 +1873,102 @@ check("the add-on never downloads its site list (fixes ship in releases)",
       and "urlopen" not in open(sidebar.__file__).read())
 
 # ---------------------------------------------------------------- settings: what Explain sends
+
+# ---------------------------------------------------------------- settings: the folded instructions
+print("settings: the instructions fold away")
+from aqt.qt import QRect, QScrollArea as _QSA
+_fold_saved = {k: config.get(k) for k in ("sidebar_prompt", "sidebar_histology_mode")}
+_fit = sidebar._fit_on_screen
+class _Screen900:
+    """A 1440x900 laptop screen (the test platform's own screen is smaller)."""
+    def availableGeometry(self):
+        return QRect(0, 0, 1440, 900)
+def _fit_900(d, content, scroll):
+    d.screen = lambda: _Screen900()
+    return _fit(d, content, scroll)
+def _own_box(d):
+    return next(b for b in d.findChildren(QPlainTextEdit) if not b.isReadOnly())
+def _fold_parts(d):
+    return d.findChild(QToolButton, "edit_instructions"), d.findChild(QWidget, "instructions_panel")
+def _fold_run(act):
+    out = {}
+    def run():
+        d = settings_dialog()
+        try:
+            act(d, out)
+        except Exception as e:  # noqa: BLE001 - reported by the checks, and the window still closes
+            out["error"] = repr(e)
+        if d.isVisible():
+            d.reject()
+    QTimer.singleShot(300, run)
+    sidebar.show_settings()
+    return out
+config["sidebar_prompt"] = "Quiz me on this:"; config["sidebar_histology_mode"] = False
+sidebar._fit_on_screen = _fit_900
+def look_fold(d, out):
+    fold, panel = _fold_parts(d)
+    app.processEvents()
+    sa = d.findChild(_QSA)
+    out["size"] = (d.height(), sa.verticalScrollBar().maximum())
+    out["own_at_open"] = (fold.text(), panel.isHidden(), fold.arrowType())
+    fold.click(); app.processEvents()
+    out["opened"] = (panel.isHidden(), fold.arrowType())
+    reset = next(b for b in d.findChildren(QPushButton) if b.text() == "Reset to default")
+    reset.click()
+    out["after_reset"] = fold.text()
+    _own_box(d).setPlainText("Mine again")
+    out["typed_again"] = fold.text()
+    fold.click(); app.processEvents()
+    out["closed"] = (panel.isHidden(), fold.arrowType())
+try:
+    seen3 = _fold_run(look_fold)
+finally:
+    sidebar._fit_on_screen = _fit
+check("(fold) no error in the settings window", "error" not in seen3, seen3.get("error"))
+check("(fold) with the instructions folded, the settings fit a 900px-high screen without a scroll bar",
+      seen3.get("size", (9999, 1))[0] <= 900 - 60 and seen3.get("size", (0, 1))[1] == 0, seen3.get("size"))
+check("(fold) saved instructions of your own: the heading says '(your own)' when the window opens, still folded",
+      seen3.get("own_at_open") == (sidebar.INSTRUCTIONS_FOLD + " (your own)", True, Qt.ArrowType.RightArrow),
+      seen3.get("own_at_open"))
+check("(fold) opening it shows the panel and turns the arrow down",
+      seen3.get("opened") == (False, Qt.ArrowType.DownArrow), seen3.get("opened"))
+check("(fold) Reset to default drops '(your own)' from the heading", seen3.get("after_reset") == sidebar.INSTRUCTIONS_FOLD,
+      seen3.get("after_reset"))
+check("(fold) typing your own words again brings it back",
+      seen3.get("typed_again") == sidebar.INSTRUCTIONS_FOLD + " (your own)", seen3.get("typed_again"))
+check("(fold) clicking the heading again folds it away, arrow right",
+      seen3.get("closed") == (True, Qt.ArrowType.RightArrow), seen3.get("closed"))
+
+# Saving with the fold closed still saves the instructions and Histology mode.
+def save_folded(d, out):
+    fold, panel = _fold_parts(d)
+    out["folded"] = panel.isHidden() and not fold.isChecked()
+    next(b for b in d.findChildren(QCheckBox) if b.text().startswith("Histology mode")).setChecked(True)
+    _own_box(d).setPlainText("Folded words")
+    out["still_folded"] = panel.isHidden()
+    save_button(d).click(); app.processEvents()
+    out["closed"] = not d.isVisible()
+seen4 = _fold_run(save_folded)
+check("(fold) saving with the instructions folded closes the window", seen4.get("closed") is True
+      and seen4.get("folded") is True and seen4.get("still_folded") is True, seen4)
+check("(fold) and saves the instructions and Histology mode",
+      config.get("sidebar_prompt") == "Folded words" and config.get("sidebar_histology_mode") is True,
+      {k: config.get(k) for k in ("sidebar_prompt", "sidebar_histology_mode")})
+def save_folded_untouched(d, out):
+    next(b for b in d.findChildren(QCheckBox) if b.text().startswith("Histology mode")).setChecked(False)
+    out["folded"] = _fold_parts(d)[1].isHidden()
+    save_button(d).click(); app.processEvents()
+seen5 = _fold_run(save_folded_untouched)
+check("(fold) unticking Histology mode with it folded saves that and keeps your own words",
+      seen5.get("folded") is True and config.get("sidebar_histology_mode") is False
+      and config.get("sidebar_prompt") == "Folded words",
+      (seen5, {k: config.get(k) for k in ("sidebar_prompt", "sidebar_histology_mode")}))
+def look_tooltip(d, out):
+    out["tip"] = next(b for b in d.findChildren(QCheckBox) if b.text() == "Stay signed in").toolTip()
+seen6 = _fold_run(look_tooltip)
+check("(fold) Stay signed in's tooltip says unticking it signs you out on save",
+      "saving signs you out now" in seen6.get("tip", ""), seen6.get("tip"))
+config.update(_fold_saved)
 
 print("settings: what Explain sends to the AI")
 from PyQt6.QtTest import QTest as _QTest
@@ -1895,6 +2119,129 @@ if _col_decks is None:
     del mw.col.decks
 else:
     mw.col.decks = _col_decks
+
+# ---------------------------------------------------------------- choosing Claude asks to sign in right away
+print("choosing Claude: the sidebar opens and asks to sign in right away")
+_si_saved = {k: config.get(k) for k in ("sidebar_ai", "sidebar_projects")}
+config["sidebar_projects"] = {}  # Claude's own new chat, not a project
+LOGIN_PAGE = "<html><body><form><input type=email><button>Continue with email</button></form></body></html>"
+_si_target = {"url": "https://claude.ai/login"}  # where a stand-in site sends the sidebar when it opens Claude
+_si_opened = []
+_si_set_url = dock.view.setUrl
+def _stand_in_set_url(qurl):
+    """The sidebar opening a site: show the stand-in page for where the site would send it, offline."""
+    _si_opened.append(qurl.toString())
+    url = _si_target["url"]
+    dock.view.setHtml(LOGIN_PAGE if "/login" in url else chat_page(), QUrl(url))
+dock.view.setUrl = _stand_in_set_url
+def _away_from(key):
+    """Start on another AI's chat page, with no note showing and the sidebar closed."""
+    config["sidebar_ai"] = key; sidebar.apply_config()
+    dock.open_site(key); open_page(chat_page())
+    dock.say(""); dock.sign_in_note = dock.sign_in_prompt = False
+    dock.hide(); pump(0.1)
+def _choose(key, url):
+    _si_target["url"] = url
+    _si_opened.clear()
+    dock.loaded = False
+    sidebar.choose_ai(key)
+    wait_until(lambda: dock.loaded and not dock.sign_in_prompt, 10)
+    pump(0.3)
+prompt_text = sidebar.sign_in_prompt_text("claude")
+check("the sign-in prompt names Claude and why", "Sign in to Claude" in prompt_text and "Explain" in prompt_text,
+      prompt_text)
+check("only Claude asks to sign in right away", tuple(sidebar.SIGN_IN_RIGHT_AWAY) == ("claude",),
+      sidebar.SIGN_IN_RIGHT_AWAY)
+
+_away_from("gemini")
+_choose("claude", "https://claude.ai/login")
+check("Use Claude in the menu saves it and opens the sidebar on Claude",
+      config["sidebar_ai"] == "claude" and dock.isVisible() and dock.site_key == "claude"
+      and _si_opened == [sidebar_sites.SITES["claude"]["url"]] and ai_actions["claude"].isChecked(),
+      (config["sidebar_ai"], dock.isVisible(), dock.site_key, _si_opened))
+check("on Claude's sign-in page it asks, in red, to sign in now",
+      dock.status.isVisible() and dock.status.text() == prompt_text and "#c0392b" in dock.status.styleSheet(),
+      (dock.status.isVisible(), dock.status.text(), dock.status.styleSheet()))
+check("the request is only made once", dock.sign_in_prompt is False and dock.sign_in_note is True)
+open_page(LOGIN_PAGE, "https://claude.ai/login?step=code")
+check("the note stays while still signing in", dock.status.isVisible() and dock.status.text() == prompt_text,
+      dock.status.text())
+open_page(chat_page(), "https://claude.ai/new")
+wait_until(lambda: not dock.status.isVisible(), 5)
+check("the note clears once Claude's chat page is reached", not dock.status.isVisible() and not dock.sign_in_note,
+      (dock.status.isVisible(), dock.status.text()))
+
+_away_from("chatgpt")
+_choose("claude", "https://claude.ai/new")
+check("already signed in (the chat page opens): the sidebar opens on Claude and says nothing",
+      dock.isVisible() and dock.site_key == "claude" and not dock.status.isVisible() and not dock.sign_in_note
+      and not dock.sign_in_prompt, (dock.isVisible(), dock.site_key, dock.status.text()))
+
+# Already on Claude's sign-in page, with the sidebar closed: choosing Claude again opens it and asks straight away
+# (the page is loaded already, so no new load comes to trigger the request).
+_si_target["url"] = "https://claude.ai/login"
+open_page(LOGIN_PAGE, "https://claude.ai/login")
+dock.say(""); dock.sign_in_note = False; dock.hide(); pump(0.1)
+_si_opened.clear()
+sidebar.choose_ai("claude"); pump(0.3)
+check("choosing Claude again while on its sign-in page opens the sidebar and asks at once",
+      dock.isVisible() and not _si_opened and dock.status.isVisible() and dock.status.text() == prompt_text,
+      (dock.isVisible(), _si_opened, dock.status.text()))
+open_page(chat_page(), "https://claude.ai/new")
+wait_until(lambda: not dock.status.isVisible(), 5)
+
+for _other in ("gemini", "chatgpt"):
+    _away_from("claude" if _other == "gemini" else "gemini")
+    _si_target["url"] = "https://claude.ai/login"
+    sidebar.choose_ai(_other); pump(0.5)
+    check(f"choosing {sidebar_sites.SITES[_other]['name']} doesn't open the sidebar or ask to sign in",
+          config["sidebar_ai"] == _other and not dock.isVisible() and not dock.status.isVisible()
+          and not dock.sign_in_prompt and not dock.sign_in_note,
+          (config["sidebar_ai"], dock.isVisible(), dock.status.text(), dock.sign_in_prompt))
+
+print("choosing Claude in settings: asks to sign in only when the choice changed")
+_si_prompted = []
+_si_prompt = sidebar.prompt_sign_in
+def _counting_prompt(key):
+    _si_prompted.append(key)
+    return _si_prompt(key)
+sidebar.prompt_sign_in = _counting_prompt
+def _save_choosing(key):
+    def run():
+        d = settings_dialog()
+        try:
+            d.findChild(QComboBox).setCurrentIndex(list(sidebar_sites.SITES).index(key))
+        finally:
+            save_button(d).click()
+    QTimer.singleShot(300, run)
+    sidebar.show_settings()
+try:
+    _away_from("gemini")
+    _si_target["url"] = "https://claude.ai/login"
+    dock.loaded = False
+    _save_choosing("claude")
+    wait_until(lambda: dock.loaded and not dock.sign_in_prompt, 10); pump(0.3)
+    check("changing the AI to Claude in settings opens the sidebar and asks to sign in",
+          _si_prompted == ["claude"] and config["sidebar_ai"] == "claude" and dock.isVisible()
+          and dock.status.isVisible() and dock.status.text() == prompt_text,
+          (_si_prompted, config["sidebar_ai"], dock.isVisible(), dock.status.text()))
+    # Saving settings again with Claude left as it was: no new request, even on the sign-in page.
+    dock.say(""); dock.sign_in_note = False; dock.hide(); pump(0.1)
+    _si_prompted.clear()
+    _save_choosing("claude"); pump(0.3)
+    check("saving settings without changing the AI doesn't ask again",
+          _si_prompted == [] and not dock.status.isVisible() and not dock.sign_in_prompt,
+          (_si_prompted, dock.status.text()))
+    _si_prompted.clear()
+    _save_choosing("gemini"); pump(0.5)
+    check("changing the AI to Gemini in settings doesn't ask to sign in",
+          config["sidebar_ai"] == "gemini" and not dock.status.isVisible() and not dock.sign_in_prompt
+          and not dock.sign_in_note, (config["sidebar_ai"], dock.status.text()))
+finally:
+    sidebar.prompt_sign_in = _si_prompt
+    dock.view.setUrl = _si_set_url
+    config.update(_si_saved); sidebar.apply_config()
+    dock.say(""); dock.sign_in_note = dock.sign_in_prompt = False
 
 
 # The README names the settings window's boxes exactly as the window labels them, and never says the add-on downloads
