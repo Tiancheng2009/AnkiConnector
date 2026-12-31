@@ -211,6 +211,8 @@ jobs:
           # The macOS judge (no Mac runner = warning, a failed suite = failure): test_mac_desktop, wherever it exists.
           # The deck list buttons under a real mouse: test_deck_hover, wherever deck_actions.py has SWITCH_DELAY.
           # Large images through the relay in pieces: test_remote_pieces, wherever remote.py has _assemble.
+          # Move to subdeck never suspends an AnKing card (anking_card_ids) and changes only the notes you clicked (the
+          # move passes selected=state["picked"]): test_anking_never_suspend_anking and test_anking_clicked_only.
           # Claude's pre-push test hook: test_pre_push_hook, wherever .claude/hooks/pre_push_tests.py exists.
           for pair in test_anking:anking_finder test_anking_isolation:anking_finder test_anking_concept:anking_concept \
                       test_anking_revert:anking_finder:revert_move test_anking_defaults:anking_finder:NEW_CUTOFF \
@@ -220,6 +222,8 @@ jobs:
                       test_anking_subdeck_column:anking_finder:subdeck_names \
                       test_anking_keep:anking_finder:KEEP_NOTE \
                       test_anking_cram:anking_finder:cram_picks \
+                      test_anking_never_suspend_anking:anking_finder:anking_card_ids \
+                      test_anking_clicked_only:anking_finder:selected=state \
                       test_anking_feedback:anking_finder:anking_feedback \
                       test_anking_scope:anking_scope \
                       test_deck_hover:deck_actions:SWITCH_DELAY \

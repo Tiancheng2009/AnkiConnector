@@ -4,12 +4,21 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **Choosing Claude asks you to sign in right away.** Picking Claude (Tools > 🤖 AI sidebar > Use Claude, or in AI
+  sidebar settings) opens the sidebar on Claude at once; if you aren't signed in yet, a note asks you to sign in there
+  and then, so your first Explain doesn't stop at a sign-in page. Already signed in, nothing is said.
 - **🗂️ sorts with Haiku on Claude.** Before sending the deck, the button picks **Haiku** in Claude's model menu
   (the fewest tokens; **Sonnet** if your menu has no Haiku; both free, where Opus isn't) with the sidebar still
   closed. If neither can be picked (the menu isn't found, they're greyed out or ask to upgrade, or the chat stays on
   another model), nothing is sent, the note says why, and what the page showed is saved in the add-on's
   `user_files/model_menu_report.txt`. Picking it changes the model Claude's own menu shows for that chat, as choosing
   it yourself would.
+- **Find matching AnKing cards never pauses an AnKing card, and changes only what you clicked.** Move to subdeck
+  used to pause every card in the deck you picked that had a match, AnKing cards included: an AnKing card you had
+  moved into your own deck (or that a filtered deck you picked held) could be paused, and so could a card of yours
+  whose only match was hidden because it was already in the subdeck. Now an AnKing card is never paused. Move to
+  subdeck pauses only your cards whose match you selected, un-pauses only your green ones, and leaves every other
+  card as it is (it no longer un-pauses cards you paused on purpose). Answering No still changes nothing.
 - **AI sidebar settings fit on the screen.** The instructions to the AI and the preview of what Explain sends are
   folded under **Edit the instructions and see what's sent** (it says "(your own)" when you've changed them), so the
   window no longer needs scrolling. The **Stay signed in** tooltip now says that unticking it signs you out when you
