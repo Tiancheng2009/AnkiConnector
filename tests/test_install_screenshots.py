@@ -86,6 +86,12 @@ how = readme.split("## How AnKing matching works", 1)[-1].split("\n## ", 1)[0] i
 check("the README's \"How AnKing matching works\" section exists, is linked, and mentions no tick boxes",
       bool(how) and "(#how-anking-matching-works)" in readme and "tick" not in how.lower()
       and "## Find matching AnKing cards" not in readme)
+# It must describe the same Move as the steps (anking_finder.plan_suspend): only clicked cards change.
+flat_how = " ".join(how.split())
+check("the README's \"How AnKing matching works\" says Move changes only the cards you clicked",
+      "whose selected match is in that subdeck afterwards" in flat_how
+      and "Every other card keeps its state" in flat_how and "never suspended" in flat_how
+      and "your other cards are **unsuspended**" not in flat_how)
 marks = {m[0]: m for m in shots.MARKS["anking-4-move"]}
 check("the anking-4-move picture marks the picked matches first, then Move to subdeck",
       [m[0] for m in shots.MARKS["anking-4-move"]] == ["pick", "move"]

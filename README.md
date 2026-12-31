@@ -270,9 +270,10 @@ several of your notes). Click one of your own cards to keep it unsuspended even 
 remembered for later moves). The text above the table counts what's selected.
 
 **Move to subdeck** moves the selected AnKing cards into a subdeck of the AnKing deck named after your deck (matches
-for `Pharm` go to `AnKing Step Deck::Pharm`). The same click tidies your deck: your cards with a match in that
-subdeck afterwards (moved now, or already there) are **suspended**, and your other cards are **unsuspended**. Only cards in the deck you picked change,
-a buried card stays buried, and cards in a filtered deck are left alone. It asks first (the question defaults to
+for `Pharm` go to `AnKing Step Deck::Pharm`). The same click tidies your deck: your cards whose selected match is in
+that subdeck afterwards (moved now, or already there) are **suspended**, and your green cards are **unsuspended**.
+Every other card keeps its state (cards you paused on purpose stay paused), an AnKing card is never suspended, a
+buried card stays buried, and cards in a filtered deck are left alone. It asks first (the question defaults to
 **No**) and is one **Edit > Undo** step.
 
 **Revert.** **AIConnector > Revert last AnKing subdeck move...** puts the cards from the most recent move back,
