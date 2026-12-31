@@ -210,9 +210,9 @@ Nothing has changed yet: finding matches only looks at your cards. If you like t
 
 7. Anki asks what it is about to do, in plain words. It moves the AnKing cards you selected into a **subdeck** (a
    deck inside a deck) of the AnKing deck, named after your deck. It **suspends** (pauses) your own cards whose AnKing
-   match is now in that subdeck, so they stop coming up when you study. (To keep one of them un-paused anyway, click
-   it in the **Your card** column before you move: it turns green.) All your other cards in the deck are un-paused,
-   so you still study those. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
+   match you selected is now in that subdeck, so they stop coming up when you study. (To keep one of them un-paused
+   anyway, click it in the **Your card** column before you move: it turns green.) Your other cards are left exactly
+   as they are, and AnKing cards are never paused. Read it, then click **Yes**. (Pressing Enter means **No**, so you can't do this by
    accident.)
 
 ![Anki asks what it will do; click Yes](docs/install/anking-5-confirm.png)
@@ -231,8 +231,9 @@ Good to know:
 
 - To find matches, the text of the cards in the deck you pick is sent over the internet to a matching service, which
   doesn't keep it.
-- Only the cards in the deck you pick (paused or un-paused) and the AnKing cards you selected (moved) change. If you
-  had paused some of your own cards on purpose and none of their matches ends up in the subdeck, they are un-paused.
+- Only the cards you clicked change: your cards whose AnKing match you selected (paused), your green cards
+  (un-paused) and the AnKing cards you selected (moved). Cards you paused on purpose stay paused, and an AnKing card
+  is never paused, even one you moved into your own deck.
 
 More about it, for the curious: [How AnKing matching works](#how-anking-matching-works) below.
 
