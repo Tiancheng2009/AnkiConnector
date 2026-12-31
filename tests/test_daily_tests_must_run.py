@@ -210,6 +210,14 @@ check("sidebar with them: test_sidebar and test_real_anki must run",
       "status=1" in out and "test_real_anki" in out)
 out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
 check("... and when both ran: ok", "status=0" in out)
+# Deck list buttons under a real mouse (they vanished before they could be clicked): demanded only where
+# deck_actions.py has SWITCH_DELAY (the fix), so a branch with the older buttons isn't failed for lacking the suite.
+out = run(["deck_actions.py=HIDE_DELAY = 150"], "")
+check("deck buttons without the reachability fix: test_deck_hover isn't demanded", "status=0" in out)
+out = run(["deck_actions.py=var SWITCH_DELAY = 350;"], "")
+check("deck buttons with it: test_deck_hover must run", "status=1" in out and "test_deck_hover.py did not run" in out)
+out = run(["deck_actions.py=var SWITCH_DELAY = 350;"], "test_deck_hover")
+check("... and when it ran: ok", "status=0" in out)
 # To Step Deck (the card into the AnKing Step Deck): its sidebar suite and the attacks suite (a card's script
 # pressing it) are demanded only where sidebar.py has the feature.
 out = run(["sidebar.py=def send_card(): pass"], "")
@@ -242,6 +250,17 @@ out = run(["remote.py=def _assemble(assembling, item): pass"], "")
 check("remote.py with _assemble: test_remote_pieces must run",
       "status=1" in out and "test_remote_pieces.py did not run" in out)
 out = run(["remote.py=def _assemble(assembling, item): pass"], "test_remote_pieces")
+check("... and when it ran: ok", "status=0" in out)
+# Claude's pre-push test hook: test_pre_push_hook is demanded only where the hook exists (a branch without it, like main
+# before the hook arrives, isn't failed). Name built in pieces, as above.
+PUSH_HOOK = ".claude/hooks/pre_push_" + "tests.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the pre-push hook: test_pre_push_hook isn't demanded",
+      "status=0" in out and "test_pre_push_hook" not in out)
+out = run([PUSH_HOOK + "=def main(): pass"], "")
+check("branch with the pre-push hook: test_pre_push_hook must run",
+      "status=1" in out and "test_pre_push_hook.py did not run" in out)
+out = run([PUSH_HOOK + "=def main(): pass"], "test_pre_push_hook")
 check("... and when it ran: ok", "status=0" in out)
 # Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
 # uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.
