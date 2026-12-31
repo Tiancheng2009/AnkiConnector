@@ -114,7 +114,7 @@ body { padding-right: 112px; box-sizing: border-box; }  /* room for the buttons 
   }, true);
   function enterRow(row) {
     clearTimeout(hideTimer);
-    if (row === current) { cancelSwitch(); return; }
+    if (row === current) { show(row); return; }  // back on the same row: still re-ask Anki about the AI (show)
     if (visible() && current && headingForBar()) {
       // Probably cutting across this row toward the buttons of the one before: wait, and give up if the pointer
       // reaches the bar first. If it settles on this row instead, the bar moves here.

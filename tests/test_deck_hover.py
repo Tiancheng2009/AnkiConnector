@@ -60,7 +60,7 @@ with sync_playwright() as p:
         page = browser.new_page(viewport={"width": 800, "height": 400})
         page.set_content(HTML)
         # Anki's side: the bar asks on every hover whether an AI is connected (AI_QUERY); a click sends action:deckid.
-        page.evaluate("ai => { window.pycmd = (m, cb) => { if (m === %s) { if (cb) cb(ai); return; } window.__m = m; }; }"
+        page.evaluate("ai => { window.pycmd = (m, cb) => { if (m === %s) { window.__asked = (window.__asked || 0) + 1; if (cb) cb(ai); return; } window.__m = m; }; }"
                       % json.dumps(da.AI_QUERY), AI)
         shown_buttons = [b for b in da.buttons() if AI or b[0] != da.SEND]
         mouse = page.mouse
@@ -172,6 +172,17 @@ with sync_playwright() as p:
         # row: the bar must still hide afterwards (it must not stay stuck beside a row nobody is pointing at).
         mouse.move(t["x"] + t["width"] + 250, r2["y"] + r2["height"] / 2, steps=3); page.wait_for_timeout(700)
         check("leaving through the strip beside other rows, the bar still hides", not shown())
+
+        # Leaving a row and coming back before the bar hides still asks Anki again whether the AI is connected, so the
+        # send button follows the connection (the bar used to skip that when it was still showing for that row).
+        reset()
+        r3 = row(3); mouse.move(r3["x"] + 50, r3["y"] + r3["height"] / 2); page.wait_for_timeout(50)
+        before = page.evaluate("window.__asked")
+        mouse.move(r3["x"] - 30, r3["y"] + r3["height"] / 2); page.wait_for_timeout(100)
+        check("... and the bar is still there just after leaving", shown())
+        mouse.move(r3["x"] + 50, r3["y"] + r3["height"] / 2); page.wait_for_timeout(50)
+        check("coming back to the same row before the bar hides asks Anki about the AI again",
+              page.evaluate("window.__asked") == before + 1, (before, page.evaluate("window.__asked")))
     browser.close()
 
 print(f"\n{ok} passed, {fail} failed")
