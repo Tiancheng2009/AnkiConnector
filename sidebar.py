@@ -82,6 +82,8 @@ PRESS_GAP_S = 2.0      # presses of the button closer together than this count a
 SIDEBAR_MIN_WIDTH = 320
 SIDEBAR_START_WIDTH = 480  # the panel's usual width (the daily site check looks at the sites at this width too)
 PARKED_HEIGHT = 800        # the page's height while it works with the panel closed (SidebarDock.park)
+PARKED_WIDE = 1100         # ...and its width for the deck sort: wide enough that Claude's model button shows the name
+MODEL_REPORT = os.path.join(HERE, "user_files", "model_menu_report.txt")  # what the page showed when a pick failed
 
 _dock: Any = None
 _sites: dict | None = None
@@ -508,16 +510,17 @@ class SidebarDock(QDockWidget):
         self.visibilityChanged.connect(lambda visible: visible or setattr(_keeper, "armed", False))
         self.visibilityChanged.connect(lambda visible: visible and self.unpark())
 
-    def park(self) -> None:
+    def park(self, width: int = SIDEBAR_START_WIDTH) -> None:
         """Let the page work with the panel closed. A hidden web view is a 0x0 page with nothing on it to type into,
         so the view moves into a window that Qt lays out and draws but never puts on the screen (and that never takes
-        the keyboard), at the panel's usual size. unpark() puts it back; opening the panel does that by itself."""
+        the keyboard), at the panel's usual size (or `width`). unpark() puts it back; opening the panel does that by
+        itself."""
         if self.holder is not None or self.isVisible():
             return
         holder = QWidget(self, Qt.WindowType.Window)
         holder.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         holder.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        holder.resize(SIDEBAR_START_WIDTH, PARKED_HEIGHT)
+        holder.resize(width, PARKED_HEIGHT)
         box = QVBoxLayout(holder)
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(self.view)
@@ -856,7 +859,7 @@ class _QuietSender(_Sender):
         self.done = done
 
     def start(self) -> None:
-        self.dock.park()
+        self.dock.park(PARKED_WIDE if sidebar_sites.DECK_MODEL.get(self.dock.site_key) else SIDEBAR_START_WIDTH)
         super().start()
 
     def _focus_page(self) -> None:
@@ -864,66 +867,98 @@ class _QuietSender(_Sender):
 
     def _guarded(self) -> None:
         self.guarded = True
-        self.want = sidebar_sites.DECK_MODEL.get(self.dock.site_key)
-        if not self.want:
+        self.wants = sidebar_sites.DECK_MODEL.get(self.dock.site_key, ())
+        self.model = ""
+        if not self.wants:
             return self._type()
-        self.model_looks = self.menu_opens = 0
+        self.picked = ""          # the model word chosen in the menu, once it has been
+        self.model_looks = 0
+        self.opens = 0            # how many ways of opening the menu were tried (mouse, click, keyboard)
+        self.model_js = (json.dumps(self.site.get("model_button", [])), json.dumps(self.site.get("model_option", [])))
         self._model_state()
 
     def _type(self) -> None:
         self._js(f"window.__aic.insertText({self.args}, {json.dumps(self.text)})", self._typed)
 
-    # ---- picking the model first (sidebar_sites.DECK_MODEL): nothing is sent unless the page shows that model
+    # ---- picking the model first (sidebar_sites.DECK_MODEL): nothing is sent unless the page then shows it
 
-    def _has_want(self, label: str) -> bool:
-        return re.search(rf"\b{re.escape(self.want)}\b", label or "", re.I) is not None
+    def _shows(self, word: str, label: str) -> bool:
+        return bool(word) and re.search(rf"\b{re.escape(word)}\b", label or "", re.I) is not None
 
     def _no_model(self, why: str) -> None:
-        self._js("window.__aic.closeMenu()", lambda _r: None)
-        self._finish(f"{why}, so nothing was sent (it would have used a model other than {self.want}).", error=True)
+        buttons, options = self.model_js
+
+        def report(r: dict) -> None:
+            try:
+                os.makedirs(os.path.dirname(MODEL_REPORT), exist_ok=True)
+                with open(MODEL_REPORT, "w", encoding="utf-8") as f:
+                    f.write(f"{why}\nPage: {self.dock.view.url().toString().split('?')[0]}\n"
+                            + json.dumps(r, indent=1, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+            self._js("window.__aic.closeMenu()", lambda _r: None)
+            self._finish(f"{why}, so nothing was sent (it would have used a model other than "
+                         f"{' or '.join(self.wants)}).", error=True)
+
+        self._js(f"window.__aic.modelReport({buttons}, {options})", report)
 
     def _model_state(self) -> None:
-        buttons = json.dumps(self.site.get("model_button", []))
+        buttons, _ = self.model_js
 
         def seen(r: dict) -> None:
-            if r.get("found") and self._has_want(r.get("label", "")):
-                self.model = r["label"]
+            label = r.get("label", "")
+            if r.get("found") and (self._shows(self.wants[0], label) or self._shows(self.picked, label)) \
+                    and not r.get("open"):
+                self.model = next(w for w in self.wants if self._shows(w, label))
                 return self._type()
-            if not r.get("found"):
-                self.model_looks += 1
-                if self.model_looks < MODEL_LOOKS:  # the composer is drawn before its model button
-                    return self._later(MODEL_POLL_MS, self._model_state)
-                return self._no_model(f"Couldn't find {self.site['name']}'s model menu to pick {self.want}")
-            if self.menu_opens >= 2:
-                return self._no_model(f"{self.site['name']} stayed on {r.get('label')} instead of {self.want}")
+            self.model_looks += 1
+            if self.model_looks >= MODEL_LOOKS:
+                name = self.site["name"]
+                if not r.get("found"):
+                    return self._no_model(f"Couldn't find {name}'s model menu to pick {self.wants[0]}")
+                return self._no_model(f"{name} stayed on {label or 'another model'} instead of "
+                                      f"{self.picked or self.wants[0]}")
+            if not r.get("found"):  # the message box is drawn before its model button
+                return self._later(MODEL_POLL_MS, self._model_state)
+            if self.picked:  # chosen: wait for the button to show it (answering a "Switch model?" question)
+                return self._js("window.__aic.confirmSwitch()", lambda _r: self._later(MODEL_POLL_MS, self._model_state))
             self._open_models()
 
-        self._js(f"window.__aic.model({buttons})", seen)
+        self._js(f"window.__aic.model({buttons}, {self.args})", seen)
 
     def _open_models(self) -> None:
-        self.menu_opens += 1
+        buttons, _ = self.model_js
+        way, self.opens = self.opens, self.opens + 1
         self.option_looks = 0
         self.more_tried = False
-        self._js(f"window.__aic.openModels({json.dumps(self.site.get('model_button', []))})",
+        self._js(f"window.__aic.openModels({buttons}, {way})",
                  lambda r: self._later(MODEL_POLL_MS, self._choose) if r.get("pressed") else self._model_state())
 
     def _choose(self) -> None:
-        call = (f"window.__aic.chooseModel({json.dumps(self.site.get('model_option', []))}, "
-                f"{json.dumps(self.want)}, {json.dumps(self.more_tried)})")
+        buttons, options = self.model_js
+        call = (f"window.__aic.chooseModel({buttons}, {options}, {json.dumps(list(self.wants))}, "
+                f"{json.dumps(self.more_tried)})")
 
         def chose(r: dict) -> None:
             if r.get("chosen"):
+                self.picked = r["chosen"]
                 self.model_looks = 0
                 return self._later(MODEL_POLL_MS, self._model_state)  # checks the page now shows it
             if r.get("more"):
                 self.more_tried = True
                 return self._later(MODEL_POLL_MS, self._choose)
             self.option_looks += 1
-            if self.option_looks < MODEL_LOOKS // 2 and not (r.get("items") and self.more_tried):
-                return self._later(MODEL_POLL_MS, self._choose)  # the menu is still opening
-            if not r.get("items") and self.menu_opens < 2:
-                return self._open_models()  # the press didn't open it: try once more
-            self._no_model(f"{self.want} isn't in {self.site['name']}'s model menu")
+            if not r.get("rows"):
+                if self.option_looks < 3:
+                    return self._later(MODEL_POLL_MS, self._choose)  # the menu is still opening
+                if self.opens < 3:
+                    self._js("window.__aic.closeMenu()", lambda _r: None)
+                    return self._later(MODEL_POLL_MS, self._open_models)  # that way didn't open it: try the next
+                return self._no_model(f"{self.site['name']}'s model menu didn't open")
+            if self.option_looks < 3:
+                return self._later(MODEL_POLL_MS, self._choose)  # rows still coming in
+            self._no_model(f"{' and '.join(self.wants)} aren't in {self.site['name']}'s model menu"
+                           if len(self.wants) > 1 else f"{self.wants[0]} isn't in {self.site['name']}'s model menu")
 
         self._js(call, chose)
 
@@ -954,7 +989,7 @@ class _QuietSender(_Sender):
         self.dock.say("")  # Explain's "Asking..." isn't left for the next time the panel opens
         if not self.dock.isVisible():
             self.dock.unpark()  # stop drawing the page off screen
-        self.done(not error, _reason(message, self.site["name"]) if error else "")
+        self.done(not error, _reason(message, self.site["name"]) if error else getattr(self, "model", ""))
 
 
 def _reason(message: str, site_name: str) -> str:

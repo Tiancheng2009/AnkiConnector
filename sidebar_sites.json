@@ -41,13 +41,14 @@
                 "fieldset button[type=\"submit\"]"
             ],
             "model_button": [
+                "[data-cds=\"ModelSelector\"]",
                 "[data-testid=\"model-selector-dropdown\"]",
-                "button[aria-haspopup=\"menu\"][data-testid*=\"model\" i]"
+                "button[data-testid*=\"model-selector\" i]"
             ],
             "model_option": [
-                "[role=\"menu\"] [role=\"menuitem\"]",
-                "[role=\"menu\"] [role=\"menuitemradio\"]",
-                "[role=\"listbox\"] [role=\"option\"]"
+                "[role=\"menu\"] [role^=\"menuitem\"]",
+                "[role=\"listbox\"] [role=\"option\"]",
+                "[data-base-ui-portal] [role^=\"menuitem\"]"
             ]
         },
         "gemini": {

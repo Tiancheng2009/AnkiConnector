@@ -4,10 +4,12 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
-- **🗂️ sorts with Sonnet on Claude.** Before sending the deck, the button picks **Sonnet** in Claude's model menu
-  (free, faster, and lighter on usage than Opus) with the sidebar still closed. If Sonnet can't be picked (the menu
-  isn't there, Sonnet is greyed out, or the chat stays on another model), nothing is sent and the note says why.
-  Picking it changes the model Claude's own menu shows for that chat, as choosing it yourself would.
+- **🗂️ sorts with Haiku on Claude.** Before sending the deck, the button picks **Haiku** in Claude's model menu
+  (the fewest tokens; **Sonnet** if your menu has no Haiku; both free, where Opus isn't) with the sidebar still
+  closed. If neither can be picked (the menu isn't found, they're greyed out or ask to upgrade, or the chat stays on
+  another model), nothing is sent, the note says why, and what the page showed is saved in the add-on's
+  `user_files/model_menu_report.txt`. Picking it changes the model Claude's own menu shows for that chat, as choosing
+  it yourself would.
 - **AI sidebar settings fit on the screen.** The instructions to the AI and the preview of what Explain sends are
   folded under **Edit the instructions and see what's sent** (it says "(your own)" when you've changed them), so the
   window no longer needs scrolling. The **Stay signed in** tooltip now says that unticking it signs you out when you
