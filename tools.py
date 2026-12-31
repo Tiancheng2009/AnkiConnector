@@ -391,7 +391,23 @@ def _broken_text(value: Any, path: str) -> str | None:
     return None
 
 
+_undo_step = 0         # the undo entry of the tool call under way
+_undo_folded = False   # whether _fold_undo put changes into it
+
+
+def _fold_undo(col) -> None:
+    """Call after each item a tool saves in a loop. Anki remembers only the last 30 undo steps, and each save is one until
+    it's merged: with 30 notes added in one call the call's own entry was gone before the merge at the end, so undo took
+    back one note, and every earlier step was lost."""
+    global _undo_folded
+    with contextlib.suppress(Exception):
+        if col.undo_status().last_step != _undo_step:
+            col.merge_undo_entries(_undo_step)
+            _undo_folded = True
+
+
 def call(name: str, args: dict, app: str = "An AI app") -> Any:
+    global _undo_step, _undo_folded
     t = TOOLS.get(name)
     if t is None:
         raise ToolError(f"Unknown tool: {name}")
@@ -418,6 +434,7 @@ def call(name: str, args: dict, app: str = "An AI app") -> Any:
         return t.fn(col, args)
     # Merge everything this call changes into one undo step.
     pos = col.add_custom_undo_entry(f"AI assistant: {name}")
+    _undo_step, _undo_folded = pos, False
     refused = True
     try:
         out = t.fn(col, args)
@@ -429,7 +446,7 @@ def call(name: str, args: dict, app: str = "An AI app") -> Any:
             # or the next undo would "undo" that nothing and leave the real change standing. A media write keeps its
             # entry when it ran (its file change can't be undone), but not when it was refused.
             if (name not in NO_UNDO_WRITES or (refused and name not in RAW_TOOLS)) \
-                    and col.undo_status().last_step == pos:
+                    and not _undo_folded and col.undo_status().last_step == pos:
                 col.undo()
             else:
                 col.merge_undo_entries(pos)
@@ -1015,6 +1032,7 @@ def add_notes(col, a):
             results.append({"note_id": note.id})
         except Exception as e:  # noqa: BLE001
             results.append({"error": str(e)})
+        _fold_undo(col)
     return {"added": sum("note_id" in r for r in results), "results": results}
 
 
@@ -1637,6 +1655,7 @@ def set_deck_preset(col, a):
         deck = col.decks.get(did)
         deck["conf"] = conf_id
         col.decks.save(deck)
+        _fold_undo(col)
     return {"preset_id": conf_id, "decks": len(dids)}
 
 

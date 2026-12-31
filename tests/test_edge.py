@@ -1176,6 +1176,19 @@ check("... also with the full sync agreed to (it added one)", lambda: call("upda
 check("renaming and removing by that name work too", lambda: call("update_note_type", {"name": _dn, "templates": [{"name": "Karte 1", "new_name": "Vorn"}], "remove_templates": ["Karte 2"], "confirm_full_sync": True})["templates"] == ["Vorn"] or 1/0)
 _de.close(); mw.col = col; anki.lang.set_lang("en")
 
+print("== one undo step for a call that saves more than Anki's 30 undo steps")
+_u0 = col.note_count(); call("add_tags", {"note_ids": [e1.id], "tags": ["before_many"]})
+check("add_notes adds 40 notes to 40 new decks", lambda: call("add_notes", {"notes": [{"deck": f"Many::{i}", "fields": {"Front": f"many {i}"}} for i in range(40)]})["added"] == 40 or 1/0)
+check("... as one undo step", lambda: col.undo_status().undo == "AI assistant: add_notes" or 1/0)
+check("... which takes them all back, decks too (it took back one note)", lambda: call("undo", {}) and col.note_count() == _u0 and not col.decks.id_for_name("Many::0") or 1/0)
+check("... and the earlier write can still be undone", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("add_notes where every note is refused leaves no undo step", lambda: call("add_notes", {"notes": [{"fields": {"Front": ""}}] * 3})["added"] == 0 and col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+_ud = [col.decks.id(f"Preset deck {i}") for i in range(40)]; call("add_tags", {"note_ids": [e1.id], "tags": ["before_presets"]})
+_uc = lambda: {col.decks.get(d)["conf"] for d in _ud}
+check("set_deck_preset on 40 decks is one undo step", lambda: call("set_deck_preset", {"decks": _ud, "preset": "Forty"}) and _uc() != {1} and col.undo_status().undo == "AI assistant: set_deck_preset" or 1/0)
+check("... which puts all 40 back (it put back one)", lambda: call("undo", {}) and _uc() == {1} and col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+col.decks.remove(_ud)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
