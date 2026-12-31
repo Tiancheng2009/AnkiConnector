@@ -173,6 +173,14 @@ check("sidebar with them: test_sidebar and test_real_anki must run",
       "status=1" in out and "test_real_anki" in out)
 out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
 check("... and when both ran: ok", "status=0" in out)
+# Deck list buttons under a real mouse (they vanished before they could be clicked): demanded only where
+# deck_actions.py has SWITCH_DELAY (the fix), so a branch with the older buttons isn't failed for lacking the suite.
+out = run(["deck_actions.py=HIDE_DELAY = 150"], "")
+check("deck buttons without the reachability fix: test_deck_hover isn't demanded", "status=0" in out)
+out = run(["deck_actions.py=var SWITCH_DELAY = 350;"], "")
+check("deck buttons with it: test_deck_hover must run", "status=1" in out and "test_deck_hover.py did not run" in out)
+out = run(["deck_actions.py=var SWITCH_DELAY = 350;"], "test_deck_hover")
+check("... and when it ran: ok", "status=0" in out)
 # Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
 # uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.
 up = re.search(r'- name: Keep the screenshots\n.*?name: ([^\n]+)', wf, re.S)
