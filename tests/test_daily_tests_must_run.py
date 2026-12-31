@@ -215,6 +215,15 @@ check("with it: test_sidebar and test_deck_actions must run", "status=1" in out
       and "test_sidebar.py did not run" in out and "test_deck_actions.py did not run" in out)
 out = run(SORT, "test_sidebar test_deck_actions")
 check("... and when both ran: ok", "status=0" in out)
+# Choosing Claude asks to sign in right away: test_sidebar is demanded only where sidebar.py has SIGN_IN_RIGHT_AWAY.
+out = run(["sidebar.py=def choose_ai(key): pass"], "")
+check("sidebar without the sign-in-right-away prompt: test_sidebar isn't demanded for it", "status=0" in out)
+out = run(['sidebar.py=SIGN_IN_RIGHT_AWAY = ("claude",)'], "")
+check("sidebar with it: test_sidebar must run", "status=1" in out and "test_sidebar.py did not run" in out)
+out = run(['sidebar.py=SIGN_IN_RIGHT_AWAY = ("claude",)'], "test_sidebar")
+check("... and when it ran: ok", "status=0" in out)
+out = run(['sidebar.py=SIGN_IN_RIGHT_AWAY_OLD = ()'], "")
+check("its symbol is matched as a whole word only", "status=0" in out)
 # Large images in pieces (remote.py <-> relay): test_remote_pieces is demanded only where remote.py has _assemble.
 out = run(["remote.py=def handle_request(state, item): pass"], "")
 check("remote.py without pieces: test_remote_pieces isn't demanded", "status=0" in out and "test_remote_pieces" not in out)
