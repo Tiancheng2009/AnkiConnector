@@ -325,6 +325,7 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
                    if structural or new_sort else ""), True)
     if name == "note_type_fields":
         nt = _notetype(col, a["name"])
+        _require_deletable_fields(nt, a.get("rename"), a.get("remove"))   # don't ask about what the tool then refuses
         n = col.models.use_count(nt)
         changes = [f"add field {f}" for f in a.get("add") or []]
         changes += [f"delete field {f} (and its text in {_plural(n, 'note')})" for f in a.get("remove") or []]
@@ -654,6 +655,18 @@ def _require_templates_to_rename(m: dict, templates: list) -> None:
             names = sorted(x["name"] for x in m["tmpls"])
             raise ToolError(f"No template named {t.get('name')} to rename (has {', '.join(names)}). "
                             "Nothing was changed.")
+
+
+def _require_deletable_fields(m: dict, rename: Any, remove: Any) -> None:
+    """Some fields can't be deleted in Anki's own Fields window ("Text" of Cloze, the picture and shapes of Image Occlusion):
+    the note type doesn't work without them. The rest of Anki doesn't check."""
+    nfc = lambda s: unicodedata.normalize("NFC", str(s))  # noqa: E731
+    was = {nfc(new): nfc(old) for old, new in (rename or {}).items()}   # renames are applied before deletions
+    fixed = {f["name"] for f in m["flds"] if f.get("preventDeletion")}
+    kept = [str(n) for n in remove or [] if was.get(nfc(n), nfc(n)) in fixed]
+    if kept:
+        raise ToolError(f"{m['name']} needs the field{'s' * (len(kept) > 1)} {', '.join(kept)}: Anki doesn't let anyone delete "
+                        "such a field, because the note type stops working. Nothing was changed.")
 
 
 def _adding_entries(m: dict, templates: list) -> set[int]:
@@ -1871,6 +1884,7 @@ def note_type_fields(col, a):
     _require_full_sync_ok(a, "changing note type fields")
     mm = col.models
     m = copy.deepcopy(_notetype(col, a["name"]))   # see update_note_type
+    _require_deletable_fields(m, a.get("rename"), a.get("remove"))
 
     def field(name: str) -> dict:
         f = next((f for f in m["flds"] if f["name"] in (name, unicodedata.normalize("NFC", str(name)))), None)

@@ -1213,6 +1213,17 @@ check("... and leaves no undo step and the current deck as it was", lambda: col.
 call("add_tags", {"note_ids": [e1.id], "tags": ["after_clear"]})
 check("... also after the next write, which stays the undo step", lambda: call("get_due_cards", {"deck": "Due after sync"}) and col.undo_status().undo == "AI assistant: add_tags" or 1/0)
 
+print("== fields Anki's own Fields window won't delete")
+_flds = lambda nt: [f["name"] for f in col.models.by_name(nt)["flds"]]
+_rf = lambda nt, **k: call("note_type_fields", {"name": nt, "confirm_full_sync": True, **k})
+_c0, _i0 = _flds("Cloze"), _flds("Image Occlusion")
+check("deleting Cloze's Text is refused (it left a cloze type that can't make a card)", lambda: _rf("Cloze", remove=["Text"]), "needs the field Text")
+check("... also when renamed in the same call", lambda: _rf("Cloze", rename={"Text": "Words"}, remove=["Words"]), "needs the field Words")
+check("deleting Image Occlusion's shapes and picture is refused", lambda: _rf("Image Occlusion", remove=["Comments", "Occlusion", "Image"]), "needs the fields Occlusion, Image")
+check("... and nothing was deleted or renamed", lambda: (_flds("Cloze"), _flds("Image Occlusion")) == (_c0, _i0) or 1/0)
+check("the person isn't asked about it", lambda: tools.describe_change(col, "note_type_fields", {"name": "Cloze", "remove": ["Text"]}), "needs the field Text")
+check("a field that isn't needed is still deleted", lambda: "Comments" not in _rf("Image Occlusion", remove=["Comments"])["fields"] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
