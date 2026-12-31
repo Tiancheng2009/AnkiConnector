@@ -84,6 +84,26 @@ check("finder with Cram picks: test_anking_cram must run",
       "status=1" in out and "test_anking_cram.py did not run" in out)
 out = run([SUSP + "\ndef cram_picks(found, movable): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cram")
 check("... and when it ran: ok", "status=0" in out)
+# Never suspending an AnKing card: demanded only where anking_finder.py has anking_card_ids.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without the AnKing-card guard: test_anking_never_suspend_anking isn't demanded",
+      "status=0" in out and "test_anking_never_suspend_anking" not in out)
+out = run([SUSP + "\ndef anking_card_ids(col, cids, anking=None): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_never_suspend_anking must run",
+      "status=1" in out and "test_anking_never_suspend_anking.py did not run" in out)
+out = run([SUSP + "\ndef anking_card_ids(col, cids, anking=None): pass", "anking_concept.py"],
+          ALL_SUSP + " test_anking_never_suspend_anking")
+check("... and when it ran: ok", "status=0" in out)
+# Suspending only the notes you clicked: demanded only where the move passes selected=state["picked"].
+CLICKED = SUSP + '\nmatched = matched_after_move(col, plan, anking, deck, picks, selected=state["picked"])'
+out = run([SUSP + "\ndef matched_after_move(col, plan, anking, deck, picks): pass", "anking_concept.py"], ALL_SUSP)
+check("finder that still counts every match (main): test_anking_clicked_only isn't demanded",
+      "status=0" in out and "test_anking_clicked_only" not in out)
+out = run([CLICKED, "anking_concept.py"], ALL_SUSP)
+check("finder counting only your clicks: test_anking_clicked_only must run",
+      "status=1" in out and "test_anking_clicked_only.py did not run" in out)
+out = run([CLICKED, "anking_concept.py"], ALL_SUSP + " test_anking_clicked_only")
+check("... and when it ran: ok", "status=0" in out)
 # The Subdeck column (the match's subdeck, last 3 levels): demanded only where anking_finder.py has subdeck_names.
 out = run([SUSP, "anking_concept.py"], ALL_SUSP)
 check("finder without the Subdeck column: test_anking_subdeck_column isn't demanded",

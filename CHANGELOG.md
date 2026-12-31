@@ -4,6 +4,12 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **Find matching AnKing cards never pauses an AnKing card, and changes only what you clicked.** Move to subdeck
+  used to pause every card in the deck you picked that had a match, AnKing cards included: an AnKing card you had
+  moved into your own deck (or that a filtered deck you picked held) could be paused, and so could a card of yours
+  whose only match was hidden because it was already in the subdeck. Now an AnKing card is never paused. Move to
+  subdeck pauses only your cards whose match you selected, un-pauses only your green ones, and leaves every other
+  card as it is (it no longer un-pauses cards you paused on purpose). Answering No still changes nothing.
 - **AI sidebar settings fit on the screen.** The instructions to the AI and the preview of what Explain sends are
   folded under **Edit the instructions and see what's sent** (it says "(your own)" when you've changed them), so the
   window no longer needs scrolling. The **Stay signed in** tooltip now says that unticking it signs you out when you

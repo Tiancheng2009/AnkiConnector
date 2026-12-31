@@ -46,7 +46,7 @@ B = add(basic, top, "AnKing B")
 C = add(basic, top, "AnKing C")
 M0 = add(basic, mine_deck, "mine zero")       # matches A and B: two rows, clickable to keep on the first only
 M1 = add(reverse, mine_deck, "mine one")      # matches C, two cards, suspended now: kept (green) -> unsuspended
-M2 = add(basic, mine_deck, "mine two")        # no match: nothing to keep, unsuspended by the move
+M2 = add(basic, mine_deck, "mine two")        # no match: nothing to keep, left suspended by the move
 cids = lambda n: list(col.get_note(n).card_ids())
 col.sched.suspend_cards(cids(M1) + cids(M2))
 queue = lambda c: col.get_card(c).queue
@@ -230,15 +230,15 @@ check("the saved note is green again in the next window (load_keep on Find)",
       [(b, c) for m, _t, b, c in boxes2 if m.startswith("mine one")] == [(True, True)]
       and [(b, c) for m, _t, b, c in boxes2 if m.startswith("mine zero")] == [(True, False)])
 asked = seen.get("asked", "")
-check("the question says 2 matched cards stay unsuspended and counts only the real other card",
-      "Also suspend 1 matched card of yours, unsuspend 1 other card of yours and keep 2 matched cards of yours "
-      f"unsuspended ({af.KEEP_NOTE})." in asked and af.KEEP_NOTE == "your green notes")
+check("the question says the kept note's 2 cards stay unsuspended, and nothing about your unmatched note",
+      f"Also suspend 1 matched card of yours and keep 2 cards of yours unsuspended ({af.KEEP_NOTE})." in asked
+      and af.KEEP_NOTE == "your green notes" and "other card" not in asked)
 check("the kept note's cards are unsuspended (they were suspended)", all(queue(c) >= 0 for c in cids(M1)))
 check("your other matched note is suspended", all(queue(c) == -1 for c in cids(M0)))
-check("your unmatched note is unsuspended", all(queue(c) >= 0 for c in cids(M2)))
+check("your unmatched note is left as it was (still suspended)", all(queue(c) == -1 for c in cids(M2)))
 check("the selected AnKing cards moved into the subdeck", all(col.decks.name(col.get_card(c).did) == "AnKing Step Deck::Mine"
                                                      for n in (A, B, C) for c in cids(n)))
-check("the done text says so", "kept 2 matched cards of yours unsuspended" in seen.get("done", "").lower())
+check("the done text says so", "kept 2 cards of yours unsuspended" in seen.get("done", "").lower())
 check("before the move, the grey fine print says where Move to subdeck goes", seen.get("fine_before_move") is True)
 check("after the move, that fine print is hidden (only the done text is left)", seen.get("fine_after_move") is True)
 check("the kept note is still saved for later moves", saved() == {path_key: [M1]})
