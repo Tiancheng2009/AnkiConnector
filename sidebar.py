@@ -73,6 +73,8 @@ FOCUS_LOST = "The card wasn't sent: click once on the card or in Anki, then pres
 IMAGE_DELAY_MS = 900   # images take longer: the site reads and uploads them
 FIND_TRIES = 16        # a just-opened page needs a few seconds before its chat box exists
 SEND_POLL_MS = 300     # how often to look whether the card has gone out
+MODEL_POLL_MS = 400    # the deck sort's model pick: how long to let the page's model menu react between steps
+MODEL_LOOKS = 12       # ...and how many looks before giving up (about 5 s)
 SEND_WAIT_MS = 5000    # how long the box may keep the card after Enter before pressing again (slow sites, uploads)
 MAX_ENTERS = 6
 TIME_LIMIT_MS = 60000  # an Explain never runs longer than this, whatever the page does
@@ -862,7 +864,68 @@ class _QuietSender(_Sender):
 
     def _guarded(self) -> None:
         self.guarded = True
+        self.want = sidebar_sites.DECK_MODEL.get(self.dock.site_key)
+        if not self.want:
+            return self._type()
+        self.model_looks = self.menu_opens = 0
+        self._model_state()
+
+    def _type(self) -> None:
         self._js(f"window.__aic.insertText({self.args}, {json.dumps(self.text)})", self._typed)
+
+    # ---- picking the model first (sidebar_sites.DECK_MODEL): nothing is sent unless the page shows that model
+
+    def _has_want(self, label: str) -> bool:
+        return re.search(rf"\b{re.escape(self.want)}\b", label or "", re.I) is not None
+
+    def _no_model(self, why: str) -> None:
+        self._js("window.__aic.closeMenu()", lambda _r: None)
+        self._finish(f"{why}, so nothing was sent (it would have used a model other than {self.want}).", error=True)
+
+    def _model_state(self) -> None:
+        buttons = json.dumps(self.site.get("model_button", []))
+
+        def seen(r: dict) -> None:
+            if r.get("found") and self._has_want(r.get("label", "")):
+                self.model = r["label"]
+                return self._type()
+            if not r.get("found"):
+                self.model_looks += 1
+                if self.model_looks < MODEL_LOOKS:  # the composer is drawn before its model button
+                    return self._later(MODEL_POLL_MS, self._model_state)
+                return self._no_model(f"Couldn't find {self.site['name']}'s model menu to pick {self.want}")
+            if self.menu_opens >= 2:
+                return self._no_model(f"{self.site['name']} stayed on {r.get('label')} instead of {self.want}")
+            self._open_models()
+
+        self._js(f"window.__aic.model({buttons})", seen)
+
+    def _open_models(self) -> None:
+        self.menu_opens += 1
+        self.option_looks = 0
+        self.more_tried = False
+        self._js(f"window.__aic.openModels({json.dumps(self.site.get('model_button', []))})",
+                 lambda r: self._later(MODEL_POLL_MS, self._choose) if r.get("pressed") else self._model_state())
+
+    def _choose(self) -> None:
+        call = (f"window.__aic.chooseModel({json.dumps(self.site.get('model_option', []))}, "
+                f"{json.dumps(self.want)}, {json.dumps(self.more_tried)})")
+
+        def chose(r: dict) -> None:
+            if r.get("chosen"):
+                self.model_looks = 0
+                return self._later(MODEL_POLL_MS, self._model_state)  # checks the page now shows it
+            if r.get("more"):
+                self.more_tried = True
+                return self._later(MODEL_POLL_MS, self._choose)
+            self.option_looks += 1
+            if self.option_looks < MODEL_LOOKS // 2 and not (r.get("items") and self.more_tried):
+                return self._later(MODEL_POLL_MS, self._choose)  # the menu is still opening
+            if not r.get("items") and self.menu_opens < 2:
+                return self._open_models()  # the press didn't open it: try once more
+            self._no_model(f"{self.want} isn't in {self.site['name']}'s model menu")
+
+        self._js(call, chose)
 
     def _enter(self) -> None:
         def press(r: dict) -> None:

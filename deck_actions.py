@@ -5,7 +5,8 @@ otherwise every suspended new card is unsuspended. Learning and review cards are
 The send button is there only while Anki is connected to the AI sidebar's AI (remote access online and that AI
 approved to use it): each time a row is hovered the bar asks Anki (AI_QUERY), so it follows the connection without
 the list being redrawn. A click sends the deck's id; its full name is looked up fresh then and sent, with
-sidebar.DECK_PROMPT, to that AI without opening the sidebar. The AI reads the deck itself through the connector.
+sidebar.DECK_PROMPT, to that AI without opening the sidebar. On Claude it first picks Sonnet in the chat's model menu
+(sidebar_sites.DECK_MODEL: free, where Opus isn't) and sends nothing if the page doesn't then show Sonnet. The AI reads the deck itself through the connector.
 Subdecks are included (the same cards Anki's `deck:"name"` search finds). Buried cards are never touched.
 
 The buttons are easy to reach: the bar touches the table edge (no gap to cross), stays a moment after the pointer
@@ -284,14 +285,17 @@ def send_deck(name: str, ai: str) -> None:
 
     from html import escape
 
-    from . import sidebar
+    from . import sidebar, sidebar_sites
 
     shown = escape(name)
     tooltip(f"Sending {shown} to {ai}...")
 
+    model = sidebar_sites.DECK_MODEL.get(sidebar.chosen_site())
+    on = f" ({model})" if model else ""
+
     def done(sent: bool, why: str) -> None:
         if sent:
-            tooltip(f"Sent {shown} to {ai}. Open the AI sidebar to read the answer.", period=4000)
+            tooltip(f"Sent {shown} to {ai}{on}. Open the AI sidebar to read the answer.", period=4000)
             return
         tooltip(f"{shown} wasn't sent to {ai}: {escape(why)}", period=8000)
 

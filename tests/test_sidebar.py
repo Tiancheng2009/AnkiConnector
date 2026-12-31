@@ -231,6 +231,31 @@ for desc, mutate in [("missing site", lambda d: d["sites"].pop("gemini")),
     except ValueError:
         check(f"rejects {desc}", True)
 
+# The model menu's selectors (Claude's deck sort picks Sonnet): optional, but checked like the others when present.
+check("the shipped Claude entry keeps its model menu selectors through validate",
+      bundled["sites"]["claude"].get("model_button") == raw["sites"]["claude"]["model_button"]
+      and bundled["sites"]["claude"].get("model_option") == raw["sites"]["claude"]["model_option"])
+check("... and only the sites with a deck-sort model have them", all(
+      "model_button" not in bundled["sites"][k] and "model_option" not in bundled["sites"][k]
+      for k in bundled["sites"] if k not in sidebar_sites.DECK_MODEL))
+d = json.loads(json.dumps(raw)); d["sites"]["claude"].pop("model_button"); d["sites"]["claude"].pop("model_option")
+v = sidebar_sites.validate(d)["sites"]["claude"]
+check("a file without them is still accepted (they're optional), and none are made up",
+      "model_button" not in v and "model_option" not in v)
+d = json.loads(json.dumps(raw)); d["sites"]["claude"]["model_button"] = ["  #m  "]
+check("model selectors are trimmed like the others", sidebar_sites.validate(d)["sites"]["claude"]["model_button"] == ["#m"])
+d = json.loads(json.dumps(raw)); d["sites"]["claude"]["model_secret"] = ["#x"]
+check("a part that isn't one of the known ones is dropped", "model_secret" not in sidebar_sites.validate(d)["sites"]["claude"])
+for part in sidebar_sites.MODEL_PARTS:
+    for desc, value in [("empty", []), ("not a list", "#m"), ("not text", [5]), ("blank", ["  "]),
+                        ("multi-line", ["a\nb"]), ("too long", ["x" * (sidebar_sites.MAX_SELECTOR_LEN + 1)]),
+                        ("too many", ["#m"] * (sidebar_sites.MAX_SELECTORS + 1)), ("null", None)]:
+        d = json.loads(json.dumps(raw)); d["sites"]["claude"][part] = value
+        try:
+            sidebar_sites.validate(d); check(f"rejects {part} {desc}", False)
+        except ValueError as e:
+            check(f"rejects {part} {desc}", f"claude.{part}" in str(e), str(e))
+
 
 # ---------------------------------------------------------------- menu
 
@@ -546,8 +571,49 @@ document.getElementById('send').addEventListener('click', send);
 </script></body></html>"""
 
 
-def chat_page(enter="true", boxid="prompt-textarea", handle_paste="true"):
-    return CHAT % {"enter": enter, "boxid": boxid, "handle_paste": handle_paste}
+# A model menu like claude.ai's (a Radix dropdown): the button opens it on pointerdown only, the options pop up in a
+# role=menu at the end of the page, a "More models" entry opens a second menu, Escape closes it. A pick changes the
+# button's text unless stuck. window.picked lists what was chosen, window.menuOpens how often it opened.
+MODEL_MENU = """<button type=button data-testid="model-selector-dropdown" aria-haspopup="menu" id=model
+ style="position:absolute;top:10px;left:10px;width:160px;height:30px">%(model)s</button>
+<script>
+(() => {
+  const cfg = %(cfg)s, btn = document.getElementById('model');
+  window.picked = []; window.menuOpens = 0;
+  const close = () => document.querySelectorAll('[data-menu]').forEach((m) => m.remove());
+  function menu(names, top) {
+    const m = document.createElement('div'); m.setAttribute('role', 'menu'); m.setAttribute('data-menu', '');
+    m.style.cssText = 'position:absolute;left:' + (top ? 10 : 200) + 'px;top:50px;width:180px';
+    for (const n of names) {
+      const it = document.createElement('div'); it.setAttribute('role', 'menuitem');
+      it.style.cssText = 'height:24px'; it.innerHTML = '<span>' + n + '</span><small> a model</small>';
+      if ((cfg.disabled || []).includes(n)) { it.setAttribute('aria-disabled', 'true'); it.setAttribute('data-disabled', ''); }
+      it.addEventListener('click', () => {
+        if (it.hasAttribute('data-disabled')) return;
+        if (n === 'More models') { if (!document.querySelector('[data-sub]')) { const s = menu(cfg.more || [], false); s.setAttribute('data-sub', ''); } return; }
+        window.picked.push(n); if (!cfg.stuck) btn.textContent = n; close();
+      });
+      m.appendChild(it);
+    }
+    setTimeout(() => document.body.appendChild(m), 150);  // React draws it a moment later
+    return m;
+  }
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (document.querySelector('[data-menu]')) return close();
+    window.menuOpens++; menu(cfg.items, true);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); }, true);
+})();
+</script>"""
+
+
+def chat_page(enter="true", boxid="prompt-textarea", handle_paste="true", model=None, **menu):
+    page = CHAT % {"enter": enter, "boxid": boxid, "handle_paste": handle_paste}
+    if model is None:
+        return page
+    cfg = {"items": ["Opus 4.5", "Sonnet 4.5", "Haiku 4.5", "More models"], "more": ["Opus 4.1", "Sonnet 4"], **menu}
+    return page.replace("</body>", MODEL_MENU % {"model": model, "cfg": json.dumps(cfg)} + "</body>")
 
 
 dock = sidebar.show(True)
@@ -918,7 +984,7 @@ check("the message is the deck's full name, then the request, word for word",
 # The panel is closed, Anki has the keyboard on the deck list.
 mw.state = "deckBrowser"
 dock.hide(); pump(0.2)
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 mw.activateWindow(); reviewer_web.setFocus(); pump(0.2)
 _shown = []
 dock.visibilityChanged.connect(lambda v: v and _shown.append(1))
@@ -952,7 +1018,7 @@ dock.hide(); pump(0.2)
 _shown.clear()
 
 print("deck list: a draft in the box is never sent along")
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 js("(document.getElementById('prompt-textarea').innerText = 'my own draft', 1)")
 res = quiet(sidebar.deck_message("Med::Pharm"))
 check("not sent, and says why", res.get("sent") is False and "already has text" in res.get("why", "")
@@ -962,7 +1028,7 @@ check("the page went back into the panel after a failure too", dock.holder is No
 
 print("deck list: a site where Enter doesn't send uses the send button")
 set_site("claude", submit=["#send"])
-open_page(chat_page(enter="false"))
+open_page(chat_page(enter="false", model="Opus 4.5"))
 res = quiet(sidebar.deck_message("Med::Pharm"), 60)
 sent = js("window.sent")
 check("sent with the send button", res.get("sent") is True and len(sent) == 1 and "Deck name: Med::Pharm" in sent[0]["text"],
@@ -983,7 +1049,7 @@ check("waits its turn: not sent, says the sidebar is busy", res == {"sent": Fals
 dock.sender = None
 
 print("deck list: opening the panel while it's sending")
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 res = {}
 sidebar.send_quietly(sidebar.deck_message("Med::Pharm"), lambda sent, why: res.update(sent=sent, why=why))
 pump(0.05)
@@ -993,6 +1059,55 @@ check("still sent once", res.get("sent") is True and len(js("window.sent")) == 1
 check("and the page is in the open panel", dock.isVisible() and dock.holder is None and dock.view.parent() is dock.widget()
       and dock.view.isVisible())
 dock.hide(); pump(0.2)
+
+print("deck list: on Claude it picks Sonnet first (free, where Opus isn't), and sends nothing on any other model")
+dock.hide(); pump(0.2)
+def model_run(**page):
+    open_page(chat_page(**page))
+    res = quiet(sidebar.deck_message("Med::Pharm"))
+    return res, js("window.sent"), js("document.getElementById('model').textContent"), js("window.picked")
+res, sent, label, picked = model_run(model="Opus 4.5")
+check("an Opus chat: Sonnet is picked in the model menu (opened on pointerdown, like claude.ai), then it's sent",
+      res.get("sent") is True and len(sent) == 1 and label == "Sonnet 4.5" and picked == ["Sonnet 4.5"], (res, label, picked))
+check("... the menu is closed again and the panel stayed closed", js("document.querySelectorAll('[data-menu]').length") == 0
+      and not dock.isVisible())
+res, sent, label, picked = model_run(model="Sonnet 4.5")
+check("already on Sonnet: sent without touching the menu", res.get("sent") is True and len(sent) == 1
+      and js("window.menuOpens") == 0 and picked == [], (res, picked))
+res, sent, label, picked = model_run(model="Opus 4.5", items=["Opus 4.5", "Haiku 4.5", "More models"],
+                                     more=["Opus 4.1", "Sonnet 4"])
+check("Sonnet only under More models: found there, then sent", res.get("sent") is True and len(sent) == 1
+      and label == "Sonnet 4" and picked == ["Sonnet 4"], (res, label, picked))
+res, sent, label, picked = model_run(model="Opus 4.5", disabled=["Sonnet 4.5"], more=["Opus 4.1"])
+check("Sonnet greyed out in the menu: nothing sent, says why, no other model picked, menu closed",
+      res.get("sent") is False and sent == [] and picked == [] and "Sonnet isn't in Claude's model menu" in res.get("why", "")
+      and js("document.querySelectorAll('[data-menu]').length") == 0, (res, picked))
+res, sent, label, picked = model_run(model="Opus 4.5", stuck=True)
+check("the page doesn't switch to Sonnet after the pick: nothing sent, says it stayed on Opus",
+      res.get("sent") is False and sent == [] and "stayed on Opus 4.5" in res.get("why", ""), res)
+check("... and the text never went into the box", js("document.getElementById('prompt-textarea').innerText.trim()") == "")
+res, sent, label, picked = model_run()
+check("no model menu on the page (Claude changed it): nothing sent, says so, rather than going on an unknown model",
+      res.get("sent") is False and sent == [] and "model menu" in res.get("why", "") and "Sonnet" in res.get("why", ""), res)
+check("the page went back into the closed panel after that too", dock.holder is None and not dock.isVisible())
+open_page(chat_page(model="Opus 4.5").replace('data-testid="model-selector-dropdown" aria-haspopup="menu"', 'data-x=1'))
+res = quiet(sidebar.deck_message("Med::Pharm"))
+check("a button that isn't a menu, even one reading Opus, is never pressed", res.get("sent") is False
+      and js("window.menuOpens") == 0, res)
+open_page(chat_page(model="Opus 4.5") + '<button aria-haspopup=menu style="position:absolute;top:60px;width:90px;height:20px" '
+          'onpointerdown="window.wrong=1">Share chat</button>')
+res = quiet(sidebar.deck_message("Med::Pharm"))
+check("only the button naming a model is pressed, never another menu button", res.get("sent") is True
+      and not js("window.wrong"), res)
+set_site("chatgpt"); _approved.append({"client_id": "c2", "name": "ChatGPT", "since": 0})
+open_page(chat_page(model="GPT-5"))
+res = quiet(sidebar.deck_message("Med::Pharm"))
+check("ChatGPT: no model step (the setting is Claude's only), sent as before", res.get("sent") is True
+      and js("window.menuOpens") == 0, res)
+_approved.pop(); set_site("claude")
+check("Claude is the only site with a deck-sort model, and it's Sonnet", sidebar_sites.DECK_MODEL == {"claude": "Sonnet"})
+check("the shipped Claude selectors include the model menu", sidebar.sites()["sites"]["claude"].get("model_button")
+      and sidebar.sites()["sites"]["claude"].get("model_option"))
 
 print("deck list: the 🗂️ button")
 deck_actions = load("deck_actions")
@@ -1008,7 +1123,7 @@ ask = lambda: deck_actions._on_js_message((False, None), deck_actions.AI_QUERY, 
 check("connected: the deck list's bar is told to show the 🗂️ button for Claude", ask() == (True, "Claude"), ask())
 check("there's no copy-the-deck-name button any more", "Copy the full deck name" not in deck_actions.deck_js()
       and "copy" not in [b[0] for b in deck_actions.buttons()] and deck_actions.parse("aiconnector:deck:copy:7") is None)
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 own_clipboard()
 handled = deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
 wait_until(lambda: any("Sent" in t for t in _tips), 40); pump(0.2)
@@ -1016,7 +1131,7 @@ sent = js("window.sent")
 check("clicking it sends the deck's full name to Claude", handled == (True, None) and len(sent) == 1
       and sent[0]["text"].startswith("Deck name: Med::<Pharm>"), (handled, sent))
 check("... says so (deck name escaped in the note), and leaves the clipboard alone",
-      any("Sent Med::&lt;Pharm&gt; to Claude" in t for t in _tips)
+      any("Sent Med::&lt;Pharm&gt; to Claude (Sonnet)" in t for t in _tips)
       and QApplication.clipboard().text() == "the user's own clipboard", (_tips, QApplication.clipboard().text()))
 check("... without opening the panel", not dock.isVisible())
 _tips.clear()
@@ -1032,14 +1147,14 @@ check("not connected: the bar is told there's no AI, so no 🗂️ button", ask(
 set_site("chatgpt"); _approved[:] = [{"client_id": "c1", "name": "Claude", "since": 0}]; _setup_mod._client.status = "online"
 check("connected, but to an AI other than the sidebar's: no 🗂️ button either", ask() == (True, ""), ask())
 set_site("claude")
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 _setup_mod._client.status = "error"
 deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
 pump(0.5)
 check("a click after the connection dropped (bar still showing) sends nothing and says so",
       js("window.sent") == [] and len(_tips) == 1 and "isn't connected" in _tips[0], (_tips, js("window.sent")))
 set_site("claude"); _setup_mod._client.status = "online"; _tips.clear()
-open_page(chat_page())
+open_page(chat_page(model="Opus 4.5"))
 _names = {7: "Med::Pharm (renamed)"}
 mw.col.decks = types.SimpleNamespace(name_if_exists=lambda did: _names.get(did))
 deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
