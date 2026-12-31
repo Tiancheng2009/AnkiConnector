@@ -7,6 +7,10 @@
 //   Public (ChatGPT / Claude):  https://<relay>/u/<id>/...  and  /.well-known/<kind>/u/<id>/...
 //   Anki add-on:                POST /api/register  ->  {id, secret}
 //                               GET  /u/<id>/agent/connect  (WebSocket; requests go down it, answers come back)
+//                                    With ?chunks=1 the add-on takes big requests in pieces; the relay says it does
+//                                    too with the header x-aiconnector-chunks: 1, and the add-on then sends big
+//                                    answers in pieces: {rid, ..., parts: n} without a body, then n x {rid, part: i,
+//                                    data: <base64 piece>}. Small messages stay whole either way.
 //                               POST /u/<id>/agent/anking-feedback  (the weekly batch of how the AnKing finder did, with the
 //                                    cards' text, kept privately until the Sunday job collects and deletes it; see
 //                                    anking_feedback.py. This is the one thing the relay stores besides addresses.)
@@ -23,7 +27,10 @@ const ANSWER_TIMEOUT_MS = 330_000;    // matches the add-on's own limit for slow
 const APPROVAL_TIMEOUT_MS = 150_000;  // /authorize waits for the person to click Allow in Anki (up to 120 s)
 const QUICK_TIMEOUT_MS = 30_000;      // sign-in discovery, registration, tokens: Anki answers these at once
 const CHECK_EVERY_MS = 5_000;         // while waiting, how often to check Anki's connection is still the live one
-const MAX_BODY = 1_000_000;           // bytes, each way
+const MAX_BODY = 32_000_000;          // bytes, each way (a large image, as base64 inside the app's JSON)
+const LEGACY_MAX_BODY = 1_000_000;    // bytes, to an add-on too old to take a request in pieces
+const PIECE = 524_288;                // bytes of body per WebSocket message (kept small: well under Cloudflare's
+                                      // 32 MiB per message, and no huge string is ever built in memory)
 const PUBLIC_PER_MINUTE = 120;        // requests per install per minute from the internet
 const REGISTRATIONS_PER_HOUR = 10;    // new addresses per IP per hour
 const SAPBERT_PER_DAY = 400;          // SapBERT requests per install per day (100 cards each: ~40,000 cards)
@@ -58,6 +65,20 @@ function toB64(buf) {
   const a = new Uint8Array(buf);
   for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000));
   return btoa(s);
+}
+
+// The body as base64 pieces of at most PIECE bytes each (each piece decodes on its own).
+function b64Pieces(buf) {
+  const a = new Uint8Array(buf), out = [];
+  for (let i = 0; i < a.length; i += PIECE) out.push(toB64(a.subarray(i, i + PIECE)));
+  return out;
+}
+
+function concatBytes(parts, size) {
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
 }
 
 function fromB64(b64) {
@@ -136,6 +157,7 @@ export class Mailbox {
     this.state = state;
     this.env = env;
     this.pending = new Map(); // rid -> resolve(answer from the add-on); only while a request is in flight
+    this.pieces = new Map();  // rid -> {head, parts: [Uint8Array], size}: an answer arriving in pieces
     this.recent = [];         // public request times, for rate limiting
     // Answered by Cloudflare without waking this object (not billed as duration).
     state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -181,8 +203,9 @@ export class Mailbox {
       }
       const [client, server] = Object.values(new WebSocketPair());
       this.state.acceptWebSocket(server, ["agent"]);            // hibernation API
-      server.serializeAttachment({ connectedAt: Date.now() });
-      return new Response(null, { status: 101, webSocket: client });
+      const chunks = new URL(request.url).searchParams.get("chunks") === "1";
+      server.serializeAttachment({ connectedAt: Date.now(), chunks });
+      return new Response(null, { status: 101, webSocket: client, headers: { "x-aiconnector-chunks": "1" } });
     }
     return this.fromPublic(inner, request);
   }
@@ -244,7 +267,29 @@ export class Mailbox {
     } catch { return; }
     const resolve = reply && this.pending.get(reply.rid);
     if (!resolve) return;
-    this.pending.delete(reply.rid);
+    if (Number.isInteger(reply.part)) {                 // a piece of an answer that's on its way
+      const got = this.pieces.get(reply.rid);
+      if (!got || reply.part !== got.parts.length) return;
+      let bytes;
+      try { bytes = fromB64(reply.data); } catch { bytes = null; }
+      if (!bytes) { this.pieces.delete(reply.rid); return this.finish(reply.rid, resolve, { broken: true }); }
+      got.size += bytes.length;
+      if (got.size > MAX_BODY) { this.pieces.delete(reply.rid); return this.finish(reply.rid, resolve, { tooLarge: true }); }
+      got.parts.push(bytes);
+      if (got.parts.length < got.head.parts) return;
+      this.pieces.delete(reply.rid);
+      return this.finish(reply.rid, resolve, { ...got.head, bytes: concatBytes(got.parts, got.size) });
+    }
+    if (Number.isInteger(reply.parts) && reply.parts > 0) {   // the start of an answer in pieces
+      if (reply.parts > Math.ceil(MAX_BODY / PIECE) + 1) return this.finish(reply.rid, resolve, { tooLarge: true });
+      this.pieces.set(reply.rid, { head: reply, parts: [], size: 0 });
+      return;
+    }
+    this.finish(reply.rid, resolve, reply);
+  }
+
+  finish(rid, resolve, reply) {
+    this.pending.delete(rid);
     resolve(reply);
   }
 
@@ -255,11 +300,18 @@ export class Mailbox {
   async webSocketError() {}
 
   // Sends one request down Anki's connection; returns its rid and the promise of the answer, or null.
-  send(ws, message) {
+  // A body bigger than one piece goes in pieces when that connection takes them.
+  send(ws, message, body) {
     const rid = randomId(12);
     const answer = new Promise((resolve) => this.pending.set(rid, resolve));
     try {
-      ws.send(JSON.stringify({ rid, ...message }));
+      if (body.byteLength > PIECE && ws.deserializeAttachment()?.chunks) {
+        const pieces = b64Pieces(body);
+        ws.send(JSON.stringify({ rid, ...message, parts: pieces.length }));
+        pieces.forEach((data, part) => ws.send(JSON.stringify({ rid, part, data })));
+      } else {
+        ws.send(JSON.stringify({ rid, ...message, body: toB64(body) }));
+      }
     } catch {
       this.pending.delete(rid);
       return null;
@@ -283,6 +335,7 @@ export class Mailbox {
       return null;
     } finally {
       this.pending.delete(rid);
+      this.pieces.delete(rid);
     }
   }
 
@@ -294,7 +347,11 @@ export class Mailbox {
     const ws = this.agent();
     if (!ws) return offline(503);
     const body = await request.arrayBuffer();
-    if (body.byteLength > MAX_BODY) return json({ error: "request too large" }, 413);
+    const limit = ws.deserializeAttachment()?.chunks ? MAX_BODY : LEGACY_MAX_BODY;
+    if (body.byteLength > limit) {
+      return json({ error: "request too large", message: limit < MAX_BODY ? "Update the AIConnector add-on in Anki "
+        + "to send files this large." : `Requests are limited to ${MAX_BODY / 1_000_000} MB.` }, 413);
+    }
     const url = new URL(request.url);
     const headers = {};
     for (const h of FORWARD_REQUEST_HEADERS) {
@@ -302,12 +359,13 @@ export class Mailbox {
       if (v !== null) headers[h] = v;
     }
     const deadline = now + (inner === "/mcp" ? ANSWER_TIMEOUT_MS : inner === "/authorize" ? APPROVAL_TIMEOUT_MS : QUICK_TIMEOUT_MS);
-    const message = { method: request.method, path: inner, query: url.search.slice(1), headers, body: toB64(body) };
+    const message = { method: request.method, path: inner, query: url.search.slice(1), headers };
     // A request can only be sent again safely if it can't have changed anything (GET/HEAD).
     const resendable = request.method === "GET" || request.method === "HEAD";
     let reply = null, target = ws;
     for (;;) {
-      const sent = this.send(target, message);
+      if (body.byteLength > LEGACY_MAX_BODY && !target.deserializeAttachment()?.chunks) return offline(503, { "retry-after": "2" });
+      const sent = this.send(target, message, body);
       if (!sent) return offline(503);
       reply = await this.waitFor(sent, target, deadline);
       if (reply !== "lost") break;
@@ -318,14 +376,17 @@ export class Mailbox {
       if (!target || !resendable || Date.now() >= deadline) return offline(503, { "retry-after": "2" });
     }
     if (!reply) return json({ error: "timeout", message: "Anki didn't answer in time." }, 504);
-    if ((reply.body || "").length > MAX_BODY * 1.4) return json({ error: "answer too large" }, 502);
+    if (reply.tooLarge || (reply.body || "").length > MAX_BODY * 1.4) {
+      return json({ error: "answer too large", message: `Answers are limited to ${MAX_BODY / 1_000_000} MB.` }, 502);
+    }
+    if (reply.broken) return json({ error: "bad answer from Anki" }, 502);
     const out = new Headers();
     for (const [k, v] of Object.entries(reply.headers || {})) {
       if (FORWARD_RESPONSE_HEADERS.includes(k.toLowerCase())) out.set(k, v);
     }
     const status = Number.isInteger(reply.status) && reply.status >= 200 && reply.status <= 599 ? reply.status : 502;
     const isRedirect = status >= 300 && status < 400;
-    return new Response(isRedirect || status === 204 ? null : fromB64(reply.body), { status, headers: out });
+    return new Response(isRedirect || status === 204 ? null : reply.bytes || fromB64(reply.body), { status, headers: out });
   }
 }
 

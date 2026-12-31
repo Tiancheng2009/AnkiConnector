@@ -155,9 +155,9 @@ check("a match at 0.10 isn't kept, new or not", per[1] == [other_sub])
 check("a card with nothing above its cutoff is unmatched", per[2] == [] and kept["selection"]["unmatched"] == [2])
 check("both cutoffs are reported for the headline", kept["min_score"] == 0.15 and kept["subdeck_min_score"] == 0.50)
 check("the headline names only the match cutoff when the subdeck one is higher (it shows nothing extra then)",
-      af.deck_note(0.15, 0.50) == "Match chance 0.15+." and af.deck_note(0.30, 0.30) == "Match chance 0.30+.")
+      af.deck_note(0.15, 0.50) == "Showing match chance 0.15 and up." and af.deck_note(0.30, 0.30) == "Showing match chance 0.30 and up.")
 check("... and names the subdeck cutoff too when it is lower (it shows more then)",
-      af.deck_note(0.50, 0.15) == "Match chance 0.50+ (0.15+ if already in another subdeck).")
+      af.deck_note(0.50, 0.15) == "Showing match chance 0.50 and up (0.15 and up if already in another subdeck).")
 check("the headline says when matches weren't checked with MedCPT, and why",
       af.deck_note(0.15, 0.50, "the service can't yet").endswith("Not checked with MedCPT: the service can't yet."))
 tag_kept = af.apply_cutoffs({"results": [{"matches": [{"note_id": 1, "score": 0.6, "system": "S", "found_by": "tags"},
@@ -194,7 +194,10 @@ for mode in ("online", "offline", "fallback"):
     check(f"the {mode} banner has no jargon and is short", "SapBERT" not in text and "bundled" not in text
           and len(text) < 160)
 check("the summary is short and plain", af.summary_text([("Cardio", 2), ("Renal", 1)], 4, 1, 3, 3)
-      == "3/4 notes matched 3 AnKing notes · top: Cardio (2), Renal (1)")
+      == "3 of your 4 notes matched 3 AnKing notes · mostly Cardio (2), Renal (1)")
+check("summary_text says All when every note matched, and counts one note in the singular",
+      af.summary_text([("Cardio", 2)], 2, 0, 2, 2).startswith("All 2 of your notes matched 2 AnKing notes")
+      and af.summary_text([("Cardio", 1)], 1, 0, 1, 1).startswith("1 of your 1 note matched 1 AnKing note ·"))
 check("the deck's count names notes and cards", af.deck_count_text(8, 9) == "8 notes (9 cards)"
       and af.deck_count_text(1, 1) == "1 note (1 card)")
 

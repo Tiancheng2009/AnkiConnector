@@ -175,6 +175,15 @@ check("a 403 ends the run with a message naming 403 and Cloudflare", msg is not 
 check("the refusal message carries the start of the reply", msg is not None and "1010" in msg)
 srv.shutdown()
 
+# ---- A RELAY_URL whose host doesn't exist (the 2026-12-14 and 12-20 scheduled runs): a plain message that says to fix
+# the secret and names the add-on's relay, not a traceback.
+msg = refusal(lambda: pf.fetch("https://no-such-host.invalid", ADMIN_KEY))
+known = json.load(open(os.path.join(ROOT, "config.json"), encoding="utf-8"))["relay_url"]
+check("an unknown relay host ends the run with a message, not a traceback", msg is not None and "Couldn't reach" in msg)
+check("that message says to set RELAY_URL to the add-on's relay", msg is not None and "RELAY_URL" in msg and known in msg)
+check("a known relay that can't be reached is not blamed on the secret",
+      "is the add-on's relay" in pf._relay_hint(known + "/api/feedback"))
+
 # ---- The weekly workflow (.github/workflows/anking-weekly-fit.yml) must fail its step when process_feedback.py fails:
 # its output is piped into tee, so without pipefail the step took tee's exit code and a failed run showed green.
 import re, shutil, subprocess

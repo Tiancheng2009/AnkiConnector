@@ -486,8 +486,8 @@ def deck_note(new_cutoff: float, subdeck_cutoff: float, rerank_note: str = "", t
     found, and why matches weren't checked with MedCPT when they weren't (the match chance then comes from SapBERT
     alone)."""
     # Matches already in another subdeck are shown from the lower of the two cutoffs (apply_cutoffs).
-    text = f"Match chance {new_cutoff:.2f}+" + (f" ({subdeck_cutoff:.2f}+ if already in another subdeck)."
-                                                 if subdeck_cutoff < new_cutoff else ".")
+    text = f"Showing match chance {new_cutoff:.2f} and up" + (
+        f" ({subdeck_cutoff:.2f} and up if already in another subdeck)." if subdeck_cutoff < new_cutoff else ".")
     if tag_found:
         text += f" {tag_found} found through AnKing tags."
     return text + (f" Not checked with MedCPT: {rerank_note}." if rerank_note else "")
@@ -503,8 +503,9 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
     if not best:
         return " ".join(filter(None, [f"No close AnKing matches for your {n_cards} cards.", dropped]))
     top = ", ".join(f"{s} ({n})" for s, n in best[:3])
-    lines = [f"{n_cards - n_unmatched}/{n_cards} notes matched {n_notes} AnKing note{'s' if n_notes != 1 else ''}"
-             f" · top: {top}"]
+    matched = (f"All {n_cards} of your notes" if n_unmatched == 0 and n_cards > 1
+               else f"{n_cards - n_unmatched} of your {n_cards} note{'s' if n_cards != 1 else ''}")
+    lines = [f"{matched} matched {n_notes} AnKing note{'s' if n_notes != 1 else ''} · mostly {top}"]
     if n_present < n_notes:
         lines.append(f"{n_notes - n_present} not in your AnKing deck.")
     if dropped:
@@ -512,13 +513,15 @@ def summary_text(best: list[tuple[str, int]], n_cards: int, n_unmatched: int, n_
     return "\n".join(lines)
 
 
-COLUMNS = ["Your card", "Best AnKing match", "Score", "Concept match", "System"]
+COLUMNS = ["Your card", "Best AnKing match", "Subdeck", "Score", "Concept match", "System"]
 COLUMN_TIPS = {   # header tooltips: what each column means, in plain words
     "Your card": "One of your notes. Click it to keep it unsuspended at Move to subdeck even though it has a match "
                  "(it turns green; remembered for later moves). A blank cell is another AnKing match for the note above.",
     "Best AnKing match": "The AnKing note that seems to test the same fact. Click it to select it for Move to subdeck: "
                          "green, or purple if it matches several of your notes (then it turns purple on every row). "
                          "Click again to unselect.",
+    "Subdeck": "The AnKing subdeck the match is already in: its lowest deck, with the parent and grandparent. "
+               "Blank when it sits directly in the AnKing deck.",
     "Score": "Online: the match chance, how likely the AnKing card tests the same fact as yours. Offline: how close "
              "the two cards are. From 0 to 1. Closer to 1 = surer match.",
     "Concept match": "How likely the two cards test the same idea, from 0 to 1 (offline matching only).",
@@ -540,9 +543,19 @@ def shared_notes(per_card: list[list[int]]) -> dict[int, int]:
     """The AnKing notes matched by 2 or more of your notes: {AnKing note id: how many of your notes it matches}."""
     count: collections.Counter = collections.Counter(n for picks in per_card for n in set(picks))
     return {n: k for n, k in count.items() if k >= 2}
-INTRO = ("1. Pick your deck and click Find matches.  2. Click each AnKing match you want to move (it turns green, or purple if it "
-         "matches 2+ of your cards).  3. Click Move to subdeck.\nNothing starts selected. To keep one of your own matched cards unsuspended, "
-         "click it too.")
+INTRO = "1. Pick your deck and click Find matches.  2. Click the AnKing matches you want.  3. Click Move to subdeck."
+# Folded under "How it works" below the one-line INTRO: what the colours mean and what Move to subdeck does.
+INTRO_MORE = ("Nothing starts selected. A match you click turns green (purple if it matches 2+ of your cards: then it "
+              "turns purple on all their rows); click it again to unselect.\n"
+              "Move to subdeck moves the selected AnKing cards into a subdeck named after your deck, suspends your "
+              "cards whose match ends up there and unsuspends the rest. It asks first, and Edit > Undo puts it back.\n"
+              "To keep one of your own matched cards unsuspended anyway, click it in the Your card column (it turns "
+              "green).")
+SCORE_HEADER = {"sapbert": "Match chance", "offline": "Score"}   # the Score column's header, by engine
+SCORE_TIP = {"sapbert": "How likely the AnKing card tests the same fact as yours, from 0 to 1. Closer to 1 = surer "
+                        "match.",
+             "offline": "How close the two cards are (offline matching), from 0 to 1. Closer to 1 = surer match."}
+
 CRAM_TIP = ("Cramming? Selects one AnKing match per card of yours, its surest one (online: match chance 0.50 or more; "
             "offline: its best concept match), and unselects the rest. Cards with no sure match stay unsuspended for "
             "you to study. Click matches afterwards to change it. Nothing moves until Move to subdeck.")
@@ -667,6 +680,36 @@ def plan_subdeck_moves(col: Any, source_deck: str, anking: list[str], note_ids: 
             entry = out.setdefault(int(nid), {"target": target, "cards": {}, "master": []})
             entry["cards"][int(cid)] = home
     return out
+
+
+SUBDECK_LEVELS = 3   # the Subdeck column shows the lowest deck, its parent and grandparent
+
+
+def short_deck_name(name: str, levels: int = SUBDECK_LEVELS) -> str:
+    """The last `levels` parts of a deck name: "A::B::C::D::E" -> "C::D::E"."""
+    return "::".join(name.split("::")[-levels:])
+
+
+def subdeck_names(col: Any, anking: list[str], note_ids: list[int]) -> dict[int, str]:
+    """For the Subdeck column: {AnKing note id: the subdeck(s) under the AnKing deck its cards are in, as just the
+    last SUBDECK_LEVELS levels of the name, grandparent::parent::lowest ("AnKing Step Deck::Pharm",
+    "Cardio::Drugs::Beta blockers"; several are joined with ", ")}. A card in a filtered deck counts in its home deck.
+    Notes with no card in a subdeck (all directly in the AnKing deck) are left out."""
+    out: dict[int, list[str]] = {}
+    tops = {int(did): name for name in anking if (did := col.decks.id_for_name(name))}
+    if not tops or not note_ids:
+        return {}
+    subdecks: dict[int, str] = {}                    # subdeck id -> its short name
+    for top in tops:
+        for name, child in col.decks.children(top):
+            subdecks[int(child)] = short_deck_name(name)
+    for start in range(0, len(note_ids), 500):
+        chunk = ",".join(str(int(n)) for n in note_ids[start:start + 500])
+        for nid, did, odid in col.db.all(f"select nid, did, odid from cards where nid in ({chunk}) order by id"):
+            name = subdecks.get(int(odid or did))
+            if name and name not in out.setdefault(int(nid), []):
+                out[int(nid)].append(name)
+    return {n: ", ".join(names) for n, names in out.items() if names}
 
 
 def add_ticked(col: Any, plan: dict, entries: list[dict]) -> None:
@@ -894,6 +937,7 @@ def execute_move(col: Any, plan: dict) -> int:
     many cards moved."""
     if not has_changes(plan):
         return 0
+    before = _state_before(col, plan)
     pos = col.add_custom_undo_entry(UNDO_LABEL)
     moved = 0
     try:
@@ -903,9 +947,84 @@ def execute_move(col: Any, plan: dict) -> int:
             col.set_deck(cids, int(did))
             moved += len(cids)
         set_suspended(col, plan.get("suspend", []), plan.get("unsuspend", []))
-    finally:
-        col.merge_undo_entries(pos)
+    except BaseException:
+        _roll_back(col, pos, before)   # a move that doesn't finish leaves nothing changed, AnKing deck included
+        raise
+    col.merge_undo_entries(pos)
     return moved
+
+
+def _roll_back(col: Any, pos: int, before: dict) -> None:
+    """Undo a move that stopped partway. Anki's own undo puts the cards back exactly as they were (modified time
+    included, so nothing syncs as changed); if that can't be used, _restore_state puts back decks and queues."""
+    try:
+        col.merge_undo_entries(pos)
+        if col.undo_status().undo == UNDO_LABEL:
+            col.undo()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        now = _state_before(col, {"move": {"": list(before["decks"])}, "suspend": list(before["queues"])})
+        undone = now["decks"] == before["decks"] and now["queues"] == before["queues"] \
+            and not any(col.decks.id_for_name(t) for t in before["created"])
+    except Exception:  # noqa: BLE001
+        undone = False
+    if not undone:
+        _restore_state(col, before)
+
+
+def _state_before(col: Any, plan: dict) -> dict:
+    """What execute_move could change, as it is now: the deck of every card it moves, the queue of every card it
+    suspends or unsuspends, and the target subdecks that don't exist yet."""
+    decks: dict[int, int] = {}
+    queues: dict[int, int] = {}
+    moving = [int(c) for cids in plan.get("move", {}).values() for c in cids]
+    changing = [int(c) for c in list(plan.get("suspend", [])) + list(plan.get("unsuspend", []))]
+    for ids, sql, into in ((moving, "select id, did from cards where id in ({})", decks),
+                           (changing, "select id, queue from cards where id in ({})", queues)):
+        for start in range(0, len(ids), 500):
+            chunk = ",".join(map(str, ids[start:start + 500]))
+            for cid, value in col.db.all(sql.format(chunk)):
+                into[int(cid)] = int(value)
+    return {"decks": decks, "queues": queues,
+            "created": [t for t in plan.get("move", {}) if not col.decks.id_for_name(t)]}
+
+
+def _restore_state(col: Any, before: dict) -> None:
+    """Put back what _state_before saw: cards into their decks, suspended / buried / active as they were, and the
+    subdecks that didn't exist removed again (if empty). Best effort: each part is tried even if another fails."""
+    by_deck: dict[int, list[int]] = {}
+    for cid, did in before["decks"].items():
+        by_deck.setdefault(did, []).append(cid)
+    for did, cids in by_deck.items():
+        try:
+            col.set_deck(cids, did)
+        except Exception:  # noqa: BLE001
+            pass
+    if before["queues"]:
+        try:
+            ids = ",".join(map(str, before["queues"]))
+            now = {int(c): int(q) for c, q in col.db.all(f"select id, queue from cards where id in ({ids})")}
+            was_suspended = [c for c, q in before["queues"].items() if q == -1 and now.get(c, -1) != -1]
+            now_suspended = [c for c, q in before["queues"].items() if q != -1 and now.get(c) == -1]
+            if now_suspended:
+                col.sched.unsuspend_cards(now_suspended)
+            if was_suspended:
+                col.sched.suspend_cards(was_suspended)
+            for bury_q, manual in ((-2, False), (-3, True)):   # unsuspending doesn't bring back a bury
+                buried = [c for c in now_suspended if before["queues"][c] == bury_q]
+                if buried:
+                    col.sched.bury_cards(buried, manual=manual)
+        except Exception:  # noqa: BLE001
+            pass
+    for name in before["created"]:
+        try:
+            did = col.decks.id_for_name(name)
+            if did and not list(col.decks.children(did)) and \
+                    not col.db.scalar("select count() from cards where did = ? or odid = ?", did, did):
+                col.decks.remove([did])
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ---------------------------------------------------------------- undo the last Move to subdeck (from the menu)
@@ -968,12 +1087,20 @@ def clear_snapshot(path: str | None = None) -> None:
 def move_and_remember(col: Any, plan: dict) -> int:
     """Save how the AnKing deck looks now (replacing the last move's snapshot), then move, so the menu can revert the
     most recent move."""
-    if has_changes(plan):
-        try:
-            save_snapshot(snapshot_move(col, plan))
-        except Exception:  # noqa: BLE001 - not being able to revert later must not stop the move
-            clear_snapshot()   # never leave an older move's snapshot to be "reverted" by mistake
-    return execute_move(col, plan)
+    if not has_changes(plan):
+        return 0
+    try:
+        snapshot = snapshot_move(col, plan)
+    except Exception:  # noqa: BLE001 - not being able to revert later must not stop the move
+        snapshot = None
+    moved = execute_move(col, plan)   # if this fails, nothing changed and the last move's snapshot stays as it was
+    try:
+        if snapshot is None:
+            raise ValueError("no snapshot")
+        save_snapshot(snapshot)
+    except Exception:  # noqa: BLE001
+        clear_snapshot()   # never leave an older move's snapshot to be "reverted" by mistake
+    return moved
 
 
 def revert_text(snap: dict) -> str:
@@ -1263,9 +1390,27 @@ def show_window() -> None:
     dialog.setWindowTitle("AIConnector: Find matching AnKing cards")
     layout = QVBoxLayout(dialog)
 
+    intro_row = QHBoxLayout()
     intro = QLabel(INTRO)
     intro.setWordWrap(True)
-    layout.addWidget(intro)
+    intro_row.addWidget(intro, 1)
+    how = QToolButton()
+    how.setObjectName("how_it_works")
+    how.setText("How it works")
+    how.setCheckable(True)
+    how.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    how.setArrowType(Qt.ArrowType.RightArrow)
+    how.setAutoRaise(True)
+    intro_row.addWidget(how, 0, Qt.AlignmentFlag.AlignTop)
+    layout.addLayout(intro_row)
+    intro_more = QLabel(INTRO_MORE)
+    intro_more.setObjectName("intro_more")
+    intro_more.setWordWrap(True)
+    intro_more.setStyleSheet("color: gray")
+    intro_more.hide()
+    layout.addWidget(intro_more)
+    how.toggled.connect(lambda on: (how.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow),
+                                    intro_more.setVisible(on)))
     mode_banner = QLabel()
     mode_banner.setObjectName("mode_banner")
     mode_banner.setWordWrap(True)
@@ -1298,6 +1443,14 @@ def show_window() -> None:
     headline.setWordWrap(True)
     headline.setStyleSheet("font-weight: bold")
     results_layout.addWidget(headline)
+    # Under the bold headline (what matched, what's selected): the finer print, in grey (the cutoffs in use, where
+    # Move to subdeck goes and what it does, Cram picks).
+    details = QLabel("")
+    details.setObjectName("headline_details")
+    details.setWordWrap(True)
+    details.setStyleSheet("color: gray")
+    details.hide()
+    results_layout.addWidget(details)
     table = QTableWidget(0, len(COLUMNS))
     table.setHorizontalHeaderLabels(COLUMNS)
     for i, name in enumerate(COLUMNS):
@@ -1308,9 +1461,8 @@ def show_window() -> None:
     header = table.horizontalHeader()
     header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
     header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-    header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-    header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-    header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+    for c in range(2, len(COLUMNS)):
+        header.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
     results_layout.addWidget(table, 1)
     layout.addWidget(results_panel, 1)
 
@@ -1446,7 +1598,7 @@ def show_window() -> None:
                     item.setToolTip(f"{value}\n\n{tip}" if c == 1 else tip)
                 elif c >= 1 and note is not None and not done:
                     item.setToolTip(f"{value}\n\n{CANT_MOVE_TIP}" if c == 1 else CANT_MOVE_TIP)
-                elif c < 2:
+                elif c < 3:
                     item.setToolTip(value)
                 if done:                              # already in the target subdeck: greyed out, disabled
                     item.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -1516,6 +1668,10 @@ def show_window() -> None:
         except Exception:  # noqa: BLE001 - hide nothing rather than crash
             in_target = set()
         state["in_target"] = in_target if show_done.isChecked() else set()
+        try:
+            subdeck_of = subdeck_names(mw.col, anking, state["present"])
+        except Exception:  # noqa: BLE001 - a blank Subdeck column rather than a crash
+            subdeck_of = {}
         for i, picks in enumerate(selection["per_card"]):
             mine = plain(texts[i])
             if picks and not show_done.isChecked():   # notes already in the target subdeck get no row
@@ -1529,14 +1685,15 @@ def show_window() -> None:
                     sc = concept_scores.get((i, n))
                     match_text = plain(lookup[n]) if n in lookup else f"AnKing note {n} (not in your AnKing deck)"
                     score = float(m.get("score") or 0) if m.get("score") is not None else 0.0
-                    rows.append((mine if k == 0 else "", match_text, f"{score:.2f}", concept_cell(sc),
+                    rows.append((mine if k == 0 else "", match_text, subdeck_of.get(n, ""), f"{score:.2f}",
+                                 concept_cell(sc),
                                  m.get("system") or ""))
                     row_notes.append(n)
                     row_mine.append(nids[i] if k == 0 and i < len(nids) else None)
                     row_moves.append([by_note[n]] if n in by_note else [])
             else:
                 rows.append((mine, "No AnKing match for the same concept" if i in concept_unmatched
-                             else "No close match", "", "", ""))
+                             else "No close match", "", "", "", ""))
                 row_notes.append(None)
                 row_mine.append(None)
                 row_moves.append([])
@@ -1551,6 +1708,10 @@ def show_window() -> None:
         state["row_mine"] = row_mine
         fill_table(rows)
         table.setColumnHidden(COLUMNS.index("Concept match"), found.get("engine") == "sapbert")  # offline-only score
+        engine = "sapbert" if found.get("engine") == "sapbert" else "offline"
+        score_header = table.horizontalHeaderItem(COLUMNS.index("Score"))
+        score_header.setText(SCORE_HEADER[engine])   # online it is the match chance, the words the headline uses
+        score_header.setToolTip(SCORE_TIP[engine])
         # The two cut-offs (Advanced) only steer online matching: offline, grey them out and say so, rather than show a
         # 0.70 cut-off next to kept matches scoring 0.37.
         state["cutoffs_apply"] = found.get("engine") == "sapbert"
@@ -1586,7 +1747,8 @@ def show_window() -> None:
                 if note is not None and state["row_moves"][r] and note not in state["picked"]}
 
     def update_headline() -> None:
-        """The headline for the results shown, and how many matches are selected to move and notes kept."""
+        """The headline for the results shown (bold: what matched and what's selected), and under it, in grey, the
+        finer print (cutoffs, where Move to subdeck goes and what it does)."""
         if not state.get("shown"):
             return
         texts, found, lookup = state["shown"]
@@ -1594,28 +1756,31 @@ def show_window() -> None:
         present = [n for n in selection["note_ids"] if n in lookup]
         text = summary_text(found["best_systems"], len(texts), len(selection["unmatched"]),
                             len(selection["note_ids"]), len(present), found.get("concept_dropped", 0))
+        fine: list[str] = []
         if found.get("engine") == "sapbert":
-            text = text + "\n" + deck_note(found["min_score"], found["subdeck_min_score"], found.get("rerank_note", ""),
-                                            tag_found_count(found))
+            fine.append(deck_note(found["min_score"], found["subdeck_min_score"], found.get("rerank_note", ""),
+                                  tag_found_count(found)))
         elif state.get("offline_note"):
             text = state["offline_note"] + "\n" + text
         movable = {note for r, note in enumerate(state["row_notes"]) if note is not None and state["row_moves"][r]}
+        k = len(movable & state["picked"])
         if movable:
-            k = len(movable & state["picked"])
             text += f"\nSelected to move: {k} of {len(movable)} AnKing note{'s' if len(movable) != 1 else ''}."
         kept = len(set(state["keep"]) & {m for m in state["row_mine"] if m is not None})
         if kept:
             text += f"\nKept unsuspended: {kept} note{'s' if kept != 1 else ''} of yours."
         if state.get("cram_line"):
-            text += "\n" + state["cram_line"]
+            fine.append(state["cram_line"])
         if state["present"]:
             target_name = f"{anking[0]}::{state['deck']}" if anking else state["deck"]
-            text += (f'\nMove to subdeck → "{target_name.split("::")[-1]}"'
-                     + (" (suspends your matched cards, unsuspends the rest)." if texts else "."))
+            fine.append(f'Move to subdeck → "{target_name.split("::")[-1]}"'
+                        + (" (suspends your matched cards, unsuspends the rest)." if texts else "."))
             headline.setToolTip(target_name)
         elif texts:
-            text += "\nMove to subdeck unsuspends your unmatched cards."
+            fine.append("Move to subdeck unsuspends your unmatched cards.")
         headline.setText(text)
+        details.setText("\n".join(fine))
+        details.setVisible(bool(fine))
 
     def run() -> None:
         if state["running"] or mw.col is None:
@@ -1625,6 +1790,7 @@ def show_window() -> None:
         nids = _deck_note_ids(mw.col, deck)
         texts, answers = _note_parts(mw.col, nids)
         table.setRowCount(0)
+        details.hide()                          # the last results' fine print
         state["deck"] = deck
         state["shown"] = None
         state["picked"] = set()                 # new matches: nothing selected yet
@@ -1788,10 +1954,17 @@ def show_window() -> None:
                                                     defaultno=True))   # Enter never moves cards by accident
         if not confirm(move_text(plan)):
             return
+        try:
+            moved = move_and_remember(mw.col, plan)
+        except Exception as e:  # noqa: BLE001 - the move put everything back; say so instead of crashing
+            _refresh_anki(mw)
+            headline.setText(f"Move to subdeck stopped ({type(e).__name__}: {e}). Nothing was changed: "
+                             "your deck and the AnKing deck are as they were.")
+            return
         record_try(True)
-        moved = move_and_remember(mw.col, plan)
         _refresh_anki(mw)
         state["shown"] = None   # keep saying what was moved, even if something is clicked afterwards
+        details.hide()
         headline.setText(done_text(moved, plan))
         move.setEnabled(False)
         cram.setEnabled(False)

@@ -45,3 +45,11 @@ npx wrangler@4 dev --port 8787
 ```
 
 Then from the repo root: `RELAY_URL=http://127.0.0.1:8787 python tests/test_remote.py`.
+
+## Test on Cloudflare without touching production
+
+**Actions > Preview relay > Run workflow** (pick the branch to try). It runs the local test first, then puts the relay
+up as a Cloudflare Preview: its own address and its own empty Durable Objects, so real users' addresses are never
+used. It runs the end-to-end test there, including a 23 MB image (you can change the size), then deletes the Preview.
+It uses the same two secrets as **Deploy relay**. A Preview's requests count toward your Cloudflare usage like
+production's; one run is a few hundred requests. Its settings are the `[previews]` block in `wrangler.toml`.

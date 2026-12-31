@@ -153,10 +153,10 @@ def plain(rows_look, rows):
 
 print("== the window")
 check("the headline counts 3 AnKing notes (not 6 rows), and each system once",
-      "3/3 notes matched 3 AnKing notes" in seen.get("headline", "")
-      and "top: Cardio (1), Renal (1), Endocrine (1)" in seen["headline"])
-check("only the 5 columns: no Move to subdeck, Lock or Keep unsuspended column", seen.get("columns") == af.COLUMNS
-      and len(af.COLUMNS) == 5 and not any(hasattr(af, n) for n in
+      "All 3 of your notes matched 3 AnKing notes" in seen.get("headline", "")
+      and "mostly Cardio (1), Renal (1), Endocrine (1)" in seen["headline"])
+check("only the 6 columns: no Move to subdeck, Lock or Keep unsuspended column", seen.get("columns") in (af.COLUMNS, [af.SCORE_HEADER["sapbert"] if c == "Score" else c for c in af.COLUMNS])
+      and len(af.COLUMNS) == 6 and not any(hasattr(af, n) for n in
       ("MOVE_COLUMN", "LOCK_COLUMN", "KEEP_COLUMN", "LOCK_TIP", "LOCKED_SHADE", "ticked_by_default")))
 check("Qt's own row selection is off (the colours are the selection)",
       seen.get("selection_mode") == QAbstractItemView.SelectionMode.NoSelection)

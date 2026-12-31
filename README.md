@@ -15,7 +15,7 @@ Once the add-on is installed (Parts 1 and 2 below), you have:
 | [**Match your deck with AnKing**](#match-your-deck-with-anking) | **AIConnector > Find matching AnKing cards...** | Finds the AnKing Step 1 cards that cover your own deck's facts and moves them into a subdeck. |
 | [**Filter an AnKing subdeck by your lectures**](#filter-an-anking-subdeck-by-your-lectures) | **AIConnector > Filter AnKing subdeck by lectures...** | Finds the cards in an AnKing subdeck that your lecture PDFs don't cover. |
 | [**Head gestures**](#head-gestures) | **AIConnector > Head gestures** | Answer cards by nodding or turning your head in front of the camera. |
-| [**Deck list buttons**](#deck-list-buttons) | Hover over a deck in the deck list | Copy the deck's name, or suspend or unsuspend all its cards, in one click. |
+| [**Deck list buttons**](#deck-list-buttons) | Hover over a deck in the deck list | Sort a deck into subdecks with your AI (when connected), or suspend or unsuspend all its cards, in one click. |
 
 Everything except the first works without Parts 3 and 4.
 
@@ -193,7 +193,7 @@ The pictures use made-up sample cards. Yours will show your own.
 ![Click the box next to Your deck and choose your deck, then click Find matches](docs/install/anking-2-window.png)
 
 5. The results appear. Each row has one of your cards and, next to it, the AnKing card that tests the same fact.
-   (A card can have more than one match: the extra ones are on the rows below it.) **Score** is the match chance:
+   (A card can have more than one match: the extra ones are on the rows below it.) The **Match chance** column says
    how likely it is that the AnKing card tests the same fact as yours, from 0 to 1. The closer to 1, the surer the
    match. **No close match** means AnKing has nothing for that card.
 
@@ -249,7 +249,7 @@ This is the detail behind **AIConnector > Find matching AnKing cards...** (the s
 
 - **Online (green, the normal case):** SapBERT, a biomedical meaning model, compares each of your cards with *all*
   of AnKing on the add-on's own service. MedCPT, a second medical model, then reads each card with its top matches
-  and gives the **Score**, the match chance: how likely (0 to 1) the AnKing card tests the same fact as yours. About a
+  and gives the **Match chance**: how likely (0 to 1) the AnKing card tests the same fact as yours. About a
   minute for a 2,400-card deck. If MedCPT can't run, the score comes from SapBERT alone and the window says so. Your
   deck's card text is sent to the service, which keeps nothing.
 - **Couldn't reach the matching service (amber):** the connection dropped (the banner says why), so the results come
@@ -360,7 +360,7 @@ on the review screen (showing the answer, answering, moving to the next card) cl
 to read or scroll doesn't take the keyboard away from the card; clicking in its chat box does, so you can type a
 follow-up question. To keep the panel open instead, tick **Keep the sidebar open after Explain** in the settings.
 
-**What Explain asks for** (you can change it in the settings):
+**What Explain asks for** (to change it, open the settings and click **Edit the instructions and see what's sent**, under **What Explain asks**):
 
 - An explanation of the card in **at most 3 big main points**.
 - **Histology mode** (off by default; tick it in the settings, under **What Explain asks**): for a histology image or diagram, also the **3 main
@@ -466,13 +466,19 @@ macOS and Linux.
 
 ## Deck list buttons
 
-Hover over a deck in Anki's deck list and four small buttons appear just to the right of the list:
+Hover over a deck in Anki's deck list and small buttons appear just to the right of the list:
 
-- **📋** copies the deck's full name (for example `Medicine::Cardio::Week 3`), ready to paste into a search or a chat.
+- **🗂️** sends the deck to your AI to sort into subdecks. It's there only while Anki is connected to the AI you chose
+  for the [AI sidebar](#ai-sidebar-explain): ChatGPT or Claude, with [remote access](#how-remote-access-works) on and that AI
+  approved. It sends the deck's full name and asks the AI to read the deck through this add-on (only its first 2
+  fields: the text and Extra) and organise it into subdecks of about 15-25 cards, ordered so each builds on the last.
+  The sidebar stays closed; open it to read the answer. If it can't be sent (you aren't signed in there, or its
+  message box already has text), a note says why.
 - **▶️** unsuspends every suspended card in the deck and its subdecks.
 - **⏸️** suspends every card in the deck and its subdecks.
 - **🆕** suspends every new card in the deck and its subdecks, or, when they're all suspended already,
   unsuspends them. Learning and review cards are never touched.
+- After ▶️, ⏸️ or 🆕 a note says how many cards changed; **Edit > Undo** puts them back.
 
 Buried cards are left alone either way. A small message says how many cards changed, and **Edit > Undo** puts them
 back.
@@ -539,8 +545,9 @@ When remote access is on, the add-on keeps one WebSocket open to the **AIConnect
   drops; if a second copy of Anki connects with the same address, the first one pauses instead of fighting
   and takes the address back once the other copy closes.
 - The relay only passes messages along; it keeps no content, and it answers "Anki isn't open" when the add-on
-  isn't connected. Limits: 120 requests a minute per address, 1 MB per message, 10 new addresses an hour per
-  network.
+  isn't connected. Limits: 120 requests a minute per address, 32 MB per request or answer (so large images
+  pass through; messages over 512 KB travel down the connection in pieces), 10 new addresses an hour per network.
+  An add-on older than this keeps the old 1 MB limit for requests and is told to update.
 - Sign-in is OAuth 2.1 with PKCE (S256) and dynamic client registration, and it's served by the **add-on**
   (`remote.py`), not the relay. Every new app needs approval in Anki (at most 5 prompts per 10 minutes; no answer in
   2 minutes means Deny). Access tokens last an hour; refresh tokens last 60 days and work once each. Codes, tokens
@@ -584,7 +591,7 @@ The setting is ignored on Windows and Linux.
   (`user_files/anking_feedback.jsonl`).
 - `anking_scope.py` – AIConnector > Filter AnKing subdeck by lectures. `anking_pdf.py` reads the lecture PDFs on this
   computer, in a hidden page (`pdf_read.html`) with PDF.js and Tesseract OCR from `pdf_bundle/`.
-- `deck_actions.py` – the deck list's hover buttons (copy name, unsuspend all, suspend all).
+- `deck_actions.py` – the deck list's hover buttons (sort into subdecks with the AI, unsuspend all, suspend all).
 - `sidebar.py` – the AI sidebar, its Explain button and its settings window. `card_front.py` turns the front
   of a card into text and image files. `sidebar_paste.js` finds the chat box and fills it (also used by the daily
   site check, `scripts/watch_sidebar_sites.py`). `sidebar_sites.json` holds where each site's message box, send
