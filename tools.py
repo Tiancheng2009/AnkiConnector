@@ -2080,6 +2080,14 @@ def store_media(col, a):
         data = _download(a["url"])
     else:
         raise ToolError("Pass data_base64, path or url.")
+    if not data:   # an empty reply, or a file a cloud drive hasn't downloaded yet: a card would show a broken picture
+        raise ToolError(f"{a.get('path') or a.get('url')} is empty (0 bytes). Nothing was stored.")
+    # A site that wants a sign-in, or has moved the picture, answers with a web page and status 200: stored as "cat.png"
+    # and reported as a success, it never shows.
+    if a.get("url") and not str(a["filename"]).lower().endswith((".html", ".htm")) \
+            and re.match(rb"(?i)(\xef\xbb\xbf)?\s*(<!--.*?-->\s*)*<(!doctype\s+html|html)[\s>]", data[:2000]):
+        raise ToolError(f"{a['url']} gave a web page, not the file itself (it may need a sign-in, or link to a page about "
+                        "the file). Nothing was stored. Use the file's direct address, or data_base64.")
     try:
         stored = col.media.write_data(a["filename"], data)
     except anki.errors.BackendIOError:

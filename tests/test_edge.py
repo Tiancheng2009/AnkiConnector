@@ -638,6 +638,21 @@ requests.get = lambda url, **k: Resp(size=11)
 check("oversized download refused", lambda: sm("http://public.example/x.png"), "larger than")
 requests.get = lambda url, **k: Resp(size=10)
 check("download at the size limit accepted", lambda: sm("http://public.example/x.png")["bytes"] == 10 or 1/0)
+tools.MAX_MEDIA_BYTES = real_max
+def serve(body): requests.get = lambda url, **k: types.SimpleNamespace(is_redirect=False, headers={}, raise_for_status=lambda: None, raw=types.SimpleNamespace(read=lambda n, decode_content=True: body))
+_mf0 = sorted(os.listdir(mdir))
+serve(b"")
+check("an empty download is refused (it was stored as a picture of 0 bytes)", lambda: sm("http://public.example/x.png"), "is empty")
+for _page in (b"<!DOCTYPE html><html>Please sign in</html>", b"\n <html lang='en'>", b"<!-- x --><!doctype html>"):
+    serve(_page)
+    check(f"a web page instead of the picture is refused ({_page[:15]})", lambda: sm("http://public.example/x.png"), "gave a web page")
+check("... and none of them left a file", lambda: sorted(os.listdir(mdir)) == _mf0 or 1/0)
+check("a web page asked for as .html is still stored", lambda: call("store_media", {"filename": "page.html", "url": "http://public.example/p"})["bytes"] == 25 or 1/0)
+serve(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>")
+check("an SVG picture is still stored", lambda: call("store_media", {"filename": "x.svg", "url": "http://public.example/x.svg"})["bytes"] == 46 or 1/0)
+tools.MAX_MEDIA_BYTES = 10
+_e0 = os.path.join(os.path.dirname(tmp), os.path.basename(tmp) + "_empty.png"); open(_e0, "wb").close()
+check("an empty local file is refused", lambda: call("store_media", {"filename": "e.png", "path": _e0}), "is empty"); os.remove(_e0)
 big = os.path.join(os.path.dirname(tmp), os.path.basename(tmp) + "_big.png"); open(big, "wb").write(b"x" * 11)
 check("oversized local file refused", lambda: call("store_media", {"filename": "b.png", "path": big}), "larger than")
 tools.MAX_MEDIA_BYTES, socket.getaddrinfo, requests.get = real_max, real_gai, real_get
