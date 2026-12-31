@@ -2120,6 +2120,129 @@ if _col_decks is None:
 else:
     mw.col.decks = _col_decks
 
+# ---------------------------------------------------------------- choosing Claude asks to sign in right away
+print("choosing Claude: the sidebar opens and asks to sign in right away")
+_si_saved = {k: config.get(k) for k in ("sidebar_ai", "sidebar_projects")}
+config["sidebar_projects"] = {}  # Claude's own new chat, not a project
+LOGIN_PAGE = "<html><body><form><input type=email><button>Continue with email</button></form></body></html>"
+_si_target = {"url": "https://claude.ai/login"}  # where a stand-in site sends the sidebar when it opens Claude
+_si_opened = []
+_si_set_url = dock.view.setUrl
+def _stand_in_set_url(qurl):
+    """The sidebar opening a site: show the stand-in page for where the site would send it, offline."""
+    _si_opened.append(qurl.toString())
+    url = _si_target["url"]
+    dock.view.setHtml(LOGIN_PAGE if "/login" in url else chat_page(), QUrl(url))
+dock.view.setUrl = _stand_in_set_url
+def _away_from(key):
+    """Start on another AI's chat page, with no note showing and the sidebar closed."""
+    config["sidebar_ai"] = key; sidebar.apply_config()
+    dock.open_site(key); open_page(chat_page())
+    dock.say(""); dock.sign_in_note = dock.sign_in_prompt = False
+    dock.hide(); pump(0.1)
+def _choose(key, url):
+    _si_target["url"] = url
+    _si_opened.clear()
+    dock.loaded = False
+    sidebar.choose_ai(key)
+    wait_until(lambda: dock.loaded and not dock.sign_in_prompt, 10)
+    pump(0.3)
+prompt_text = sidebar.sign_in_prompt_text("claude")
+check("the sign-in prompt names Claude and why", "Sign in to Claude" in prompt_text and "Explain" in prompt_text,
+      prompt_text)
+check("only Claude asks to sign in right away", tuple(sidebar.SIGN_IN_RIGHT_AWAY) == ("claude",),
+      sidebar.SIGN_IN_RIGHT_AWAY)
+
+_away_from("gemini")
+_choose("claude", "https://claude.ai/login")
+check("Use Claude in the menu saves it and opens the sidebar on Claude",
+      config["sidebar_ai"] == "claude" and dock.isVisible() and dock.site_key == "claude"
+      and _si_opened == [sidebar_sites.SITES["claude"]["url"]] and ai_actions["claude"].isChecked(),
+      (config["sidebar_ai"], dock.isVisible(), dock.site_key, _si_opened))
+check("on Claude's sign-in page it asks, in red, to sign in now",
+      dock.status.isVisible() and dock.status.text() == prompt_text and "#c0392b" in dock.status.styleSheet(),
+      (dock.status.isVisible(), dock.status.text(), dock.status.styleSheet()))
+check("the request is only made once", dock.sign_in_prompt is False and dock.sign_in_note is True)
+open_page(LOGIN_PAGE, "https://claude.ai/login?step=code")
+check("the note stays while still signing in", dock.status.isVisible() and dock.status.text() == prompt_text,
+      dock.status.text())
+open_page(chat_page(), "https://claude.ai/new")
+wait_until(lambda: not dock.status.isVisible(), 5)
+check("the note clears once Claude's chat page is reached", not dock.status.isVisible() and not dock.sign_in_note,
+      (dock.status.isVisible(), dock.status.text()))
+
+_away_from("chatgpt")
+_choose("claude", "https://claude.ai/new")
+check("already signed in (the chat page opens): the sidebar opens on Claude and says nothing",
+      dock.isVisible() and dock.site_key == "claude" and not dock.status.isVisible() and not dock.sign_in_note
+      and not dock.sign_in_prompt, (dock.isVisible(), dock.site_key, dock.status.text()))
+
+# Already on Claude's sign-in page, with the sidebar closed: choosing Claude again opens it and asks straight away
+# (the page is loaded already, so no new load comes to trigger the request).
+_si_target["url"] = "https://claude.ai/login"
+open_page(LOGIN_PAGE, "https://claude.ai/login")
+dock.say(""); dock.sign_in_note = False; dock.hide(); pump(0.1)
+_si_opened.clear()
+sidebar.choose_ai("claude"); pump(0.3)
+check("choosing Claude again while on its sign-in page opens the sidebar and asks at once",
+      dock.isVisible() and not _si_opened and dock.status.isVisible() and dock.status.text() == prompt_text,
+      (dock.isVisible(), _si_opened, dock.status.text()))
+open_page(chat_page(), "https://claude.ai/new")
+wait_until(lambda: not dock.status.isVisible(), 5)
+
+for _other in ("gemini", "chatgpt"):
+    _away_from("claude" if _other == "gemini" else "gemini")
+    _si_target["url"] = "https://claude.ai/login"
+    sidebar.choose_ai(_other); pump(0.5)
+    check(f"choosing {sidebar_sites.SITES[_other]['name']} doesn't open the sidebar or ask to sign in",
+          config["sidebar_ai"] == _other and not dock.isVisible() and not dock.status.isVisible()
+          and not dock.sign_in_prompt and not dock.sign_in_note,
+          (config["sidebar_ai"], dock.isVisible(), dock.status.text(), dock.sign_in_prompt))
+
+print("choosing Claude in settings: asks to sign in only when the choice changed")
+_si_prompted = []
+_si_prompt = sidebar.prompt_sign_in
+def _counting_prompt(key):
+    _si_prompted.append(key)
+    return _si_prompt(key)
+sidebar.prompt_sign_in = _counting_prompt
+def _save_choosing(key):
+    def run():
+        d = settings_dialog()
+        try:
+            d.findChild(QComboBox).setCurrentIndex(list(sidebar_sites.SITES).index(key))
+        finally:
+            save_button(d).click()
+    QTimer.singleShot(300, run)
+    sidebar.show_settings()
+try:
+    _away_from("gemini")
+    _si_target["url"] = "https://claude.ai/login"
+    dock.loaded = False
+    _save_choosing("claude")
+    wait_until(lambda: dock.loaded and not dock.sign_in_prompt, 10); pump(0.3)
+    check("changing the AI to Claude in settings opens the sidebar and asks to sign in",
+          _si_prompted == ["claude"] and config["sidebar_ai"] == "claude" and dock.isVisible()
+          and dock.status.isVisible() and dock.status.text() == prompt_text,
+          (_si_prompted, config["sidebar_ai"], dock.isVisible(), dock.status.text()))
+    # Saving settings again with Claude left as it was: no new request, even on the sign-in page.
+    dock.say(""); dock.sign_in_note = False; dock.hide(); pump(0.1)
+    _si_prompted.clear()
+    _save_choosing("claude"); pump(0.3)
+    check("saving settings without changing the AI doesn't ask again",
+          _si_prompted == [] and not dock.status.isVisible() and not dock.sign_in_prompt,
+          (_si_prompted, dock.status.text()))
+    _si_prompted.clear()
+    _save_choosing("gemini"); pump(0.5)
+    check("changing the AI to Gemini in settings doesn't ask to sign in",
+          config["sidebar_ai"] == "gemini" and not dock.status.isVisible() and not dock.sign_in_prompt
+          and not dock.sign_in_note, (config["sidebar_ai"], dock.status.text()))
+finally:
+    sidebar.prompt_sign_in = _si_prompt
+    dock.view.setUrl = _si_set_url
+    config.update(_si_saved); sidebar.apply_config()
+    dock.say(""); dock.sign_in_note = dock.sign_in_prompt = False
+
 
 # The README names the settings window's boxes exactly as the window labels them, and never says the add-on downloads
 # its site list (sidebar_sites.json ships with it).

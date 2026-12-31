@@ -226,6 +226,7 @@ jobs:
                       test_sidebar:sidebar:_more_menu_item test_real_anki:sidebar:_more_menu_item \
                       test_sidebar:sidebar:move_to_step_deck test_sidebar_attacks:sidebar:STEP_PYCMD \
                       test_sidebar:sidebar:send_quietly test_deck_actions:deck_actions:AI_QUERY \
+                      test_sidebar:sidebar:SIGN_IN_RIGHT_AWAY \
                       test_changed_vs_main:scripts/changed_vs_main \
                       test_mac_desktop:scripts/mac_desktop \
                       test_merge_main:scripts/merge_main \

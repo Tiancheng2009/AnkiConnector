@@ -500,6 +500,7 @@ class SidebarDock(QDockWidget):
         self.view.loadStarted.connect(lambda: setattr(self, "loaded", False))
         self.view.loadFinished.connect(self._load_finished)
         self.sign_in_note = False  # a note about the sign-in window, cleared once the chat page is reached
+        self.sign_in_prompt = False  # the user just chose an AI that asks to sign in right away (prompt_sign_in)
         self.view.urlChanged.connect(self._url_changed)
         self.open_site(chosen_site())
         self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
@@ -538,6 +539,17 @@ class SidebarDock(QDockWidget):
     def _load_finished(self, _ok: bool) -> None:
         self.loaded = True
         self._clear_sign_in_note()
+        self._ask_to_sign_in()
+
+    def _ask_to_sign_in(self) -> None:
+        """Right after the user chose an AI in SIGN_IN_RIGHT_AWAY: once its page has loaded, ask them to sign in
+        if it isn't on the chat (its sign-in page). Already signed in: nothing is said."""
+        if not self.sign_in_prompt or not self.loaded:
+            return
+        self.sign_in_prompt = False
+        if not self.on_chat_page():
+            self.say(sign_in_prompt_text(self.site_key), error=True)
+            self.sign_in_note = True  # cleared once the chat page is reached
 
     def _clear_sign_in_note(self) -> None:
         if self.sign_in_note and self.on_chat_page():
@@ -1233,6 +1245,27 @@ def sign_out(ask: bool = True) -> bool:
 
 # ---------------------------------------------------------------- showing it
 
+# AIs whose sidebar opens as soon as the user chooses them, asking them to sign in there and then, so the first
+# Explain doesn't stop at a sign-in page.
+SIGN_IN_RIGHT_AWAY = ("claude",)
+
+
+def sign_in_prompt_text(key: str) -> str:
+    name = sidebar_sites.SITES[key]["name"]
+    return f"Sign in to {name} here now, so Explain can send your cards to it. You only need to do this once."
+
+
+def prompt_sign_in(key: str) -> None:
+    """The user chose this AI: if it's one that asks for sign-in right away, open the sidebar on it now and ask
+    them to sign in (unless they already are)."""
+    if key not in SIGN_IN_RIGHT_AWAY or key != chosen_site():
+        return
+    dock = show(True)
+    dock.open_site(key)
+    dock.sign_in_prompt = True
+    dock._ask_to_sign_in()  # the page may already be loaded (it was open on this AI)
+
+
 def show(visible: bool = True) -> SidebarDock:
     global _dock
     if _dock is None:
@@ -1437,6 +1470,7 @@ def show_settings() -> None:
     for key, site in sidebar_sites.SITES.items():
         choice.addItem(site["name"], key)
     choice.setCurrentIndex(list(sidebar_sites.SITES).index(chosen_site()))
+    chosen_before = chosen_site()
     layout.addWidget(choice)
 
     # The project with the user's lecture PDFs, one per AI.
@@ -1634,6 +1668,8 @@ def show_settings() -> None:
                      sidebar_prompt=text if text and text not in STANDARD_PROMPTS else "",
                      sidebar_projects={k: sidebar_sites.project_url(v, k) for k, v in typed.items() if v})
         apply_config()
+        if choice.currentData() != chosen_before:
+            prompt_sign_in(choice.currentData())
 
 
 # ---------------------------------------------------------------- menu and hooks
@@ -1700,6 +1736,7 @@ def choose_ai(key: str) -> None:
     if key != chosen_site():
         _save_config(sidebar_ai=key)
     apply_config()
+    prompt_sign_in(key)
 
 
 def _sync_ai_menu() -> None:
