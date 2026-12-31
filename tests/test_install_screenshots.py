@@ -72,14 +72,16 @@ for name, part in (("README", mine), ("release text", theirs)):
     check(f"{name}'s AnKing steps say nothing starts selected and a clicked match turns green",
           "Nothing is selected at the start" in part and "it turns green" in part)
     flat = " ".join(part.split())
-    # Move to subdeck moves only the selected AnKing cards; it suspends your cards with a match in the subdeck
-    # afterwards (anking_finder.matched_after_move: moved now or already there) and un-pauses every other card of
-    # yours, including ones whose matches you left unselected (not only cards "AnKing doesn't cover").
+    # Move to subdeck moves only the selected AnKing cards; it suspends only your cards whose selected match is in the
+    # subdeck afterwards (anking_finder.matched_after_move with selected=), leaves your other cards as they are (no
+    # longer un-pausing them all) and never pauses an AnKing card (anking_card_ids).
     check(f"{name}'s AnKing steps say only the selected AnKing cards move",
           "moves the AnKing cards you selected" in flat and "moves the matching AnKing cards" not in flat)
-    check(f"{name}'s AnKing steps say which of your cards are suspended and that all the others are un-paused",
-          "whose AnKing match is now in that subdeck" in flat and "All your other cards in the deck are un-paused" in flat
-          and "AnKing doesn't cover" not in flat)
+    check(f"{name}'s AnKing steps say which of your cards are suspended, that the others are left as they are, and "
+          "that AnKing cards are never paused",
+          "whose AnKing match you selected is now in that subdeck" in flat
+          and "Your other cards are left exactly as they are" in flat and "AnKing cards are never paused" in flat
+          and "All your other cards in the deck are un-paused" not in flat and "AnKing doesn't cover" not in flat)
 how = readme.split("## How AnKing matching works", 1)[-1].split("\n## ", 1)[0] if "## How AnKing matching works" in readme else ""
 check("the README's \"How AnKing matching works\" section exists, is linked, and mentions no tick boxes",
       bool(how) and "(#how-anking-matching-works)" in readme and "tick" not in how.lower()
