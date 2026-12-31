@@ -361,7 +361,7 @@ on the review screen (showing the answer, answering, moving to the next card) cl
 to read or scroll doesn't take the keyboard away from the card; clicking in its chat box does, so you can type a
 follow-up question. To keep the panel open instead, tick **Keep the sidebar open after Explain** in the settings.
 
-**What Explain asks for** (you can change it in the settings):
+**What Explain asks for** (to change it, open the settings and click **Edit the instructions and see what's sent**, under **What Explain asks**):
 
 - An explanation of the card in **at most 3 big main points**.
 - **Histology mode** (off by default; tick it in the settings, under **What Explain asks**): for a histology image or diagram, also the **3 main

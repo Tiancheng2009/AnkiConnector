@@ -543,7 +543,7 @@ After Explain your keyboard stays on the card (Space, 1 to 4 and other keys keep
 
 What Explain asks, and the extras in the settings:
 
-- It asks for an explanation in at most 3 big main points. You can change that wording under **What Explain asks**.
+- It asks for an explanation in at most 3 big main points. You can change that wording under **What Explain asks** (click **Edit the instructions and see what's sent**).
 - **Histology mode** (off): for a histology picture it also asks for the 3 main things to look for.
 - **Your lecture PDFs:** upload them once to a ChatGPT project, Claude project or Gemini Gem, and paste its address into **AI sidebar settings...**. Explain then answers with your lectures at hand.
 - **To Step Deck:** the button just right of Explain (or **Ctrl+Shift+Y**) moves the card you are reviewing into your **AnKing Step Deck**. Only that card moves: if the note has several clozes, the others stay where they are. A card already in it or its subdecks stays put. One **Edit > Undo** puts it back. To send cards to another deck, choose it under **To Step Deck button** in **AI sidebar settings...**; the button then names that deck (for example **To Pharm**).

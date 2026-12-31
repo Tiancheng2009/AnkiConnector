@@ -10,6 +10,10 @@ Each version's section is kept here; the GitHub release page carries only the in
   whose only match was hidden because it was already in the subdeck. Now an AnKing card is never paused. Move to
   subdeck pauses only your cards whose match you selected, un-pauses only your green ones, and leaves every other
   card as it is (it no longer un-pauses cards you paused on purpose). Answering No still changes nothing.
+- **AI sidebar settings fit on the screen.** The instructions to the AI and the preview of what Explain sends are
+  folded under **Edit the instructions and see what's sent** (it says "(your own)" when you've changed them), so the
+  window no longer needs scrolling. The **Stay signed in** tooltip now says that unticking it signs you out when you
+  save.
 - **Find matching AnKing cards is easier to read.** The steps are one line at the top, with the details (what green
   and purple mean, what Move to subdeck does) folded under **How it works**. Above the results, the bold lines say
   only what matched and what's selected; the cutoff and where Move to subdeck goes are in smaller grey text under
