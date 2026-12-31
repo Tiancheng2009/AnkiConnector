@@ -1231,6 +1231,12 @@ for _bad in (False, 0, True, 5, {"a": 1}):
 check("... and the tags are still there", lambda: col.get_note(_tf.id).tags == ["keep", "me"] or 1/0)
 check("tags [] still clears them", lambda: call("update_notes", {"updates": [{"note_id": _tf.id, "tags": []}]}) and col.get_note(_tf.id).tags == [] or 1/0)
 
+print("== card id 0")
+call("add_tags", {"note_ids": [e1.id], "tags": ["before_card_0"]})
+check("answer_card of card 0 is refused plainly (it said the database was inconsistent)", lambda: call("answer_card", {"card_id": 0, "rating": 3}), "Card not found: 0")
+check("... and the earlier write can still be undone (the undo history was gone)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("get_cards of card 0 too", lambda: call("get_cards", {"card_ids": [0]}), "Card not found: 0")
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

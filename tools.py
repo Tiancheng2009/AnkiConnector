@@ -559,6 +559,8 @@ def _note(col, nid: int):
 
 def _card(col, cid: int):
     try:
+        if int(cid) == 0:   # Anki makes a blank card of id 0 instead of looking it up; saving that one wiped the undo history
+            raise ValueError("no card has id 0")
         return col.get_card(int(cid))
     except Exception as e:  # noqa: BLE001
         raise ToolError(f"Card not found: {cid}") from e
