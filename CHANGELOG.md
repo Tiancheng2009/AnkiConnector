@@ -4,6 +4,13 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **Choosing Claude asks you to sign in right away.** Picking Claude (Tools > 🤖 AI sidebar > Use Claude, or in AI
+  sidebar settings) opens the sidebar on Claude at once; if you aren't signed in yet, a note asks you to sign in there
+  and then, so your first Explain doesn't stop at a sign-in page. Already signed in, nothing is said.
+- **🗂️ sorts with Sonnet on Claude.** Before sending the deck, the button picks **Sonnet** in Claude's model menu
+  (free, faster, and lighter on usage than Opus) with the sidebar still closed. If Sonnet can't be picked (the menu
+  isn't there, Sonnet is greyed out, or the chat stays on another model), nothing is sent and the note says why.
+  Picking it changes the model Claude's own menu shows for that chat, as choosing it yourself would.
 - **Find matching AnKing cards never pauses an AnKing card, and changes only what you clicked.** Move to subdeck
   used to pause every card in the deck you picked that had a match, AnKing cards included: an AnKing card you had
   moved into your own deck (or that a filtered deck you picked held) could be paused, and so could a card of yours
