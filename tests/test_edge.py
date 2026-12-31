@@ -1224,6 +1224,13 @@ check("... and nothing was deleted or renamed", lambda: (_flds("Cloze"), _flds("
 check("the person isn't asked about it", lambda: tools.describe_change(col, "note_type_fields", {"name": "Cloze", "remove": ["Text"]}), "needs the field Text")
 check("a field that isn't needed is still deleted", lambda: "Comments" not in _rf("Image Occlusion", remove=["Comments"])["fields"] or 1/0)
 
+print("== tags given as something other than a list")
+_tf = mk("tags false"); call("update_notes", {"updates": [{"note_id": _tf.id, "tags": ["keep", "me"]}]})
+for _bad in (False, 0, True, 5, {"a": 1}):
+    check(f"update_notes tags {_bad!r} is refused (false and 0 erased the tags)", lambda _bad=_bad: call("update_notes", {"updates": [{"note_id": _tf.id, "tags": _bad}]}), "tags must be a list")
+check("... and the tags are still there", lambda: col.get_note(_tf.id).tags == ["keep", "me"] or 1/0)
+check("tags [] still clears them", lambda: call("update_notes", {"updates": [{"note_id": _tf.id, "tags": []}]}) and col.get_note(_tf.id).tags == [] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

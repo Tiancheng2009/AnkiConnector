@@ -795,6 +795,8 @@ def _known_keys(spec: Any, known: tuple, what: str, echo: tuple = ()) -> None:
 def _tag_list(tags: Any) -> list[str]:
     """Tags as a list. A string is read the way Anki writes tags (space-separated), not split into letters.
     Anki stores tags in NFC; a decomposed "café" would otherwise never match the stored tag."""
+    if not (tags is None or isinstance(tags, (str, list, tuple))):   # false was read as [], which erased the note's tags
+        raise ToolError(f"tags must be a list of tags (got {type(tags).__name__}). Nothing was changed.")
     items = tags.split() if isinstance(tags, str) else list(tags or [])
     for t in items:
         if isinstance(t, bool) or not isinstance(t, (str, int, float)):  # None would become a tag named "None"
