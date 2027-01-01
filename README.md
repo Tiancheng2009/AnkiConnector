@@ -474,8 +474,10 @@ Hover over a deck in Anki's deck list and small buttons appear just to the right
   for the [AI sidebar](#ai-sidebar-explain): ChatGPT or Claude, with [remote access](#how-remote-access-works) on and that AI
   approved. It sends the deck's full name and asks the AI to read the deck through this add-on (only its first 2
   fields: the text and Extra) and organise it into subdecks of about 15-25 cards, ordered so each builds on the last.
-  On Claude it first picks **Sonnet** in the chat's model menu (Sonnet is on Claude's free plan, Opus isn't), and
-  sends nothing if it can't: the note says so instead of letting the request run on another model.
+  On Claude it first picks **Haiku** in the chat's model menu (it uses the fewest tokens; Sonnet if your menu has no
+  Haiku; both are on Claude's free plan, Opus isn't), and sends nothing if it can't: the note says so instead of
+  letting the request run on another model, and what the page showed is saved in the add-on's
+  `user_files/model_menu_report.txt` so the menu can be fixed.
   The sidebar stays closed; open it to read the answer. If it can't be sent (you aren't signed in there, or its
   message box already has text), a note says why.
 - **▶️** unsuspends every suspended card in the deck and its subdecks.
