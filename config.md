@@ -72,8 +72,9 @@ bottom of the review screen that asks the AI about the front of the card you're 
 
 - **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
 - **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions:
-  explain the card in at most 3 big main points (in Histology mode, also the 3 main things to look for on a
-  histology image or diagram).
+  help you learn and remember the card for USMLE Step 1, with at most 3 of the most important things Step 1 tests
+  about it, each with a quick way to remember it (in Histology mode, for a histology image or diagram those 3 are
+  the main things to look for to recognise it).
 - **sidebar_histology_mode** – `false` (default): general instructions for any card. `true`: histology instructions,
   and the AI is told when the card's deck or tags mention histology.
 - **sidebar_projects** – your project with your lecture PDFs, per AI, e.g.

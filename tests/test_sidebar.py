@@ -11,7 +11,7 @@ Needs `pip install aqt==<Anki version>` and, on Linux, libegl1. Run from the rep
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
-import importlib.util, json, sys, tempfile, time, traceback, types
+import importlib.util, json, re, sys, tempfile, time, traceback, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
@@ -690,7 +690,7 @@ QApplication.clipboard().setMimeData(user_clip)
 search()
 sent = js("window.sent")
 check("the card was sent once, with the prompt first",
-      len(sent) == 1 and sent[0]["text"].startswith("Explain this Anki flashcard.") and "The card:" in sent[0]["text"]
+      len(sent) == 1 and sent[0]["text"].startswith("Help me learn and remember this Anki flashcard for USMLE Step 1.") and "The card:" in sent[0]["text"]
       and "Frank-Starling law?" in sent[0]["text"], sent)
 check("box is empty afterwards", js("document.getElementById('prompt-textarea').innerText.trim()") == "")
 check("no error shown", dock.status.styleSheet().find("#c0392b") < 0, dock.status.text())
@@ -1714,13 +1714,25 @@ finally:
 
 print("settings")
 from aqt.qt import QPlainTextEdit, QPushButton, QDialogButtonBox, QLabel
-check("the standard instructions are general: at most 3 main points, nothing about histology",
-      "at most 3 big main points" in sidebar.DEFAULT_PROMPT and "histolog" not in sidebar.DEFAULT_PROMPT.lower())
-check("the histology instructions ask for 3 things to look for on histology and at most 3 main points",
+check("the standard instructions aim at Step 1: at most 3 most important things, each with a way to remember it",
+      all(w in sidebar.DEFAULT_PROMPT for w in ("learn and remember", "USMLE Step 1", "at most 3 of the most important",
+                                               "most important first", "quick way to remember it",
+                                               "Leave out background"))
+      and "histolog" not in sidebar.DEFAULT_PROMPT.lower())
+check("the histology instructions make the 3 things what to look for, and still aim at Step 1 and remembering",
       "histology" in sidebar.HISTOLOGY_PROMPT and "3 main things to look for" in sidebar.HISTOLOGY_PROMPT
-      and "at most 3 big main points" in sidebar.HISTOLOGY_PROMPT)
+      and all(w in sidebar.HISTOLOGY_PROMPT for w in ("USMLE Step 1", "at most 3 of the most important",
+                                                     "quick way to remember it")))
+check("neither asks for more than 3 things: no other count in them",
+      all(set(re.findall(r"\d+", t)) <= {"1", "3"} for t in (sidebar.DEFAULT_PROMPT, sidebar.HISTOLOGY_PROMPT)))
 check("neither asks to put lecture PDFs first",
       not any("lecture" in t.lower() for t in (sidebar.DEFAULT_PROMPT, sidebar.HISTOLOGY_PROMPT)))
+for _f in ("README.md", "config.md", "scripts/package.py"):   # the docs describe what Explain asks as it is now
+    _text = open(os.path.join(ROOT, _f), encoding="utf-8").read()
+    check(f"{_f} says Explain helps you learn and remember the card for Step 1, in at most 3 things",
+          "learn and remember the card for" in _text and "at most 3 of the most important things" in _text
+          and "quick way to remember it" in _text)
+    check(f"{_f} no longer describes the old '3 big main points' instructions", "big main points" not in _text)
 check("Histology mode is off by default", config.get("sidebar_histology_mode") is False
       and not sidebar.histology_mode() and sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
 config["sidebar_histology_mode"] = True
@@ -1754,6 +1766,15 @@ config["sidebar_prompt"] = ("Explain this Anki flashcard.\n"
     "- Use my lecture PDFs as the source if you have them (in this project or chat), and say which lecture. "
     "If they don't cover it, search the web and give at most 3 big main points.")
 check("the previous standard text (lecture PDFs first) is upgraded too", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+for _old in ("Explain this Anki flashcard.\n- Give at most 3 big main points.",
+             "Explain this Anki flashcard.\n"
+             "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
+             "- Give at most 3 big main points."):
+    config["sidebar_prompt"] = _old
+    check("the last standard text (3 big main points) is upgraded to the Step 1 one", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+    config["sidebar_histology_mode"] = True
+    check("... and to the histology one in Histology mode", sidebar.prompt_text() == sidebar.HISTOLOGY_PROMPT)
+    config["sidebar_histology_mode"] = False
 config["sidebar_prompt"] = ""
 seen = {}
 def settings_dialog():

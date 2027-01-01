@@ -42,14 +42,21 @@ ADDON_KEY = __name__.split(".")[0]
 HERE = os.path.dirname(os.path.abspath(__file__))
 # What Explain asks for, before the card: general, or for histology with Histology mode on (AI sidebar settings,
 # off by default). Users can also write their own there, which is used in either mode.
+# Both aim at one thing: learning and remembering the (up to) 3 things about the card that matter most for Step 1.
 DEFAULT_PROMPT = (
-    "Explain this Anki flashcard.\n"
-    "- Give at most 3 big main points."
+    "Help me learn and remember this Anki flashcard for USMLE Step 1.\n"
+    "- Give at most 3 of the most important things Step 1 tests about it, most important first, "
+    "each in one or two short lines.\n"
+    "- For each one, add a quick way to remember it (a mnemonic, a picture, or a link to something I already know).\n"
+    "- Leave out background and details Step 1 doesn't test."
 )
 HISTOLOGY_PROMPT = (
-    "Explain this Anki flashcard.\n"
-    "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
-    "- Give at most 3 big main points."
+    "Help me learn and remember this Anki flashcard for USMLE Step 1.\n"
+    "- Give at most 3 of the most important things Step 1 tests about it, most important first, "
+    "each in one or two short lines.\n"
+    "- If it shows a histology image or diagram, make them the 3 main things to look for to recognise it.\n"
+    "- For each one, add a quick way to remember it (a mnemonic, a picture, or a link to something I already know).\n"
+    "- Leave out background and details Step 1 doesn't test."
 )
 STANDARD_PROMPTS = (DEFAULT_PROMPT, HISTOLOGY_PROMPT)
 # Stands in for the card in the settings window's "What Explain sends" when you aren't reviewing.
@@ -60,6 +67,10 @@ OLD_DEFAULT_PROMPTS = {  # saved by earlier versions: upgraded
     "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
     "- Use my lecture PDFs as the source if you have them (in this project or chat), and say which lecture. "
     "If they don't cover it, search the web and give at most 3 big main points.",
+    "Explain this Anki flashcard.\n- Give at most 3 big main points.",
+    "Explain this Anki flashcard.\n"
+    "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
+    "- Give at most 3 big main points.",
 }
 DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
 PYCMD = "aiconnector:search_card"

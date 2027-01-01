@@ -4,6 +4,11 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **AI sidebar: Explain now helps you learn and remember the card for USMLE Step 1.** It asks for at most 3 of the
+  most important things Step 1 tests about the card, most important first, each in a line or two with a quick way
+  to remember it (a mnemonic, a picture, or a link to something you already know), and no background Step 1
+  doesn't test. In Histology mode, a histology image's 3 things are what to look for to recognise it. If you kept
+  the old standard instructions, they are upgraded; instructions you wrote yourself are left alone.
 - **Choosing Claude asks you to sign in right away.** Picking Claude (Tools > 🤖 AI sidebar > Use Claude, or in AI
   sidebar settings) opens the sidebar on Claude at once; if you aren't signed in yet, a note asks you to sign in there
   and then, so your first Explain doesn't stop at a sign-in page. Already signed in, nothing is said.
