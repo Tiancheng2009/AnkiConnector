@@ -2046,6 +2046,10 @@ def rename_tag(col, a):
     if not str(a["old"]).strip():
         # Anki would rewrite every note (each then syncs) and count them all as changed, renaming nothing.
         raise ToolError("Give the tag to rename (old is blank). Nothing was changed.")
+    if len(_tag_list([str(a["old"])])) > 1:
+        # Anki splits it, and would rename the tag "heart" and the tag "failure" on every note.
+        raise ToolError("A tag can't contain spaces, so old would be several tags. Rename one tag at a time (list_tags shows "
+                        "them). Nothing was changed.")
     # Anki refuses these itself, but a refused Anki operation discards the whole undo history: refuse first.
     if not str(a["new"]):
         raise ToolError("Give the new tag name (new is blank). Nothing was changed.")

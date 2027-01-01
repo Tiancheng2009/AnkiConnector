@@ -1291,6 +1291,13 @@ _lim(newLimit=None, newLimitToday={"limit": 1, "today": col.sched.today})
 check("for a limit for today only, the note says so", lambda: "only today" in _per(9)["note"] or 1/0)
 _lim(newLimitToday=None)
 
+print("== rename_tag with a space in the old name")
+_ra, _rb = mk("rename a", tags=["rheart"]), mk("rename b", tags=["rfailure", "rfailure::acute"])
+for _old in ("rheart rfailure", "rheart\u3000rfailure"):
+    check(f"rename_tag {_old!a} is refused (it renamed both tags, on every note)", lambda: call("rename_tag", {"old": _old, "new": "hf"}), "one tag at a time")
+check("... and both tags are as they were", lambda: (col.get_note(_ra.id).tags, col.get_note(_rb.id).tags) == (["rheart"], ["rfailure", "rfailure::acute"]) or 1/0)
+check("spaces around one tag are still fine", lambda: call("rename_tag", {"old": " rheart ", "new": "rhf"})["notes_changed"] == 1 and col.get_note(_ra.id).tags == ["rhf"] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
