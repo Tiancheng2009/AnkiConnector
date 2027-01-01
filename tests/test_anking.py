@@ -446,6 +446,12 @@ check("unticking the box takes them out of the plan", not m1 & set(sum(plan["mov
 only = af.plan_move(mcol, "Zzz", ["AnKing Step Deck"], mn[1:2])
 af.drop_unticked(only, [rm[mn[1]]])
 check("unticking the only match leaves nothing to move (no empty subdeck is made)", only["move"] == {} and only["existing"] == [])
+check("ids go into SQL in chunks, as whole numbers",
+      list(af._id_chunks(range(5), 2)) == ["0,1", "2,3", "4"] and list(af._id_chunks({"7"})) == ["7"] and not list(af._id_chunks([])))
+saved = os.path.join(tempfile.mkdtemp(), "new folder", "x.json")
+af._write_json(saved, {"a": [1]}); af._write_json(saved, {"a": [2]})
+check("a saved file is replaced whole, in a folder made if missing, with no temp file left",
+      open(saved).read() == '{"a":[2]}' and os.listdir(os.path.dirname(saved)) == ["x.json"])
 mcol.close()
 
 check("no errors inside the window", not slot_errors)
