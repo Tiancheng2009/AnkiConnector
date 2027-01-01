@@ -581,8 +581,7 @@ Hover over a deck in Anki's deck list and small buttons appear to the right:
 - the card dividers button (only while Anki is connected to the AI sidebar's AI, ChatGPT or Claude) sends the deck to
   that AI to sort into subdecks of about 15-25 cards that build on each other; open the sidebar for the answer;
 - the play button unsuspends every suspended card in the deck and its subdecks;
-- the pause button suspends every card in the deck and its subdecks;
-- the NEW button suspends every new card in the deck and its subdecks, or, when they're all suspended already, unsuspends them (learning and review cards are never touched).
+- the pause button suspends every card in the deck and its subdecks.
 
 Buried cards are left alone. A small message says how many cards changed, and **Edit > Undo** puts them back.
 """
