@@ -372,27 +372,34 @@ def find_evidence(cards: list[str], answers: list[list[list[str]]], chunks: list
 
     texts = [chunk_text(c) for c in chunks]
     index = BM25(texts)
-    shortlists = [[i for i, _ in index.top(c, SHORTLIST)] for c in cards]
-    bm25 = [{i: s for i, s in index.top(c, SHORTLIST)} for c in cards]
+    bm25 = [dict(index.top(c, SHORTLIST)) for c in cards]   # {chunk: score}, best first
+    shortlists = [list(scores) for scores in bm25]
     batches = _batches(len(cards))
     total = 2 * len(batches)
     done, note = 0, ""
+
+    def score(wanted: list[list[int]], extra: dict, out: list[dict[int, float]]) -> None:
+        """One stage: each card's wanted chunks scored by the service, batch by batch, into out ({chunk: score} per
+        card). If a batch fails, the batches before it keep their scores."""
+        nonlocal done
+        for b in batches:
+            rows = [wanted[i] for i in b]
+            if any(rows):
+                body, ids = _body([cards[i] for i in b], rows, texts, extra)
+                resp = send(body)
+                got = resp.get("results") if isinstance(resp, dict) else None
+                if not isinstance(got, list) or len(got) != len(b):
+                    raise sc.SapbertError("The matching service sent back an answer that doesn't fit the request.")
+                for card, row in zip(b, got):
+                    out[card] = {ids[j]: float(s) for j, s in row if isinstance(j, int) and 0 <= j < len(ids)}
+            done += 1
+            if progress:
+                progress(done, total)
+
     sapbert: list[dict[int, float]] = [{} for _ in cards]
     if send is not None:
         try:
-            for b in batches:
-                rows = [shortlists[i] for i in b]
-                if any(rows):
-                    body, ids = _body([cards[i] for i in b], rows, texts, {"top_k": SHORTLIST})
-                    resp = send(body)
-                    got = resp.get("results") if isinstance(resp, dict) else None
-                    if not isinstance(got, list) or len(got) != len(b):
-                        raise sc.SapbertError("The matching service sent back an answer that doesn't fit the request.")
-                    for card, row in zip(b, got):
-                        sapbert[card] = {ids[j]: float(s) for j, s in row if isinstance(j, int) and 0 <= j < len(ids)}
-                done += 1
-                if progress:
-                    progress(done, total)
+            score(shortlists, {"top_k": SHORTLIST}, sapbert)
         except sc.SapbertBusy:
             raise
         except sc.SapbertError as e:
@@ -404,19 +411,7 @@ def find_evidence(cards: list[str], answers: list[list[list[str]]], chunks: list
     medcpt: list[dict[int, float]] = [{} for _ in cards]
     if send is not None:
         try:
-            for b in batches:
-                rows = [top[i] for i in b]
-                if any(rows):
-                    body, ids = _body([cards[i] for i in b], rows, texts, {"rerank": "medcpt", "top_k": RERANK_DEPTH})
-                    resp = send(body)
-                    got = resp.get("results") if isinstance(resp, dict) else None
-                    if not isinstance(got, list) or len(got) != len(b):
-                        raise sc.SapbertError("The matching service sent back an answer that doesn't fit the request.")
-                    for card, row in zip(b, got):
-                        medcpt[card] = {ids[j]: float(s) for j, s in row if isinstance(j, int) and 0 <= j < len(ids)}
-                done += 1
-                if progress:
-                    progress(done, total)
+            score(top, {"rerank": "medcpt", "top_k": RERANK_DEPTH}, medcpt)
         except sc.SapbertError as e:
             note = (note + " " if note else "") + ("MedCPT isn't on the matching service yet" if e.status == 409
                                                    else f"MedCPT couldn't check the chunks ({e})") + "."
