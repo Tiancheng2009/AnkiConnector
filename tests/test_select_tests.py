@@ -124,7 +124,8 @@ check("the service's Python alone doesn't run it (the image is checked by the im
       LOCAL not in st.select(["sapbert_server/app.py"]))
 
 wf = open(os.path.join(ROOT, ".github", "workflows", "daily-tests.yml"), encoding="utf-8").read()
-check("the workflow runs on pushes to every branch except main", 'branches-ignore: ["main"]' in wf)
+check("the workflow runs on pushes to every branch except main and the cleanup lock (empty commits)",
+      'branches-ignore: ["main", "codeCleaner-running"]' in wf)
 check("scheduled and manual runs still run everything; pushes ask the selector",
       "want=ALL" in wf and "want=$(python scripts/select_tests.py --base origin/main)" in wf)
 check("the suites are worked out once, in a select job the others use",

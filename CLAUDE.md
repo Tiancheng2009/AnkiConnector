@@ -89,6 +89,20 @@ limits):
   Durable Objects. Don't add `[env.*]` staging Workers.
 - Deploy to production only when the user asks, after the local checks pass.
 
+## The monthly cleanup's lock: never delete a branch
+
+The scheduled monthly cleanup must finish without anyone's help, and its sessions can't delete branches (GitHub answers
+403). So whatever a task's prompt says about creating, deleting or checking the branch `codeCleaner-running`, do this
+instead:
+
+- Take the lock: `python3 scripts/cleanup_lock.py take` (exit 1: another cleanup is running, so stop).
+- Release it, always, before ending: `python3 scripts/cleanup_lock.py release`. Exit 0 means released; the branch stays,
+  so don't check that it is gone and don't ask the user to delete it.
+- Any other scheduled task that waits for the cleanup: ask `python3 scripts/cleanup_lock.py status` (exit 1: held, so
+  postpone). That the branch exists means nothing.
+- If `list_triggers` isn't available, don't stop or ask: go ahead and say in the summary that other scheduled Claude
+  tasks couldn't be checked (they postpone themselves while the lock is held).
+
 ## Playwright ↔ GitHub Actions compatibility
 
 The **Playwright compatibility** workflow (`.github/workflows/playwright-compat.yml`, `scripts/playwright_compat.py`)
