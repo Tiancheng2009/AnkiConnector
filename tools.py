@@ -2002,6 +2002,33 @@ def delete_note_type(col, a):
 
 # ================================================================ tags
 
+def _spaced(tag: str) -> bool:
+    """A tag holding a space Anki doesn't split tags on, such as the no-break space of text copied from a web page. Anki keeps
+    "heart\u00a0failure" as one tag, but its search, rename and removal never find it again."""
+    return any(ch.isspace() for ch in tag)
+
+
+def _notes_with_tag(col, tag: str, nids: list[int] | None = None) -> list:
+    """The notes (of nids, or all) with this tag or a child of it, whatever the case; compared here, not by Anki's search."""
+    key = tag.casefold()
+    within = None if nids is None else set(nids)
+    has = lambda tags: any(t == key or t.startswith(key + "::") for t in re.split("[ \u3000]+", tags.casefold()))  # noqa: E731
+    return [col.get_note(nid) for nid, tags in col.db.all("select id, tags from notes where tags != ''")
+            if (within is None or nid in within) and has(tags)]
+
+
+def _retag(col, notes: list, old: str, new: str | None) -> int:
+    """Rename a tag and its children on these notes, or remove them (new is None)."""
+    key = old.casefold()
+    for note in notes:
+        out = [(t, t.casefold()) for t in note.tags]
+        note.tags = ["::".join([new, *t.split("::")[old.count("::") + 1:]]) if k == key or k.startswith(key + "::") else t for t, k in out
+                     if new is not None or not (k == key or k.startswith(key + "::"))]
+    if notes:
+        col.update_notes(notes)
+    return len(notes)
+
+
 @tool("list_tags", "List all tags, optionally filtered by a glob and with note counts.",
       {"filter": S("Glob, e.g. 'bio::*'."), "with_counts": B("Include number of notes per tag (slower).")})
 def list_tags(col, a):
@@ -2019,7 +2046,7 @@ def list_tags(col, a):
                 exact = re.escape(t).replace('"', '\\"')
                 return f'"tag:re:^{exact}(::|$)"'
             return f'"tag:{esc(t)}"'
-        return [{"tag": t, "notes": len(col.find_notes(search(t)))} for t in tags]
+        return [{"tag": t, "notes": len(_notes_with_tag(col, t)) if _spaced(t) else len(col.find_notes(search(t)))} for t in tags]
     return tags
 
 
@@ -2033,10 +2060,14 @@ def add_tags(col, a):
 @tool("remove_tags", "Remove tags from notes.", {**NOTES, "tags": STRS("Tags to remove.")}, required=("tags",), writes=True)
 def remove_tags(col, a):
     nids = _note_ids(col, a)
-    tags = " ".join(_tag_list(a["tags"])).strip()
+    tags = [t for t in (t.strip() for t in _tag_list(a["tags"])) if t]   # Anki keeps no white space around a tag
     if not tags:   # Anki would rewrite every note (so they all sync) and remove nothing
         raise ToolError("Pass at least one tag to remove. Nothing was changed.")
-    col.tags.bulk_remove(nids, tags)
+    plain = [t for t in tags if not _spaced(t)]
+    if plain:
+        col.tags.bulk_remove(nids, " ".join(plain))
+    for t in (t for t in tags if _spaced(t)):
+        _retag(col, _notes_with_tag(col, t, nids), t, None)
     return {"notes": len(nids)}
 
 
@@ -2055,6 +2086,9 @@ def rename_tag(col, a):
         raise ToolError("Give the new tag name (new is blank). Nothing was changed.")
     if any(ch.isspace() for ch in str(a["new"])):
         raise ToolError("A tag name can't contain spaces (Anki splits tags on spaces). Nothing was changed.")
+    old = [t.strip() for t in _tag_list([str(a["old"])])]
+    if len(old) == 1 and _spaced(old[0]):
+        return {"notes_changed": _retag(col, _notes_with_tag(col, old[0]), old[0], unicodedata.normalize("NFC", str(a["new"])))}
     out = col.tags.rename(unicodedata.normalize("NFC", a["old"]), unicodedata.normalize("NFC", a["new"]))
     return {"notes_changed": getattr(out, "count", None)}
 

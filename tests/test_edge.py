@@ -1298,6 +1298,29 @@ for _old in ("rheart rfailure", "rheart\u3000rfailure"):
 check("... and both tags are as they were", lambda: (col.get_note(_ra.id).tags, col.get_note(_rb.id).tags) == (["rheart"], ["rfailure", "rfailure::acute"]) or 1/0)
 check("spaces around one tag are still fine", lambda: call("rename_tag", {"old": " rheart ", "new": "rhf"})["notes_changed"] == 1 and col.get_note(_ra.id).tags == ["rhf"] or 1/0)
 
+print("== tags with a no-break space (text copied from a web page)")
+_nb = "hnb\u00a0failure"
+_na, _nc = mk("nbsp a", tags=["hnb"]), mk("nbsp b"); call("add_tags", {"note_ids": [_nc.id], "tags": [_nb, _nb + "::acute", "keep"]})
+_ntags = lambda n: col.get_note(n.id).tags
+check("list_tags counts the note that has it (it said 0)", lambda: {d["tag"]: d["notes"] for d in call("list_tags", {"filter": "hnb*", "with_counts": True})} == {"hnb": 1, _nb: 1, _nb + "::acute": 1} or 1/0)
+check("rename_tag renames it and its children (it changed nothing)", lambda: call("rename_tag", {"old": _nb.upper(), "new": "hf"})["notes_changed"] == 1 and sorted(_ntags(_nc)) == ["hf", "hf::acute", "keep"] or 1/0)
+check("... in one undo step", lambda: call("undo", {}) and sorted(_ntags(_nc)) == [_nb, _nb + "::acute", "keep"] or 1/0)
+call("remove_tags", {"note_ids": [_na.id], "tags": [_nb]})
+check("remove_tags only touches the notes given", lambda: _nb in _ntags(_nc) and _ntags(_na) == ["hnb"] or 1/0)
+call("remove_tags", {"note_ids": [_na.id, _nc.id], "tags": [_nb, "nothing"]})
+check("remove_tags removes it and its children (it said done and removed nothing), and no look-alike", lambda: (_ntags(_nc), _ntags(_na)) == (["keep"], ["hnb"]) or 1/0)
+check("... in one undo step", lambda: call("undo", {}) and len(_ntags(_nc)) == 3 or 1/0)
+_ws = mk("ws edge"); _wt = lambda: col.get_note(_ws.id).tags
+for _w in ("wsp\n", "\twsp", "wsp\u00a0"):
+    call("add_tags", {"note_ids": [_ws.id], "tags": ["wsp", "keepw"]})
+    check(f"rename_tag {_w!a}: white space around a tag is ignored", lambda: call("rename_tag", {"old": _w, "new": "wsq"})["notes_changed"] == 1 and _wt() == ["keepw", "wsq"] or 1/0)
+    call("remove_tags", {"note_ids": [_ws.id], "tags": [_w.replace("wsp", "wsq")]})
+    check(f"remove_tags {_w!a}: the same", lambda: _wt() == ["keepw"] or 1/0)
+call("update_notes", {"updates": [{"note_id": _ws.id, "tags": ["STRASSE\u00a0x::kid"]}]})
+check("renaming a tag in other letters (ß for SS) keeps the child's name whole", lambda: call("rename_tag", {"old": "straße\u00a0x", "new": "road"}) and _wt() == ["road::kid"] or 1/0)
+call("update_notes", {"updates": [{"note_id": _ws.id, "tags": ["par::a\u00a0b"]}]})
+check("an ordinary parent of a no-break-space tag is still renamed and removed with it", lambda: call("rename_tag", {"old": "par", "new": "pbr"}) and _wt() == ["pbr::a\u00a0b"] and call("remove_tags", {"note_ids": [_ws.id], "tags": ["pbr"]}) and _wt() == [] or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
