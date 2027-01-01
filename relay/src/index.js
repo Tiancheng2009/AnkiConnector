@@ -37,6 +37,8 @@ const SAPBERT_PER_DAY = 400;          // SapBERT requests per install per day (1
 const FEEDBACK_MAX_BODY = 100_000;    // bytes per upload (a Durable Object value holds up to 128 KiB)
 const FEEDBACK_PER_DAY = 40;          // uploads per install per day
 const FEEDBACK_MAX_BATCHES = 5_000;   // stored at once, across installs; further uploads are refused until collected
+const FEEDBACK_PAGE = 40;             // batches read at once (4 MB at most)
+const FEEDBACK_COUNT_KEY = "count";   // where the number of stored batches is kept (batches are "b:...")
 const SAPBERT_MAX_BODY = 2_000_000;   // bytes; a whole-AnKing request of 100 cards is ~30 KB
 const SAPBERT_TIMEOUT_MS = 300_000;   // a sleeping container has to start first
 const FORWARD_REQUEST_HEADERS = ["content-type", "accept", "authorization", "mcp-protocol-version",
@@ -407,25 +409,53 @@ export class Limits {
 
 // Where the weekly feedback batches wait for the Sunday job. Nothing here is tied to an install or an address.
 // GET /api/feedback -> up to 40 batches {key, body}; POST /api/feedback/ack {keys: [...]} deletes them.
+// How many are stored is kept in its own value: list() also loads what it lists, and a full store (up to 500 MB) is
+// more than a Durable Object's 128 MB of memory.
 export class Feedback {
   constructor(state) { this.state = state; }
+
+  // The number of stored batches. A store from before it was kept is counted once, a page at a time.
+  async count(storage) {
+    const known = await storage.get(FEEDBACK_COUNT_KEY);
+    if (known !== undefined) return known;
+    let n = 0, startAfter;
+    for (;;) {
+      const page = await storage.list({ prefix: "b:", limit: FEEDBACK_PAGE, noCache: true, ...(startAfter && { startAfter }) });
+      n += page.size;
+      if (page.size < FEEDBACK_PAGE) return n;
+      startAfter = [...page.keys()].pop();
+    }
+  }
+
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === "/put") {
-      const have = await this.state.storage.list({ prefix: "b:", limit: FEEDBACK_MAX_BATCHES });
-      if (have.size >= FEEDBACK_MAX_BATCHES) return new Response("full", { status: 507 });
-      await this.state.storage.put(`b:${String(Date.now()).padStart(15, "0")}:${randomId(6)}`, await request.text());
-      return new Response("stored", { status: 201 });
+      const body = await request.text();
+      const key = `b:${String(Date.now()).padStart(15, "0")}:${randomId(6)}`;
+      // In a transaction, so the batch and the count always change together.
+      const stored = await this.state.storage.transaction(async (txn) => {
+        const n = await this.count(txn);
+        const room = n < FEEDBACK_MAX_BATCHES;
+        await txn.put(room ? { [key]: body, [FEEDBACK_COUNT_KEY]: n + 1 } : { [FEEDBACK_COUNT_KEY]: n });
+        return room;
+      });
+      return stored ? new Response("stored", { status: 201 }) : new Response("full", { status: 507 });
     }
     if (path === "/api/feedback" && request.method === "GET") {
-      const rows = await this.state.storage.list({ prefix: "b:", limit: 40 });
+      const rows = await this.state.storage.list({ prefix: "b:", limit: FEEDBACK_PAGE });
       return json({ batches: [...rows].map(([key, body]) => ({ key, body })) });
     }
     if (path === "/api/feedback/ack" && request.method === "POST") {
       let keys = [];
       try { keys = (await request.json()).keys || []; } catch {}
       keys = keys.filter((k) => typeof k === "string" && k.startsWith("b:")).slice(0, 128);
-      if (keys.length) await this.state.storage.delete(keys);
+      if (keys.length) {
+        await this.state.storage.transaction(async (txn) => {
+          const n = await this.count(txn);
+          const gone = await txn.delete(keys);   // only the ones that were still there
+          await txn.put(FEEDBACK_COUNT_KEY, Math.max(0, n - gone));
+        });
+      }
       return json({ deleted: keys.length });
     }
     return json({ error: "not found" }, 404);

@@ -120,6 +120,7 @@ jobs:
           python tests/test_sapbert_split.py
           python tests/test_sapbert_busy.py
           python tests/test_sapbert_relay.py
+          python tests/test_relay_feedback.py
           python tests/test_diagnostics.py
           python tests/test_confirm.py
           python tests/test_stable_address.py

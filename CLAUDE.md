@@ -76,7 +76,7 @@ limits):
 
 - SapBERT service (`sapbert_server/`): `python scripts/sapbert_local_check.py` builds the image and checks it in Docker
   at `wrangler.toml`'s size. The **SapBERT image check** workflow runs it on pushes; **Deploy SapBERT** runs it first.
-- Relay (`relay/`): `tests/test_remote.py` and `tests/test_sapbert_relay.py` run it with `wrangler dev`; **Deploy
+- Relay (`relay/`): `tests/test_remote.py`, `tests/test_sapbert_relay.py` and `tests/test_relay_feedback.py` run it with `wrangler dev`; **Deploy
   relay** runs them before deploying.
 - Relay on Cloudflare without touching production: the manual **Preview relay** workflow
   (`.github/workflows/preview-relay.yml`). It runs the local suite first, then makes a Cloudflare Preview
