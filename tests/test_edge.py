@@ -1242,6 +1242,23 @@ _ct = lambda name, **k: call("create_note_type", {"name": name, "fields": ["Text
 check("without css it gets Anki's cloze styling (the answer wasn't highlighted)", lambda: _ct("Styled cloze") and col.models.by_name("Styled cloze")["css"] == col.models.by_name("Cloze")["css"] and ".cloze" in col.models.by_name("Styled cloze")["css"] or 1/0)
 check("css that is given is used as it is", lambda: _ct("Own cloze", css=".card { color: red; }") and col.models.by_name("Own cloze")["css"] == ".card { color: red; }" or 1/0)
 
+print("== queues, names and statistics worked out by one query / one helper")
+_q = [mk(f"queue helper {i}").cards()[0].id for i in range(4)]
+call("cards_suspend", {"card_ids": [_q[0], _q[3]]}); call("cards_bury", {"card_ids": [_q[1]]})
+check("_in_queues keeps the order given and only the wanted queues", lambda: (tools._in_queues(col, _q[::-1], -1), tools._in_queues(col, _q, -2, -3), tools._in_queues(col, [], -1)) == ([_q[3], _q[0]], [_q[1]], []) or 1/0)
+check("a mixed unsuspend releases the suspended cards and leaves the buried one", lambda: call("cards_suspend", {"card_ids": _q, "suspend": False}) and [col.get_card(c).queue for c in _q] == [0, -3, 0, 0] or 1/0)
+check("_twins finds names Anki would take for an earlier one", lambda: tools._twins(["Größe", "a", "B", " A ", "Gro\u0308ße", "b2"]) == [" A ", "Gro\u0308ße"] or 1/0)
+_sc = _q[0]; _now = int(time.time() * 1000)
+#        ease, lastIvl, ms, type
+_log = [(1, 5, 1000, 1), (3, 5, 2000, 1), (4, 20, 3000, 1), (2, 21, 4000, 1), (1, 90, 5000, 1), (3, 0, 6000, 0), (1, 0, 7000, 0), (3, -60, 8000, 0), (0, 9, 60000, 4)]
+for _i, (_e, _l, _ms, _t) in enumerate(_log):
+    col.db.execute("insert into revlog values (?,?,0,?,1,?,2500,?,?)", _now - 10**6 - _i, _sc, _e, _l, _ms, _t)
+_st = lambda q=f"cid:{_sc}", d=3: {k: v for k, v in call("study_stats", {"days": d, "query": q}).items() if k != "card_counts"}
+check("study_stats adds up ratings, time, new cards and young/mature retention (manual reschedules left out)", lambda: _st() == {"days": 3, "reviews": 8, "minutes": 0.6,
+      "ratings": {"again": 3, "hard": 1, "good": 3, "easy": 1}, "new_learned": 1, "retention_young": 0.6667, "retention_mature": 0.5} or 1/0)
+check("study_stats with no reviews: zeros, and no retention", lambda: _st("front:nothing_like_this") == {"days": 3, "reviews": 0, "minutes": 0.0,
+      "ratings": {"again": 0, "hard": 0, "good": 0, "easy": 0}, "new_learned": 0, "retention_young": None, "retention_mature": None} or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

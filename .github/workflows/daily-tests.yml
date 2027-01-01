@@ -37,7 +37,7 @@ on:
     - cron: "0 10 * * *"  # 04:00 CST
   workflow_dispatch:
   push:
-    branches-ignore: ["main"]
+    branches-ignore: ["main", "codeCleaner-running"]   # the second is the cleanup lock: empty commits, nothing to test
 
 permissions:
   contents: read

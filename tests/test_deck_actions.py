@@ -1,5 +1,5 @@
 """Deck list hover buttons (deck_actions.py): send the deck to the AI to sort (only when connected), suspend all,
-unsuspend all, toggle new cards, on a real collection, plus the
+unsuspend all, on a real collection (the removed new-cards button stays gone), plus the
 message parsing, the injected hover script (real Qt WebEngine, no screen) and the hook wiring.
 Needs `pip install anki aqt==<Anki version>`. Run from the repo root."""
 import os
@@ -36,8 +36,7 @@ queue = lambda cid: col.get_card(cid).queue
 check("parse suspend", da.parse("aiconnector:deck:suspend:123") == ("suspend", 123))
 check("parse send", da.parse("aiconnector:deck:send:5") == ("send", 5))
 check("parse unsuspend", da.parse("aiconnector:deck:unsuspend:9") == ("unsuspend", 9))
-check("parse new", da.parse("aiconnector:deck:new:42") == ("new", 42))
-for bad in ("aiconnector:deck:copy:1", "aiconnector:deck:delete:1", "aiconnector:deck:new:", "aiconnector:deck:newer:1", "aiconnector:deck:suspend:x", "opts:1", "aiconnector:deck:suspend:1;x", None):
+for bad in ("aiconnector:deck:copy:1", "aiconnector:deck:delete:1", "aiconnector:deck:new:1", "aiconnector:deck:new:", "aiconnector:deck:newer:1", "aiconnector:deck:suspend:x", "opts:1", "aiconnector:deck:suspend:1;x", None):
     check(f"parse rejects {bad!r}", da.parse(bad) is None)
 
 # full name
@@ -58,54 +57,17 @@ check("unsuspend returns count", da.unsuspend(col, parent) == 2)
 check("unsuspended", queue(a) == 0 and queue(b) == 0)
 check("unsuspend never releases buried", queue(c) == -3)
 
+# a big deck (AnKing: tens of thousands of cards) is one query, not one card load per card
+loads = []; real_get_card = col.get_card
+col.get_card = lambda cid: loads.append(cid) or real_get_card(cid)
+targets = (sorted(da._targets(col, parent, da.SUSPEND)), da._targets(col, parent, da.UNSUSPEND))
+col.get_card = real_get_card
+check("finding a deck's cards to change loads no card one by one", targets == (sorted([a, b]), []) and not loads)
+
 # deck names with quotes / wildcards
 weird = col.decks.id('Odd "x"_*')
 w = add(weird, "w")
 check("weird name suspends only itself", da.suspend(col, weird) == 1 and queue(w) == -1 and queue(o) == 0)
-
-# new-cards toggle: only new cards (type new) are suspended / unsuspended; learning/review and buried cards untouched
-tcol = Collection(os.path.join(tempfile.mkdtemp(), "n.anki2"))
-tb = tcol.models.by_name("Basic")
-tp, tc, ts = tcol.decks.id("Med::Pharm"), tcol.decks.id("Med::Pharm::Cardio"), tcol.decks.id("Med::Pharm2")
-def tadd(deck, text):
-    n = tcol.new_note(tb); n["Front"] = text; n["Back"] = "b"; tcol.add_note(n, deck); return n.cards()[0].id
-n1, n2, n3, nb = tadd(tp, "n1"), tadd(tc, "n2"), tadd(tc, "n3"), tadd(tc, "nb")
-rv, rs = tadd(tp, "rv"), tadd(tc, "rs")
-sib = tadd(ts, "sib")
-tcol.sched.set_due_date([rv, rs], "5")           # make them review cards
-tcol.sched.suspend_cards([rs])                   # a review card that is already suspended
-tcol.sched.bury_cards([nb])                      # a new card that is buried
-tq = lambda cid: tcol.get_card(cid).queue
-check("setup: rv/rs are review cards, rs suspended", tcol.get_card(rv).type == 2 and tq(rv) == 2 and tq(rs) == -1
-      and tcol.get_card(rs).type == 2)
-check("setup: nb is a buried new card", tcol.get_card(nb).type == 0 and tq(nb) == -3)
-act, ids = da.new_card_toggle(tcol, tp)
-check("toggle plan: suspend the active new cards only", act == "suspend" and sorted(ids) == sorted([n1, n2, n3]))
-check("toggle_new suspends 3 new cards (deck + subdeck)", da.toggle_new(tcol, tp) == ("suspend", 3))
-check("new cards suspended", tq(n1) == tq(n2) == tq(n3) == -1)
-check("review card untouched on suspend", tq(rv) == 2)
-check("suspended review card untouched on suspend", tq(rs) == -1)
-check("buried new card stays buried on suspend", tq(nb) == -3)
-check("sibling-named deck untouched on suspend", tq(sib) == 0)
-act, ids = da.new_card_toggle(tcol, tp)
-check("toggle plan after suspend: unsuspend the suspended new cards only", act == "unsuspend" and sorted(ids) == sorted([n1, n2, n3]))
-check("second click unsuspends 3 new cards", da.toggle_new(tcol, tp) == ("unsuspend", 3))
-check("new cards active again", tq(n1) == tq(n2) == tq(n3) == 0)
-check("already-suspended review card stays suspended on unsuspend", tq(rs) == -1)
-check("review card untouched on unsuspend", tq(rv) == 2)
-check("buried new card stays buried on unsuspend", tq(nb) == -3)
-check("sibling-named deck untouched on unsuspend", tq(sib) == 0)
-tcol.sched.suspend_cards([n1, n2])  # mixed: some new suspended, one not
-check("mixed state suspends the remaining one", da.toggle_new(tcol, tp) == ("suspend", 1) and tq(n1) == tq(n2) == tq(n3) == -1)
-check("mixed state: review cards still untouched", tq(rv) == 2 and tq(rs) == -1)
-check("subdeck only: unsuspends just its new cards", da.toggle_new(tcol, tc) == ("unsuspend", 2) and tq(n1) == -1
-      and tq(n2) == tq(n3) == 0)
-empty = tcol.decks.id("Empty")
-check("empty deck: nothing to do", da.toggle_new(tcol, empty) == ("unsuspend", 0))
-only_rev = tcol.decks.id("OnlyReview"); r2 = tadd(only_rev, "r2"); tcol.sched.set_due_date([r2], "3")
-tcol.sched.suspend_cards([r2])
-check("deck with only a suspended review card: never unsuspended", da.toggle_new(tcol, only_rev) == ("unsuspend", 0) and tq(r2) == -1)
-tcol.close()
 
 # the injected script: buttons sit outside the deck table and appear on hover
 from aqt.qt import QApplication, QWebEngineView, QUrl  # noqa: E402
@@ -132,14 +94,13 @@ check("buttons outside table border", js("document.getElementById('aic-deck-tool
                                          "document.getElementById('t').getBoundingClientRect().right"))
 VISIBLE = ("[...document.querySelectorAll('#aic-deck-tools button')].filter(b => getComputedStyle(b).display !== 'none')"
            ".map(b => b.dataset.action + '|' + b.textContent + '|' + b.title).join('\\n')")
-check("before Anki answers, no sort button: only unsuspend, suspend and the new-cards toggle",
-      js(VISIBLE).split("\n") == ["unsuspend|▶️|Unsuspend every card in this deck and its subdecks", "suspend|⏸️|Suspend every card in this deck and its subdecks",
-                                   "new|\U0001F195|New cards only: suspend them all, or unsuspend them if they're all suspended already"],
+check("before Anki answers, no sort button: only unsuspend and suspend",
+      js(VISIBLE).split("\n") == ["unsuspend|▶️|Unsuspend every card in this deck and its subdecks", "suspend|⏸️|Suspend every card in this deck and its subdecks"],
       ) or print(js(VISIBLE))
 check("the note after a click counts the cards, says how to undo, and says so when there was nothing to do",
       da.done_text(da.SUSPEND, 3, "Pharm") == "Suspended 3 cards in Pharm. Edit > Undo puts them back."
-      and da.done_text(da.UNSUSPEND, 1, "Pharm", True) == "Unsuspended 1 new card in Pharm. Edit > Undo puts it back."
-      and da.done_text(da.SUSPEND, 0, "Pharm", True) == "No new cards to suspend in Pharm."
+      and da.done_text(da.UNSUSPEND, 1, "Pharm") == "Unsuspended 1 card in Pharm. Edit > Undo puts it back."
+      and da.done_text(da.SUSPEND, 0, "Pharm") == "No cards to suspend in Pharm."
       and da.done_text(da.UNSUSPEND, 1234, "P") == "Unsuspended 1,234 cards in P. Edit > Undo puts them back.")
 check("not connected: the note names the menu that connects (AIConnector > Connect to AI...)",
       "AIConnector > Connect to AI..." in da.NOT_CONNECTED and "Tools >" not in da.NOT_CONNECTED)
@@ -155,10 +116,9 @@ check("not connected: still no sort button", "send|" not in js(VISIBLE))
 js("window.answer = 'Claude'"); rehover()
 check("connected: the sort button (card dividers) comes first, its tooltip naming the AI, without redrawing the list",
       js(VISIBLE).split("\n") == ["send|\U0001F5C2\ufe0f|Send this deck to Claude to sort into subdecks",
-                                   "unsuspend|▶️|Unsuspend every card in this deck and its subdecks", "suspend|⏸️|Suspend every card in this deck and its subdecks",
-                                   "new|\U0001F195|New cards only: suspend them all, or unsuspend them if they're all suspended already"],
+                                   "unsuspend|▶️|Unsuspend every card in this deck and its subdecks", "suspend|⏸️|Suspend every card in this deck and its subdecks"],
       ) or print(js(VISIBLE))
-check("connected: all four buttons fit inside the window",
+check("connected: all three buttons fit inside the window",
       js("document.getElementById('aic-deck-tools').getBoundingClientRect().right <= innerWidth"))
 js("window.answer = ''"); rehover()
 check("connection gone: the next hover hides it again", "send|" not in js(VISIBLE))
@@ -174,9 +134,8 @@ check("buttons hide after leaving", wait(lambda: js("getComputedStyle(document.g
 js("window.pycmd = function(m){ window.__m = m; }; document.querySelector('tr.deck').dispatchEvent(new MouseEvent('mouseenter')); "
    "document.querySelector('#aic-deck-tools button[data-action=suspend]').click();")
 check("click sends deck id with action", js("window.__m") == "aiconnector:deck:suspend:11")
-js("document.querySelector('tr.deck').dispatchEvent(new MouseEvent('mouseenter')); "
-   "document.querySelector('#aic-deck-tools button[data-action=new]').click();")
-check("new button sends deck id", js("window.__m") == "aiconnector:deck:new:11")
+check("no new-cards button and no new-cards action", js("document.querySelectorAll('#aic-deck-tools button[data-action=new]').length") == 0
+      and "new" not in da.ACTIONS and all(a != "new" for a, _s, _t in da.BUTTONS) and "\U0001F195" not in da.deck_js())
 
 import anki.lang; anki.lang.set_lang("en")
 # hook wiring: only the deck browser gets the script, only our messages are handled
@@ -211,9 +170,11 @@ check("suspend click: handled, card suspended, note counts it and says how to un
       and notes == [("Suspended 1 card in Med::A&lt;b&gt;B. Edit > Undo puts it back.", 4000)])
 check("suspend click again: the note says there was nothing to suspend",
       click("suspend", html_deck) == (True, None) and notes == [("No cards to suspend in Med::A&lt;b&gt;B.", 4000)])
-check("new-cards toggle on an all-suspended deck unsuspends and says 'new card'",
-      click("new", html_deck) == (True, None) and queue(h) == 0
-      and notes == [("Unsuspended 1 new card in Med::A&lt;b&gt;B. Edit > Undo puts it back.", 4000)])
+check("the removed new-cards message is not handled and changes nothing",
+      click("new", html_deck) == (False, None) and queue(h) == -1 and notes == [])
+check("unsuspend click: the card is back",
+      click("unsuspend", html_deck) == (True, None) and queue(h) == 0
+      and notes == [("Unsuspended 1 card in Med::A&lt;b&gt;B. Edit > Undo puts it back.", 4000)])
 check("send click while not connected: nothing sent, the note names AIConnector > Connect to AI...",
       click("send", html_deck) == (True, None) and notes == [(da.NOT_CONNECTED, 6000)])
 check("click on a deck that's gone: says so", click("suspend", 987654321) == (True, None)

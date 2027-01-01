@@ -123,9 +123,10 @@ def host_of(url: str) -> str:
     return _host(url)
 
 MAX_SELECTORS = 20
-# The model menu, for the deck list's sort button: on these sites it picks this model before sending, and sends
-# nothing if it can't (Claude: Sonnet is on the free plan, Opus isn't). Fixed here in code, not in the json file.
-DECK_MODEL: dict[str, str] = {"claude": "Sonnet"}
+# The model menu, for the deck list's sort button: on these sites it picks the first of these models the menu offers
+# before sending, and sends nothing if it can't (Claude: Haiku uses the least, Sonnet if the menu has no Haiku; both
+# are on the free plan, Opus isn't). Fixed here in code, not in the json file.
+DECK_MODEL: dict[str, tuple[str, ...]] = {"claude": ("Haiku", "Sonnet")}
 MODEL_PARTS = ("model_button", "model_option")
 MAX_VERSION = 1_000_000  # versions go up by one per fix; anything huge is a mistake or an attack
 MAX_SELECTOR_LEN = 300

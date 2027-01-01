@@ -58,7 +58,7 @@ import collections
 import os
 import re
 import threading
-from typing import Any, Callable
+from typing import Any, Callable, Iterable, Iterator
 
 from . import anking_concept, anking_embed, anking_feedback
 
@@ -83,6 +83,24 @@ _index_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------- pure helpers (no Anki needed)
+
+def _id_chunks(ids: Iterable[Any], size: int = 500) -> Iterator[str]:
+    """The ids as comma-separated lists of at most size, each ready for an SQL "in (...)"."""
+    ids = [int(i) for i in ids]
+    for start in range(0, len(ids), size):
+        yield ",".join(map(str, ids[start:start + size]))
+
+
+def _write_json(path: str, data: Any) -> None:
+    """Save data as the whole file: written beside it, then swapped in, so a crash never leaves half a file."""
+    import json
+
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, separators=(",", ":"))
+    os.replace(tmp, path)
+
 
 def is_anking_deck(name: str) -> bool:
     """True for the AnKing deck (any of ANKING_DECK_NAMES, any letter case) and its subdecks."""
@@ -437,31 +455,30 @@ def _feedback_poster() -> Callable[[str], None] | None:
     return post
 
 
+def _anking_column(col: Any, deck_ids: list[int], column: str) -> list:
+    """[note id, column] of every note with a card in the AnKing deck (read only)."""
+    if not deck_ids:
+        return []
+    dids = ",".join(str(int(d)) for d in deck_ids)
+    return col.db.all(f"select id, {column} from notes where id in (select nid from cards where did in ({dids}) "
+                      f"or odid in ({dids}))")
+
+
 def _anking_all(col: Any, deck_ids: list[int]) -> dict[int, str]:
     """{note id: Text field} of every note with a card in the AnKing deck (read only)."""
-    if not deck_ids:
-        return {}
-    dids = ",".join(str(int(d)) for d in deck_ids)
-    rows = col.db.all(f"select id, flds from notes where id in (select nid from cards where did in ({dids}) "
-                      f"or odid in ({dids}))")
-    return {int(nid): flds.split("\x1f", 1)[0] for nid, flds in rows}
+    return {int(nid): flds.split("\x1f", 1)[0] for nid, flds in _anking_column(col, deck_ids, "flds")}
 
 
 def _anking_tags(col: Any, deck_ids: list[int]) -> dict[int, list[str]]:
     """{note id: its tags} of every note with a card in the AnKing deck (read only), for the tag search."""
-    if not deck_ids:
-        return {}
-    dids = ",".join(str(int(d)) for d in deck_ids)
-    rows = col.db.all(f"select id, tags from notes where id in (select nid from cards where did in ({dids}) "
-                      f"or odid in ({dids}))")
-    return {int(nid): tags.split() for nid, tags in rows if tags and tags.strip()}
+    return {int(nid): tags.split() for nid, tags in _anking_column(col, deck_ids, "tags") if tags and tags.strip()}
 
 
 def tag_found_count(found: dict) -> int:
     """Kept matches (at the window's cutoffs) that only the tag search found."""
     per = found.get("selection", {}).get("per_card", [])
-    return sum(1 for r, picks in zip(found.get("results", []), per) for m in r["matches"]
-               if m.get("found_by") == "tags" and m["note_id"] in set(picks))
+    return sum(1 for r, picks in zip(found.get("results", []), map(set, per)) for m in r["matches"]
+               if m.get("found_by") == "tags" and m["note_id"] in picks)
 
 
 BANNERS = {   # mode -> (text, background, text colour); explicit colours so it reads in light and night mode
@@ -610,8 +627,7 @@ def _anking_lookup(col: Any, nids: list[int], deck_ids: list[int]) -> dict[int, 
     if not deck_ids:
         return found
     dids = ",".join(str(d) for d in deck_ids)
-    for start in range(0, len(nids), 500):
-        chunk = ",".join(str(int(n)) for n in nids[start:start + 500])
+    for chunk in _id_chunks(nids):
         rows = col.db.all(f"select id, flds from notes where id in ({chunk}) and id in "
                           f"(select nid from cards where did in ({dids}) or odid in ({dids}))")
         for nid, flds in rows:
@@ -631,8 +647,7 @@ def plan_move(col: Any, source_deck: str, anking: list[str], note_ids: list[int]
     if not tops or not note_ids:
         return plan
     rows = []
-    for start in range(0, len(note_ids), 500):
-        chunk = ",".join(str(int(n)) for n in note_ids[start:start + 500])
+    for chunk in _id_chunks(note_ids):
         rows += col.db.all(f"select id, did, odid from cards where nid in ({chunk}) order by id")
     for cid, did, odid in rows:
         home = int(odid or did)
@@ -662,8 +677,7 @@ def plan_subdeck_moves(col: Any, source_deck: str, anking: list[str], note_ids: 
     for top in tops:
         for _, child in col.decks.children(top):
             subdecks[int(child)] = top
-    for start in range(0, len(note_ids), 500):
-        chunk = ",".join(str(int(n)) for n in note_ids[start:start + 500])
+    for chunk in _id_chunks(note_ids):
         for nid, cid, did, odid in col.db.all(f"select nid, id, did, odid from cards where nid in ({chunk}) order by id"):
             home = int(odid or did)
             if odid:
@@ -703,8 +717,7 @@ def subdeck_names(col: Any, anking: list[str], note_ids: list[int]) -> dict[int,
     for top in tops:
         for name, child in col.decks.children(top):
             subdecks[int(child)] = short_deck_name(name)
-    for start in range(0, len(note_ids), 500):
-        chunk = ",".join(str(int(n)) for n in note_ids[start:start + 500])
+    for chunk in _id_chunks(note_ids):
         for nid, did, odid in col.db.all(f"select nid, did, odid from cards where nid in ({chunk}) order by id"):
             name = subdecks.get(int(odid or did))
             if name and name not in out.setdefault(int(nid), []):
@@ -715,24 +728,27 @@ def subdeck_names(col: Any, anking: list[str], note_ids: list[int]) -> dict[int,
 def add_ticked(col: Any, plan: dict, entries: list[dict]) -> None:
     """Add the cards of the ticked per-row boxes to a plan_move plan, so Move to subdeck moves them together with the
     cards still in the master deck. (Cards sitting in a subdeck were listed under "already"; ticked ones leave it.)"""
+    moving = {target: set(cids) for target, cids in plan["move"].items()}
+    added: set[int] = set()
     for entry in entries:
-        cids = [c for c in entry["cards"] if c not in plan["move"].get(entry["target"], [])]
+        there = moving.setdefault(entry["target"], set())
+        cids = [c for c in entry["cards"] if c not in there]
         if not cids:
             continue
+        there.update(cids)
+        added.update(cids)
         plan["move"].setdefault(entry["target"], []).extend(cids)
-        plan["already"] = [c for c in plan["already"] if c not in cids]
+    plan["already"] = [c for c in plan["already"] if c not in added]
     plan["existing"] = [t for t in plan["move"] if col.decks.id_for_name(t)]
 
 
 def drop_unticked(plan: dict, entries: list[dict]) -> None:
     """Take the cards of the unticked per-row boxes out of a plan_move plan: a match still in the master deck moves
     only while its box is ticked."""
-    for entry in entries:
-        drop = set(entry.get("master", []))
-        if not drop:
-            continue
-        for target in list(plan["move"]):
-            plan["move"][target] = [c for c in plan["move"][target] if c not in drop]
+    drop = {c for entry in entries for c in entry.get("master", [])}
+    if drop:
+        for target, cids in list(plan["move"].items()):
+            plan["move"][target] = [c for c in cids if c not in drop]
             if not plan["move"][target]:
                 del plan["move"][target]
     plan["existing"] = [t for t in plan.get("existing", []) if t in plan["move"]]
@@ -745,9 +761,7 @@ def landing_notes(col: Any, plan: dict, anking: list[str], source_deck: str, not
     moving = {int(c) for cids in plan.get("move", {}).values() for c in cids}
     targets = {f"{a}::{source_deck}".lower() for a in anking if a}
     out: set[int] = set()
-    ids = [int(n) for n in note_ids]
-    for start in range(0, len(ids), 500):
-        chunk = ",".join(map(str, ids[start:start + 500]))
+    for chunk in _id_chunks(note_ids):
         for nid, cid, did, odid in col.db.all(f"select nid, id, did, odid from cards where nid in ({chunk})"):
             if int(nid) in out:
                 continue
@@ -785,8 +799,7 @@ def anking_card_ids(col: Any, cids: list[int] | set[int], anking: list[str] | No
                                                       if is_anking_deck(d.name)})
     models = [int(m.id) for m in col.models.all_names_and_ids() if "anking" in m.name.casefold()]
     out: set[int] = set()
-    for start in range(0, len(ids), 500):
-        chunk = ",".join(map(str, ids[start:start + 500]))
+    for chunk in _id_chunks(ids):
         nids = {int(n) for n in col.db.list(f"select distinct nid from cards where id in ({chunk})")}
         if not nids:
             continue
@@ -823,9 +836,7 @@ def plan_suspend(col: Any, decks: list[str], note_ids: list[int], matched: set[i
     cids: set[int] = set()
     for deck in dict.fromkeys(d for d in decks if d):
         cids.update(int(c) for c in col.find_cards(col.build_search_string(SearchNode(deck=deck))))
-    ordered = sorted(cids)
-    for start in range(0, len(ordered), 500):
-        chunk = ",".join(map(str, ordered[start:start + 500]))
+    for chunk in _id_chunks(sorted(cids)):
         for cid, nid, queue in col.db.all(f"select id, nid, queue from cards where id in ({chunk}) order by id"):
             if int(nid) not in wanted:
                 continue                      # not part of this match: left as it is
@@ -869,11 +880,7 @@ def save_keep(col: Any, keep: set[int] | list[int], path: str | None = None) -> 
     except Exception:  # noqa: BLE001
         saved = {}
     saved[os.path.abspath(col.path)] = sorted(int(n) for n in keep)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(saved, f, separators=(",", ":"))
-    os.replace(tmp, path)
+    _write_json(path, saved)
 
 
 def set_suspended(col: Any, suspend: list[int], unsuspend: list[int]) -> None:
@@ -1023,8 +1030,7 @@ def _state_before(col: Any, plan: dict) -> dict:
     changing = [int(c) for c in list(plan.get("suspend", [])) + list(plan.get("unsuspend", []))]
     for ids, sql, into in ((moving, "select id, did from cards where id in ({})", decks),
                            (changing, "select id, queue from cards where id in ({})", queues)):
-        for start in range(0, len(ids), 500):
-            chunk = ",".join(map(str, ids[start:start + 500]))
+        for chunk in _id_chunks(ids):
             for cid, value in col.db.all(sql.format(chunk)):
                 into[int(cid)] = int(value)
     return {"decks": decks, "queues": queues,
@@ -1081,8 +1087,7 @@ def snapshot_move(col: Any, plan: dict) -> dict:
     """How the cards a plan will move look now: {card id: deck id}, plus the target subdecks the move will create."""
     cids = [c for cards in plan["move"].values() for c in cards]
     cards: dict[str, int] = {}
-    for start in range(0, len(cids), 500):
-        chunk = ",".join(str(int(c)) for c in cids[start:start + 500])
+    for chunk in _id_chunks(cids):
         for cid, did in col.db.all(f"select id, did from cards where id in ({chunk})"):
             cards[str(int(cid))] = int(did)
     return {"collection": os.path.abspath(col.path), "cards": cards,
@@ -1093,14 +1098,7 @@ def snapshot_move(col: Any, plan: dict) -> dict:
 
 def save_snapshot(snapshot: dict, path: str | None = None) -> None:
     """Keep this snapshot as the only one: any earlier one is replaced (written to a temp file, then swapped in)."""
-    import json
-
-    path = path or SNAPSHOT_FILE
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(snapshot, f, separators=(",", ":"))
-    os.replace(tmp, path)
+    _write_json(path or SNAPSHOT_FILE, snapshot)
 
 
 def load_snapshot(col: Any, path: str | None = None) -> dict | None:

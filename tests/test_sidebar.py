@@ -231,7 +231,7 @@ for desc, mutate in [("missing site", lambda d: d["sites"].pop("gemini")),
     except ValueError:
         check(f"rejects {desc}", True)
 
-# The model menu's selectors (Claude's deck sort picks Sonnet): optional, but checked like the others when present.
+# The model menu's selectors (Claude's deck sort picks Haiku, else Sonnet): optional, but checked like the others when present.
 check("the shipped Claude entry keeps its model menu selectors through validate",
       bundled["sites"]["claude"].get("model_button") == raw["sites"]["claude"]["model_button"]
       and bundled["sites"]["claude"].get("model_option") == raw["sites"]["claude"]["model_option"])
@@ -571,38 +571,63 @@ document.getElementById('send').addEventListener('click', send);
 </script></body></html>"""
 
 
-# A model menu like claude.ai's (a Radix dropdown): the button opens it on pointerdown only, the options pop up in a
-# role=menu at the end of the page, a "More models" entry opens a second menu, Escape closes it. A pick changes the
-# button's text unless stuck. window.picked lists what was chosen, window.menuOpens how often it opened.
-MODEL_MENU = """<button type=button data-testid="model-selector-dropdown" aria-haspopup="menu" id=model
- style="position:absolute;top:10px;left:10px;width:160px;height:30px">%(model)s</button>
+# A model menu like claude.ai's (checked 2026-12): the button sits in [data-cds="ModelSelector"] by the message box,
+# its menu opens in a Base UI pop-up under #portal-root, a "More models" row opens a second list, Escape closes it.
+# cfg.open says what opens it: "click" (Base UI), "pointerdown" (Radix), "keyboard" (Enter only), or "toggle"
+# (mousedown opens and the click after it closes it again). cfg.hide: the button shows no name; cfg.narrow: no name
+# below 700 px wide. cfg.confirm: a pick asks "Switch model?" first.
+# cfg.stuck: a pick changes nothing. window.picked lists what was chosen, window.menuOpens how often it opened.
+MODEL_MENU = """<div data-cds="ModelSelector" style="position:absolute;bottom:60px;left:10px">
+<button type=button aria-haspopup="menu" aria-expanded="false" id=model style="width:160px;height:30px"></button></div>
+<div id=portal-root></div>
 <script>
 (() => {
-  const cfg = %(cfg)s, btn = document.getElementById('model');
+  const cfg = %(cfg)s, btn = document.getElementById('model'), portal = document.getElementById('portal-root');
+  let current = %(model)s;
   window.picked = []; window.menuOpens = 0;
-  const close = () => document.querySelectorAll('[data-menu]').forEach((m) => m.remove());
-  function menu(names, top) {
-    const m = document.createElement('div'); m.setAttribute('role', 'menu'); m.setAttribute('data-menu', '');
-    m.style.cssText = 'position:absolute;left:' + (top ? 10 : 200) + 'px;top:50px;width:180px';
+  const draw = () => { btn.textContent = (cfg.hide || (cfg.narrow && innerWidth < 700)) ? '' : current; };
+  draw(); addEventListener('resize', draw);
+  const isOpen = () => !!portal.querySelector('[role=menu]');
+  const close = () => { portal.innerHTML = ''; btn.setAttribute('aria-expanded', 'false'); };
+  function set(n) { window.picked.push(n); if (!cfg.stuck) current = n; draw(); }
+  function list(names, left) {
+    const wrap = document.createElement('div'); wrap.setAttribute('data-base-ui-portal', '');
+    const m = document.createElement('div'); m.setAttribute('role', 'menu');
+    m.style.cssText = 'position:absolute;top:50px;width:200px;left:' + left + 'px';
     for (const n of names) {
-      const it = document.createElement('div'); it.setAttribute('role', 'menuitem');
-      it.style.cssText = 'height:24px'; it.innerHTML = '<span>' + n + '</span><small> a model</small>';
+      const it = document.createElement('div'); it.setAttribute('role', 'menuitem'); it.tabIndex = -1;
+      it.style.cssText = 'height:24px';
+      const locked = (cfg.locked || []).includes(n);
+      it.innerHTML = '<span>' + n + '</span><small>' + (locked ? ' Upgrade' : ' a model') + '</small>';
       if ((cfg.disabled || []).includes(n)) { it.setAttribute('aria-disabled', 'true'); it.setAttribute('data-disabled', ''); }
       it.addEventListener('click', () => {
         if (it.hasAttribute('data-disabled')) return;
-        if (n === 'More models') { if (!document.querySelector('[data-sub]')) { const s = menu(cfg.more || [], false); s.setAttribute('data-sub', ''); } return; }
-        window.picked.push(n); if (!cfg.stuck) btn.textContent = n; close();
+        if (locked) { window.upsell = (window.upsell || 0) + 1; return; }
+        if (n === 'More models') { if (!portal.querySelector('[data-sub]')) list(cfg.more || [], 220).setAttribute('data-sub', ''); return; }
+        close();
+        if (!cfg.confirm) return set(n);
+        const d = document.createElement('div'); d.setAttribute('role', 'alertdialog'); d.setAttribute('data-cds', 'ConfirmationDialog');
+        d.style.cssText = 'position:absolute;top:100px;left:50px;width:300px;height:100px';
+        d.innerHTML = '<p>Switch model?</p><button id=no>Cancel</button> <button id=yes>Switch</button>';
+        d.querySelector('#yes').addEventListener('click', () => { d.remove(); set(n); });
+        d.querySelector('#no').addEventListener('click', () => d.remove());
+        document.body.appendChild(d);
       });
       m.appendChild(it);
     }
-    setTimeout(() => document.body.appendChild(m), 150);  // React draws it a moment later
-    return m;
+    wrap.appendChild(m);
+    setTimeout(() => portal.appendChild(wrap), 150);  // React draws it a moment later
+    return wrap;
   }
-  btn.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    if (document.querySelector('[data-menu]')) return close();
-    window.menuOpens++; menu(cfg.items, true);
+  function open() { if (isOpen()) return close(); window.menuOpens++; btn.setAttribute('aria-expanded', 'true'); list(cfg.items, 10); }
+  const how = cfg.open || 'click';
+  btn.addEventListener('pointerdown', (e) => { if (how === 'pointerdown' && e.button === 0) open(); });
+  btn.addEventListener('mousedown', (e) => { if (how === 'toggle') { open(); window.justOpened = true; } });
+  btn.addEventListener('click', () => {
+    if (how === 'click') open();
+    if (how === 'toggle') { if (window.justOpened) { window.justOpened = false; setTimeout(close, 200); } else open(); }
   });
+  btn.addEventListener('keydown', (e) => { if (how === 'keyboard' && e.key === 'Enter') open(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); }, true);
 })();
 </script>"""
@@ -612,8 +637,8 @@ def chat_page(enter="true", boxid="prompt-textarea", handle_paste="true", model=
     page = CHAT % {"enter": enter, "boxid": boxid, "handle_paste": handle_paste}
     if model is None:
         return page
-    cfg = {"items": ["Opus 4.5", "Sonnet 4.5", "Haiku 4.5", "More models"], "more": ["Opus 4.1", "Sonnet 4"], **menu}
-    return page.replace("</body>", MODEL_MENU % {"model": model, "cfg": json.dumps(cfg)} + "</body>")
+    cfg = {"items": ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "More models"], "more": ["Opus 4.1", "Sonnet 4"], **menu}
+    return page.replace("</body>", MODEL_MENU % {"model": json.dumps(model), "cfg": json.dumps(cfg)} + "</body>")
 
 
 dock = sidebar.show(True)
@@ -984,7 +1009,7 @@ check("the message is the deck's full name, then the request, word for word",
 # The panel is closed, Anki has the keyboard on the deck list.
 mw.state = "deckBrowser"
 dock.hide(); pump(0.2)
-open_page(chat_page(model="Opus 4.5"))
+open_page(chat_page(model="Opus 5.6"))
 mw.activateWindow(); reviewer_web.setFocus(); pump(0.2)
 _shown = []
 dock.visibilityChanged.connect(lambda v: v and _shown.append(1))
@@ -1018,7 +1043,7 @@ dock.hide(); pump(0.2)
 _shown.clear()
 
 print("deck list: a draft in the box is never sent along")
-open_page(chat_page(model="Opus 4.5"))
+open_page(chat_page(model="Opus 5.6"))
 js("(document.getElementById('prompt-textarea').innerText = 'my own draft', 1)")
 res = quiet(sidebar.deck_message("Med::Pharm"))
 check("not sent, and says why", res.get("sent") is False and "already has text" in res.get("why", "")
@@ -1028,7 +1053,7 @@ check("the page went back into the panel after a failure too", dock.holder is No
 
 print("deck list: a site where Enter doesn't send uses the send button")
 set_site("claude", submit=["#send"])
-open_page(chat_page(enter="false", model="Opus 4.5"))
+open_page(chat_page(enter="false", model="Opus 5.6"))
 res = quiet(sidebar.deck_message("Med::Pharm"), 60)
 sent = js("window.sent")
 check("sent with the send button", res.get("sent") is True and len(sent) == 1 and "Deck name: Med::Pharm" in sent[0]["text"],
@@ -1049,7 +1074,7 @@ check("waits its turn: not sent, says the sidebar is busy", res == {"sent": Fals
 dock.sender = None
 
 print("deck list: opening the panel while it's sending")
-open_page(chat_page(model="Opus 4.5"))
+open_page(chat_page(model="Opus 5.6"))
 res = {}
 sidebar.send_quietly(sidebar.deck_message("Med::Pharm"), lambda sent, why: res.update(sent=sent, why=why))
 pump(0.05)
@@ -1060,54 +1085,80 @@ check("and the page is in the open panel", dock.isVisible() and dock.holder is N
       and dock.view.isVisible())
 dock.hide(); pump(0.2)
 
-print("deck list: on Claude it picks Sonnet first (free, where Opus isn't), and sends nothing on any other model")
+print("deck list: on Claude it picks Haiku first (fewest tokens; free, where Opus isn't), and sends nothing on Opus")
 dock.hide(); pump(0.2)
+_report = sidebar.MODEL_REPORT
 def model_run(**page):
+    if os.path.exists(_report):
+        os.remove(_report)
     open_page(chat_page(**page))
     res = quiet(sidebar.deck_message("Med::Pharm"))
-    return res, js("window.sent"), js("document.getElementById('model').textContent"), js("window.picked")
-res, sent, label, picked = model_run(model="Opus 4.5")
-check("an Opus chat: Sonnet is picked in the model menu (opened on pointerdown, like claude.ai), then it's sent",
-      res.get("sent") is True and len(sent) == 1 and label == "Sonnet 4.5" and picked == ["Sonnet 4.5"], (res, label, picked))
-check("... the menu is closed again and the panel stayed closed", js("document.querySelectorAll('[data-menu]').length") == 0
-      and not dock.isVisible())
-res, sent, label, picked = model_run(model="Sonnet 4.5")
-check("already on Sonnet: sent without touching the menu", res.get("sent") is True and len(sent) == 1
+    return res, js("window.sent"), js("window.picked")
+res, sent, picked = model_run(model="Opus 5.6")
+check("an Opus chat: Haiku is picked in the model menu (a Base UI pop-up, like claude.ai), then it's sent",
+      res.get("sent") is True and len(sent) == 1 and picked == ["Haiku 5.5"] and res.get("why") == "Haiku", (res, picked))
+check("... the menu is closed again and the panel stayed closed",
+      js("document.querySelectorAll('[role=menu]').length") == 0 and not dock.isVisible())
+check("... and the page went back to the panel's width afterwards", dock.holder is None)
+res, sent, picked = model_run(model="Haiku 5.5")
+check("already on Haiku: sent without touching the menu", res.get("sent") is True and len(sent) == 1
       and js("window.menuOpens") == 0 and picked == [], (res, picked))
-res, sent, label, picked = model_run(model="Opus 4.5", items=["Opus 4.5", "Haiku 4.5", "More models"],
-                                     more=["Opus 4.1", "Sonnet 4"])
-check("Sonnet only under More models: found there, then sent", res.get("sent") is True and len(sent) == 1
-      and label == "Sonnet 4" and picked == ["Sonnet 4"], (res, label, picked))
-res, sent, label, picked = model_run(model="Opus 4.5", disabled=["Sonnet 4.5"], more=["Opus 4.1"])
-check("Sonnet greyed out in the menu: nothing sent, says why, no other model picked, menu closed",
-      res.get("sent") is False and sent == [] and picked == [] and "Sonnet isn't in Claude's model menu" in res.get("why", "")
-      and js("document.querySelectorAll('[data-menu]').length") == 0, (res, picked))
-res, sent, label, picked = model_run(model="Opus 4.5", stuck=True)
-check("the page doesn't switch to Sonnet after the pick: nothing sent, says it stayed on Opus",
-      res.get("sent") is False and sent == [] and "stayed on Opus 4.5" in res.get("why", ""), res)
+res, sent, picked = model_run(model="Sonnet 5.6")
+check("on Sonnet with Haiku offered: switches to Haiku", res.get("sent") is True and picked == ["Haiku 5.5"], (res, picked))
+res, sent, picked = model_run(model="Opus 5.6", items=["Opus 5.6", "Sonnet 5.6", "More models"], more=["Opus 4.1", "Haiku 4.5"])
+check("Haiku only under More models: found there before settling for Sonnet", res.get("sent") is True
+      and picked == ["Haiku 4.5"], (res, picked))
+res, sent, picked = model_run(model="Opus 5.6", items=["Opus 5.6", "Sonnet 5.6", "More models"], more=["Opus 4.1"])
+check("no Haiku anywhere: Sonnet (also free) is picked, and the note says Sonnet", res.get("sent") is True
+      and picked == ["Sonnet 5.6"] and res.get("why") == "Sonnet", (res, picked))
+res, sent, picked = model_run(model="Opus 5.6", locked=["Haiku 5.5"], disabled=["Sonnet 5.6"], more=["Opus 4.1"])
+check("Haiku asks to upgrade and Sonnet is greyed out: nothing sent, says why, no upgrade row pressed",
+      res.get("sent") is False and sent == [] and picked == [] and not js("window.upsell")
+      and "Haiku and Sonnet aren't in Claude's model menu" in res.get("why", ""), (res, picked))
+check("... the menu is closed", js("document.querySelectorAll('[role=menu]').length") == 0)
+_rep = open(_report, encoding="utf-8").read() if os.path.exists(_report) else ""
+check("... and what the page showed is saved for a fix (the button and the menu's rows, not the chat)",
+      "aren't in Claude's model menu" in _rep and "ModelSelector" in _rep and "Haiku 5.5" in _rep
+      and "Deck name" not in _rep, _rep[:300])
+res, sent, picked = model_run(model="Opus 5.6", stuck=True)
+check("the page doesn't switch after the pick: nothing sent, says it stayed on Opus",
+      res.get("sent") is False and sent == [] and "stayed on Opus 5.6" in res.get("why", ""), res)
 check("... and the text never went into the box", js("document.getElementById('prompt-textarea').innerText.trim()") == "")
-res, sent, label, picked = model_run()
-check("no model menu on the page (Claude changed it): nothing sent, says so, rather than going on an unknown model",
-      res.get("sent") is False and sent == [] and "model menu" in res.get("why", "") and "Sonnet" in res.get("why", ""), res)
+res, sent, picked = model_run()
+check("no model menu on the page: nothing sent, says so, rather than going on an unknown model",
+      res.get("sent") is False and sent == [] and "Couldn't find Claude's model menu to pick Haiku" in res.get("why", ""), res)
+check("... with a report of the page's buttons for a fix", os.path.exists(_report) and '"buttons"' in open(_report).read())
 check("the page went back into the closed panel after that too", dock.holder is None and not dock.isVisible())
-open_page(chat_page(model="Opus 4.5").replace('data-testid="model-selector-dropdown" aria-haspopup="menu"', 'data-x=1'))
+for how in ("pointerdown", "keyboard", "toggle"):
+    res, sent, picked = model_run(model="Opus 5.6", open=how)
+    check(f"a menu that opens on {how} (the mouse press didn't do it): opened another way, Haiku picked, sent",
+          res.get("sent") is True and picked == ["Haiku 5.5"], (how, res, picked))
+res, sent, picked = model_run(model="Opus 5.6", narrow=True)
+check("a button that hides the name in a narrow window: the page works wide while parked, so it's found",
+      res.get("sent") is True and picked == ["Haiku 5.5"], (res, picked))
+res, sent, picked = model_run(model="Opus 5.6", confirm=True)
+check("a \"Switch model?\" question after the pick: confirmed, then sent on Haiku", res.get("sent") is True
+      and picked == ["Haiku 5.5"] and js("document.querySelectorAll('[role=alertdialog]').length") == 0, (res, picked))
+open_page(chat_page(model="Opus 5.6").replace('data-cds="ModelSelector"', 'data-x=1').replace('aria-haspopup="menu" aria-expanded="false" ', ''))
 res = quiet(sidebar.deck_message("Med::Pharm"))
-check("a button that isn't a menu, even one reading Opus, is never pressed", res.get("sent") is False
-      and js("window.menuOpens") == 0, res)
-open_page(chat_page(model="Opus 4.5") + '<button aria-haspopup=menu style="position:absolute;top:60px;width:90px;height:20px" '
-          'onpointerdown="window.wrong=1">Share chat</button>')
+check("a plain button that only reads Opus (no menu) is never pressed, and nothing is sent", res.get("sent") is False
+      and js("window.menuOpens") == 0 and js("window.sent") == [], res)
+open_page(chat_page(model="Opus 5.6") + '<button aria-haspopup=menu style="position:absolute;bottom:100px;width:90px;height:20px" '
+          'onpointerdown="window.wrong=1" onclick="window.wrong=1">Share chat</button>')
 res = quiet(sidebar.deck_message("Med::Pharm"))
-check("only the button naming a model is pressed, never another menu button", res.get("sent") is True
-      and not js("window.wrong"), res)
+check("only the model button is pressed, never another menu button", res.get("sent") is True and not js("window.wrong"), res)
 set_site("chatgpt"); _approved.append({"client_id": "c2", "name": "ChatGPT", "since": 0})
 open_page(chat_page(model="GPT-5"))
 res = quiet(sidebar.deck_message("Med::Pharm"))
 check("ChatGPT: no model step (the setting is Claude's only), sent as before", res.get("sent") is True
-      and js("window.menuOpens") == 0, res)
+      and js("window.menuOpens") == 0 and res.get("why") == "", res)
 _approved.pop(); set_site("claude")
-check("Claude is the only site with a deck-sort model, and it's Sonnet", sidebar_sites.DECK_MODEL == {"claude": "Sonnet"})
-check("the shipped Claude selectors include the model menu", sidebar.sites()["sites"]["claude"].get("model_button")
-      and sidebar.sites()["sites"]["claude"].get("model_option"))
+check("Claude's deck sort wants Haiku, then Sonnet; no other site has one",
+      sidebar_sites.DECK_MODEL == {"claude": ("Haiku", "Sonnet")})
+check("the shipped Claude selectors find the live page's model button", '[data-cds="ModelSelector"]'
+      in sidebar.sites()["sites"]["claude"].get("model_button", []))
+if os.path.exists(_report):
+    os.remove(_report)
 
 print("deck list: the 🗂️ button")
 deck_actions = load("deck_actions")
@@ -1123,7 +1174,7 @@ ask = lambda: deck_actions._on_js_message((False, None), deck_actions.AI_QUERY, 
 check("connected: the deck list's bar is told to show the 🗂️ button for Claude", ask() == (True, "Claude"), ask())
 check("there's no copy-the-deck-name button any more", "Copy the full deck name" not in deck_actions.deck_js()
       and "copy" not in [b[0] for b in deck_actions.buttons()] and deck_actions.parse("aiconnector:deck:copy:7") is None)
-open_page(chat_page(model="Opus 4.5"))
+open_page(chat_page(model="Opus 5.6"))
 own_clipboard()
 handled = deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
 wait_until(lambda: any("Sent" in t for t in _tips), 40); pump(0.2)
@@ -1131,7 +1182,7 @@ sent = js("window.sent")
 check("clicking it sends the deck's full name to Claude", handled == (True, None) and len(sent) == 1
       and sent[0]["text"].startswith("Deck name: Med::<Pharm>"), (handled, sent))
 check("... says so (deck name escaped in the note), and leaves the clipboard alone",
-      any("Sent Med::&lt;Pharm&gt; to Claude (Sonnet)" in t for t in _tips)
+      any("Sent Med::&lt;Pharm&gt; to Claude (Haiku)" in t for t in _tips)
       and QApplication.clipboard().text() == "the user's own clipboard", (_tips, QApplication.clipboard().text()))
 check("... without opening the panel", not dock.isVisible())
 _tips.clear()
@@ -1142,19 +1193,40 @@ check("when it can't be sent, the note says why, and nothing is copied",
       any("wasn't sent to Claude" in t and "sign in" in t for t in _tips)
       and QApplication.clipboard().text() == "the user's own clipboard", (_tips, QApplication.clipboard().text()))
 _tips.clear()
+check("... and a failure that isn't about the model doesn't point at the model report",
+      not any("model_menu_report" in t for t in _tips), _tips)
+_tips.clear()
+open_page(chat_page(model="Opus 5.6", stuck=True))
+deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
+wait_until(lambda: any("wasn't sent" in t for t in _tips), 60)
+check("a model pick that fails: the note says why and where the page's report is",
+      any("wasn't sent to Claude" in t and "stayed on Opus 5.6" in t
+          and "user_files/model_menu_report.txt" in t for t in _tips)
+      and js("window.sent") == [], _tips)
+_tips.clear()
+set_site("chatgpt"); _approved.append({"client_id": "c2", "name": "ChatGPT", "since": 0})
+open_page(chat_page(model="GPT-5"))
+deck_actions.send_deck("Med::<Pharm>", "ChatGPT")
+wait_until(lambda: any("Sent" in t for t in _tips), 40); pump(0.2)
+check("a site with no model step: the note names no model (no empty brackets)",
+      any("Sent Med::&lt;Pharm&gt; to ChatGPT. Open" in t for t in _tips) and not any("()" in t for t in _tips), _tips)
+_approved.pop(); set_site("claude")
+_tips.clear()
+if os.path.exists(_report):
+    os.remove(_report)
 _setup_mod._client.status = "error"
 check("not connected: the bar is told there's no AI, so no 🗂️ button", ask() == (True, ""), ask())
 set_site("chatgpt"); _approved[:] = [{"client_id": "c1", "name": "Claude", "since": 0}]; _setup_mod._client.status = "online"
 check("connected, but to an AI other than the sidebar's: no 🗂️ button either", ask() == (True, ""), ask())
 set_site("claude")
-open_page(chat_page(model="Opus 4.5"))
+open_page(chat_page(model="Opus 5.6"))
 _setup_mod._client.status = "error"
 deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)
 pump(0.5)
 check("a click after the connection dropped (bar still showing) sends nothing and says so",
       js("window.sent") == [] and len(_tips) == 1 and "isn't connected" in _tips[0], (_tips, js("window.sent")))
 set_site("claude"); _setup_mod._client.status = "online"; _tips.clear()
-open_page(chat_page(model="Opus 4.5"))
+open_page(chat_page(model="Opus 5.6"))
 _names = {7: "Med::Pharm (renamed)"}
 mw.col.decks = types.SimpleNamespace(name_if_exists=lambda did: _names.get(did))
 deck_actions._on_js_message((False, None), "aiconnector:deck:send:7", browser)

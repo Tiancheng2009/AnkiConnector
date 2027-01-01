@@ -154,21 +154,36 @@ def wire(body: dict) -> bytes:
     return json.dumps({k: v for k, v in body.items() if not k.startswith("_")}, ensure_ascii=False).encode()
 
 
+def _misfit() -> SapbertError:
+    return SapbertError("The SapBERT service sent back an answer that doesn't fit the request.")
+
+
+def _rows(body: dict, resp: Any) -> list[tuple[int, list]]:
+    """(card, its [[index or note id, score], ...]) for each card of one request. Raises when the answer doesn't have
+    one row per card."""
+    rows = resp.get("results") if isinstance(resp, dict) else None
+    if not isinstance(rows, list) or len(rows) != len(body["_cards"]):
+        raise _misfit()
+    return list(zip(body["_cards"], rows))
+
+
+def _note_id(body: dict, idx: Any) -> int:
+    """The AnKing note a candidate index in the answer stands for."""
+    if not isinstance(idx, int) or not 0 <= idx < len(body["_ids"]):
+        raise _misfit()
+    return body["_ids"][idx]
+
+
 def apply(lexical: list[dict], bodies: list[dict], responses: list[dict]) -> list[dict]:
     """The finder's results with each card's matches replaced by the SapBERT ranking (best first). Each match keeps
     its system from the lexical finder, and its lexical score as "lexical"; "score" is SapBERT's cosine."""
     out = [dict(r, matches=[]) for r in lexical]
     for body, resp in zip(bodies, responses):
-        ranked = resp.get("results") if isinstance(resp, dict) else None
-        if not isinstance(ranked, list) or len(ranked) != len(body["_cards"]):
-            raise SapbertError("The SapBERT service sent back an answer that doesn't fit the request.")
-        for card, row in zip(body["_cards"], ranked):
+        for card, row in _rows(body, resp):
             info = {m["note_id"]: m for m in lexical[card]["matches"]}
             ms = []
             for idx, score in row:
-                if not isinstance(idx, int) or not 0 <= idx < len(body["_ids"]):
-                    raise SapbertError("The SapBERT service sent back an answer that doesn't fit the request.")
-                nid = body["_ids"][idx]
+                nid = _note_id(body, idx)
                 lex = info.get(nid, {})
                 ms.append({"note_id": nid, "score": round(float(score), 3), "lexical": lex.get("score"),
                            "system": lex.get("system", "Unassigned"), "tagged": lex.get("tagged", False)})
@@ -310,15 +325,8 @@ def apply_rerank(results: list[dict], bodies: list[dict], responses: list[dict])
     """results with each reranked match's cross-encoder score in "medcpt"."""
     out = [dict(r, matches=[dict(m) for m in r["matches"]]) for r in results]
     for body, resp in zip(bodies, responses):
-        rows = resp.get("results") if isinstance(resp, dict) else None
-        if not isinstance(rows, list) or len(rows) != len(body["_cards"]):
-            raise SapbertError("The SapBERT service sent back an answer that doesn't fit the request.")
-        for card, row in zip(body["_cards"], rows):
-            got = {}
-            for idx, score in row:
-                if not isinstance(idx, int) or not 0 <= idx < len(body["_ids"]):
-                    raise SapbertError("The SapBERT service sent back an answer that doesn't fit the request.")
-                got[body["_ids"][idx]] = float(score)
+        for card, row in _rows(body, resp):
+            got = {_note_id(body, idx): float(score) for idx, score in row}
             for m in out[card]["matches"][:RERANK_DEPTH]:
                 if m["note_id"] in got:
                     m["medcpt"] = got[m["note_id"]]
@@ -337,10 +345,7 @@ def apply_search(n_cards: int, bodies: list[dict], responses: list[dict], anking
     """Whole-AnKing results in the finder's shape, keeping only AnKing notes present in the user's AnKing deck."""
     out = [{"matches": [], "ranker": "sapbert-all"} for _ in range(n_cards)]
     for body, resp in zip(bodies, responses):
-        ranked = resp.get("results") if isinstance(resp, dict) else None
-        if not isinstance(ranked, list) or len(ranked) != len(body["_cards"]):
-            raise SapbertError("The SapBERT service sent back an answer that doesn't fit the request.")
-        for card, row in zip(body["_cards"], ranked):
+        for card, row in _rows(body, resp):
             out[card]["matches"] = [{"note_id": int(nid), "score": round(float(score), 3), "lexical": None,
                                      "system": systems_of.get(int(nid), "Unassigned"), "tagged": False}
                                     for nid, score in row if int(nid) in anking_text][:TOP_K]
@@ -466,15 +471,10 @@ def apply_tags(results: list[dict], bodies: list[dict], responses: list[dict],
     systems_of = systems_of or {}
     out = [dict(r, matches=list(r["matches"])) for r in results]
     for body, resp in zip(bodies, responses):
-        rows = resp.get("results") if isinstance(resp, dict) else None
-        if not isinstance(rows, list) or len(rows) != len(body["_cards"]):
-            raise SapbertError("The SapBERT service sent back an answer that doesn't fit the request.")
-        for card, row in zip(body["_cards"], rows):
+        for card, row in _rows(body, resp):
             have = {m["note_id"] for m in out[card]["matches"]}
             for idx, score in row:
-                if not isinstance(idx, int) or not 0 <= idx < len(body["_ids"]):
-                    raise SapbertError("The SapBERT service sent back an answer that doesn't fit the request.")
-                nid = body["_ids"][idx]
+                nid = _note_id(body, idx)
                 if nid not in have:
                     have.add(nid)
                     out[card]["matches"].append({"note_id": nid, "score": round(float(score), 3), "lexical": None,

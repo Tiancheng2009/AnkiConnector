@@ -446,6 +446,20 @@ check("unticking the box takes them out of the plan", not m1 & set(sum(plan["mov
 only = af.plan_move(mcol, "Zzz", ["AnKing Step Deck"], mn[1:2])
 af.drop_unticked(only, [rm[mn[1]]])
 check("unticking the only match leaves nothing to move (no empty subdeck is made)", only["move"] == {} and only["existing"] == [])
+# Several matches at once (Cram picks, a big deck): each card once, in order, and targets left empty go.
+plan = {"move": {"T": [1, 2]}, "already": [7, 8, 9], "existing": []}
+af.add_ticked(mcol, plan, [{"target": "T", "cards": {2: 5, 7: 5}}, {"target": "U", "cards": {8: 5}},
+                           {"target": "T", "cards": {7: 5}}, {"target": "V", "cards": {}}])
+check("ticking several matches adds each card once to its own target",
+      plan["move"] == {"T": [1, 2, 7], "U": [8]} and plan["already"] == [9])
+af.drop_unticked(plan, [{"master": [1, 2]}, {"master": []}, {"cards": {}}, {"master": [8]}])
+check("unticking several matches takes them all out, and a target left empty is dropped", plan["move"] == {"T": [7]})
+check("ids go into SQL in chunks, as whole numbers",
+      list(af._id_chunks(range(5), 2)) == ["0,1", "2,3", "4"] and list(af._id_chunks({"7"})) == ["7"] and not list(af._id_chunks([])))
+saved = os.path.join(tempfile.mkdtemp(), "new folder", "x.json")
+af._write_json(saved, {"a": [1]}); af._write_json(saved, {"a": [2]})
+check("a saved file is replaced whole, in a folder made if missing, with no temp file left",
+      open(saved).read() == '{"a":[2]}' and os.listdir(os.path.dirname(saved)) == ["x.json"])
 mcol.close()
 
 check("no errors inside the window", not slot_errors)
