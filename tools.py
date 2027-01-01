@@ -2155,6 +2155,15 @@ def _media_name(folder: str, name: str) -> str:
     return name if os.path.isfile(os.path.join(folder, name)) else unicodedata.normalize("NFC", name)
 
 
+def _picture_type(data: bytes) -> str | None:
+    """The kind of picture these bytes are, of the four every AI app can show. File names often say something else: browsers
+    save WebP pictures as .jpg and JPEGs as .png, and Anki shows them all the same."""
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return next((mime for head, mime in ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"),
+                                         (b"GIF8", "image/gif")) if data.startswith(head)), None)
+
+
 @tool("get_media", "Read a media file. Images are returned as images; other files as base64 (up to about 590 KB).",
       {"filename": S("File name in the media folder.")}, required=("filename",))
 def get_media(col, a):
@@ -2163,8 +2172,13 @@ def get_media(col, a):
     if not os.path.isfile(path):  # "", "." and "a/" end up at the folder itself
         raise ToolError(f"No media file {a['filename']}")
     with open(path, "rb") as f:
-        data = base64.b64encode(f.read()).decode()
-    mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        raw = f.read()
+    data = base64.b64encode(raw).decode()
+    mime, picture = mimetypes.guess_type(path)[0] or "application/octet-stream", _picture_type(raw)
+    if picture:   # what it is, not what it's called: apps refuse a JPEG sent as image/png
+        mime = picture
+    elif mime in ("image/png", "image/jpeg", "image/gif", "image/webp"):   # called a picture, but it isn't one (a saved web page)
+        mime = "application/octet-stream"
     if mime.startswith("image/") and mime != "image/svg+xml":
         return Content([{"type": "image", "data": data, "mimeType": mime}])
     if len(data) > MAX_BASE64_REPLY:

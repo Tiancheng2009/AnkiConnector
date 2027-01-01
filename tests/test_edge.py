@@ -1259,6 +1259,18 @@ check("study_stats adds up ratings, time, new cards and young/mature retention (
 check("study_stats with no reviews: zeros, and no retention", lambda: _st("front:nothing_like_this") == {"days": 3, "reviews": 0, "minutes": 0.0,
       "ratings": {"again": 0, "hard": 0, "good": 0, "easy": 0}, "new_learned": 0, "retention_young": None, "retention_mature": None} or 1/0)
 
+print("== get_media names a picture by what it is, not by its file name")
+_heads = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff\xe0", "image/webp": b"RIFF\x24\0\0\0WEBPVP8 ", "image/gif": b"GIF89a"}
+def _sent(name, body):
+    got = call("get_media", {"filename": call("store_media", {"filename": name, "data_base64": base64.b64encode(body).decode()})["filename"]})
+    return (got.items[0]["mimeType"], base64.b64decode(got.items[0]["data"])) if isinstance(got, tools.Content) else (got["mime"], base64.b64decode(got["data_base64"]))
+for _mime, _head in _heads.items():
+    for _ext in ("png", "jpg", "webp", "gif"):
+        check(f"{_mime} in a .{_ext} file is sent as {_mime}", lambda: _sent(f"label_{_mime[6:]}.{_ext}", _head + b"0" * 20) == (_mime, _head + b"0" * 20) or 1/0)
+check("a picture without an extension is sent as a picture", lambda: _sent("labelless", _heads["image/png"] + b"1")[0] == "image/png" or 1/0)
+check("a .png that isn't a picture isn't sent as one", lambda: _sent("label_page.png", b"<html>no</html>") == ("application/octet-stream", b"<html>no</html>") or 1/0)
+check("other kinds keep the type of their name", lambda: (_sent("label.bmp", b"BM12")[0], _sent("label.mp3", b"ID3")[0], _sent("label.svg", b"<svg/>")[0]) == ("image/bmp", "audio/mpeg", "image/svg+xml") or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
