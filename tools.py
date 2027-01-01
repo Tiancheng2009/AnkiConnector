@@ -437,6 +437,13 @@ def _known_ids(col, table: str, ids: list, what: str) -> list[int]:
     return ids
 
 
+def _in_queues(col, cids: list[int], *queues: int) -> list[int]:
+    """The cards (of cids) in one of these queues, in the order given. One query, not a card load each."""
+    ids, wanted = ",".join(map(str, cids)), ",".join(map(str, queues))
+    found = set(col.db.list(f"select id from cards where id in ({ids}) and queue in ({wanted})"))
+    return [c for c in cids if c in found]
+
+
 def _search_given(query) -> bool:
     # " " is an empty search, and so is NUL ("\x00", which Anki drops): Anki would match every card or note.
     return bool(query) and bool(str(query).replace("\x00", "").strip())
@@ -1137,7 +1144,7 @@ def cards_suspend(col, a):
     cids = _card_ids(col, a)
     if a.get("suspend") is False:
         # Only touch suspended cards: Anki's unsuspend would also release buried cards.
-        col.sched.unsuspend_cards([c for c in cids if col.get_card(c).queue == -1])
+        col.sched.unsuspend_cards(_in_queues(col, cids, -1))
     else:
         col.sched.suspend_cards(cids)
     return {"cards": len(cids), "suspended": a.get("suspend") is not False}
@@ -1148,11 +1155,11 @@ def cards_bury(col, a):
     cids = _card_ids(col, a)
     if a.get("bury") is False:
         # Only touch buried cards: Anki's unbury would also release suspended cards.
-        col.sched.unbury_cards([c for c in cids if col.get_card(c).queue in (-2, -3)])
+        col.sched.unbury_cards(_in_queues(col, cids, -2, -3))
     else:
         col.sched.bury_cards(cids, manual=True)
         # Anki leaves suspended cards suspended (burying would release them tomorrow): don't report them as buried.
-        left = sum(1 for c in cids if col.get_card(c).queue == -1)
+        left = len(_in_queues(col, cids, -1))
         if left:
             return {"cards": len(cids) - left, "buried": True, "left_suspended": left}
     return {"cards": len(cids), "buried": a.get("bury") is not False}
@@ -1298,17 +1305,20 @@ def study_stats(col, a):
     where = ""
     if query:
         where = f" and cid in ({','.join(map(str, col.find_cards(query))) or '0'})"
-    rows = col.db.all(f"select ease, type, time, lastIvl from revlog where id > ? and type < 4{where}", since)
-    by = {r: sum(1 for x in rows if x[0] == r) for r in (1, 2, 3, 4)}
-    mature = [x for x in rows if x[1] == 1 and x[3] >= 21]
-    young = [x for x in rows if x[1] == 1 and x[3] < 21]
-    ret = lambda xs: round(sum(1 for x in xs if x[0] > 1) / len(xs), 4) if xs else None  # noqa: E731
+    # Added up by SQLite: a window of years is hundreds of thousands of reviews.
+    young, mature = "type = 1 and lastIvl < 21", "type = 1 and lastIvl >= 21"
+    sums = ("time", "ease = 1", "ease = 2", "ease = 3", "ease = 4", "type = 0 and lastIvl = 0 and ease > 1",
+            young, f"{young} and ease > 1", mature, f"{mature} and ease > 1")
+    reviews, ms, again, hard, good, easy, learned, n_young, kept_young, n_mature, kept_mature = col.db.first(
+        f"select count(), {', '.join(f'coalesce(sum({x}), 0)' for x in sums)} from revlog "
+        f"where id > ? and type < 4{where}", since)
+    retention = lambda kept, n: round(kept / n, 4) if n else None  # noqa: E731
     cq = f"({query})" if query else ""
     return {
-        "days": days, "reviews": len(rows), "minutes": round(sum(x[2] for x in rows) / 60000, 1),
-        "ratings": {"again": by[1], "hard": by[2], "good": by[3], "easy": by[4]},
-        "new_learned": sum(1 for x in rows if x[1] == 0 and x[3] == 0 and x[0] > 1),
-        "retention_young": ret(young), "retention_mature": ret(mature),
+        "days": days, "reviews": reviews, "minutes": round(ms / 60000, 1),
+        "ratings": {"again": again, "hard": hard, "good": good, "easy": easy},
+        "new_learned": learned,
+        "retention_young": retention(kept_young, n_young), "retention_mature": retention(kept_mature, n_mature),
         "card_counts": {k: len(col.find_cards(f"{cq} {s}")) for k, s in
                         (("new", "is:new"), ("learning", "is:learn"), ("review", "is:review -is:learn"),
                          ("suspended", "is:suspended"), ("due_now", "is:due"))},
@@ -2090,12 +2100,12 @@ def _notes_using(col, word: str, exclude: int) -> int:
       "Treat medical terms, drug names, eponyms and abbreviations with extra care: when unsure, leave them.",
       {"limit": I("Max notes (default 100, 0 = all)."), "offset": I("Skip this many notes.")})
 def grammar_check_cards(col, a):
-    nids = sorted({col.get_card(c).nid for c in col.find_cards(TOMORROW)})
+    nids = sorted(col.find_notes(TOMORROW))
     page = _page(nids, a, default=100)
     notes = []
     for nid in page:
         note = col.get_note(nid)
-        fields = {k: _plain(v) for k, v in note.items() if _plain(v)}
+        fields = {k: text for k, v in note.items() if (text := _plain(v))}
         notes.append({"note_id": nid, "note_type": note.note_type()["name"], "fields": fields})
     return {"total_notes": len(nids), "returned": len(page), "notes": notes,
             "rules": "Single-word fixes only. Mark medical terms medical=true. Spellings used in other notes are "

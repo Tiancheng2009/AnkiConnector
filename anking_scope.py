@@ -534,8 +534,9 @@ def subdeck_cards(col: Any, deck: str) -> dict[int, list[int]]:
     from anki.collection import SearchNode
 
     out: dict[int, list[int]] = {}
-    for cid in col.find_cards(col.build_search_string(SearchNode(deck=deck))):
-        out.setdefault(int(col.get_card(cid).nid), []).append(int(cid))
+    cids = ",".join(map(str, col.find_cards(col.build_search_string(SearchNode(deck=deck)))))
+    for cid, nid in col.db.all(f"select id, nid from cards where id in ({cids}) order by id"):
+        out.setdefault(int(nid), []).append(int(cid))
     return out
 
 
