@@ -346,6 +346,21 @@ def describe_change(col, name: str, a: dict) -> tuple[str, str, bool] | None:
     return None
 
 
+def _at_stake(col, name: str, a: dict) -> Any:
+    """What the change acts on, beyond what the question's words say: "the 3 cards in them" can be three other cards by the
+    time the person answers, and "the card type B" another one."""
+    if name == "delete_decks":
+        gone = ",".join(str(int(i)) for d in a["decks"] for i in col.decks.deck_and_child_ids(_deck_id(col, d)))
+        return col.db.list(f"select id from cards where did in ({gone}) or odid in ({gone}) order by id")
+    if name == "delete_note_type":
+        return col.db.list("select id from notes where mid = ? order by id", _notetype(col, a["name"])["id"])
+    if name in ("update_note_type", "note_type_fields"):
+        return copy.deepcopy(_notetype(col, a["name"]))
+    if name == "change_note_type":
+        return copy.deepcopy((col.get_note(_note_ids(col, a)[0]).note_type(), _notetype(col, a["new_note_type"])))
+    return None
+
+
 def _confirm(col, name: str, args: dict, app: str) -> dict:
     """Ask the person about a change that needs it. Returns the arguments to run the tool with."""
     # The full-sync check comes first, so you're not asked about something that would be refused anyway.
@@ -358,6 +373,7 @@ def _confirm(col, name: str, args: dict, app: str) -> dict:
         # Delete the notes the person is asked about, not whatever the search finds once they've answered.
         args = {**args, "note_ids": _note_ids(col, args)}
     title, details, undoable = summary
+    stake = _at_stake(col, name, args)
     if ask_change is None:
         raise ToolError("This change needs the user's OK in Anki, and Anki couldn't ask. Nothing was changed.")
     if not ask_change(app, title, details, undoable):
@@ -367,8 +383,8 @@ def _confirm(col, name: str, args: dict, app: str) -> dict:
     # cards meanwhile was deleted with them, though the person had said yes to fewer.
     now = None
     with contextlib.suppress(Exception):   # e.g. the deck is gone by now, or the profile was closed
-        now = describe_change(col, name, args) if mw.col is col else None
-    if now != summary:
+        now = (describe_change(col, name, args), _at_stake(col, name, args)) if mw.col is col else None
+    if now != (summary, stake):
         raise ToolError(f"The collection changed while Anki was asking the user (\"{title}\"), so their yes no longer "
                         "fits. Nothing was changed. Call again to ask about it as it is now.")
     return args

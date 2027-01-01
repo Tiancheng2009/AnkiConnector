@@ -320,6 +320,33 @@ check("a deck renamed meanwhile: refused, nothing deleted", _r["isError"] and "N
 _r = _meanwhile("delete_decks", {"decks": ["Renamed"]}, ("add_tags", {"note_ids": [_late.id], "tags": ["elsewhere"]}))
 check("a change that doesn't touch what was asked about doesn't get in the way", not _r["isError"] and not col.decks.id_for_name("Renamed"))
 
+# The same words for other cards: one card leaves the deck and another arrives while the question is on screen.
+_out, _in = note("goes", "Swap"), note("arrives", "Elsewhere")
+def _swap(name, args, *steps):
+    def prompt(app, title, details, can_undo):
+        asked.append({"title": title, "details": details}); tools.ask_change = lambda *a: True
+        for s in steps: assert not call_as("ChatGPT", *s)["result"]["isError"]
+        return True
+    tools.ask_change = prompt
+    try: return call_as("Claude", name, args)["result"]
+    finally: tools.ask_change = ask
+_r = _swap("delete_decks", {"decks": ["Swap"]}, ("cards_move", {"card_ids": [_out.cards()[0].id], "deck": "Elsewhere"}),
+           ("cards_move", {"card_ids": [_in.cards()[0].id], "deck": "Swap"}))
+check("a deck with another card in it than when Anki asked isn't deleted (still 1 card: it was)", _r["isError"] and "changed while Anki was asking" in _r["content"][0]["text"]
+      and col.find_notes(f"nid:{_in.id}"))
+call_as("Claude", "create_note_type", {"name": "Two cards", "fields": ["P", "Q"], "templates": [{"name": "One", "front": "{{P}}", "back": "x"}, {"name": "Two", "front": "{{Q}}", "back": "x"}]})
+_r = _swap("update_note_type", {"name": "Two cards", "remove_templates": ["Two"], "confirm_full_sync": True},
+           ("update_note_type", {"name": "Two cards", "templates": [{"name": "One", "new_name": "Two"}, {"name": "Two", "new_name": "One"}]}))
+check("a card type whose name went to another one meanwhile isn't removed", _r["isError"] and [t["qfmt"] for t in col.models.by_name("Two cards")["tmpls"]] == ["{{P}}", "{{Q}}"])
+call_as("Claude", "create_note_type", {"name": "Swap from", "fields": ["F", "Keep", "Drop"], "templates": [{"name": "One", "front": "{{F}}", "back": "x"}]})
+call_as("Claude", "create_note_type", {"name": "Swap to", "fields": ["F", "Keep"], "templates": [{"name": "One", "front": "{{F}}", "back": "x"}]})
+_s = note("swapped", nt="Swap from"); _s["Keep"], _s["Drop"] = "precious", "junk"; col.update_note(_s)
+_ren = lambda a, b: ("note_type_fields", {"name": "Swap from", "rename": {a: b}, "confirm_full_sync": True})
+_r = _swap("change_note_type", {"note_ids": [_s.id], "new_note_type": "Swap to", "confirm_full_sync": True}, _ren("Keep", "tmp"), _ren("Drop", "Keep"), _ren("tmp", "Drop"))
+check("change_note_type: a field whose name went to another one meanwhile isn't emptied", _r["isError"] and "precious" in col.get_note(_s.id).fields)
+_r = _swap("update_note_type", {"name": "Basic", "css": ".card{color:blue}"}, ("add_notes", {"notes": [{"fields": {"Front": "meanwhile"}, "note_type": "Basic", "deck": "Default"}]}))
+check("a note added meanwhile doesn't get in the way of a styling change", not _r["isError"] and "blue" in col.models.by_name("Basic")["css"])
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
