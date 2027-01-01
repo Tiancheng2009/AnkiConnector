@@ -671,13 +671,30 @@ def _css_text(css: Any) -> str:
     return css
 
 
+def _name_key(name: Any) -> str:
+    """What Anki compares field and template names by: NFC (a decomposed "Größe" is "Größe"), no case, no spaces
+    around them. Two names with one key can't both exist: Anki would quietly add a "+" to the second."""
+    return unicodedata.normalize("NFC", str(name)).strip().casefold()
+
+
+def _twins(names: list) -> list:
+    """The names Anki would take for an earlier one in the list (_name_key)."""
+    seen: set[str] = set()
+    twins = []
+    for name in names:
+        key = _name_key(name)
+        if key in seen:
+            twins.append(name)
+        seen.add(key)
+    return twins
+
+
 def _template(m: dict, name: Any) -> dict | None:
     """The template with this name. Anki treats names differing only in case as the same name (it would add
     "card 1" next to "Card 1" as "card 1+"), so fall back to a case-insensitive match."""
     exact = next((t for t in m["tmpls"] if t["name"] == name), None)
     # Also a decomposed (NFD) "Kärtchen" or one with stray spaces: Anki would add it as "Kärtchen+".
-    key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731
-    return exact or next((t for t in m["tmpls"] if key(t["name"]) == key(name)), None)
+    return exact or next((t for t in m["tmpls"] if _name_key(t["name"]) == _name_key(name)), None)
 
 
 def _field_text(name: str, value: Any) -> str:
@@ -1655,9 +1672,8 @@ def create_note_type(col, a):
     for t in a["templates"]:
         _known_keys(t, ("name", "front", "back"), "a template")
     # Anki would quietly save a second "A" (or "a", NFD "Größe", " A ") as "A+", and a second template as "C+".
-    key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731
     for what, names in (("field", a["fields"]), ("template", [t.get("name") for t in a["templates"]])):
-        twins = [n for i, n in enumerate(names) if any(key(n) == key(x) for x in names[:i])]
+        twins = _twins(names)
         if twins:
             raise ToolError(f"Two {what}s are named {twins[0]} (names ignore case and spaces). Nothing was changed.")
     m = mm.new(a["name"])
@@ -1722,9 +1738,7 @@ def update_note_type(col, a):
         mm.remove_template(m, tmpl)
     # A rename onto another template's name (in any case, NFD or with spaces): Anki would quietly rename that
     # other template to "Card 2+".
-    key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731
-    tnames = [t["name"] for t in m["tmpls"]]
-    twins = [n for i, n in enumerate(tnames) if any(key(n) == key(x) for x in tnames[:i])]
+    twins = _twins([t["name"] for t in m["tmpls"]])
     if twins:
         raise ToolError(f"Two templates would be named {twins[0]} (names ignore case and spaces). "
                         "Nothing was changed.")
@@ -1762,8 +1776,7 @@ def note_type_fields(col, a):
 
     def free(name: str, own: dict | None = None) -> str:
         # Anki would quietly save a taken name (in any case) as "name+": a repeated add would add a second field.
-        key = lambda s: unicodedata.normalize("NFC", str(s)).strip().casefold()  # noqa: E731  NFD "Größe" too
-        if any(f is not own and key(f["name"]) == key(name) for f in m["flds"]):
+        if any(f is not own and _name_key(f["name"]) == _name_key(name) for f in m["flds"]):
             raise ToolError(f"{m['name']} already has a field named {name}. Nothing was changed.")
         return name
 

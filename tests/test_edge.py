@@ -1,6 +1,6 @@
 exec(open(__file__.replace("test_edge.py", "test_safety.py")).read().split('print("== raw access")')[0])
 """Edge cases and safety checks: dispatch, JSON-RPC, HTTP auth, SQL, FSRS, targets, media, schema changes."""
-import base64, http.client, json, re, socket, threading, unicodedata, requests
+import base64, http.client, json, re, socket, threading, time, unicodedata, requests
 from http.server import ThreadingHTTPServer
 
 def raises(fn):
@@ -942,6 +942,8 @@ for _ch, _why in (({"new": {"bury": 0}}, "it reset the steps, order and daily li
 check("... and every option is as it was", lambda: _tc() == _tb or 1/0)
 check("true/false options and whole numbers for decimals still work", lambda: _to({"new": {"bury": True}, "lapse": {"mult": 0}, "rev": {"ease4": 2}}) and (_tc()["new"]["bury"], _tc()["new"]["perDay"], _tc()["lapse"]["mult"], _tc()["rev"]["ease4"]) == (True, 7, 0, 2) or 1/0)
 
+print("== queues, names and statistics worked out by one query / one helper")
+check("_twins finds names Anki would take for an earlier one", lambda: tools._twins(["Größe", "a", "B", " A ", "Gro\u0308ße", "b2"]) == [" A ", "Gro\u0308ße"] or 1/0)
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)
