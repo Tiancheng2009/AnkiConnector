@@ -646,8 +646,18 @@ check("an empty download is refused (it was stored as a picture of 0 bytes)", la
 for _page in (b"<!DOCTYPE html><html>Please sign in</html>", b"\n <html lang='en'>", b"<!-- x --><!doctype html>"):
     serve(_page)
     check(f"a web page instead of the picture is refused ({_page[:15]})", lambda: sm("http://public.example/x.png"), "gave a web page")
+for _page in (b'<?xml version="1.0"?>\n<!DOCTYPE html><html>Sign in</html>', b"<head><title>Login</title></head>", b'<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>',
+              b'{"error": "not found"}', "<!DOCTYPE html><html>".encode("utf-16"), b" \r\n "):
+    serve(_page)
+    check(f"an error message instead of the picture is refused ({_page[:22]})", lambda: sm("http://public.example/x.png"), "not the file itself")
 check("... and none of them left a file", lambda: sorted(os.listdir(mdir)) == _mf0 or 1/0)
-check("a web page asked for as .html is still stored", lambda: call("store_media", {"filename": "page.html", "url": "http://public.example/p"})["bytes"] == 25 or 1/0)
+for _ext, _body in ((".mp3", b"\xff\xfb\x90\0"), (".mp3", b"ID3\4"), (".aac", b"\xff\xf1P"), (".jpg", b"\xff\xd8\xff\xe0"), (".woff2", b"wOF2"), (".pdf", b"%PDF-1.7")):
+    serve(_body)
+    check(f"a real {_ext} ({_body!a}) is still stored from a URL", lambda: call("store_media", {"filename": "realfile" + _ext, "url": "http://public.example/f"})["bytes"] == len(_body) or 1/0)
+serve(b'{"a": 1}')
+check("... but JSON asked for as .json is stored", lambda: call("store_media", {"filename": "d.json", "url": "http://public.example/d"})["bytes"] == 8 or 1/0)
+serve(b"<!DOCTYPE html><html>Hi</html>")
+check("a web page asked for as .html is still stored", lambda: call("store_media", {"filename": "page.html", "url": "http://public.example/p"})["bytes"] == 30 or 1/0)
 serve(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>")
 check("an SVG picture is still stored", lambda: call("store_media", {"filename": "x.svg", "url": "http://public.example/x.svg"})["bytes"] == 46 or 1/0)
 tools.MAX_MEDIA_BYTES = 10

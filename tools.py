@@ -2196,8 +2196,11 @@ def store_media(col, a):
     # A site that wants a sign-in, or has moved the picture, answers with a web page and status 200: stored as "cat.png"
     # and reported as a success, it never shows.
     if a.get("url") and not str(a["filename"]).lower().endswith((".html", ".htm")) \
-            and re.match(rb"(?i)(\xef\xbb\xbf)?\s*(<!--.*?-->\s*)*<(!doctype\s+html|html)[\s>]", data[:2000]):
-        raise ToolError(f"{a['url']} gave a web page, not the file itself (it may need a sign-in, or link to a page about "
+            and (re.match(rb"(?i)(\xef\xbb\xbf)?\s*(<!--.*?-->\s*)*<(!doctype\s+html|html)[\s>]", data[:2000])
+                 # Or with a piece of a page, an XML or a JSON error: no picture, sound or font starts like that.
+                 or (os.path.splitext(str(a["filename"]))[1].lower() in MEDIA_EXTENSIONS - {".svg", ".css", ".js"}
+                     and data[:2000].lstrip(b"\xef\xbb\xbf\xff\xfe \t\r\n")[:1] in (b"", b"<", b"{", b"["))):
+        raise ToolError(f"{a['url']} gave a web page or an error message, not the file itself (it may need a sign-in, or link to a page about "
                         "the file). Nothing was stored. Use the file's direct address, or data_base64.")
     try:
         stored = col.media.write_data(a["filename"], data)
