@@ -67,9 +67,12 @@ def append(record: dict, path: str | None = None) -> None:
     if os.path.getsize(path) > MAX_LOG_BYTES:
         with open(path, encoding="utf-8") as f:
             lines = f.readlines()
-        while lines and sum(len(x.encode()) for x in lines) > MAX_LOG_BYTES * 0.8:
-            lines.pop(0)
-        _write_lines(path, lines)
+        sizes = [len(x.encode()) for x in lines]
+        size, drop = sum(sizes), 0
+        while drop < len(lines) and size > MAX_LOG_BYTES * 0.8:
+            size -= sizes[drop]
+            drop += 1
+        _write_lines(path, lines[drop:])
 
 
 def _write_lines(path: str, lines: list[str]) -> None:
