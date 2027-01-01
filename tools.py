@@ -1511,8 +1511,24 @@ def delete_decks(col, a):
       "bury/display settings. Also lists all presets.", {"deck": S("Deck name or id.")}, required=("deck",))
 def get_deck_options(col, a):
     did = _preset_deck_id(col, a["deck"])
+    own = _own_limits(col, did)
     return {"preset": col.decks.config_dict_for_deck_id(did),
+            **({"own_daily_limits": own} if own else {}),   # these win over the preset's perDay
             "all_presets": [{"id": c["id"], "name": c["name"]} for c in col.decks.all_config()]}
+
+
+def _own_limits(col, did: int) -> dict[str, int]:
+    """Daily limits set for this deck alone ("This deck" and "Today only" in Anki's Deck Options): Anki uses them instead of
+    the preset's perDay."""
+    deck = col.decks.get(did)
+    out = {}
+    for name, key in (("new", "newLimit"), ("review", "reviewLimit")):
+        if deck.get(key) is not None:
+            out[name] = deck[key]
+        today = deck.get(key + "Today")   # kept after its day is over, when it no longer counts
+        if today and today.get("today") == col.sched.today:
+            out[name + "_today"] = today["limit"]
+    return out
 
 
 def _preset_deck_id(col, deck: Any) -> int:
@@ -1591,7 +1607,16 @@ def update_deck_options(col, a):
                         "Nothing was changed.")
     message.id = conf["id"]
     _save_preset(col, message, did)
-    return {"preset": conf["name"], "updated": list(changes.keys())}
+    out = {"preset": conf["name"], "updated": list(changes.keys())}
+    # The preset is saved, but this deck goes on with a limit of its own: say so, or "30 new cards a day" seems done.
+    asked = {n for n, s in (("new", "new"), ("review", "rev")) if isinstance(changes.get(s), dict) and "perDay" in changes[s]}
+    own = {k: v for k, v in _own_limits(col, did).items() if k.split("_")[0] in asked}
+    if own:
+        out["own_daily_limits"] = own
+        out["note"] = (f"\"{col.decks.name(did)}\" has its own daily limit, which Anki uses instead of the preset's, so the "
+                       "preset's doesn't count for that deck while it is set (a _today limit: only today). The user can change or clear it in the deck's Options > Daily Limits "
+                       "(This deck / Today only).")
+    return out
 
 
 def _preset_message(conf: dict) -> tuple[Any, dict]:
