@@ -1,6 +1,6 @@
 """scripts/cleanup_lock.py, offline: the monthly code cleanup's lock, and that every scheduled workflow waits for it.
 Run from the repo root."""
-import datetime as dt, glob, importlib.util, os, re, sys
+import datetime as dt, glob, importlib.util, os, re, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location("cl", os.path.join(ROOT, "scripts", "cleanup_lock.py"))
@@ -26,6 +26,43 @@ check("a fresh lock is held", cl.lock_state(branch(0.5), NOW)[0] == "held")
 check("a lock just under the stale limit is still held", cl.lock_state(branch(cl.STALE_HOURS - 0.1), NOW)[0] == "held")
 check("an old lock (crashed cleanup) is stale, not held", cl.lock_state(branch(cl.STALE_HOURS + 1), NOW)[0] == "stale")
 check("a lock without a date is treated as held", cl.lock_state({"commit": {}}, NOW)[0] == "held")
+
+released = branch(0.1); released["commit"]["commit"]["message"] = cl.RELEASED_MESSAGE + ": done"
+check("a released lock is free, however new", cl.lock_state(released, NOW) == ("free", None))
+
+print("take and release, on a real repo, without ever deleting the branch")
+tmp = tempfile.mkdtemp(); work = os.path.join(tmp, "work"); other = os.path.join(tmp, "other")
+subprocess.run(["git", "init", "-q", "--bare", "origin.git"], cwd=tmp, check=True)
+# The server refuses what the cleanup's session can't do: deleting a branch, and forced pushes.
+for key in ("receive.denyDeletes", "receive.denyNonFastForwards"):
+    subprocess.run(["git", "config", key, "true"], cwd=os.path.join(tmp, "origin.git"), check=True)
+subprocess.run(["git", "clone", "-q", "origin.git", "work"], cwd=tmp, check=True, capture_output=True)
+cl.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base", cwd=work)
+cl.git("push", "-q", "origin", f"HEAD:refs/heads/{cl.CLEANUP_BRANCH}", cwd=work)
+subprocess.run(["git", "clone", "-q", "-b", cl.CLEANUP_BRANCH, "origin.git", "other"], cwd=tmp, check=True)
+head = cl.git("rev-parse", "HEAD", cwd=work)
+state = lambda: cl.lock_state(cl.lock_tip(work)[1], dt.datetime.now(dt.timezone.utc))[0]
+change = lambda what, cwd=work: cl.change_lock(what, cwd, tries=1)
+check("releasing a lock that was never taken is fine", change("release") == 0 and cl.lock_tip(work) == (None, None))
+check("the first take makes the branch", change("take") == 0 and state() == "held")
+check("a second cleanup can't take it", change("take", other) == 1)
+check("release frees it", change("release") == 0 and state() == "free")
+check("... releasing again adds nothing", (tip := cl.lock_tip(work)[0]) and change("release") == 0 and cl.lock_tip(work)[0] == tip)
+when = cl.parse_time(cl.git("log", "-1", "--format=%cI", tip, cwd=work))
+check("... and a script that doesn't know the release message sees it as stale",
+      dt.datetime.now(dt.timezone.utc) - when > dt.timedelta(hours=cl.STALE_HOURS))
+check("the next month takes and releases it again", change("take", other) == 0 and state() == "held"
+      and change("release", other) == 0 and state() == "free")
+cl.push_lock(cl.lock_tip(work)[0], cl.TAKEN_MESSAGE, dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=cl.STALE_HOURS + 1), work)
+check("a lock left by a crashed cleanup can be taken", state() == "stale" and change("take") == 0 and state() == "held")
+try:
+    cl.push_lock(head, cl.TAKEN_MESSAGE, dt.datetime.now(dt.timezone.utc), other); raced = False
+except OSError:
+    raced = True
+check("of two cleanups taking it at once, the slower push is refused", raced)
+check("the checkout itself is left alone", cl.git("rev-parse", "HEAD", cwd=work) == head and not cl.git("status", "--porcelain", cwd=work))
+subprocess.run(["git", "remote", "set-url", "origin", os.path.join(tmp, "gone")], cwd=other, check=True)
+check("no access is exit 3, not a crash", change("release", other) == 3)
 
 print("busy runs")
 runs = [{"id": 1, "status": "completed"}, {"id": 2, "status": "in_progress"}, {"id": 3, "status": "queued"}]

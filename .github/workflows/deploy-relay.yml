@@ -49,6 +49,7 @@ jobs:
           pip install -q anki==26.9.3 requests numpy
           python tests/test_remote.py
           python tests/test_sapbert_relay.py
+          python tests/test_relay_feedback.py
 
       - name: Deploy to Cloudflare
         working-directory: relay

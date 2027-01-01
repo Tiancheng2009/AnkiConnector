@@ -181,10 +181,10 @@ def full_name(col: Any, deck_id: int) -> str | None:
 def _targets(col: Any, deck_id: int, action: str) -> list[int]:
     """Suspend: cards not suspended or buried. Unsuspend: only suspended cards (Anki's unsuspend would also release
     buried ones)."""
-    cids = deck_card_ids(col, deck_id)
-    if action == SUSPEND:
-        return [c for c in cids if col.get_card(c).queue not in (-1, -2, -3)]
-    return [c for c in cids if col.get_card(c).queue == -1]
+    # One query, not a card load each: an AnKing deck has tens of thousands of cards.
+    wanted = "queue not in (-1, -2, -3)" if action == SUSPEND else "queue = -1"
+    ids = ",".join(map(str, deck_card_ids(col, deck_id)))
+    return col.db.list(f"select id from cards where id in ({ids}) and {wanted}")
 
 
 def suspend(col: Any, deck_id: int) -> int:

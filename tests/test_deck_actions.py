@@ -57,6 +57,13 @@ check("unsuspend returns count", da.unsuspend(col, parent) == 2)
 check("unsuspended", queue(a) == 0 and queue(b) == 0)
 check("unsuspend never releases buried", queue(c) == -3)
 
+# a big deck (AnKing: tens of thousands of cards) is one query, not one card load per card
+loads = []; real_get_card = col.get_card
+col.get_card = lambda cid: loads.append(cid) or real_get_card(cid)
+targets = (sorted(da._targets(col, parent, da.SUSPEND)), da._targets(col, parent, da.UNSUSPEND))
+col.get_card = real_get_card
+check("finding a deck's cards to change loads no card one by one", targets == (sorted([a, b]), []) and not loads)
+
 # deck names with quotes / wildcards
 weird = col.decks.id('Odd "x"_*')
 w = add(weird, "w")
