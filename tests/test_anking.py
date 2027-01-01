@@ -61,7 +61,14 @@ t = time.time(); systems = af.load_index().list_systems(); load_s = time.time() 
 check(f"index loads quickly ({load_s:.2f}s) and lists the 14 systems", len(systems) == 14 and load_s < 5)
 found = af.find_matches(cards)
 sel = found["selection"]
-check("auto mode: the nonsense card has no match, the others do", sel["unmatched"] == [3] and all(sel["per_card"][:3]))
+check("auto mode: the index hands every card's candidates on (no index floor), the medical cards find some",
+      all(sel["per_card"][:3]) and len(sel["per_card"]) == 4)
+check("the index lists each AnKing note at most once per card (a few notes are indexed twice)",
+      all(len(r["matches"]) == len({m["note_id"] for m in r["matches"]}) for r in found["results"])
+      and all(len(p) == len(set(p)) for p in sel["per_card"]))
+_ref = af.refine_by_concept(found, cards, {}, None)
+check("with nothing to score, the old index floor still leaves the nonsense card unmatched",
+      3 in _ref["selection"]["unmatched"])
 _sys = {}
 for _i, _p in enumerate(sel["per_card"]):
     for _n in _p:
@@ -198,7 +205,7 @@ check("the window says which AnKing deck it matches to", "Matching to: <b>AnKing
 check("no Systems hint list", seen["no_systems"])
 check("shows how many notes the deck has, and how many cards (what Anki's deck list counts)", seen["count"])
 check("every column header explains itself in a tooltip (5 columns, no checkbox columns)",
-      all(seen["tips"].values()) and list(seen["tips"]) == af.COLUMNS and len(af.COLUMNS) == 5
+      all(seen["tips"].values()) and list(seen["tips"]) == af.COLUMNS and len(af.COLUMNS) == 6
       and set(af.COLUMN_TIPS) == set(af.COLUMNS) and "Closer to 1" in seen["tips"]["Score"]
       and "Click it to select it for Move to subdeck" in seen["tips"]["Best AnKing match"]
       and "purple" in seen["tips"]["Best AnKing match"]
@@ -214,15 +221,16 @@ check("every card of the deck has a row (a card with several matches has one row
       sum(1 for r in seen["rows"] if r[0]) == 4 and len(seen["rows"]) >= 4)
 check("rows with a blank card cell are extra matches of the card above, each with its own AnKing note",
       all(r[1] and r[1] != "No close match" for r in seen["rows"] if not r[0]) and seen["rows"][0][0] != "")
-check("the nonsense card says no close match", any(r[1] == "No close match" for r in seen["rows"]))
+check("the nonsense card says it has no match",
+      any(r[1] in ("No close match", "No AnKing match for the same concept") for r in seen["rows"] if r[0].startswith("The best way")))
 check("the matched AnKing note's text is shown when it's in the AnKing deck",
       any(r[1].startswith("Minimal change disease is the top cause") for r in seen["rows"]))
 check("a matched note outside the AnKing deck isn't used", any(r[1] == f"AnKing note {digoxin_best} (not in your AnKing deck)"
       for r in seen["rows"]) and not any(r[1].startswith("Digoxin copy") for r in seen["rows"]))
 import re as _re
-_m = _re.search(r"matched (\d+) AnKing notes? · top: ([^\n]*)", seen["headline"])
+_m = _re.search(r"matched (\d+) AnKing notes? · mostly ([^\n]*)", seen["headline"])
 check("headline names the best fitting systems, each AnKing note counted once",
-      "3/4 notes matched" in seen["headline"] and _m and "Cardio (" in _m.group(2) and "Renal (" in _m.group(2)
+      "3 of your 4 notes matched" in seen["headline"] and _m and "Cardio (" in _m.group(2) and "Renal (" in _m.group(2)
       and sum(int(x) for x in _re.findall(r"\((\d+)\)", _m.group(2))) <= int(_m.group(1)))
 check("no Show in Browser, Copy results or second-deck checkbox (only the show-in-target one)", seen["no_extras"])
 check("Advanced is folded by default and unfolds", seen["advanced_folded"] and seen["advanced_open"])
@@ -340,7 +348,7 @@ QTimer.singleShot(50, drive_click)
 af.show_window()
 GREEN = tuple(af.PICK_GREEN) + (255,)
 starts = seen["click_start"]
-check("the table has just the 5 columns", seen["click_cols"] == len(af.COLUMNS) == 5)
+check("the table has just the 6 columns", seen["click_cols"] == len(af.COLUMNS) == 6)
 check("nothing starts selected: no match is coloured, the master-deck ones included",
       all(bg in (None, tuple(af.FILLER_SHADE)) for _t, bg in starts.values()))
 check("the headline says none of the movable matches is selected", "Selected to move: 0 of " in seen["click_headline"])

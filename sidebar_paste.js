@@ -7,7 +7,7 @@
 //
 // Only submit() sends anything; the sidebar normally sends by pressing Enter in the box like a person would.
 (() => {
-  if (window.__aic && window.__aic.v === 2) return;
+  if (window.__aic && window.__aic.v === 4) return;
 
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -108,10 +108,83 @@
     };
   }
 
+
+  // The model menu (Claude's deck sort picks a model before sending). claude.ai (checked 2026-12): the button sits in
+  // [data-cds="ModelSelector"] next to the message box, its menu opens in a Base UI pop-up (#portal-root), rows are
+  // named "Haiku 5.5", "Sonnet 5.6", ... and further models are under "More models". In a narrow window the button
+  // may not show the name, so the sidebar works wide while it does this (PARKED_WIDE). This script runs in its own
+  // JavaScript world, so it sees only the page itself (never the site's own React state).
+  const MODEL_WORD = /\b(opus|sonnet|haiku|fable)\b/i;
+  const wordIn = (want, text) => new RegExp("\\b" + String(want).replace(/[^\w ]/g, "") + "\\b", "i").test(text || "");
+  const shown = (el) => { if (!el || !el.getBoundingClientRect) return false; const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
+  const MENU_ROOTS = '[role="menu"], [role="listbox"], [data-base-ui-portal], [data-radix-popper-content-wrapper], ' +
+    '[data-radix-menu-content], #portal-root';
+  const NOT_COMPOSER = 'nav, aside, [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], ' +
+    '[data-base-ui-portal], #portal-root, [data-radix-popper-content-wrapper]';
+  const PRESSABLE = 'button, [role="button"], [role="combobox"], [aria-haspopup]';
+  const textOf = (el) => norm([el.textContent, el.getAttribute && el.getAttribute("aria-label"),
+                               el.getAttribute && el.getAttribute("title")].join(" "));
+  const near = (el) => { const box = bySelectors(window.__aicInputs || []) || guess();
+    return box ? Math.abs(el.getBoundingClientRect().top - box.getBoundingClientRect().top) : 0; };
+  // The model button: one the site's selectors name (inside it, the thing that opens the menu), or else any button by
+  // the message box whose text names a model family. Never one in a menu, dialog, the sidebar or the page's nav.
+  function modelButton(selectors) {
+    const pressable = (el) => (el.matches(PRESSABLE) ? el : el.querySelector(PRESSABLE)) || el;
+    const fine = (b) => b && shown(b) && !b.closest(NOT_COMPOSER);
+    const named = [];
+    for (const sel of selectors || []) {
+      let found;
+      try { found = document.querySelectorAll(sel); } catch (e) { continue; }
+      for (const el of found) { const b = pressable(el); if (fine(b) && !named.includes(b)) named.push(b); }
+    }
+    const pick = (list) => list.sort((x, y) => ((y.hasAttribute("aria-haspopup") | 0) - (x.hasAttribute("aria-haspopup") | 0))
+                                               || near(x) - near(y))[0] || null;
+    if (named.length) return pick(named);
+    // Without a selector's say-so, only a button that opens something (a menu, a list) counts.
+    const opens = (b) => b.hasAttribute("aria-haspopup") || b.hasAttribute("aria-expanded") || b.getAttribute("role") === "combobox";
+    return pick([...document.querySelectorAll(PRESSABLE)].filter((b) => fine(b) && opens(b) && MODEL_WORD.test(textOf(b))
+                                                                  && norm(b.textContent).length < 60));
+  }
+  const modelLabel = (b) => textOf(b);
+  // A press the way a mouse makes one: Radix menus open on pointerdown, Base UI and most others on click.
+  function press(el) {
+    const at = el.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, pointerType: "mouse",
+                pointerId: 1, isPrimary: true, clientX: at.left + at.width / 2, clientY: at.top + at.height / 2 };
+    for (const t of ["pointerover", "pointerenter", "mouseover", "pointermove", "mousemove"])
+      el.dispatchEvent(new (t.startsWith("pointer") ? PointerEvent : MouseEvent)(t, o));
+    el.dispatchEvent(new PointerEvent("pointerdown", o));
+    el.dispatchEvent(new MouseEvent("mousedown", o));
+    if (el.focus) el.focus();
+    el.dispatchEvent(new PointerEvent("pointerup", { ...o, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent("mouseup", { ...o, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent("click", { ...o, buttons: 0 }));
+  }
+  const key = (el, k) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: k, bubbles: true, cancelable: true }));
+  const MORE = /^\s*(more|other|all) models\b/i;
+  const LOCKED = /\b(upgrade|subscribe|get pro|get max|unlock)\b/i;
+  const ROW = '[role^="menuitem"], [role="option"], button, a, [tabindex], [data-radix-collection-item]';
+  const off = (el) => el.getAttribute("aria-disabled") === "true" || el.hasAttribute("data-disabled") || !!el.disabled;
+  // The rows of the open menu: the site's option selectors, then any row-like element in an open pop-up.
+  function menuRows(selectors, trigger) {
+    const rows = [];
+    const add = (el) => { if (el && shown(el) && !rows.includes(el) && el !== trigger && !(trigger && trigger.contains(el))) rows.push(el); };
+    for (const sel of selectors || []) {
+      try { document.querySelectorAll(sel).forEach(add); } catch (e) { /* invalid */ }
+    }
+    for (const root of document.querySelectorAll(MENU_ROOTS)) {
+      if (!shown(root) && root.id !== "portal-root") continue;
+      root.querySelectorAll(ROW).forEach((el) => { if (norm(el.textContent).length <= 120) add(el); });
+    }
+    // Innermost rows only: a row that holds another row is a container.
+    return rows.filter((r) => !rows.some((o) => o !== r && r.contains(o)));
+  }
+
   const out = (v) => JSON.stringify(v);
 
   window.__aic = {
-    v: 2,
+    v: 4,
     // Focus the message box with the caret at the end. {found, guessed, box, length (text already in it)}
     focus(selectors) {
       const f = find(selectors);
@@ -125,6 +198,14 @@
       const f = find(selectors);
       const a = document.activeElement;
       return out({ focused: !!f && document.hasFocus() && !!a && (a === f.el || f.el.contains(a)) });
+    },
+    // Whether the message box is the page's focused element, whether or not the window has the keyboard (the deck
+    // list's button sends with the panel closed, so the window never has it). Key presses sent to the page go to
+    // this element. {active}
+    holds(selectors) {
+      const f = find(selectors);
+      const a = document.activeElement;
+      return out({ active: !!f && !!a && (a === f.el || f.el.contains(a)) });
     },
     // While the add-on pastes, frames on the page (other sites' content) can't take the focus: they are made
     // inert, and so is any frame added meanwhile. guard(false) undoes exactly what guard(true) did.
@@ -212,6 +293,74 @@
         try { document.querySelectorAll(sel).forEach((el) => seen.add(el)); } catch (e) { /* invalid */ }
       }
       return out({ count: seen.size });
+    },
+    // The model the chat page is set to: {found, label}. Only Claude's deck sort uses the model functions.
+    model(buttonSelectors, inputSelectors) {
+      window.__aicInputs = inputSelectors || [];
+      const b = modelButton(buttonSelectors);
+      return out({ found: !!b, label: b ? modelLabel(b) : "", open: !!b && b.getAttribute("aria-expanded") === "true" });
+    },
+    // Open the model menu: way 0 a mouse press, 1 a plain click, 2 the keyboard (Enter, then ArrowDown). {pressed}
+    openModels(buttonSelectors, way) {
+      if (signInPage()) return out({ pressed: false });
+      const b = modelButton(buttonSelectors);
+      if (!b) return out({ pressed: false });
+      if (way === 1) b.click();
+      else if (way === 2) { b.focus(); key(b, "Enter"); key(b, "ArrowDown"); }
+      else press(b);
+      return out({ pressed: true });
+    },
+    // In the open model menu: press the row for the first model in `wants` that is offered and not locked (greyed
+    // out, or asking to upgrade), or, if the first isn't there, the "More models" row once (more: true) so the next
+    // call sees those too. Nothing else is ever pressed. {chosen: the word picked, more, rows}
+    chooseModel(buttonSelectors, optionSelectors, wants, moreTried) {
+      if (signInPage()) return out({ chosen: "", more: false, rows: 0 });
+      const trigger = modelButton(buttonSelectors);
+      const rows = menuRows(optionSelectors, trigger);
+      const usable = (el) => !off(el) && !LOCKED.test(textOf(el)) && !MORE.test(el.textContent);
+      const rowFor = (w) => rows.find((el) => usable(el) && wordIn(w, el.textContent));
+      const more = moreTried ? null : rows.find((el) => !off(el) && MORE.test(el.textContent));
+      for (let i = 0; i < wants.length; i++) {
+        if (i > 0 && more) break;  // look under More models for the first choice before settling for another
+        const row = rowFor(wants[i]);
+        if (row) { press(row); return out({ chosen: wants[i], more: false, rows: rows.length }); }
+      }
+      if (more) {
+        press(more); key(more, "ArrowRight");
+        return out({ chosen: "", more: true, rows: rows.length });
+      }
+      return out({ chosen: "", more: false, rows: rows.length });
+    },
+    // A "Switch model?" question the pick itself raised: confirm it (only that dialog, only its switch button).
+    confirmSwitch() {
+      for (const d of document.querySelectorAll('[role="alertdialog"], [role="dialog"], [data-cds="ConfirmationDialog"]')) {
+        if (!shown(d) || !/switch model/i.test(d.textContent)) continue;
+        const yes = [...d.querySelectorAll("button")].find((b) => shown(b) && !off(b) && /^\s*(switch|continue|confirm)\b/i.test(b.textContent));
+        if (yes) { press(yes); return out({ confirmed: true }); }
+      }
+      return out({ confirmed: false });
+    },
+    // Close an open menu without choosing anything (Escape, as a person would).
+    closeMenu() {
+      key(document.activeElement || document.body, "Escape");
+      return out({ ok: true });
+    },
+    // What the page shows around the model menu, when picking failed, so the selectors can be fixed: the buttons by
+    // the message box and the rows of any open menu (their labels and attributes only, never the chat).
+    modelReport(buttonSelectors, optionSelectors) {
+      const d = (el) => ({ tag: el.tagName.toLowerCase(), text: norm(el.textContent).slice(0, 60),
+        aria: el.getAttribute("aria-label") || "", testid: el.getAttribute("data-testid") || "",
+        cds: el.getAttribute("data-cds") || "", role: el.getAttribute("role") || "",
+        haspopup: el.getAttribute("aria-haspopup") || "", expanded: el.getAttribute("aria-expanded") || "",
+        disabled: off(el), box: (() => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })() });
+      const box = bySelectors(window.__aicInputs || []) || guess();
+      const form = box ? (box.closest("form, fieldset") || box.parentElement && box.parentElement.parentElement) : null;
+      const buttons = [...(form || document).querySelectorAll(PRESSABLE)].filter(shown).slice(0, 30).map(d);
+      const cds = [...document.querySelectorAll("[data-cds]")].map((e) => e.getAttribute("data-cds"));
+      const trigger = modelButton(buttonSelectors);
+      return out({ width: window.innerWidth, button: trigger ? d(trigger) : null,
+                   buttons, rows: menuRows(optionSelectors, trigger).slice(0, 40).map(d),
+                   cds: [...new Set(cds)].slice(0, 60) });
     },
     // Every visible text box on the page, for the site check's report when the site has changed.
     candidates() {

@@ -16,7 +16,7 @@ from aqt import mw
 from . import tools
 
 SERVER_NAME = "anki-plus"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 MAIN_THREAD_TIMEOUT = 300
 MAX_TEXT = 800_000
@@ -201,7 +201,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _reply(self, status: int, body: Any = None) -> None:
-        data = b"" if body is None else json.dumps(body, ensure_ascii=False, default=_default).encode("utf-8")
+        # backslashreplace: an unpaired surrogate echoed back (e.g. an unknown method name) becomes the JSON escape \ud800
+        # instead of an encoding error that would drop the reply.
+        data = b"" if body is None else json.dumps(body, ensure_ascii=False, default=_default).encode(
+            "utf-8", "backslashreplace")
         self.send_response(status)
         if data:
             self.send_header("Content-Type", "application/json; charset=utf-8")

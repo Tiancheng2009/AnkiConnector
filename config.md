@@ -88,12 +88,17 @@ bottom of the review screen that asks the AI about the front of the card you're 
   stay signed in. `false`: nothing about the sign-in is saved on this computer; closing Anki signs you out.
   **Tools > 🤖 AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in at any time.
 - **sidebar_shortcut** – keyboard shortcut for Explain (default `"Ctrl+Shift+K"`).
+- **step_deck** – the deck **To Step Deck** moves the card into. Empty (default): `AnKing Step Deck`. A subdeck
+  is written `Parent::Child`; a deck that doesn't exist yet is made the first time. Also set in **AI sidebar
+  settings...** (it can't be a filtered deck). The button's label follows it: `Med::Pharm` shows **To Pharm**.
+- **step_deck_shortcut** – keyboard shortcut for **To Step Deck**, the button beside Explain that moves the card
+  you are reviewing (only that card, not the note's other cards or clozes) into the `AnKing Step Deck` (default `"Ctrl+Shift+Y"`).
 
 **sapbert_url** – where **Find matching AnKing cards** runs SapBERT, and where **Filter AnKing subdeck by lectures**
 reads PDFs and checks cards (only those windows use it; ChatGPT and Claude can't). `"relay"` (default): the SapBERT service in the cloud, reached through the same relay
 as remote access (needs internet; your card text goes to the service, which keeps nothing). Empty = SapBERT matching
-off. While it's set, **Find matching AnKing cards** is left out of the AIConnector menu whenever the
-service can't be reached; empty, it matches offline and is always in the menu. For testing a service of your own, its address, for example `http://localhost:8080`.
+off. While it's set, **Find matching AnKing cards** is greyed out in the AIConnector menu, marked
+**(needs internet)**, whenever the service can't be reached; empty, it matches offline and is always clickable. For testing a service of your own, its address, for example `http://localhost:8080`.
 
 **sapbert_key** – the key the SapBERT service expects (its `SAPBERT_KEY`), if it has one. Empty for a local test.
 
@@ -109,5 +114,10 @@ right are your own) does on the question and on the answer. Any of: `none`, `sho
 `key:Ctrl+Shift+H`). Defaults: question, all `show_answer`; answer, up `hard`, down `good`, left `again`, right
 `easy`. Anything else falls back to the default. **AIConnector > Head gesture settings...** sets these.
 
-**head_gestures_sensitivity** – how big a head movement counts: `"less"` (only clear nods and turns),
-`"regular"` (default) or `"more"` (small movements count too).
+**head_gestures_turn_size**, **head_gestures_nod_size** – how big a head movement counts, for turns (the camera
+window's ring's width) and nods (its height), each a tick from `1` (smallest ring: small movements count) to `7`
+(biggest: only big ones). Default `4`. **Head gesture settings...** sets them by dragging the ring or with the
+sliders. An older `head_gestures_sensitivity` (`"less"`, `"regular"`, `"more"`) is read as 6, 4 or 2 until you save.
+
+**head_gestures_follow_face** – `true` (default): the camera window's ring moves, slowly, to where your face is in
+the picture, so you don't have to sit in the middle of it. `false`: the ring stays in the middle.

@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cardbreakdown as cb
 
 BUNDLE_FILE = 'anking_index.bin.gz'
-ALL_BITS = (1 << 32) - 1       # mask of a note that is always searched (untagged note whose system could not be inferred)
+DUP_SLACK = 4                  # extra hits searched per card, so dropping a note indexed twice still leaves top_k notes
+ALL_BITS = (1 << 32) - 1      # mask of a note that is always searched (untagged note whose system could not be inferred)
 
 def _key(m):
     """'Category::normalised name' key of a main idea (matches the keys in entity_systems)."""
@@ -83,9 +84,15 @@ class AnKingIndex:
                 mask = self._mask(syss) if syss else None        # nothing recognised: search everything
                 if not syss: syss = list(self.systems)
             gi = self.gi
-            ms = [{'note_id': int(gi.ids[d]), 'score': round(c, 3), 'system': self.systems[gi.sysc[d]] if gi.sysc[d] >= 0 else 'Unassigned',
-                   'tagged': bool(gi.tagged[d]), 'structured': round(s, 3), 'jaccard': round(j, 3), 'text': round(tx, 3)}
-                  for d, c, s, j, tx in gi.search(q, mask, top_k)]
+            # A few notes are indexed twice (under two systems): keep each note once, at its best score, so a card's
+            # top_k slots hold top_k different notes.
+            ms, seen = [], set()
+            for d, c, s, j, tx in gi.search(q, mask, top_k + DUP_SLACK):
+                if int(gi.ids[d]) in seen: continue
+                seen.add(int(gi.ids[d]))
+                ms.append({'note_id': int(gi.ids[d]), 'score': round(c, 3), 'system': self.systems[gi.sysc[d]] if gi.sysc[d] >= 0 else 'Unassigned',
+                           'tagged': bool(gi.tagged[d]), 'structured': round(s, 3), 'jaccard': round(j, 3), 'text': round(tx, 3)})
+            ms = ms[:top_k]
             out.append({'systems': syss, 'routing': routed, 'confidence': conf, 'breakdown': cb.format_breakdown(q),
                         'clean_text': q['clean_text'], 'n_main': len(q['main_ideas']), 'matches': ms})
             if progress: progress(i + 1, len(texts))

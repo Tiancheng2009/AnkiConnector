@@ -39,6 +39,16 @@
                 "button[aria-label=\"Send message\"]",
                 "button[aria-label*=\"Send\" i]",
                 "fieldset button[type=\"submit\"]"
+            ],
+            "model_button": [
+                "[data-cds=\"ModelSelector\"]",
+                "[data-testid=\"model-selector-dropdown\"]",
+                "button[data-testid*=\"model-selector\" i]"
+            ],
+            "model_option": [
+                "[role=\"menu\"] [role^=\"menuitem\"]",
+                "[role=\"listbox\"] [role=\"option\"]",
+                "[data-base-ui-portal] [role^=\"menuitem\"]"
             ]
         },
         "gemini": {

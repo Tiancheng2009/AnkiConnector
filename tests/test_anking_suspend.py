@@ -1,6 +1,7 @@
-"""Find matching AnKing cards > Move to subdeck also tidies the deck you picked: your cards that have a matching
-AnKing card are suspended (AnKing covers them), your cards with no matching AnKing card are unsuspended. Only cards in
-the picked deck(s) change, a buried card is never released, it is one Edit > Undo step together with the move, and
+"""Find matching AnKing cards > Move to subdeck changes only the notes of yours you clicked: your cards with an
+AnKing match you selected are suspended (AnKing covers them), your green notes are unsuspended, and every other card
+of yours keeps the state it has (a card with no match, or whose matches you didn't select, is never unsuspended or
+suspended). Only cards in the picked deck(s) change, a buried card is never released, it is one Edit > Undo step together with the move, and
 AIConnector > Revert last AnKing subdeck move puts the suspensions back too. Real collection, Anki's Qt with no screen.
 Needs `pip install anki aqt==<Anki version>` and, on Linux, libegl1. Run from the repo root."""
 import os
@@ -59,13 +60,14 @@ print("== what would be suspended / unsuspended (nothing changes yet)")
 plan = af.plan_suspend(col, ["Pharm"], mine, hits)
 check("cards of yours with a matching AnKing card are suspended (not those already suspended)",
       sorted(plan["suspend"]) == sorted(cids(matched) + [split.cards()[0].id]))
-check("cards of yours with no matching AnKing card are unsuspended (only those suspended now)",
-      sorted(plan["unsuspend"]) == sorted(cids(unmatched_susp)))
+check("cards of yours with no matching AnKing card keep their state (a suspended one stays suspended)",
+      plan["unsuspend"] == [])
 check("cards outside the picked deck are left out", split_out not in plan["suspend"]
       and not set(cids(elsewhere)) & set(plan["suspend"] + plan["unsuspend"]))
 check("planning changes nothing", queues() == start)
-check("a card in the picked deck whose note wasn't matched at all is still unsuspended (the deck is reset first)",
-      af.plan_suspend(col, ["Pharm"], [], set()) == {"suspend": [], "unsuspend": sorted(cids(matched_susp) + cids(unmatched_susp)), "kept": []})
+check("no clicks: nothing in the deck changes, suspended cards stay suspended (the deck is not reset)",
+      af.plan_suspend(col, ["Pharm"], [], set()) == {"suspend": [], "unsuspend": [], "kept": []}
+      and af.plan_suspend(col, ["Pharm"], mine, set()) == {"suspend": [], "unsuspend": [], "kept": []})
 check("... and one only counts as matched if it was part of the match",
       af.plan_suspend(col, ["Pharm"], [], hits)["suspend"] == [])
 
@@ -73,11 +75,11 @@ print("== the confirmation and the result")
 full = af.plan_move(col, "Pharm", ["AnKing Step Deck"], [ank.id]); full.update(plan)
 text = af.move_text(full)
 check("asks about the move and the suspensions",
-      'Move 1 AnKing card (the cards of the matched AnKing notes) into "AnKing Step Deck::Pharm"?' in text
-      and "Also suspend 3 matched cards of yours and unsuspend 2 unmatched cards of yours." in text)
+      'Move 1 AnKing card (the cards of the AnKing notes you selected) into "AnKing Step Deck::Pharm"?' in text
+      and "Also suspend 3 matched cards of yours." in text and "unsuspend" not in text.lower().replace("undo", ""))
 only = {"move": {}, "already": [], "filtered": [], "existing": [], **plan}
 check("with nothing to move, it asks only about the suspensions",
-      af.move_text(only).startswith("Suspend 3 matched cards of yours and unsuspend 2"))
+      af.move_text(only).startswith("Suspend 3 matched cards of yours?"))
 check("has_changes: suspending alone is something to do", af.has_changes(only)
       and not af.has_changes({"move": {}, "suspend": [], "unsuspend": []}))
 
@@ -86,13 +88,13 @@ moved = af.move_and_remember(col, full)
 after = queues()
 check("the AnKing card moved", moved == 1 and col.decks.name(col.get_card(ank.cards()[0].id).did) == "AnKing Step Deck::Pharm")
 check("matched cards are suspended", all(after[c] == -1 for c in plan["suspend"]))
-check("unmatched suspended cards are unsuspended", all(after[c] >= 0 for c in plan["unsuspend"]))
+check("unmatched suspended cards stay suspended", all(after[c] == -1 for c in cids(unmatched_susp)))
 check("a buried card stays buried, an active one stays active",
       all(after[c] == start[c] for c in cids(unmatched_buried) + cids(unmatched_free)))
 check("cards outside the picked deck are untouched", after[split_out] == start[split_out]
       and all(after[c] == -1 for c in cids(elsewhere)))
-check("done text says what happened", "Suspended 3 matched cards of yours" in af.done_text(moved, full)
-      and "unsuspended 2 unmatched cards of yours" in af.done_text(moved, full))
+check("done text says what happened", "Suspended 3 matched cards of yours." in af.done_text(moved, full)
+      and "unsuspended" not in af.done_text(moved, full))
 check("a single Edit > Undo step", col.undo_status().undo == af.UNDO_LABEL)
 snap = af.load_snapshot(col)
 check("the snapshot remembers what was suspended / unsuspended", snap is not None
@@ -107,11 +109,11 @@ shown, asked = [], []
 aqt.utils.showInfo = lambda text, **kw: shown.append(text)
 af.ask_move = lambda text: (asked.append(text), True)[1]
 af.revert_last_move()
-check("the revert question mentions the suspensions", asked and "unsuspend the 3 cards of yours it suspended and "
-      "suspend again the 2 cards of yours it unsuspended" in asked[0])
+check("the revert question mentions the suspensions", asked and "unsuspend the 3 cards of yours it suspended."
+      in asked[0] and "suspend again" not in asked[0])
 check("revert puts every card's suspension back", queues() == start)
 check("... and says so", shown and "Unsuspended 3 cards of yours again." in shown[0]
-      and "Suspended 2 cards of yours again." in shown[0])
+      and "Suspended" not in shown[0].replace("Unsuspended", ""))
 
 print("== suspending only (nothing to move) is remembered and revertable on its own")
 af.move_and_remember(col, only)
@@ -145,30 +147,36 @@ check("landing_notes: the ticked match and the one already in the subdeck land t
       af.landing_notes(col, plan_n, anking, "Neuro", [a_move.id, a_untick.id, a_side.id, a_there.id])
       == {a_move.id, a_there.id})
 hit = af.matched_after_move(col, plan_n, anking, "Neuro", picks)
-check("matched_after_move: unticked / unmovable / no match don't count", hit == {m_move.id, m_there.id})
+check("matched_after_move (no clicks given): unticked / unmovable / no match don't count", hit == {m_move.id, m_there.id})
+hit = af.matched_after_move(col, plan_n, anking, "Neuro", picks, selected={a_move.id})
+check("matched_after_move with your clicks: only a match you selected counts, not one already in the subdeck "
+      "(its row is hidden, so it can't be unselected)", hit == {m_move.id})
+check("... nothing selected: nothing counts", af.matched_after_move(col, plan_n, anking, "Neuro", picks, selected=set()) == set())
 sus = af.plan_suspend(col, ["Neuro"], mine_n, hit)
-check("your cards whose match lands in the subdeck are suspended",
-      sorted(sus["suspend"]) == sorted(cids(m_move) + cids(m_there)))
-check("your cards with nothing moving to the subdeck are unsuspended (stay unsuspended)",
-      sorted(sus["unsuspend"]) == sorted(cids(m_untick) + cids(m_side) + cids(m_none)))
+check("your cards whose selected match lands in the subdeck are suspended", sorted(sus["suspend"]) == sorted(cids(m_move)))
+check("your other cards keep their state: none is unsuspended", sus["unsuspend"] == [])
+utext = af.move_text({**plan_n, **sus})
+check("the question mentions only the suspension", "Also suspend 1 matched card of yours." in utext
+      and "unmatched" not in utext and "other card" not in utext)
 af.add_ticked(col, plan_n, [boxes[a_side.id]])                     # ticking the side match moves it after all
 check("ticking a match in another subdeck makes it count",
-      af.matched_after_move(col, plan_n, anking, "Neuro", picks) == {m_move.id, m_there.id, m_side.id})
+      af.matched_after_move(col, plan_n, anking, "Neuro", picks, selected={a_move.id, a_side.id}) == {m_move.id, m_side.id})
 
-print("== kept unsuspended (green): a matched note of yours you clicked is treated like an unmatched one")
+print("== kept unsuspended (green): a note of yours you clicked green is never suspended, and is unsuspended")
 keep = {matched.id, matched_susp.id}
 kstart = queues()
 kp = af.plan_suspend(col, ["Pharm"], mine, hits, keep=keep)
 check("a kept matched note is never suspended (only the other matched card is)",
       sorted(kp["suspend"]) == [split.cards()[0].id])
-check("a kept matched note that is suspended now is unsuspended, with the unmatched ones",
-      sorted(kp["unsuspend"]) == sorted(cids(matched_susp) + cids(unmatched_susp)))
+check("a kept matched note that is suspended now is unsuspended (and nothing else is)",
+      sorted(kp["unsuspend"]) == sorted(cids(matched_susp)))
 check("every card of a kept matched note is listed under kept (changing or not)",
       sorted(kp["kept"]) == sorted(cids(matched) + cids(matched_susp)))
 check("no keep: the plan is as before, with an empty kept list",
       af.plan_suspend(col, ["Pharm"], mine, hits) == {**plan, "kept": []})
-check("keeping a note that has no match changes nothing (it is unsuspended anyway, not listed as kept)",
-      af.plan_suspend(col, ["Pharm"], mine, hits, keep=[unmatched_susp.id, unmatched_free.id]) == {**plan, "kept": []})
+check("keeping a note that has no match unsuspends it too: it was clicked",
+      af.plan_suspend(col, ["Pharm"], mine, hits, keep=[unmatched_susp.id, unmatched_free.id])
+      == {**plan, "unsuspend": sorted(cids(unmatched_susp)), "kept": sorted(cids(unmatched_susp) + cids(unmatched_free))})
 check("keeping a matched note outside the picked deck changes nothing", af.plan_suspend(
       col, ["Pharm"], mine, hits, keep=[elsewhere.id]) == {**plan, "kept": []})
 check("keep may be a list of ids", af.plan_suspend(col, ["Pharm"], mine, hits, keep=list(keep)) == kp)
@@ -178,21 +186,20 @@ print("== kept unsuspended (green): the confirmation and the result say so")
 kfull = af.plan_move(col, "Pharm", ["AnKing Step Deck"], [ank.id]); kfull.update(kp)
 ktext = af.move_text(kfull)
 check("asks to keep the kept cards unsuspended, and doesn't count them as unmatched",
-      "Also suspend 1 matched card of yours, unsuspend 2 unmatched cards of yours and keep 3 matched cards of yours "
-      "unsuspended (your green notes)." in ktext)
+      "Also suspend 1 matched card of yours and keep 3 cards of yours unsuspended (your green notes)." in ktext)
 konly = {"move": {}, "already": [], "filtered": [], "existing": [], **kp}
 check("with nothing to move, the question starts with the suspensions",
-      af.move_text(konly).startswith("Suspend 1 matched card of yours, unsuspend 2 unmatched cards of yours and keep 3"))
+      af.move_text(konly).startswith("Suspend 1 matched card of yours and keep 3 cards of yours unsuspended"))
 check("only kept cards (nothing else changes): just the keep part, singular",
       af._suspend_note({"suspend": [], "unsuspend": [], "kept": [1]}) ==
-      ["Also keep 1 matched card of yours unsuspended (your green notes)."])
+      ["Also keep 1 card of yours unsuspended (your green notes)."])
 check("... asked on its own", af._suspend_note({"suspend": [], "unsuspend": [], "kept": [1, 2]}, ask=True) ==
-      ["Keep 2 matched cards of yours unsuspended (your green notes)?"])
-check("two parts still read 'X and Y'", af._suspend_note({"suspend": [5], "unsuspend": [6], "kept": []}) ==
-      ["Also suspend 1 matched card of yours and unsuspend 1 unmatched card of yours."])
+      ["Keep 2 cards of yours unsuspended (your green notes)?"])
+check("two parts still read 'X and Y'", af._suspend_note({"suspend": [5], "unsuspend": [6], "kept": [6]}) ==
+      ["Also suspend 1 matched card of yours and keep 1 card of yours unsuspended (your green notes)."])
 check("a kept card being unsuspended counts only under keep",
       af._suspend_note({"suspend": [], "unsuspend": [7], "kept": [7]}, done=True) ==
-      ["Kept 1 matched card of yours unsuspended (your green notes)."])
+      ["Kept 1 card of yours unsuspended (your green notes)."])
 check("no kept key (an older plan) still works", af._suspend_note({"suspend": [1], "unsuspend": []}) ==
       ["Also suspend 1 matched card of yours."])
 check("nothing at all: no text", af._suspend_note({"suspend": [], "unsuspend": [], "kept": []}) == [])
@@ -204,11 +211,10 @@ after = queues()
 check("the kept notes' cards are all unsuspended (the suspended one too)",
       all(after[c] >= 0 for c in cids(matched) + cids(matched_susp)))
 check("the other matched card is suspended", after[split.cards()[0].id] == -1)
-check("unmatched suspended cards are unsuspended", all(after[c] >= 0 for c in cids(unmatched_susp)))
+check("unmatched suspended cards stay suspended", all(after[c] == -1 for c in cids(unmatched_susp)))
 kdone = af.done_text(moved, kfull)
 check("done text says the kept cards were kept unsuspended",
-      "Suspended 1 matched card of yours, unsuspended 2 unmatched cards of yours and kept 3 matched cards of yours "
-      "unsuspended (your green notes)." in kdone)
+      "Suspended 1 matched card of yours and kept 3 cards of yours unsuspended (your green notes)." in kdone)
 asked.clear(); shown.clear()
 af.ask_move = lambda text: (asked.append(text), True)[1]
 af.revert_last_move()

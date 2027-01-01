@@ -7,7 +7,7 @@ How it works (the methods are from document parsing and fact-checking research):
    Tesseract OCR reads the text inside each picture (a labelled diagram, a table pasted as an image), both running
    in a hidden page inside Anki. Headings come from font size, list items from bullets, wrapped lines are joined,
    page numbers and repeated logos dropped. No PDF and no picture leaves the computer; the result is kept here
-   (user_files/scope_cache/) so the same PDF isn't read twice.
+   (user_files/scope_cache/) until the profile closes, so the same PDF isn't read twice in a session.
 2. Not assessed: lines such as "not tested", "not examinable", "FYI", "for your interest only", "beyond the scope".
    One in a section header marks that whole section (until the next header at its level or above); one anywhere
    else marks its page (a slide). The pages found are shown per PDF and can be edited, for labels the reader can't see
@@ -579,7 +579,7 @@ PDF_COLUMNS = ["PDF", "Pages", "Labelled not assessed (found)", "Also not assess
 
 def show_window() -> None:
     from aqt import mw
-    from aqt.qt import (QAbstractItemView, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
+    from aqt.qt import (QAbstractItemView, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
                         QHeaderView, QLabel, QProgressBar, QPushButton, Qt, QTableWidget, QTableWidgetItem,
                         QToolButton, QVBoxLayout, QWidget)
     from aqt.utils import askUser, showWarning
@@ -598,15 +598,15 @@ def show_window() -> None:
     dialog = QDialog(mw)
     dialog.setWindowTitle("AIConnector: Filter AnKing subdeck by lectures")
     layout = QVBoxLayout(dialog)
-    intro = QLabel("Pick an AnKing subdeck, add your lecture PDFs, then click Check scope. Cards testing material "
-                   "beyond the PDFs, or material they label as not assessed, are ticked for you.")
+    intro = QLabel("Finds the cards in an AnKing subdeck that your lectures don't cover, or that they label as not "
+                   "assessed, and ticks them for you. Nothing changes until you click Suspend ticked or Tag ticked.")
     intro.setWordWrap(True)
     layout.addWidget(intro)
     service = af._sapbert_service()
-    mode = QLabel("<b>Online.</b> The PDFs are read on this computer (pictures too); only text (the passages and the "
-                  "subdeck's card text) goes to the matching service, which keeps nothing." if service else
-                  "<b>Offline.</b> The PDFs are read on this computer; without the matching service (the add-on's "
-                  "sapbert_url) the cards are checked with BM25 and the answer check only.")
+    mode = QLabel("<b>Online.</b> PDFs are read on this computer; only text goes to the matching service (not "
+                  "stored)." if service else
+                  "<b>Offline.</b> PDFs are read on this computer; without the matching service (sapbert_url) the "
+                  "check uses shared words and the card's answer only.")
     mode.setWordWrap(True)
     mode.setStyleSheet("background: %s; color: %s; border-radius: 4px; padding: 6px 8px;"
                        % (("#e3f4e6", "#1b5e20") if service else ("#fff3e0", "#8a4b00")))
@@ -619,14 +619,20 @@ def show_window() -> None:
     busy_banner.hide()
     layout.addWidget(busy_banner)
 
-    deck_row = QHBoxLayout()
-    deck_row.addWidget(QLabel("AnKing subdeck:"))
+    # The window in three numbered steps, each in its own box: the subdeck, the PDFs, then the check and its results.
+    step1 = QGroupBox("1. Pick an AnKing subdeck")
+    step1.setObjectName("step_subdeck")
+    layout.addWidget(step1)
+    deck_row = QHBoxLayout(step1)
     deck_box = af._deck_picker(subdecks)
     deck_box.setMinimumWidth(320)
     deck_row.addWidget(deck_box, 1)
     deck_count = QLabel()
     deck_row.addWidget(deck_count)
-    layout.addLayout(deck_row)
+    step2 = QGroupBox("2. Add your lecture PDFs")
+    step2.setObjectName("step_pdfs")
+    layout.addWidget(step2)
+    step2_layout = QVBoxLayout(step2)
 
     pdf_table = QTableWidget(0, len(PDF_COLUMNS))
     pdf_table.setObjectName("pdf_table")
@@ -640,7 +646,7 @@ def show_window() -> None:
         pdf_table.horizontalHeader().setSectionResizeMode(c, getattr(QHeaderView.ResizeMode, how))
     pdf_table.setMaximumHeight(130)
     pdf_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-    layout.addWidget(pdf_table)
+    step2_layout.addWidget(pdf_table)
     pdf_buttons = QHBoxLayout()
     add_pdfs = QPushButton("Add PDFs...")
     remove_pdf = QPushButton("Remove")
@@ -648,12 +654,16 @@ def show_window() -> None:
     pdf_buttons.addWidget(add_pdfs)
     pdf_buttons.addWidget(remove_pdf)
     pdf_buttons.addWidget(pdf_status, 1)
-    layout.addLayout(pdf_buttons)
+    step2_layout.addLayout(pdf_buttons)
 
+    step3 = QGroupBox("3. Check scope, then suspend or tag the ticked cards")
+    step3.setObjectName("step_results")
+    layout.addWidget(step3, 1)
+    results_layout = QVBoxLayout(step3)
     headline = QLabel("Add your PDFs, then click Check scope.")
     headline.setWordWrap(True)
     headline.setStyleSheet("font-weight: bold")
-    layout.addWidget(headline)
+    results_layout.addWidget(headline)
     show_row = QHBoxLayout()
     show_row.addWidget(QLabel("Show:"))
     show_box = QComboBox()
@@ -661,7 +671,7 @@ def show_window() -> None:
     show_box.addItems(SHOW)
     show_row.addWidget(show_box)
     show_row.addStretch()
-    layout.addLayout(show_row)
+    results_layout.addLayout(show_row)
     table = QTableWidget(0, len(COLUMNS))
     table.setObjectName("results")
     table.setHorizontalHeaderLabels(COLUMNS)
@@ -672,7 +682,7 @@ def show_window() -> None:
     h = table.horizontalHeader()
     for c, how in enumerate(["ResizeToContents", "Stretch", "ResizeToContents", "ResizeToContents", "Stretch"]):
         h.setSectionResizeMode(c, getattr(QHeaderView.ResizeMode, how))
-    layout.addWidget(table, 1)
+    results_layout.addWidget(table, 1)
     progress_bar = QProgressBar()
     progress_bar.hide()
     layout.addWidget(progress_bar)

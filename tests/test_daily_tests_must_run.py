@@ -76,6 +76,51 @@ out = run([SUSP + "\nbest_score = {}", "anking_concept.py"], ALL_SUSP)
 check("the old shared-tick code (best_score, removed) no longer demands it", "test_anking_shared" not in out)
 check("the must-run loop names no symbol the finder removed (Lock / Keep / Move columns, ticked_*, best_score)",
       not re.search(r":(KEEP_COLUMN|LOCK_\w*|MOVE_COLUMN|LOCKED_\w*|ticked_by_default|ticked_selection|best_score)\b", loop))
+# Cram picks (one surest AnKing match per card): demanded only where anking_finder.py has cram_picks.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without Cram picks: test_anking_cram isn't demanded", "status=0" in out and "test_anking_cram" not in out)
+out = run([SUSP + "\ndef cram_picks(found, movable): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with Cram picks: test_anking_cram must run",
+      "status=1" in out and "test_anking_cram.py did not run" in out)
+out = run([SUSP + "\ndef cram_picks(found, movable): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cram")
+check("... and when it ran: ok", "status=0" in out)
+# Never suspending an AnKing card: demanded only where anking_finder.py has anking_card_ids.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without the AnKing-card guard: test_anking_never_suspend_anking isn't demanded",
+      "status=0" in out and "test_anking_never_suspend_anking" not in out)
+out = run([SUSP + "\ndef anking_card_ids(col, cids, anking=None): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_never_suspend_anking must run",
+      "status=1" in out and "test_anking_never_suspend_anking.py did not run" in out)
+out = run([SUSP + "\ndef anking_card_ids(col, cids, anking=None): pass", "anking_concept.py"],
+          ALL_SUSP + " test_anking_never_suspend_anking")
+check("... and when it ran: ok", "status=0" in out)
+# Suspending only the notes you clicked: demanded only where the move passes selected=state["picked"].
+CLICKED = SUSP + '\nmatched = matched_after_move(col, plan, anking, deck, picks, selected=state["picked"])'
+out = run([SUSP + "\ndef matched_after_move(col, plan, anking, deck, picks): pass", "anking_concept.py"], ALL_SUSP)
+check("finder that still counts every match (main): test_anking_clicked_only isn't demanded",
+      "status=0" in out and "test_anking_clicked_only" not in out)
+out = run([CLICKED, "anking_concept.py"], ALL_SUSP)
+check("finder counting only your clicks: test_anking_clicked_only must run",
+      "status=1" in out and "test_anking_clicked_only.py did not run" in out)
+out = run([CLICKED, "anking_concept.py"], ALL_SUSP + " test_anking_clicked_only")
+check("... and when it ran: ok", "status=0" in out)
+# The Subdeck column (the match's subdeck, last 3 levels): demanded only where anking_finder.py has subdeck_names.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without the Subdeck column: test_anking_subdeck_column isn't demanded",
+      "status=0" in out and "test_anking_subdeck_column" not in out)
+out = run([SUSP + "\ndef subdeck_names(col, anking, note_ids): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with the Subdeck column: test_anking_subdeck_column must run",
+      "status=1" in out and "test_anking_subdeck_column.py did not run" in out)
+out = run([SUSP + "\ndef subdeck_names(col, anking, note_ids): pass", "anking_concept.py"],
+          ALL_SUSP + " test_anking_subdeck_column")
+check("... and when it ran: ok", "status=0" in out)
+# Cancelling changes nothing (a failed move is rolled back): demanded only where anking_finder.py has _roll_back.
+out = run([SUSP, "anking_concept.py"], ALL_SUSP)
+check("finder without the move roll-back: test_anking_cancel isn't demanded", "status=0" in out and "test_anking_cancel" not in out)
+out = run([SUSP + "\ndef _roll_back(col, pos, before): pass", "anking_concept.py"], ALL_SUSP)
+check("finder with it: test_anking_cancel must run", "status=1" in out and "test_anking_cancel.py did not run" in out)
+out = run([SUSP + "\ndef _roll_back(col, pos, before): pass", "anking_concept.py"], ALL_SUSP + " test_anking_cancel")
+check("... and when it ran: ok", "status=0" in out)
 # The SapBERT service split (two containers): demanded where sapbert_server/app.py has usable_cpus.
 out = run(["sapbert_server/app.py=def match(): pass"], "")
 check("SapBERT service without the container split: its suite isn't demanded",
@@ -133,6 +178,24 @@ check("branch with the workflow gate script: test_changed_vs_main must run",
       "status=1" in out and "test_changed_vs_main.py did not run" in out)
 out = run([GATE + "=def decide(): pass"], "test_changed_vs_main")
 check("... and when it ran: ok", "status=0" in out)
+# The macOS judge (GitHub having no Mac runner is only a warning): demanded where its script exists.
+MAC = "scripts/mac_" + "desktop.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the macOS judge: test_mac_desktop isn't demanded", "status=0" in out and "test_mac_desktop" not in out)
+out = run([MAC + "=def verdict(job): pass"], "")
+check("branch with the macOS judge: test_mac_desktop must run",
+      "status=1" in out and "test_mac_desktop.py did not run" in out)
+out = run([MAC + "=def verdict(job): pass"], "test_mac_desktop")
+check("... and when it ran: ok", "status=0" in out)
+# Testing a push merged with main: demanded where its script exists.
+MERGE = "scripts/merge_" + "main.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the merge-main script: test_merge_main isn't demanded", "status=0" in out and "test_merge_main" not in out)
+out = run([MERGE + "=def merge_main(): pass"], "")
+check("branch with the merge-main script: test_merge_main must run",
+      "status=1" in out and "test_merge_main.py did not run" in out)
+out = run([MERGE + "=def merge_main(): pass"], "test_merge_main")
+check("... and when it ran: ok", "status=0" in out)
 out = run(["scripts/package.py=def build(): pass"], "")
 check("package.py without the dev-only guard: test_release_no_tests isn't demanded", "status=0" in out)
 out = run(["scripts/package.py=def dev_only_files(names): pass"], "")
@@ -147,5 +210,82 @@ check("sidebar with them: test_sidebar and test_real_anki must run",
       "status=1" in out and "test_real_anki" in out)
 out = run(["sidebar.py=def _more_menu_item(reviewer, menu): pass"], "test_sidebar test_real_anki")
 check("... and when both ran: ok", "status=0" in out)
+# Deck list buttons under a real mouse (they vanished before they could be clicked): demanded only where
+# deck_actions.py has SWITCH_DELAY (the fix), so a branch with the older buttons isn't failed for lacking the suite.
+out = run(["deck_actions.py=HIDE_DELAY = 150"], "")
+check("deck buttons without the reachability fix: test_deck_hover isn't demanded", "status=0" in out)
+out = run(["deck_actions.py=var SWITCH_DELAY = 350;"], "")
+check("deck buttons with it: test_deck_hover must run", "status=1" in out and "test_deck_hover.py did not run" in out)
+out = run(["deck_actions.py=var SWITCH_DELAY = 350;"], "test_deck_hover")
+check("... and when it ran: ok", "status=0" in out)
+# To Step Deck (the card into the AnKing Step Deck): its sidebar suite and the attacks suite (a card's script
+# pressing it) are demanded only where sidebar.py has the feature.
+out = run(["sidebar.py=def send_card(): pass"], "")
+check("sidebar without To Step Deck: test_sidebar_attacks isn't demanded", "status=0" in out
+      and "test_sidebar_attacks" not in out)
+STEP = "sidebar.py=STEP_PYCMD = 'aiconnector:step_deck'\ndef move_to_step_deck(): pass"
+out = run([STEP], "")
+check("sidebar with To Step Deck: test_sidebar and test_sidebar_attacks must run",
+      "status=1" in out and "test_sidebar.py did not run" in out and "test_sidebar_attacks.py did not run" in out)
+out = run([STEP], "test_sidebar")
+check("... the attacks suite too", "status=1" in out and "test_sidebar_attacks.py did not run" in out)
+out = run([STEP], "test_sidebar test_sidebar_attacks")
+check("... and when both ran: ok", "status=0" in out)
+out = run(["sidebar.py=STEP_PYCMD_OLD = 1\ndef move_to_step_deck_old(): pass"], "")
+check("To Step Deck's symbols are matched as whole words only", "status=0" in out)
+# The deck list's sort button (send the deck to the AI, panel closed): its suites are demanded only where the code has it.
+out = run(["sidebar.py=def send_card(): pass", "deck_actions.py=COPY = 'copy'"], "")
+check("without the deck sort button: test_deck_actions isn't demanded", "status=0" in out
+      and "test_deck_actions" not in out)
+SORT = ["sidebar.py=def send_quietly(text, done): pass", "deck_actions.py=AI_QUERY = PREFIX + 'ai'"]
+out = run(SORT, "")
+check("with it: test_sidebar and test_deck_actions must run", "status=1" in out
+      and "test_sidebar.py did not run" in out and "test_deck_actions.py did not run" in out)
+out = run(SORT, "test_sidebar test_deck_actions")
+check("... and when both ran: ok", "status=0" in out)
+# Choosing Claude asks to sign in right away: test_sidebar is demanded only where sidebar.py has SIGN_IN_RIGHT_AWAY.
+out = run(["sidebar.py=def choose_ai(key): pass"], "")
+check("sidebar without the sign-in-right-away prompt: test_sidebar isn't demanded for it", "status=0" in out)
+out = run(['sidebar.py=SIGN_IN_RIGHT_AWAY = ("claude",)'], "")
+check("sidebar with it: test_sidebar must run", "status=1" in out and "test_sidebar.py did not run" in out)
+out = run(['sidebar.py=SIGN_IN_RIGHT_AWAY = ("claude",)'], "test_sidebar")
+check("... and when it ran: ok", "status=0" in out)
+out = run(['sidebar.py=SIGN_IN_RIGHT_AWAY_OLD = ()'], "")
+check("its symbol is matched as a whole word only", "status=0" in out)
+# Large images in pieces (remote.py <-> relay): test_remote_pieces is demanded only where remote.py has _assemble.
+out = run(["remote.py=def handle_request(state, item): pass"], "")
+check("remote.py without pieces: test_remote_pieces isn't demanded", "status=0" in out and "test_remote_pieces" not in out)
+out = run(["remote.py=def _assemble(assembling, item): pass"], "")
+check("remote.py with _assemble: test_remote_pieces must run",
+      "status=1" in out and "test_remote_pieces.py did not run" in out)
+out = run(["remote.py=def _assemble(assembling, item): pass"], "test_remote_pieces")
+check("... and when it ran: ok", "status=0" in out)
+# Claude's pre-push test hook: test_pre_push_hook is demanded only where the hook exists (a branch without it, like main
+# before the hook arrives, isn't failed). Name built in pieces, as above.
+PUSH_HOOK = ".claude/hooks/pre_push_" + "tests.py"
+out = run(["scripts/package.py=def build(): pass"], "")
+check("branch without the pre-push hook: test_pre_push_hook isn't demanded",
+      "status=0" in out and "test_pre_push_hook" not in out)
+out = run([PUSH_HOOK + "=def main(): pass"], "")
+check("branch with the pre-push hook: test_pre_push_hook must run",
+      "status=1" in out and "test_pre_push_hook.py did not run" in out)
+out = run([PUSH_HOOK + "=def main(): pass"], "test_pre_push_hook")
+check("... and when it ran: ok", "status=0" in out)
+# Run 47687683062 (push to claude/weird-workflows-daily, 2026-12-06): the desktop jobs passed their suites, then failed
+# uploading screenshots, because an artifact name can't contain "/" and the branch name went into it unchanged.
+up = re.search(r'- name: Keep the screenshots\n.*?name: ([^\n]+)', wf, re.S)
+check("the screenshot artifact's name doesn't come straight from the branch name",
+      bool(up) and "matrix.ref" not in up.group(1))
+step = re.search(r'id: shots\n.*?run: (.*?)\n', wf, re.S)
+if step:
+    cmd = step.group(1).replace("${{ matrix.os }}", "macos-latest")
+    for ref, want in (("claude/weird-workflows-daily", "deck-shots-macos-latest-claude-weird-workflows-daily"),
+                      ("AISideBar", "deck-shots-macos-latest-AISideBar")):
+        with tempfile.NamedTemporaryFile("r", suffix=".out") as o:
+            subprocess.run(["bash", "-c", cmd], env=dict(os.environ, REF=ref, GITHUB_OUTPUT=o.name), check=True)
+            got = open(o.name).read().strip()
+        check(f"screenshot artifact for {ref}: {got}", got == "name=" + want and "/" not in got)
+else:
+    check("the workflow names the screenshot artifact in a step with id: shots", False)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -36,7 +36,13 @@ def _timer(delay, func, repeat, *args, **kwargs):
 mw = QMainWindow()
 bar = mw.menuBar()
 mw.form = types.SimpleNamespace(menubar=bar, menuTools=bar.addMenu("&Tools"), menuHelp=bar.addMenu("&Help"))
-mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config), writeConfig=lambda k, c: config.update(c))
+import json as _json
+with open(os.path.join(ROOT, "config.json")) as _f:
+    config_defaults = _json.load(_f)
+writes = []
+mw.addonManager = types.SimpleNamespace(getConfig=lambda k: dict(config),
+                                        writeConfig=lambda k, c: (writes.append(dict(c)), config.update(c)),
+                                        addonConfigDefaults=lambda k: dict(config_defaults))
 mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f))
 mw.progress = types.SimpleNamespace(timer=_timer)
 aqt.mw = mw
@@ -169,6 +175,10 @@ def turn_on(d):
                     buttons["Get a new address..."].isDefault(), d.focusWidget() is buttons["Copy"])
     buttons["Copy"].click(); seen["clip"] = QApplication.clipboard().text()
     buttons["More help ▸"].click(); pump(); seen["exact"] = parts(d)[3]
+    seen["privacy_hidden"] = "passes through the AIConnector relay" not in parts(d)[3]
+    buttons[setup.PRIVACY_TITLE + " ▸"].click(); pump(); seen["privacy"] = parts(d)[3]
+    seen["steps_open"] = (d.findChild(QPushButton, "how_to_add").isChecked(),
+                          d.findChild(QPushButton, "how_to_add").text() == setup.STEPS_TITLE + " ▾")
 with_window(turn_on)
 check("setting saved as on", config["remote_access"] is True)
 check("after turning on, Connection Status is still in the menu", visible() == ["Connect to AI...", "Connection Status", "Find matching AnKing cards...", "Revert last AnKing subdeck move...", "Filter AnKing subdeck by lectures..."])
@@ -181,7 +191,11 @@ check("separate, plain steps for Claude and for ChatGPT", "For Claude:" in seen[
       and "Add custom connector" in seen["labels"] and "Allow" in seen["labels"])
 check("extra help starts hidden", "Developer mode" not in seen["labels"])
 check("More help reveals the extra details for each app", "Developer mode" in seen["exact"] and "click Connect" in seen["exact"])
-check("privacy note shown", "passes through the AIConnector relay" in seen["labels"])
+check("with no app connected yet, the steps to add the address are unfolded", seen["steps_open"] == (True, True))
+check("the privacy note is folded under its own heading, and clicking it shows the note",
+      seen["privacy_hidden"] and "passes through the AIConnector relay" in seen["privacy"])
+check("More help for Claude names the same menu as the steps (Customize > Connectors, not Settings)",
+      "Customize &gt; Connectors" in seen["exact"] and "Settings &gt; Connectors" not in seen["exact"])
 check("Copy copies the address", seen["clip"] == seen["address"])
 check("Enter copies the address and Copy has the focus; Enter can never press Get a new address",
       seen["keys"] == (True, False, False, True))
@@ -262,11 +276,82 @@ import aqt.utils
 aqt.utils.askUser = lambda *a, **k: True
 def apps_view(d):
     seen["labels"] = parts(d)[3]
+    how = d.findChild(QPushButton, "how_to_add")
+    seen["steps_folded"] = (not how.isChecked(), "For Claude:" not in seen["labels"])
+    how.click(); pump(); seen["steps_reopened"] = "For Claude:" in parts(d)[3]
     parts(d)[2]["Remove"].click(); pump()
     seen["after"] = parts(d)[3]
 with_window(apps_view)
 check("connected app listed with its exact time", "ChatGPT" in seen["labels"] and _re.search(r"since \w{3}, \w{3} \d{1,2}, \d{4} at \d{1,2}:\d{2}:\d{2} [AP]M", seen["labels"]) is not None)
+check("once an app is connected the steps fold away under their heading", seen["steps_folded"] == (True, True))
+check("clicking the heading shows the steps again", seen["steps_reopened"])
 check("Remove takes it away", "None yet." in seen["after"] and remote.connected_apps() == [])
+
+print("== steps heading across refreshes")
+def add_app():
+    st = remote.load_state()
+    st["clients"] = {"c2": {"label": "Claude", "host": "claude.ai", "known": True, "redirect_uris": [],
+                            "created": 1, "approved_at": 1793750000}}
+    st["tokens"] = {"h2": {"client_id": "c2", "kind": "refresh", "expires": int(time.time()) + 3600}}
+    remote.save_state(st)
+def steps_shown(d):
+    how = d.findChild(QPushButton, "how_to_add")
+    return how.isChecked(), "For Claude:" in parts(d)[3]
+def follows_apps(d):
+    seen["auto_before"] = steps_shown(d)
+    add_app(); setup._refresh_dialog(); pump()
+    seen["auto_after"] = steps_shown(d)
+    remote.remove_app("c2"); setup._refresh_dialog(); pump()
+with_window(follows_apps)
+check("no click: the steps are open with no app, and fold by themselves once an app connects",
+      seen["auto_before"] == (True, True) and seen["auto_after"] == (False, False))
+def keeps_click(d):
+    d.findChild(QPushButton, "how_to_add").click(); pump()
+    seen["clicked_shut"] = steps_shown(d)
+    add_app(); setup._refresh_dialog(); pump()
+    seen["shut_after_app"] = steps_shown(d)
+    remote.remove_app("c2"); setup._refresh_dialog(); pump()
+    seen["shut_after_remove"] = steps_shown(d)
+    d.findChild(QPushButton, "how_to_add").click(); pump()
+    add_app(); setup._refresh_dialog(); pump()
+    seen["open_after_app"] = steps_shown(d)
+    remote.remove_app("c2"); setup._refresh_dialog(); pump()
+with_window(keeps_click)
+check("folding the steps by hand sticks when an app connects and when it's removed",
+      seen["clicked_shut"] == (False, False) and seen["shut_after_app"] == (False, False)
+      and seen["shut_after_remove"] == (False, False))
+check("opening the steps by hand sticks when an app connects", seen["open_after_app"] == (True, True))
+
+print("== window fits what's open")
+def room(d):
+    screen = d.screen()
+    return screen.availableGeometry().height() - 60 if screen is not None else 10_000
+def fits(d):
+    lay = d.layout(); lay.activate()
+    want = lay.totalHeightForWidth(d.width()) if lay.hasHeightForWidth() else d.sizeHint().height()
+    return d.height() >= min(want, room(d)), d.height(), want, room(d)
+def all_open(d):
+    buttons = parts(d)[2]
+    seen["fit_steps"] = fits(d)
+    buttons["More help ▸"].click(); pump()
+    buttons[setup.PRIVACY_TITLE + " ▸"].click(); pump()
+    seen["fit_all"] = fits(d)
+    seen["all_shown"] = all(t in parts(d)[3] for t in ("For Claude:", "Developer mode", "passes through the AIConnector relay"))
+    setup._refresh_dialog(); pump()
+    seen["fit_refresh"] = fits(d)
+    add_app(); setup._refresh_dialog(); pump()
+    d.findChild(QPushButton, "how_to_add").click(); pump()
+    seen["fit_app"] = fits(d)
+    seen["within_screen"] = d.height() <= room(d) or room(d) < 120
+    remote.remove_app("c2"); setup._refresh_dialog(); pump()
+with_window(all_open)
+check("with the steps open the whole window fits (no clipped text)", seen["fit_steps"][0])
+for k in ("fit_steps", "fit_all", "fit_refresh", "fit_app"):
+    seen[k][0] or print(f"    {k}: height {seen[k][1]}, content {seen[k][2]}, screen room {seen[k][3]}")
+check("with every section open (steps, More help, privacy) the window grows to fit them", seen["all_shown"] and seen["fit_all"][0])
+check("a refresh keeps every open section in view", seen["fit_refresh"][0])
+check("with an app listed and every section open it still fits, and never outgrows the screen",
+      seen["fit_app"][0] and seen["within_screen"])
 
 print("== new address")
 def new_address(d):
@@ -360,6 +445,38 @@ started = time.time()
 check("no answer in time counts as Deny", setup.ask_change("ChatGPT", "delete 1 deck", "", True) is False
       and time.time() - started < 5)
 tools_mod.ASK_TIMEOUT = 120
+
+print("== replacing a retired relay address")
+OLD_RELAY = "https://aiconnector-relay.tiancheng2009.workers.dev"
+check("config.json's relay_url is not a retired one",
+      config_defaults["relay_url"] and config_defaults["relay_url"].rstrip("/") not in setup.RETIRED_RELAY_URLS)
+check("the old tiancheng2009 relay is listed as retired", OLD_RELAY in setup.RETIRED_RELAY_URLS)
+kept = dict(config)
+for label, saved in (("old address", OLD_RELAY), ("old address with a trailing slash", OLD_RELAY + "/"),
+                     ("old address with spaces", "  " + OLD_RELAY + " ")):
+    config["relay_url"] = saved; writes.clear()
+    check(f"{label}: replaced with config.json's default", setup.replace_retired_relay_url() is True
+          and config["relay_url"] == config_defaults["relay_url"] and len(writes) == 1)
+    check(f"{label}: other saved settings kept", config["remote_access"] == kept["remote_access"])
+for label, saved in (("current default", config_defaults["relay_url"]), ("custom relay", "https://my-relay.example"),
+                     ("empty", ""), ("missing", None)):
+    config["relay_url"] = saved; writes.clear()
+    check(f"{label}: left alone, nothing written",
+          setup.replace_retired_relay_url() is False and config["relay_url"] == saved and not writes)
+real_defaults = config_defaults
+for label, default in (("default is itself retired", {"relay_url": OLD_RELAY}), ("default missing", {})):
+    config_defaults = default; config["relay_url"] = OLD_RELAY; writes.clear()
+    check(f"{label}: does nothing", setup.replace_retired_relay_url() is False
+          and config["relay_url"] == OLD_RELAY and not writes)
+config_defaults = real_defaults
+config["relay_url"] = OLD_RELAY; writes.clear()
+_saved_start = setup.start_remote
+_order = []
+setup.start_remote = lambda: _order.append(config["relay_url"])
+setup.init()
+setup.start_remote = _saved_start
+check("startup replaces it before starting remote access", _order == [config_defaults["relay_url"]])
+config.clear(); config.update(kept)
 
 check("no errors inside the window", not slot_errors)
 for e in slot_errors:

@@ -1,9 +1,73 @@
 # Changelog
 
-Each version's section becomes the "What's new" part of its GitHub release.
+Each version's section is kept here; the GitHub release page carries only the install instructions.
 
 ## Unreleased
 
+- **Choosing Claude asks you to sign in right away.** Picking Claude (Tools > 🤖 AI sidebar > Use Claude, or in AI
+  sidebar settings) opens the sidebar on Claude at once; if you aren't signed in yet, a note asks you to sign in there
+  and then, so your first Explain doesn't stop at a sign-in page. Already signed in, nothing is said.
+- **🗂️ sorts with Haiku on Claude.** Before sending the deck, the button picks **Haiku** in Claude's model menu
+  (the fewest tokens; **Sonnet** if your menu has no Haiku; both free, where Opus isn't) with the sidebar still
+  closed. If neither can be picked (the menu isn't found, they're greyed out or ask to upgrade, or the chat stays on
+  another model), nothing is sent, the note says why, and what the page showed is saved in the add-on's
+  `user_files/model_menu_report.txt`. Picking it changes the model Claude's own menu shows for that chat, as choosing
+  it yourself would.
+- **Find matching AnKing cards never pauses an AnKing card, and changes only what you clicked.** Move to subdeck
+  used to pause every card in the deck you picked that had a match, AnKing cards included: an AnKing card you had
+  moved into your own deck (or that a filtered deck you picked held) could be paused, and so could a card of yours
+  whose only match was hidden because it was already in the subdeck. Now an AnKing card is never paused. Move to
+  subdeck pauses only your cards whose match you selected, un-pauses only your green ones, and leaves every other
+  card as it is (it no longer un-pauses cards you paused on purpose). Answering No still changes nothing.
+- **AI sidebar settings fit on the screen.** The instructions to the AI and the preview of what Explain sends are
+  folded under **Edit the instructions and see what's sent** (it says "(your own)" when you've changed them), so the
+  window no longer needs scrolling. The **Stay signed in** tooltip now says that unticking it signs you out when you
+  save.
+- **Find matching AnKing cards is easier to read.** The steps are one line at the top, with the details (what green
+  and purple mean, what Move to subdeck does) folded under **How it works**. Above the results, the bold lines say
+  only what matched and what's selected; the cutoff and where Move to subdeck goes are in smaller grey text under
+  them. Online, the **Score** column is now called **Match chance**, the same words the headline uses.
+- **Filter AnKing subdeck by lectures is laid out in three numbered steps:** 1. pick the subdeck, 2. add your PDFs,
+  3. check scope and suspend or tag the ticked cards, each in its own box, with a shorter explanation at the top.
+- **Connect to AI is shorter once you're set up.** The steps for adding your address to Claude or ChatGPT are under
+  their own heading: open while no app is connected, folded away once one is (click the heading to see them again).
+  The note on what passes through the relay is folded under **What passes through the relay?**. More help for Claude
+  now names the same menu as the steps (**Customize > Connectors**). The window grows to show what's open instead of
+  cutting text off.
+- **Deck list buttons say what they did.** After ▶️ or ⏸️ the note counts the cards ("Suspended 12 cards in
+  Pharm"), says **Edit > Undo** puts them back, and says so when there was nothing to change. Their tooltips say
+  subdecks are included. If the 🗂️ button can't send, the note points to **AIConnector >
+  Connect to AI...** (it named a menu that no longer exists).
+- **Deck list: the 🆕 button is gone.** Suspending or unsuspending only a deck's new cards duplicated what ⏸️, ▶️
+  and Anki's own Browse already do.
+
+- **To Step Deck button beside Explain.** While reviewing, **To Step Deck** (or **Ctrl+Shift+Y**) moves the card you're on, only that one (a note's other clozes stay), into your **AnKing Step Deck** (made if
+  it doesn't exist). A card already in it or its subdecks stays put; one **Edit > Undo** puts it back. Choose another
+  deck in **AI sidebar settings...** (`step_deck`) and the button names it (`Med::Pharm` shows **To Pharm**); change the shortcut with `step_deck_shortcut`.
+
+- **New 🗂️ deck list button: sort a deck into subdecks with your AI.** It replaces the copy-deck-name button and
+  appears only while Anki is connected to the AI sidebar's AI (ChatGPT or Claude, through remote access). It sends
+  the deck's full name and asks the AI to organise the deck into subdecks of about 15-25 cards that build on each
+  other, using the text and Extra fields. The sidebar stays closed (open it for the answer); if it can't be sent, a
+  note says why.
+
+- **Large images pass through remote access:** the relay now carries requests and answers of up to 32 MB (it was
+  1 MB), so ChatGPT and Claude can store or read large images in your media folder through your address. Big
+  messages travel in 512 KB pieces. Needs the updated relay and this add-on version; an older add-on keeps the
+  1 MB limit and is told to update.
+
+## 0.4.0
+
+- **Fixed the install instructions:** they no longer say ChatGPT needs a paid plan (the README, the release's Download text and
+  the Connect to AI window). The Claude and ChatGPT steps now match the current menus, and Anki 26.9 or newer is
+  stated as the minimum.
+- **Two instruction PDFs with clickable contents:** every release now carries a two-page quick start for busy
+  students and the full step-by-step guide with pictures. The release page and both PDFs leave out the "Is it safe?" and "What's new" sections. The full guide now also describes every feature (the menu, what the assistant can do, settings, AI sidebar, lecture filter, head gestures, deck buttons), and the quick start has a short part on the high-yield ones. The Explain steps now say to sign in to the AI first. Both PDFs are styled, with a title banner, tappable section buttons, section bars and numbered steps.
+- **Head gestures: set how big a movement counts with the ring.** The Less / More sensitive choice is gone: **Head
+  gesture settings...** now shows the camera window's ring, and a gesture counts when the dot reaches it. Drag its
+  sides for how far you turn and its top or bottom for how far you nod, or use the tick sliders beside it; turns and
+  nods are set separately, and the camera window draws the ring at the size you chose. A saved Less / Regular / More
+  carries over.
 - **AI sidebar: Anki keeps the keyboard after Explain.** Once the card is sent, Space, 1–4 and the other review keys
   work right away, and the next key or click on the review screen closes the sidebar. Clicking in the sidebar to read
   doesn't take the keyboard (clicking its chat box does, for follow-up questions). A new setting, **Keep the sidebar
@@ -13,6 +77,14 @@ Each version's section becomes the "What's new" part of its GitHub release.
 - **AI sidebar: new Histology mode** (off by default, in AI sidebar settings). Off, Explain uses general instructions
   for any card. On, it also asks for the 3 main things to look for on a histology image and tells the AI when a
   card's deck or tags mention histology. Instructions you wrote yourself are used either way.
+
+- **Find matching AnKing cards: new Cram picks button.** Cramming a deck? One click selects each of your cards' single
+  surest AnKing match and unselects the rest, so the fewest AnKing cards stand in for yours. Cards with no sure match stay
+  unsuspended for you to study. Online, a match needs a match chance of 0.50 or more; offline, it's the best concept match.
+  On two judged first-year test decks it picked the right AnKing card for 64 of 67 facts (reports/anking-cram-eval.md).
+- **Find matching AnKing cards offline: more right matches, fewer wrong ones.** Every likely AnKing card is now checked
+  for the same concept (some right ones, such as digoxin → Na+/K+ ATPase, were skipped before), each card keeps its best
+  2 matches instead of 3, and an AnKing card no longer shows twice for one card of yours.
 
 - **Find matching AnKing cards learns from your tries.** Each try is logged on your computer (scores, card and AnKing
   text, and which matches you left ticked when you moved). On Sundays the log is sent to your relay; a weekly job

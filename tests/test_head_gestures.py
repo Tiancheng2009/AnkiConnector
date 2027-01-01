@@ -80,7 +80,7 @@ mw = QMainWindow()
 mw.resize(1000, 700)
 web_exports = {}
 mw.addonManager = types.SimpleNamespace(getConfig=lambda k: json.loads(json.dumps(config)),
-                                        writeConfig=lambda k, c: config.update(c),
+                                        writeConfig=lambda k, c: (config.clear(), config.update(c)),
                                         setWebExports=lambda k, p: web_exports.update({k: p}))
 mw.taskman = types.SimpleNamespace(run_on_main=lambda f: invoker.call.emit(f),
                                    run_in_background=lambda work, done: done(types.SimpleNamespace(result=work)))
@@ -154,7 +154,7 @@ print("Detector")
 d = hg.Detector()
 check("nothing until straight ahead is known", run(d, still(hg.Detector.CALIBRATION_FRAMES - 1)) == [] and not d.calibrated)
 d = hg.Detector()
-T = d.threshold
+T = d.turn_threshold
 seq = still() + move((T * 1.6, 0.05)) + move((-T * 1.6, 0.05)) + move((0.0, 0.05 + T * 0.7 * 1.6)) \
       + move((0.0, 0.05 - T * 0.7 * 1.6))
 check("turn right, turn left, nod down, nod up", run(d, seq) == ["right", "left", "down", "up"], run(hg.Detector(), seq))
@@ -172,18 +172,34 @@ check("holding a new position for a while makes it straight ahead",
 d = hg.Detector()
 check("slow drift (leaning, slouching) follows along without gestures",
       run(d, still() + [(k * T * 0.005, 0.05 + k * T * 0.0025) for k in range(400)]) == [])
-check("sensitivity: more sensitive counts smaller moves, less sensitive only bigger ones",
-      hg.Detector("more").threshold < hg.Detector("regular").threshold < hg.Detector("less").threshold
-      and hg.Detector().sensitivity == "regular")
+check("ring size: seven ticks, each a bigger movement than the last; the middle one is the default",
+      len(hg.SIZE_TICKS) == 7 and list(hg.SIZE_TICKS) == sorted(set(hg.SIZE_TICKS)) and hg.DEFAULT_SIZE == 4
+      and hg.Detector().turn == hg.Detector().nod == 4)
 small, medium, big = (0.095, 0.05), (0.14, 0.05), (0.2, 0.05)
-check("a small turn counts only when more sensitive",
-      [bool(run(hg.Detector(k), still() + move(small))) for k in ("less", "regular", "more")] == [False, False, True])
-check("a medium turn counts when regular or more sensitive",
-      [bool(run(hg.Detector(k), still() + move(medium))) for k in ("less", "regular", "more")] == [False, True, True])
-check("a big turn counts at every setting",
-      [bool(run(hg.Detector(k), still() + move(big))) for k in ("less", "regular", "more")] == [True, True, True])
-check("unknown sensitivity values mean regular", hg.Detector("x").sensitivity == "regular"
-      and hg.Detector(9).sensitivity == "regular")
+check("a small turn counts only with a small ring (tick 2)",
+      [bool(run(hg.Detector(k), still() + move(small))) for k in (6, 4, 2)] == [False, False, True])
+check("a medium turn counts with the default ring or smaller",
+      [bool(run(hg.Detector(k), still() + move(medium))) for k in (6, 4, 2)] == [False, True, True])
+check("a big turn counts at every tick but the biggest",
+      [bool(run(hg.Detector(k), still() + move(big))) for k in (6, 4, 2)] == [True, True, True]
+      and not run(hg.Detector(7), still() + move((0.19, 0.05))))
+nod_med = (0.0, 0.05 + 0.125 * 0.7 * 1.3)
+check("turns and nods are set separately: a wide ring with a short one still counts a medium nod, not a medium turn",
+      run(hg.Detector(7, 2), still() + move(medium) + move(nod_med)) == ["down"]
+      and run(hg.Detector(2, 7), still() + move(medium) + move(nod_med)) == ["right"],
+      (run(hg.Detector(7, 2), still() + move(medium) + move(nod_med)),
+       run(hg.Detector(2, 7), still() + move(medium) + move(nod_med))))
+check("unknown ring sizes mean the default", hg.Detector("x", 0).turn == 4 and hg.Detector(9, True).nod == 4
+      and hg.Detector(3.0, 8).turn == 4)
+d = hg.Detector(1, 7)
+d.set_sizes(7, 1)
+check("changing the sizes changes the thresholds", d.turn_threshold == hg.SIZE_TICKS[6]
+      and d.nod_threshold == hg.SIZE_TICKS[0] * hg.Detector.PITCH_SCALE)
+rx, ry = hg.ring_radii(4, 4)
+check("the ring is drawn round at equal ticks, wider for a bigger turn tick, taller for a bigger nod tick",
+      rx == ry and hg.ring_radii(5, 4)[0] > rx and hg.ring_radii(4, 5)[1] > ry and hg.ring_radii(5, 4)[1] == ry)
+check("even the biggest ring fits inside the 4:3 camera picture",
+      hg.ring_radii(7, 7)[0] < 50 and hg.ring_radii(7, 7)[1] < 50 * 3 / 4)
 
 print("settings")
 s = hg.settings(config)
@@ -191,20 +207,32 @@ check("off by default", s["enabled"] is False)
 check("defaults: any gesture shows the answer; left Again, up Hard, down Good, right Easy",
       s["question"] == dict.fromkeys(hg.DIRECTIONS, "show_answer")
       and s["answer"] == {"left": "again", "up": "hard", "down": "good", "right": "easy"}, s)
+check("config.json's defaults: the middle ring for turns and nods, no old Less / Regular / More setting",
+      config.get("head_gestures_turn_size") == 4 and config.get("head_gestures_nod_size") == 4
+      and "head_gestures_sensitivity" not in config and s["turn_size"] == s["nod_size"] == hg.DEFAULT_SIZE, s)
 custom = hg.settings({"head_gestures_question": {"up": "again", "down": "key:Ctrl+Shift+H", "left": "flag_3",
                                                  "right": "none"},
                       "head_gestures_answer": {"up": "show_answer", "down": "bury_card", "left": "undo",
                                                "right": "key:F5"},
-                      "head_gestures_sensitivity": "less"})
+                      "head_gestures_turn_size": 6, "head_gestures_nod_size": 2})
 check("fully customizable: any action (or shortcut) on any gesture, on either side",
       custom["question"] == {"up": "again", "down": "key:Ctrl+Shift+H", "left": "flag_3", "right": "none"}
       and custom["answer"] == {"up": "show_answer", "down": "bury_card", "left": "undo", "right": "key:F5"}
-      and custom["sensitivity"] == "less", custom)
+      and custom["turn_size"] == 6 and custom["nod_size"] == 2, custom)
 bad = hg.settings({"head_gestures": "yes", "head_gestures_question": {"up": "rm -rf", "down": "key:", "left": 3},
-                   "head_gestures_answer": [], "head_gestures_sensitivity": True})
+                   "head_gestures_answer": [], "head_gestures_turn_size": 0, "head_gestures_nod_size": "7"})
 check("unknown actions and settings fall back to the defaults",
       bad["enabled"] is False and bad["question"] == hg.DEFAULT_QUESTION and bad["answer"] == hg.DEFAULT_ANSWER
-      and bad["sensitivity"] == "regular", bad)
+      and bad["turn_size"] == 4 and bad["nod_size"] == 4, bad)
+old = [hg.settings({"head_gestures_sensitivity": k}) for k in ("less", "regular", "more")]
+check("an old Less / Regular / More setting carries over as the same thresholds (both ways)",
+      [(o["turn_size"], o["nod_size"]) for o in old] == [(6, 6), (4, 4), (2, 2)]
+      and [hg.SIZE_TICKS[o["turn_size"] - 1] for o in old] == [0.17, 0.125, 0.08], old)
+check("the ring follows the face unless turned off", s["follow_face"] is True
+      and hg.settings({"head_gestures_follow_face": False})["follow_face"] is False
+      and hg.settings({"head_gestures_follow_face": "no"})["follow_face"] is True)
+check("a new ring size wins over an old setting",
+      hg.settings({"head_gestures_sensitivity": "less", "head_gestures_turn_size": 3})["turn_size"] == 3)
 check("every action has a name; shortcuts are named by their keys",
       hg.action_name("flag_1") == "Flag red" and hg.action_name("key:Ctrl+Shift+H") == "Press Ctrl+Shift+H")
 
@@ -289,29 +317,99 @@ def customize(d):
     up.keys.setKeySequence(QKeySequence("Ctrl+Shift+J"))
     down = d.findChild(QWidget, "answer_down")
     down.box.setCurrentIndex(down.box.findData("flag_2"))
-    sens = d.findChild(QComboBox, "sensitivity")
-    seen["names"] = [sens.itemText(i) for i in range(sens.count())]
+    turn, nod = d.findChild(QSlider, "turn_size"), d.findChild(QSlider, "nod_size")
+    ring = d.findChild(QWidget, "ring")
+    seen["combos"] = [b.objectName() for b in d.findChildren(QComboBox) if b.objectName()]
+    seen["sliders"] = [(sl.minimum(), sl.maximum(), sl.value(), sl.tickInterval(), sl.tickPosition() !=
+                        QSlider.TickPosition.NoTicks, sl.orientation()) for sl in (turn, nod)]
     seen["actions"] = [down.box.itemData(i) for i in range(down.box.count())]
-    sens.setCurrentIndex(sens.findData("less"))
+    follow = d.findChild(QCheckBox, "follow_face")
+    seen["follow"] = follow.isChecked()
+    follow.setChecked(False)
+    seen["ring_visible"] = ring.isVisible() and ring.width() >= 240
+    # Layout at the dialog's natural size: a word-wrapped hint above the ring made Qt size the window too short, so the
+    # ring was squeezed and drawn over the Turn slider.
+    rg = ring.geometry().translated(ring.parentWidget().mapTo(d, ring.parentWidget().rect().topLeft()))
+    tg = turn.geometry().translated(turn.parentWidget().mapTo(d, turn.parentWidget().rect().topLeft()))
+    ng = nod.geometry().translated(nod.parentWidget().mapTo(d, nod.parentWidget().rect().topLeft()))
+    seen["layout"] = {"ring": (rg.top(), rg.bottom() + 1, rg.left(), rg.right() + 1), "turn_top": tg.top(),
+                      "nod_left": ng.left(), "ring_h": ring.height(), "ring_min_h": ring.minimumHeight(),
+                      "dialog": (d.width(), d.height()), "hint": (d.sizeHint().width(), d.sizeHint().height())}
+    hints = [lb for lb in ring.parentWidget().findChildren(QLabel) if lb.text() == getattr(hg, "SIZE_HINT", None)]
+    seen["size_hint_label"] = [(lb.text(), lb.wordWrap()) for lb in hints]
+    # Dragging the ring's right side out to the biggest tick: the turn slider follows, the nod one doesn't.
+    c = ring.frame().center()
+    rx, ry = ring.radii(4, 4)
+    drag(ring, QPointF(c.x() + rx, c.y()), QPointF(c.x() + ring.radii(7, 7)[0] + 3, c.y()))
+    seen["after_turn_drag"] = (turn.value(), nod.value(), ring.turn, ring.nod)
+    # Dragging the ring's top in to the smallest tick: the nod slider follows.
+    drag(ring, QPointF(c.x(), c.y() - ry), QPointF(c.x(), c.y() - ring.radii(1, 1)[1]))
+    seen["after_nod_drag"] = (turn.value(), nod.value(), ring.turn, ring.nod)
+    # A press away from the ring doesn't grab it.
+    drag(ring, QPointF(c.x(), c.y()), QPointF(c.x() + 100, c.y() + 50))
+    seen["after_miss"] = (ring.turn, ring.nod)
+    # The sliders move the ring too.
+    turn.setValue(6)
+    nod.setValue(2)
+    seen["after_sliders"] = (ring.turn, ring.nod)
+    ring.grab()   # paints it, so a mistake in drawing shows up here
     d.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
-from aqt.qt import QWidget
+from aqt.qt import QWidget, QSlider, QPointF, QMouseEvent, QEvent, QCheckBox, QLabel
+def drag(widget, frm, to):
+    def ev(kind, pos, buttons):
+        return QMouseEvent(kind, pos, widget.mapToGlobal(pos), Qt.MouseButton.LeftButton, buttons,
+                           Qt.KeyboardModifier.NoModifier)
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    QApplication.sendEvent(widget, ev(QEvent.Type.MouseButtonPress, frm, left))
+    for k in range(1, 6):
+        QApplication.sendEvent(widget, ev(QEvent.Type.MouseMove, frm + (to - frm) * (k / 5), left))
+    QApplication.sendEvent(widget, ev(QEvent.Type.MouseButtonRelease, to, none))
 seen = {}
+config["head_gestures_sensitivity"] = "regular"   # an old setting: saving replaces it
 in_settings(customize)
-check("settings: three sensitivity choices", seen.get("names") == ["Less sensitive", "Regular", "More sensitive"],
-      seen.get("names"))
+check("settings: no Less / More sensitive list any more", "sensitivity" not in seen.get("combos", []),
+      seen.get("combos"))
+check("settings: the ring, with a ticked turn slider (horizontal) and nod slider (vertical), 1-7, at the default",
+      seen.get("ring_visible") and seen.get("sliders") == [(1, 7, 4, 1, True, Qt.Orientation.Horizontal),
+                                                           (1, 7, 4, 1, True, Qt.Orientation.Vertical)],
+      (seen.get("ring_visible"), seen.get("sliders")))
+lay = seen.get("layout", {})
+check("settings at natural size: the ring ends above the Turn slider (no overlap)",
+      lay and lay["ring"][1] <= lay["turn_top"], lay)
+check("settings at natural size: the ring gets at least its minimum height",
+      lay and lay["ring_h"] >= lay["ring_min_h"] >= 180, lay)
+check("settings at natural size: the Nod slider is right of the ring, not over it",
+      lay and lay["nod_left"] >= lay["ring"][3], lay)
+check("settings: the ring's explanation is SIZE_HINT, one line, not word-wrapped",
+      seen.get("size_hint_label") == [(getattr(hg, "SIZE_HINT", "(missing)"), False)], seen.get("size_hint_label"))
+check("README's head gestures step names the 'Keep the ring on my face' setting as the dialog does",
+      "Keep the ring on my face" in __import__("re").sub(r"\s+", " ", open(os.path.join(ROOT, "README.md"),
+                                                                            encoding="utf-8").read())
+      and "Keep the ring on my face" in open(os.path.join(ROOT, "head_gestures.py"), encoding="utf-8").read())
+check("dragging the ring's side sets how far a turn goes (snapping to the biggest tick), not the nod",
+      seen.get("after_turn_drag") == (7, 4, 7, 4), seen.get("after_turn_drag"))
+check("dragging the ring's top sets how far a nod goes (snapping to the smallest tick)",
+      seen.get("after_nod_drag") == (7, 1, 7, 1), seen.get("after_nod_drag"))
+check("a press inside the ring, away from its edge, doesn't change it", seen.get("after_miss") == (7, 1),
+      seen.get("after_miss"))
+check("the sliders resize the ring", seen.get("after_sliders") == (6, 2), seen.get("after_sliders"))
+check("settings: 'Keep the ring on my face' is offered, on by default", seen.get("follow") is True, seen.get("follow"))
 check("settings: every action, and a keyboard shortcut, offered for each gesture",
       seen.get("actions") == list(hg.ACTION_NAMES) + ["key"], seen.get("actions"))
-check("settings saved: a shortcut on the question, Flag orange on the answer, less sensitive",
+check("settings saved: a shortcut on the question, Flag orange on the answer, a wide, short ring",
       config["head_gestures_question"]["up"] == "key:Ctrl+Shift+J" and config["head_gestures_answer"]["down"] == "flag_2"
-      and config["head_gestures_sensitivity"] == "less",
-      (config["head_gestures_question"], config["head_gestures_answer"], config["head_gestures_sensitivity"]))
+      and config["head_gestures_turn_size"] == 6 and config["head_gestures_nod_size"] == 2
+      and "head_gestures_sensitivity" not in config and config["head_gestures_follow_face"] is False,
+      (config["head_gestures_question"], config["head_gestures_answer"], config.get("head_gestures_turn_size"),
+       config.get("head_gestures_nod_size"), config.get("head_gestures_sensitivity")))
 def restore(d):
     box = d.findChild(QDialogButtonBox)
     box.button(QDialogButtonBox.StandardButton.RestoreDefaults).click()
     box.button(QDialogButtonBox.StandardButton.Save).click()
 in_settings(restore)
 check("Restore defaults", config["head_gestures_question"] == hg.DEFAULT_QUESTION
-      and config["head_gestures_answer"] == hg.DEFAULT_ANSWER and config["head_gestures_sensitivity"] == "regular")
+      and config["head_gestures_answer"] == hg.DEFAULT_ANSWER and config["head_gestures_turn_size"] == 4
+      and config["head_gestures_nod_size"] == 4 and config["head_gestures_follow_face"] is True)
 
 mac_help = []
 real_mac, real_help = hg.mac_camera_command, hg.show_mac_help
@@ -378,9 +476,8 @@ def closed(window):
 def gesture(direction):
     """Send the page's messages for one head movement, as MediaPipe would."""
     base = win.detector.baseline
-    T = win.detector.threshold
     dx, dy = {"right": (1.6, 0), "left": (-1.6, 0), "down": (0, 1.6), "up": (0, -1.6)}[direction]
-    to = (base[0] + dx * T, base[1] + dy * T * hg.Detector.PITCH_SCALE)
+    to = (base[0] + dx * win.detector.turn_threshold, base[1] + dy * win.detector.nod_threshold)
     for (yaw, pitch) in move(to, frm=base) + [base] * 8:
         win.on_message({"kind": "pose", "yaw": yaw, "pitch": pitch})
         time.sleep(1 / 15)
@@ -409,9 +506,56 @@ check("nothing pressed while you're in another app", pressed == [], pressed)
 hg.QApplication = types.SimpleNamespace(activeModalWidget=lambda: None, activeWindow=lambda: mw)
 
 config["head_gestures_answer"] = {"up": "none", "down": "undo", "left": "good", "right": "none"}
-config["head_gestures_sensitivity"] = "more"
+config["head_gestures_turn_size"], config["head_gestures_nod_size"] = 2, 6
 hg.apply_config()
-check("new settings apply to the open window", win.detector.threshold == hg.Detector("more").threshold)
+check("new settings apply to the open window", (win.detector.turn, win.detector.nod) == (2, 6)
+      and win.detector.turn_threshold == hg.Detector(2).turn_threshold)
+ring_size = {}
+def _ring_size():
+    win.view.page().runJavaScript(
+        "(() => { const r = document.getElementById('ring'), w = document.getElementById('wrap');"
+        " return [r.offsetWidth / w.offsetWidth, r.offsetHeight / w.offsetWidth, hg.rx, hg.ry]; })()",
+        lambda r: ring_size.update(r=r))
+    return wait_until(lambda: "r" in ring_size, 5) and ring_size.pop("r")
+size = _ring_size() or [0, 0, 0, 0]
+want = hg.ring_radii(2, 6)
+check("the camera window draws the ring at the size set: narrow for turns, tall for nods",
+      abs(size[0] - 2 * want[0] / 100) < 0.02 and abs(size[1] - 2 * want[1] / 100) < 0.02
+      and abs(size[2] - want[0]) < 0.01 and abs(size[3] - want[1]) < 0.01 and size[1] > size[0], (size, want))
+def _page(code):
+    out = {}
+    win.view.page().runJavaScript(code, lambda r: out.update(r=r))
+    wait_until(lambda: "r" in out, 5)
+    return out.get("r")
+check("the ring finds the face in the camera picture (a real face, from MediaPipe)",
+      _page("hg.placed === true"), _page("[hg.cx, hg.cy, hg.placed]"))
+# Someone sitting to the side and high up: their face is at the left of the (unmirrored) camera picture.
+spot = _page("(() => { hg.ring(hg.rx, hg.ry, true); for (let i = 0; i < 300; i++) hg.face(0.3, 0.45);"
+             " const mid = (id) => { const b = document.getElementById(id).getBoundingClientRect(),"
+             " w = document.getElementById('wrap').getBoundingClientRect();"
+             " return (b.left + b.width / 2 - w.left) / w.width * 100; };"
+             " hg.dot(0, 0); return [hg.cx, hg.cy, mid('ring'), mid('dot')]; })()") or [0, 0, 0, 0]
+check("someone off to one side: the ring (and the dot with it) moves to their face, mirrored like the video",
+      abs(spot[0] - 70) < 1 and abs(spot[1] - 45) < 1 and abs(spot[2] - 70) < 1.5 and abs(spot[3] - 70) < 1.5, spot)
+one = _page("(() => { const x = hg.cx; hg.face(0.7, 0.45); return [x, hg.cx]; })()") or [0, 0]
+check("it follows slowly: one frame (a quick turn) barely moves it", abs(one[1] - one[0]) < 3, one)
+edge = _page("(() => { for (let i = 0; i < 300; i++) hg.face(0.0, 1.0); return [hg.cx, hg.cy, hg.rx, hg.ry]; })()")
+check("at the very edge the ring stays inside the picture",
+      edge and abs(edge[0] - (100 - edge[2])) < 0.5 and abs(edge[1] - (100 - edge[3] * 4 / 3)) < 0.5, edge)
+off = _page("(() => { hg.ring(hg.rx, hg.ry, false); hg.face(0.3, 0.35); return [hg.cx, hg.cy]; })()")
+check("turned off: the ring stays in the middle", off == [50, 50], off)
+# The setting itself reaches the page: saved off, the open window's ring stops following and sits in the middle.
+_page("(() => { hg.ring(hg.rx, hg.ry, true); for (let i = 0; i < 300; i++) hg.face(0.3, 0.45); return 1; })()")
+config["head_gestures_follow_face"] = False
+hg.apply_config()
+wait_until(lambda: _page("hg.follow") is False, 5)
+off = _page("(() => { hg.face(0.3, 0.35); return [hg.follow, hg.cx, hg.cy]; })()")
+check("'Keep the ring on my face' saved off reaches the open window: the ring goes back to the middle and stays",
+      off == [False, 50, 50], off)
+config["head_gestures_follow_face"] = True
+hg.apply_config()
+wait_until(lambda: _page("hg.follow") is True, 5)
+check("... and saved on again, it follows the face again", _page("hg.follow") is True)
 gesture("left"); gesture("down"); gesture("up")
 check("changed buttons: left Good, down Undo, up nothing", pressed == [3, "undo"], pressed)
 

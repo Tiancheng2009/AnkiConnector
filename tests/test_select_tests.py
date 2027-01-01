@@ -20,29 +20,48 @@ check("... and not the AnKing finder's", not any(s.startswith("test_anking") for
 check("a sidebar change is far fewer than every suite", len(sidebar) <= len(st.suites()) // 2, sidebar)
 check("the real-Anki driver runs the real-Anki suite", "test_real_anki" in st.select(["tests/real_anki_driver/__init__.py"]))
 check("a changed test file runs itself", "test_sidebar" in st.select(["tests/test_sidebar.py"]))
-check("documentation alone runs nothing", st.select(["README.md", "docs/install/step1.png", "CHANGELOG.md"]) == "NONE")
-check("agent files and CLAUDE.md run nothing", st.select([".claude/agents/feature-test-writer.md", "CLAUDE.md"]) == "NONE")
+deck = st.select(["deck_actions.py"])
+check("a deck-list button change runs the deck suites and the sidebar suite (the sort button sends through it)",
+      {"test_deck_actions", "test_real_anki_decks", "test_sidebar"} <= set(deck), deck)
+paste = st.select(["sidebar_paste.js"])
+check("the sidebar's page code runs the sidebar suite and the site check (which loads the same code)",
+      paste != "ALL" and {"test_sidebar", "test_site_check"} <= set(paste), paste)
+readme = st.select(["README.md"])
+check("a README change runs the suites that check the README's words (a missed wording check fails before main)",
+      readme not in ("ALL", "NONE") and {"test_install_screenshots", "test_sidebar"} <= set(readme), readme)
+check("... but never everything, and not the CI suites whose test data merely names README.md",
+      readme != "ALL" and not set(readme) & set(st.CI_SUITES), readme)
+check("documentation nothing reads runs nothing", st.select(["docs/install/zz-unread-picture.png", "reports/zz-unread.md"]) == "NONE")
+check("an agent file no suite reads runs nothing", st.select([".claude/agents/feature-test-writer.md"]) == "NONE")
+check("CLAUDE.md runs the suite that checks its words", "test_playwright_compat" in st.select(["CLAUDE.md"]))
+undocumented = []
+st.select(["docs/install/zz-unread-picture.png"], untested=undocumented)
+check("a doc nothing reads isn't listed as untested", undocumented == [], undocumented)
 untested = []
 check("a file nothing tests runs nothing, not everything", st.select([UNKNOWN], untested) == "NONE")
 check("... and is reported as untested", untested == [UNKNOWN], untested)
 wf_suites = st.select([".github/workflows/daily-tests.yml"])
 check("a change to the Daily tests workflow runs only the suites that test it",
       wf_suites != "ALL" and {"test_select_tests", "test_daily_tests_must_run"} <= set(wf_suites)
-      and len(wf_suites) <= 4, wf_suites)
+      and len(wf_suites) <= 8, wf_suites)  # a handful of suites that read the workflow, never the whole tests/ folder
 check("a workflow no suite tests runs nothing", st.select([".github/workflows/brand-" + "new-flow.yml"]) == "NONE")
-check("a change to the selector itself runs its own suite, not everything",
-      st.select(["scripts/select_tests.py"]) == ["test_select_tests"], st.select(["scripts/select_tests.py"]))
+check("a change to the selector itself runs its own suite and the pre-push hook's (which reads its output), not everything",
+      st.select(["scripts/select_tests.py"]) == ["test_pre_push_hook", "test_select_tests"], st.select(["scripts/select_tests.py"]))
 check("no single changed file outside the shared core runs everything",
       all(st.select([f]) != "ALL" for f in ["sidebar.py", "scripts/package.py", "relay/src/index.js",
                                              ".github/workflows/release.yml", "sapbert_server/app.py"]))
 relay = st.select(["relay/src/index.js"])
 check("the relay's JavaScript runs the suites that start the relay (named by its folder)",
-      relay != "ALL" and "test_remote" in relay and len(relay) <= 8, relay)
+      relay != "ALL" and "test_remote" in relay and len(relay) <= 9, relay)
+check("... including the fast pieces suite for large images (relay/src/index.js and remote.py)",
+      "test_remote_pieces" in relay and "test_remote_pieces" in st.select(["remote.py"]), relay)
 check("... and not suites that only use the word 'relay' as a dict key", "test_diagnostics" not in relay, relay)
 check("a requirements file is code, not documentation (sapbert_server/requirements.txt -> the SapBERT suites)",
       "test_sapbert" in st.select(["sapbert_server/" + "requirements.txt"]))
 check("a data file runs the suites of its same-named module (sidebar_sites.json -> sidebar_sites.py)",
       "test_sidebar" in st.select(["sidebar_sites.json"]))
+for f in ("head_gestures.py", "head_gestures.html", "config.json"):
+    check(f"a change to {f} runs the head gestures suite", "test_head_gestures" in st.select([f]), st.select([f]))
 sap = st.select(["sapbert_server/app.py"])
 check("a module in a folder isn't confused with a same-named import elsewhere (`from aqt import app`)",
       "test_head_gestures" not in sap and "test_real_anki" not in sap and "test_confirm" not in sap, sap)
@@ -70,9 +89,15 @@ check("a module another module imports runs the suites of the importer (anking_c
 check("the finder's tests aren't skipped when its helper changes", "test_anking_scope" in st.select(["anking_embed.py"]))
 check("a suite that builds on another suite runs when that one is chosen (test_edge builds on test_safety)",
       "test_edge" in st.select(["tests/test_safety.py"]))
+# The offline matcher's evaluation script and the AnKing index run the Cram picks suite, which checks the script's
+# numbers (names built in pieces so this CI suite isn't selected for them itself).
+for f in ["scripts/eval_" + "anking_offline.py", "anking_bundle/" + "anking_match.py"]:
+    got = st.select([f])
+    check(f"{f} runs test_anking_cram", got != "ALL" and "test_anking_" + "cram" in got, got)
 tools = st.select(["tools.py"])
 check("a shared module (tools.py) runs the many suites that use it", len(tools) >= 20, tools)
-check("a change plus a docs change is still just the change", st.select(["sidebar.py", "README.md"]) == sidebar)
+check("a change plus a docs change is the change plus the docs' readers",
+      st.select(["sidebar.py", "README.md"]) == sorted(set(sidebar) | set(readme)))
 check("one untested file among known ones adds nothing", st.select(["sidebar.py", UNKNOWN]) == sidebar)
 r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "select_tests.py"), "--files", UNKNOWN],
                    capture_output=True, text=True)

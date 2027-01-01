@@ -10,7 +10,8 @@ So a new suite or a new module is picked up as soon as one names the other.
 Only the relevant suites, never everything: a branch with a pull request into main runs the suites for what it
 changed, not every suite. A changed workflow, script or other file runs the suites that name it (a workflow file by its
 name, e.g. "daily-tests.yml"; a file inside a folder also by that folder, e.g. "pdf_bundle/" or "sapbert_server"). A
-changed file no suite names has no relevant suite, so it runs nothing; it is listed on stderr as "untested" so the gap
+changed file no suite names has no relevant suite, so it runs nothing (documentation too: a README change runs the
+suites that read the README, and a doc nothing reads runs nothing); it is listed on stderr as "untested" so the gap
 can be seen. The one case that still prints ALL is when the changes can't be worked out at all (no merge base with
 main), because then nothing can be placed.
 
@@ -163,6 +164,9 @@ def select(changed, untested=None):
         is_deps = os.path.basename(path).startswith("requirements")   # requirements.txt is code, not documentation
         if not is_deps and (path.startswith(DOC_DIRS) or path.endswith(DOCS) or
                             path in ("LICENSE", "LICENSE-AGPL", "CHANGELOG.md")):
+            # Documentation runs only the suites that read it: one naming the file ("README.md", "CLAUDE.md") checks
+            # its words, so a wording change must run it. A doc no suite names runs nothing (and isn't "untested").
+            chosen |= {name for name, source in every.items() if name not in CI_SUITES and names_file(source, path)}
             continue
         twin = os.path.splitext(path)[0] + ".py"   # sidebar_sites.json is read by sidebar_sites.py
         if not path.endswith(".py") and twin in modules:

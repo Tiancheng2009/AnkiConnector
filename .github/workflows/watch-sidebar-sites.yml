@@ -130,7 +130,8 @@ jobs:
           if set(proposed) - {"version", "updated", "sites"}:
               sys.exit("unexpected keys in the proposed file")
           for key, site in proposed["sites"].items():
-              if set(site) - {"name", "url", "input", "attachments", "submit"}:
+              # MODEL_PARTS: the optional selectors validate() accepts, so the two lists can't drift apart.
+              if set(site) - {"name", "url", "input", "attachments", "submit", *sidebar_sites.MODEL_PARTS}:
                   sys.exit(f"{key}: unexpected keys")
               if site.get("url") != current["sites"][key]["url"] or site.get("name") != current["sites"][key]["name"]:
                   sys.exit(f"{key}: the address or name changed; only selectors may change")

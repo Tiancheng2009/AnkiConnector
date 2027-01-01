@@ -1,6 +1,6 @@
 """Checks that the Playwright pinned in the GitHub Actions workflows still works on the runner GitHub is using now.
 
-Run by the "Playwright compatibility" workflow every day, on the same runner image and Python the other workflows use
+Run by the "Playwright compatibility" workflow every Sunday, on the same runner image and Python the other workflows use
 (ubuntu-latest, Python 3.13), so a runner image change that breaks Playwright shows up as a red run, not as a buried
 "Chromium didn't install" warning (the other workflows deliberately carry on when the install fails).
 
