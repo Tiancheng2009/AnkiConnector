@@ -34,10 +34,12 @@ Each version's section is kept here; the GitHub release page carries only the in
   The note on what passes through the relay is folded under **What passes through the relay?**. More help for Claude
   now names the same menu as the steps (**Customize > Connectors**). The window grows to show what's open instead of
   cutting text off.
-- **Deck list buttons say what they did.** After ▶️, ⏸️ or 🆕 the note counts the cards ("Suspended 12 cards in
+- **Deck list buttons say what they did.** After ▶️ or ⏸️ the note counts the cards ("Suspended 12 cards in
   Pharm"), says **Edit > Undo** puts them back, and says so when there was nothing to change. Their tooltips say
-  subdecks are included, and what 🆕 will do. If the 🗂️ button can't send, the note points to **AIConnector >
+  subdecks are included. If the 🗂️ button can't send, the note points to **AIConnector >
   Connect to AI...** (it named a menu that no longer exists).
+- **Deck list: the 🆕 button is gone.** Suspending or unsuspending only a deck's new cards duplicated what ⏸️, ▶️
+  and Anki's own Browse already do.
 
 - **To Step Deck button beside Explain.** While reviewing, **To Step Deck** (or **Ctrl+Shift+Y**) moves the card you're on, only that one (a note's other clozes stay), into your **AnKing Step Deck** (made if
   it doesn't exist). A card already in it or its subdecks stays put; one **Edit > Undo** puts it back. Choose another
