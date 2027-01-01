@@ -477,8 +477,8 @@ def _anking_tags(col: Any, deck_ids: list[int]) -> dict[int, list[str]]:
 def tag_found_count(found: dict) -> int:
     """Kept matches (at the window's cutoffs) that only the tag search found."""
     per = found.get("selection", {}).get("per_card", [])
-    return sum(1 for r, picks in zip(found.get("results", []), per) for m in r["matches"]
-               if m.get("found_by") == "tags" and m["note_id"] in set(picks))
+    return sum(1 for r, picks in zip(found.get("results", []), map(set, per)) for m in r["matches"]
+               if m.get("found_by") == "tags" and m["note_id"] in picks)
 
 
 BANNERS = {   # mode -> (text, background, text colour); explicit colours so it reads in light and night mode
@@ -728,24 +728,27 @@ def subdeck_names(col: Any, anking: list[str], note_ids: list[int]) -> dict[int,
 def add_ticked(col: Any, plan: dict, entries: list[dict]) -> None:
     """Add the cards of the ticked per-row boxes to a plan_move plan, so Move to subdeck moves them together with the
     cards still in the master deck. (Cards sitting in a subdeck were listed under "already"; ticked ones leave it.)"""
+    moving = {target: set(cids) for target, cids in plan["move"].items()}
+    added: set[int] = set()
     for entry in entries:
-        cids = [c for c in entry["cards"] if c not in plan["move"].get(entry["target"], [])]
+        there = moving.setdefault(entry["target"], set())
+        cids = [c for c in entry["cards"] if c not in there]
         if not cids:
             continue
+        there.update(cids)
+        added.update(cids)
         plan["move"].setdefault(entry["target"], []).extend(cids)
-        plan["already"] = [c for c in plan["already"] if c not in cids]
+    plan["already"] = [c for c in plan["already"] if c not in added]
     plan["existing"] = [t for t in plan["move"] if col.decks.id_for_name(t)]
 
 
 def drop_unticked(plan: dict, entries: list[dict]) -> None:
     """Take the cards of the unticked per-row boxes out of a plan_move plan: a match still in the master deck moves
     only while its box is ticked."""
-    for entry in entries:
-        drop = set(entry.get("master", []))
-        if not drop:
-            continue
-        for target in list(plan["move"]):
-            plan["move"][target] = [c for c in plan["move"][target] if c not in drop]
+    drop = {c for entry in entries for c in entry.get("master", [])}
+    if drop:
+        for target, cids in list(plan["move"].items()):
+            plan["move"][target] = [c for c in cids if c not in drop]
             if not plan["move"][target]:
                 del plan["move"][target]
     plan["existing"] = [t for t in plan.get("existing", []) if t in plan["move"]]
