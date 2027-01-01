@@ -62,6 +62,9 @@ call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 0})
 check("answer_card seconds 0 records 0 seconds, like \"0\" (not the default 10)", lambda: _secs() < 1000 or 1/0)
 call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3})
 check("answer_card without seconds still records the default 10", lambda: _secs() == 10000 or 1/0)
+_uc = col.update_card; col.update_card = lambda *x, **k: (time.sleep(0.2), _uc(*x, **k))[1]   # a slow computer
+call("answer_card", {"card_id": _ac.cards()[0].id, "rating": 3, "seconds": 20}); del col.update_card
+check("... and the time Anki takes to save isn't added to it (20 seconds were logged as 20.2)", lambda: 20000 <= _secs() < 20100 or 1/0)
 _rc = [c.id for c in _ac.cards()]
 check("cards_reposition negative start refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "start": -5}), "start must be")
 check("cards_reposition negative step refused clearly", lambda: call("cards_reposition", {"card_ids": _rc, "step": -1}), "step must be")
@@ -635,6 +638,31 @@ requests.get = lambda url, **k: Resp(size=11)
 check("oversized download refused", lambda: sm("http://public.example/x.png"), "larger than")
 requests.get = lambda url, **k: Resp(size=10)
 check("download at the size limit accepted", lambda: sm("http://public.example/x.png")["bytes"] == 10 or 1/0)
+tools.MAX_MEDIA_BYTES = real_max
+def serve(body): requests.get = lambda url, **k: types.SimpleNamespace(is_redirect=False, headers={}, raise_for_status=lambda: None, raw=types.SimpleNamespace(read=lambda n, decode_content=True: body))
+_mf0 = sorted(os.listdir(mdir))
+serve(b"")
+check("an empty download is refused (it was stored as a picture of 0 bytes)", lambda: sm("http://public.example/x.png"), "is empty")
+for _page in (b"<!DOCTYPE html><html>Please sign in</html>", b"\n <html lang='en'>", b"<!-- x --><!doctype html>"):
+    serve(_page)
+    check(f"a web page instead of the picture is refused ({_page[:15]})", lambda: sm("http://public.example/x.png"), "gave a web page")
+for _page in (b'<?xml version="1.0"?>\n<!DOCTYPE html><html>Sign in</html>', b"<head><title>Login</title></head>", b'<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>',
+              b'{"error": "not found"}', "<!DOCTYPE html><html>".encode("utf-16"), b" \r\n "):
+    serve(_page)
+    check(f"an error message instead of the picture is refused ({_page[:22]})", lambda: sm("http://public.example/x.png"), "not the file itself")
+check("... and none of them left a file", lambda: sorted(os.listdir(mdir)) == _mf0 or 1/0)
+for _ext, _body in ((".mp3", b"\xff\xfb\x90\0"), (".mp3", b"ID3\4"), (".aac", b"\xff\xf1P"), (".jpg", b"\xff\xd8\xff\xe0"), (".woff2", b"wOF2"), (".pdf", b"%PDF-1.7")):
+    serve(_body)
+    check(f"a real {_ext} ({_body!a}) is still stored from a URL", lambda: call("store_media", {"filename": "realfile" + _ext, "url": "http://public.example/f"})["bytes"] == len(_body) or 1/0)
+serve(b'{"a": 1}')
+check("... but JSON asked for as .json is stored", lambda: call("store_media", {"filename": "d.json", "url": "http://public.example/d"})["bytes"] == 8 or 1/0)
+serve(b"<!DOCTYPE html><html>Hi</html>")
+check("a web page asked for as .html is still stored", lambda: call("store_media", {"filename": "page.html", "url": "http://public.example/p"})["bytes"] == 30 or 1/0)
+serve(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>")
+check("an SVG picture is still stored", lambda: call("store_media", {"filename": "x.svg", "url": "http://public.example/x.svg"})["bytes"] == 46 or 1/0)
+tools.MAX_MEDIA_BYTES = 10
+_e0 = os.path.join(os.path.dirname(tmp), os.path.basename(tmp) + "_empty.png"); open(_e0, "wb").close()
+check("an empty local file is refused", lambda: call("store_media", {"filename": "e.png", "path": _e0}), "is empty"); os.remove(_e0)
 big = os.path.join(os.path.dirname(tmp), os.path.basename(tmp) + "_big.png"); open(big, "wb").write(b"x" * 11)
 check("oversized local file refused", lambda: call("store_media", {"filename": "b.png", "path": big}), "larger than")
 tools.MAX_MEDIA_BYTES, socket.getaddrinfo, requests.get = real_max, real_gai, real_get
@@ -776,10 +804,19 @@ check("half-emoji inside a note: refused naming where it is", lambda: "notes[0].
 check("... and nothing was added", lambda: col.find_notes("Front:ok") == [] or 1/0)
 check("half-emoji tool name still gets a reply", lambda: half("nope\ud83d", {})[1]["result"]["isError"] or 1/0)
 check("half-emoji method name still gets -32601", lambda: post({"id": 1, "method": "x\ud83d"})[1]["error"]["code"] == -32601 or 1/0)
+_deep = b"[" * 100_000 + b"]" * 100_000   # too deep for Python's JSON reader: a RecursionError, not a ValueError
+def _answered(fn, status):
+    """fn() gives this HTTP status; a dropped connection is a plain failure."""
+    try: return fn() == status
+    except (http.client.HTTPException, OSError, RecursionError, TypeError): return False
+check("JSON nested too deep -> 400 (the connection was dropped without a reply)", lambda: _answered(lambda: post(None, raw=_deep)[0], 400) or 1/0)
+check("a token with a non-ASCII character -> 401 (no reply either)", lambda: _answered(lambda: post({"id": 1, "method": "ping"}, token="ték")[0], 401) or 1/0)
 remote = load("remote")
 va, remote._valid_access, remote.handle_mcp = remote._valid_access, (lambda auth: "An app"), server.handle
 r = remote.handle_request({"base": "https://r/u/i", "relay": "https://r", "id": "i"}, {"path": "/mcp", "method": "POST", "headers": {"Authorization": "Bearer x"},
                           "body": base64.b64encode(json.dumps({"id": 1, "method": "x\ud83d"}).encode()).decode()})
+_relayed = lambda path: remote.handle_request({"base": "https://r/u/i", "relay": "https://r", "id": "i"}, {"path": path, "method": "POST", "headers": {}, "raw": _deep})[0]
+check("relay path: JSON nested too deep -> 400 for a message and for an app's registration", lambda: _answered(lambda: _relayed("/mcp"), 400) and _answered(lambda: _relayed("/register"), 400) or 1/0)
 remote._valid_access = va
 check("relay path: half-emoji method name still gets a JSON reply", lambda: r[0] == 200 and json.loads(r[2])["error"]["code"] == -32601 or 1/0)
 httpd.shutdown(); httpd.server_close()
@@ -942,6 +979,279 @@ for _ch, _why in (({"new": {"bury": 0}}, "it reset the steps, order and daily li
 check("... and every option is as it was", lambda: _tc() == _tb or 1/0)
 check("true/false options and whole numbers for decimals still work", lambda: _to({"new": {"bury": True}, "lapse": {"mult": 0}, "rev": {"ease4": 2}}) and (_tc()["new"]["bury"], _tc()["new"]["perDay"], _tc()["lapse"]["mult"], _tc()["rev"]["ease4"]) == (True, 7, 0, 2) or 1/0)
 
+print("== note_type_fields: several fields moved in one call")
+import itertools as _it
+call("create_note_type", {"name": "Seating", "fields": ["A", "B", "C", "D"], "templates": [{"name": "C", "front": "{{A}}", "back": "x"}]})
+_sn = call("add_notes", {"notes": [{"note_type": "Seating", "fields": {f: "text " + f for f in "ABCD"}}]})["results"][0]["note_id"]
+_seat = lambda r: call("note_type_fields", {"name": "Seating", "reposition": r, "confirm_full_sync": True})["fields"]
+check("{A: 1, B: 2} puts A at 1 and B at 2 (A ended up at 0)", lambda: _seat({"A": 1, "B": 2}) == ["C", "A", "B", "D"] or 1/0)
+check("every pair of fields ends up at the two positions asked for, the others keep their order", lambda: all(
+    (lambda was, got: got[i] == x and got[j] == y and [f for f in got if f not in (x, y)] == [f for f in was if f not in (x, y)])(call("get_note_type", {"name": "Seating"})["fields"], _seat({x: i, y: j}))
+    for x, y in _it.permutations("ABCD", 2) for i, j in ((0, 3), (3, 0), (1, 2), (2, 1))) or 1/0)
+check("every full order comes out as asked", lambda: all(_seat({f: i for i, f in reversed(list(enumerate(p)))}) == list(p) for p in _it.permutations("ABCD")) or 1/0)
+check("each field keeps its own text", lambda: call("get_notes", {"note_ids": [_sn]})[0]["fields"] == {f: "text " + f for f in "ABCD"} or 1/0)
+_was = call("get_note_type", {"name": "Seating"})["fields"]
+check("two fields sent to one position refused (the last one won, silently)", lambda: _seat({"A": 2, "B": 2}), "its own position")
+check("... and nothing moved", lambda: call("get_note_type", {"name": "Seating"})["fields"] == _was or 1/0)
+
+print("== a field name typed in decomposed Unicode (as copied from a Mac)")
+_nfd = lambda s: __import__("unicodedata").normalize("NFD", s)
+call("create_note_type", {"name": "Maße", "fields": ["Wort", "Größe"], "templates": [{"name": "C", "front": "{{Wort}}", "back": "x"}]})
+_mn = call("add_notes", {"notes": [{"note_type": "Maße", "fields": {"Wort": "big", "Größe": "big"}}]})["results"][0]["note_id"]
+check("find_replace finds the field (it changed nothing and said 0)", lambda: call("find_replace", {"note_ids": [_mn], "search": "big", "replacement": "small", "field": _nfd("Größe")}) == {"notes_changed": 1} or 1/0)
+check("... and changes only that field", lambda: call("get_notes", {"note_ids": [_mn]})[0]["fields"] == {"Wort": "big", "Größe": "small"} or 1/0)
+check("update_note_type sort_field finds it too (it said 'No field named Größe (has Wort, Größe)')", lambda: call("update_note_type", {"name": "Maße", "sort_field": _nfd("Größe"), "confirm_full_sync": True}) and col.models.by_name("Maße")["sortf"] == 1 or 1/0)
+
+print("== first fields with characters Anki drops on saving")
+_ctl = lambda v: call("add_notes", {"notes": [{"fields": {"Front": v}}]})["results"][0]
+check("a first field with Windows line ends is added", lambda: _ctl("ctl one\r\nctl two")["note_id"])
+check("... and the same text again is a duplicate (it was added every time)", lambda: "Duplicate" in _ctl("ctl one\r\nctl two")["error"] or 1/0)
+check("... also with plain line ends or a stray control character from a PDF", lambda: all("Duplicate" in _ctl(v)["error"] for v in ("ctl one\nctl two", "ctl one\nctl\x0c two", "ctl\x1f one\nctl two")) or 1/0)
+check("a first field of only such characters is empty (it added a blank note)", lambda: all("empty" in _ctl(v)["error"] for v in ("\x00", "\r", "\x1f\x7f")) or 1/0)
+_cn = _ctl("ctl\ttab\u200b zero-width")["note_id"]
+check("tabs and other characters are kept", lambda: call("get_notes", {"note_ids": [_cn]})[0]["fields"]["Front"] == "ctl\ttab\u200b zero-width" or 1/0)
+check("DROPPED_CHARS is exactly what Anki drops", lambda: (lambda n: [setattr(n, "fields", ["x" + "".join(map(chr, range(256))), ""]), col.update_note(n), n.load()] and n["Front"] == ("x" + "".join(map(chr, range(256)))).translate(tools.DROPPED_CHARS))(col.get_note(_cn)) or 1/0)
+
+print("== update_note_type: null for a side that stays as it is")
+_side = lambda **t: call("update_note_type", {"name": "Seating", "templates": [{"name": "C", **t}]}) and [(t["front"], t["back"]) for t in call("get_note_type", {"name": "Seating"})["templates"]]
+check("front null keeps the front and saves the back (it failed with a raw JsonError)", lambda: _side(front=None, back="new back", new_name=None) == [("{{A}}", "new back")] or 1/0)
+check("back null keeps the back and saves the front", lambda: _side(front="{{B}}", back=None) == [("{{B}}", "new back")] or 1/0)
+check('back "" still empties it', lambda: _side(back="") == [("{{B}}", "")] or 1/0)
+
+print("== update_notes: tags written with spaces")
+_sp = mk("spaced tags", tags=["keep"])
+_st = lambda **u: call("update_notes", {"updates": [{"note_id": _sp.id, **u}]}) and sorted(col.get_note(_sp.id).tags)
+check("add_tags with a space adds two tags, as Anki splits them", lambda: _st(add_tags=["heart failure"]) == ["failure", "heart", "keep"] or 1/0)
+check("remove_tags with the same text removes them (it removed nothing and said updated)", lambda: _st(remove_tags=["heart failure"]) == ["keep"] or 1/0)
+check("... also with an ideographic space, or added in the same update", lambda: (_st(add_tags=["x\u3000z"], remove_tags=["x\u3000z"]), _st(add_tags=["a b"], remove_tags=["a"])) == (["keep"], ["b", "keep"]) or 1/0)
+check("stray spaces around a tag are ignored", lambda: _st(remove_tags=[" b ", " "]) == ["keep"] or 1/0)
+check("the remove_tags tool agrees", lambda: (_st(add_tags=["heart failure"]), call("remove_tags", {"note_ids": [_sp.id], "tags": ["heart failure"]}), col.get_note(_sp.id).tags)[2] == ["keep"] or 1/0)
+
+print("== store_media path on Windows: files on another drive than Anki's data")
+import ntpath
+def _win(path, base="C:\\Users\\me\\AppData\\Roaming\\Anki2"):
+    """_safe_local_path with Windows' path rules; every file exists and no link is followed."""
+    was, was_base = tools.os, mw.pm.base
+    fake = types.SimpleNamespace(**{n: getattr(ntpath, n) for n in ("splitext", "dirname", "commonpath", "normcase", "sep")},
+                                 expanduser=lambda p: p, realpath=lambda p: p, isfile=lambda p: True,
+                                 abspath=lambda p: "C:\\Users\\me\\addons\\anki_connector\\tools.py")
+    tools.os, mw.pm.base = types.SimpleNamespace(path=fake, sep="\\"), base
+    try:
+        return tools._safe_local_path(path)
+    finally:
+        tools.os, mw.pm.base = was, was_base
+check("a picture on D: can be stored (it failed with \"Paths don't have the same drive\")", lambda: _win("D:\\Photos\\heart.png") == "D:\\Photos\\heart.png" or 1/0)
+check("... and one on a network share or in a folder named almost like Anki's", lambda: _win("\\\\nas\\pics\\a.png") and _win("C:\\Users\\me\\AppData\\Roaming\\Anki2-old\\a.png"))
+check("Anki's own folder is still refused, however it is capitalised", lambda: _win("c:\\users\\me\\appdata\\roaming\\ANKI2\\User 1\\collection.media\\a.png"), "Anki's data")
+check("... also when Anki's data is a whole drive", lambda: _win("E:\\User 1\\a.png", base="E:\\"), "Anki's data")
+
+print("== filtered_deck: a search whose brackets only balance inside other brackets")
+_br = mk("bracket"); call("add_tags", {"note_ids": [_br.id], "tags": ["before_bracket"]})
+for _bs in ({"search": "front:bracket) or (front:bracket"}, {"search": "front:bracket", "search2": "front:x) or (front:y"}):
+    check(f"{sorted(_bs)[-1]} \"...) or (...\" is refused", lambda: raises(lambda: call("filtered_deck", {"name": "Brackets", **_bs})))
+    check("... and keeps the undo history (it was wiped)", lambda: (col.undo_status().undo, col.decks.id_for_name("Brackets")) == ("AI assistant: add_tags", None) or 1/0)
+call("undo", {})
+check("undo then takes back the change before it", lambda: ("before_bracket" not in col.get_note(_br.id).tags) or 1/0)
+
+print("== field and card type names with characters Anki drops")
+call("create_note_type", {"name": "Dropped", "fields": ["Front", "Back"], "templates": [{"name": "Card 1", "front": "{{Front}}", "back": "x"}, {"name": "Card 2", "front": "{{Front}}{{Back}}", "back": "x"}]})
+_dn = lambda **k: call("note_type_fields", {"name": "Dropped", "confirm_full_sync": True, **k})
+_df = lambda: call("get_note_type", {"name": "Dropped"})
+for _dx in ("Back:", "{Back}", '"back"', "#Back", "/Back", "^Back", "Ba:ck"):
+    check(f"adding a field {_dx!r} next to Back is refused (it made \"Back+\")", lambda: _dn(add=[_dx]), "already has a field")
+    check(f"renaming Front to {_dx!r} is refused (it renamed the real Back to \"Back+\")", lambda: _dn(rename={"Front": _dx}), "already has a field")
+check("... and the fields are as they were", lambda: _df()["fields"] == ["Front", "Back"] or 1/0)
+check("create_note_type with fields A and A: refused", lambda: call("create_note_type", {"name": "Dr2", "fields": ["A", "A:"], "templates": [{"name": "C", "front": "{{A}}", "back": "x"}]}), "Two fields")
+check('create_note_type with card types C and "C" refused', lambda: call("create_note_type", {"name": "Dr2", "fields": ["A", "B"], "templates": [{"name": "C", "front": "{{A}}", "back": "x"}, {"name": '"C"', "front": "{{B}}", "back": "x"}]}), "Two templates")
+check('a card type can\'t be renamed onto another with quotes (it became "Card 1+")', lambda: call("update_note_type", {"name": "Dropped", "templates": [{"name": "Card 2", "new_name": '"Card 1"'}]}), "Two templates")
+check('... and an entry named "Card 1" with quotes edits Card 1 instead of adding one', lambda: call("update_note_type", {"name": "Dropped", "templates": [{"name": '"Card 1"', "back": "edited"}]}) and [t["back"] for t in _df()["templates"]] == ["edited", "x"] or 1/0)
+check("names that are really different still work", lambda: _dn(add=["Ratio: a", "C#", "a/b"])["fields"] == ["Front", "Back", "Ratio a", "C#", "a/b"] or 1/0)
+def _drops(ch, pre):
+    """Whether Anki takes "Back" with this character in front (or behind) for the field Back."""
+    m = col.models.new("probe"); [col.models.add_field(m, col.models.new_field(f)) for f in ("Back", ch + "Back" if pre else "Back" + ch)]
+    t = col.models.new_template("C"); t["qfmt"] = "{{Back}}"; col.models.add_template(m, t)
+    mid = col.models.add_dict(m).id; got = col.models.get(mid)["flds"][1]["name"]; col.models.remove(mid)
+    return got == "Back+" and ch != "+"
+check("the characters are exactly the ones Anki drops", lambda: [(c, p) for c in map(chr, range(33, 127)) if not c.isalnum() for p in (0, 1)
+      if _drops(c, p) != (tools._field_key(c + "Back" if p else "Back" + c) == "back")] == [] or 1/0)
+
+print("== cards_set_due: more days than Anki can count")
+_fd = mk("far due").cards()[0].id
+_far = lambda d: call("cards_set_due", {"card_ids": [_fd], "days": d}) and call("get_cards", {"card_ids": [_fd]})[0]["due_in_days"]
+_most = 2**31 - 1 - col.sched.today
+for _fx in ("3000000000", "1-3000000000", "4294967295!", str(_most + 1)):
+    check(f"{_fx} refused (the card came due at once)", lambda: _far(_fx), "at most")
+check("the last day that fits, and ordinary ones, still work", lambda: (_far(str(_most)), _far("0"), _far("5!")) == (_most, 0, 5) or 1/0)
+
+print("== answer_card when Anki has already built its study queue")
+_qd = col.decks.id("Queue built"); _qc = [mk(f"queued {i}", deck=_qd).cards()[0].id for i in range(4)]
+col.decks.select(_qd)
+_qdue = lambda: [c["card_id"] for c in call("get_due_cards", {"deck": "Queue built"})["cards"]]
+check("get_due_cards lists the four cards in order", lambda: _qdue() == _qc or 1/0)
+call("add_tags", {"query": "queued", "tags": ["before_answer"]}); _qdue()
+check("a card that isn't the next one can be answered (it was \"not at top of queue\")", lambda: call("answer_card", {"card_id": _qc[2], "rating": 4})["type"] == "review" or 1/0)
+check("... as one undo step, with the history kept (it was wiped)", lambda: col.undo_status().undo == "AI assistant: answer_card" or 1/0)
+check("... and it has left the queue", lambda: _qdue() == [_qc[0], _qc[1], _qc[3]] or 1/0)
+call("undo", {})
+check("undo puts the card back as new", lambda: (call("get_cards", {"card_ids": [_qc[2]]})[0]["type"], col.db.scalar("select count() from revlog where cid=?", _qc[2])) == ("new", 0) or 1/0)
+check("... and the change before it can still be undone", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("the next card, and the same card twice, can be answered too", lambda: _qdue() and [call("answer_card", {"card_id": _qc[0], "rating": r})["reps"] for r in (1, 3)] == [1, 2] or 1/0)
+col.decks.select(1)
+
+print("== filtered_deck: a search that finds only buried cards")
+_bu = mk("only buried").cards()[0].id; call("cards_bury", {"card_ids": [_bu]})
+call("add_tags", {"query": f"cid:{_bu}", "tags": ["before_buried"]})
+check("refused before Anki refuses it", lambda: call("filtered_deck", {"name": "Buried only", "search": f"cid:{_bu}"}), "suspended or buried")
+check("... and keeps the undo history (it was wiped)", lambda: (col.undo_status().undo, col.decks.id_for_name("Buried only")) == ("AI assistant: add_tags", None) or 1/0)
+_bo = mk("not buried").cards()[0].id
+check("with another card that isn't buried, that one goes in", lambda: call("filtered_deck", {"name": "Buried only", "search": f"cid:{_bu} or cid:{_bo}"})["cards"] == 1 or 1/0)
+call("cards_bury", {"card_ids": [_bo]}); call("add_tags", {"query": f"cid:{_bu}", "tags": ["before_update"]})
+check("updating a filtered deck whose cards are all buried: refused too", lambda: call("filtered_deck", {"name": "Buried only", "search": f"cid:{_bo}"}), "suspended or buried")
+check("... with the undo history kept", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+
+print("== study_stats retention, compared with Anki's own statistics")
+import time
+_rs = [mk(f"retention {i}").cards()[0].id for i in range(3)]; _rq = "retention"
+def _log(entries):
+    """Review log entries for these cards: (rating, last interval, factor, type)."""
+    col.db.execute(f"delete from revlog where cid in ({','.join(map(str, _rs))})")
+    for i, (ease, last, factor, kind) in enumerate(entries):
+        col.db.execute("insert into revlog values (?,?,-1,?,5,?,?,3000,?)", int(time.time() * 1000) - 60000 + i, _rs[i % 3], ease, last, factor, kind)
+def _anki():
+    t = col._backend.graphs(search=_rq, days=1).true_retention.today
+    share = lambda p, f: round(p / (p + f), 4) if p + f else None
+    return share(t.young_passed, t.young_failed), share(t.mature_passed, t.mature_failed)
+_ours = lambda: tuple(call("study_stats", {"query": _rq})[k] for k in ("retention_young", "retention_mature"))
+_log([(3, 40, 2500, 1), (1, 40, 2300, 3), (3, 5, 2500, 1), (1, 5, 600, 3)])
+check("early reviews in a filtered deck count (retention was 1.0 with half of them failed)", lambda: _ours() == _anki() == (0.5, 0.5) or 1/0)
+_log([(3, 40, 2500, 1), (1, 40, 0, 3), (3, 5, 2500, 1), (1, 5, 0, 3)])
+check("cramming without rescheduling doesn't", lambda: _ours() == _anki() == (1.0, 1.0) or 1/0)
+_log([(e, last, f, k) for k in range(6) for last in (-86400, -600, 0, 1, 20, 21, 60) for f in (0, 600, 2500) for e in ((1, 3, 4) if k < 4 else (0,))])
+check("every kind of entry, interval and ease: the same as Anki", lambda: _ours() == _anki() and None not in _ours() or 1/0)
+_log([])
+check("no reviews: no retention", lambda: _ours() == _anki() == (None, None) or 1/0)
+
+print("== a call Anki has no time for")
+import queue
+_todo = queue.Queue(); _tm = mw.taskman; mw.taskman = types.SimpleNamespace(run_on_main=_todo.put)
+_ran = []
+check("Anki busy: the app is told nothing was done", lambda: server.on_main(lambda: _ran.append("late"), timeout=0.05), "Nothing was done")
+_todo.get()()
+check("... and it isn't done after all once Anki is free (a retried add_notes added the note twice)", lambda: _ran == [] or 1/0)
+_go = threading.Event(); _worker = threading.Thread(target=lambda: _todo.get()()); _worker.start()
+check("already running when the time is up: the app is told it may still go through", lambda: server.on_main(lambda: (_go.wait(10), _ran.append("slow")), timeout=0.3), "may still go through")
+_go.set(); _worker.join(10)
+check("... and it does", lambda: _ran == ["slow"] or 1/0)
+threading.Thread(target=lambda: _todo.get()()).start()
+check("in time: the result comes back", lambda: server.on_main(lambda: 7, timeout=10) == 7 or 1/0)
+mw.taskman = _tm
+
+print("== cards_reposition past Anki's highest position")
+_rp = [mk(f"position {i}", nt="Basic (and reversed card)") for i in range(3)]; _rc = [c.id for x in _rp for c in x.cards()]
+_pos = lambda: [col.get_card(c).due for c in _rc]; _was = _pos(); _top = 2**31 - 1
+call("add_tags", {"note_ids": [_rp[0].id], "tags": ["before_position"]})
+for _what, _args in (("start", {"start": 2**32 - 1}), ("start, for the last note only", {"start": _top - 1}), ("step", {"step": 2**31})):
+    check(f"{_what} too high refused (the positions became negative, so the cards came first)", lambda: call("cards_reposition", {"card_ids": _rc, **_args}), "the highest is 2147483647")
+check("... and nothing moved, with the undo history kept", lambda: (_pos(), col.undo_status().undo) == (_was, "AI assistant: add_tags") or 1/0)
+check("up to the highest position works (three notes of two cards take three positions)", lambda: call("cards_reposition", {"card_ids": _rc, "start": _top - 2}) and _pos() == [_top - 2, _top - 2, _top - 1, _top - 1, _top, _top] or 1/0)
+check("shifting a card there further up refused too", lambda: call("cards_reposition", {"card_ids": _rc[:2], "start": 5, "shift_existing": True}), "the highest is 2147483647")
+check("without the shift it's fine", lambda: call("cards_reposition", {"card_ids": _rc, "start": 5, "step": 10}) and _pos() == [5, 5, 15, 15, 25, 25] or 1/0)
+check("and an ordinary shift still works", lambda: call("cards_reposition", {"card_ids": _rc[4:], "start": 5, "step": 10, "shift_existing": True}) and _pos() == [25, 25, 35, 35, 5, 5] or 1/0)
+call("cards_reposition", {"card_ids": _rc[:2], "start": _top - 20})
+check("a shift that ends exactly at the highest position works", lambda: call("cards_reposition", {"card_ids": _rc[4:], "start": 5, "step": 10, "shift_existing": True}) and _pos()[:2] == [_top, _top] or 1/0)
+check("... and one position more is refused", lambda: call("cards_reposition", {"card_ids": _rc[4:], "start": 5, "step": 1, "shift_existing": True}), "the highest is 2147483647")
+
+print("== cards_reposition with cards that aren't new")
+_nn = [mk(f"in line {i}").cards()[0].id for i in range(3)]; _nr = mk("already learned").cards()[0].id
+call("cards_reposition", {"card_ids": _rc, "start": 5}); call("cards_set_due", {"card_ids": [_nr], "days": "5"}); call("cards_reposition", {"card_ids": _nn, "start": 1000, "step": 1})
+_line = lambda: [tuple(col.db.first("select due, mod, usn from cards where id = ?", c)) for c in _nn]
+col.db.execute(f"update cards set mod = 1 where id in ({','.join(map(str, _nn))})"); _lw = _line()
+check("only a review card, with shift_existing: nothing to place, so the new cards stay put (they moved up by 10)", lambda: call("cards_reposition", {"card_ids": [_nr], "start": 0, "step": 10, "shift_existing": True}) == {"repositioned": 0} and _line() == _lw or 1/0)
+check("a search that matches nothing: the new cards aren't re-saved (each would sync)", lambda: call("cards_reposition", {"query": "deck:no_such_deck", "start": 0, "step": 10, "shift_existing": True}) == {"repositioned": 0} and _line() == _lw or 1/0)
+check("a new and a review card: the others move up by one step, not two", lambda: call("cards_reposition", {"card_ids": [_nr, _nn[0]], "start": 1000, "step": 10, "shift_existing": True}) == {"repositioned": 1} and [x[0] for x in _line()] == [1000, 1011, 1012] or 1/0)
+
+print("== a media file copied into the folder under a decomposed name")
+_mac = "gro\u0308\u00dfe foto.txt"; _mf = os.path.join(col.media.dir(), _mac)
+with open(_mf, "wb") as f: f.write(b"from a Mac")
+check("list_media shows it as it is on the disk", lambda: _mac in call("list_media", {"pattern": "*foto.txt"})["files"] or 1/0)
+check("get_media reads it by that name (it said there was no such file)", lambda: base64.b64decode(call("get_media", {"filename": _mac})["data_base64"]) == b"from a Mac" or 1/0)
+check("delete_media trashes it by that name", lambda: call("delete_media", {"filenames": [_mac]}) == {"trashed": 1, "not_found": []} and not os.path.exists(_mf) or 1/0)
+
+print("== the automatic backup after switching profiles")
+os.makedirs(os.path.join(tmp, "backups"), exist_ok=True); os.makedirs(os.path.join(tmp, "second", "backups"))
+_pm = mw.pm; _backups = lambda: len(os.listdir(os.path.join(tmp, "second", "backups")))
+call("create_backup", {})
+_col2 = Collection(os.path.join(tmp, "second", "collection.anki2"))
+mw.col, mw.pm = _col2, types.SimpleNamespace(base=tmp, backupFolder=lambda: os.path.join(tmp, "second", "backups"))
+for _f in ("precious", "also precious"):
+    _n2 = _col2.new_note(_col2.models.by_name("Basic")); _n2["Front"] = _f; _col2.add_note(_n2, 1)
+check("the first deletion in the other profile backs it up (the first profile's backup counted for both)", lambda: call("delete_notes", {"query": "front:precious"})["deleted_notes"] == 1 and _backups() == 1 or 1/0)
+check("the next one, within 10 minutes, doesn't again", lambda: call("delete_notes", {"query": "precious"})["deleted_notes"] == 1 and _backups() == 1 or 1/0)
+_col2.close(); mw.col, mw.pm = col, _pm
+
+print("== German card types: 'Karte 1' with a no-break space")
+anki.lang.set_lang("de")
+_de = Collection(os.path.join(tmp, "second", "german.anki2")); mw.col = _de
+_dm = lambda: next(m for m in _de.models.all() if len(m["tmpls"]) == 2 and m["type"] == 0 and len(m["flds"]) == 2)
+_dn = _dm()["name"]; _dt = lambda: [t["name"] for t in _dm()["tmpls"]]
+check("Anki names them with a no-break space", lambda: _dt() == ["Karte\u00a01", "Karte\u00a02"] or 1/0)
+_front = "Neu: {{" + _dm()["flds"][0]["name"] + "}}"
+check("editing 'Karte 1' edits it (it asked for a full sync to add a second 'Karte 1')", lambda: call("update_note_type", {"name": _dn, "templates": [{"name": "Karte 1", "front": _front}]}) and _dm()["tmpls"][0]["qfmt"] == _front and len(_dt()) == 2 or 1/0)
+check("... also with the full sync agreed to (it added one)", lambda: call("update_note_type", {"name": _dn, "templates": [{"name": "Karte 1", "front": _front}], "confirm_full_sync": True}) and len(_dt()) == 2 or 1/0)
+check("renaming and removing by that name work too", lambda: call("update_note_type", {"name": _dn, "templates": [{"name": "Karte 1", "new_name": "Vorn"}], "remove_templates": ["Karte 2"], "confirm_full_sync": True})["templates"] == ["Vorn"] or 1/0)
+_de.close(); mw.col = col; anki.lang.set_lang("en")
+
+print("== one undo step for a call that saves more than Anki's 30 undo steps")
+_u0 = col.note_count(); call("add_tags", {"note_ids": [e1.id], "tags": ["before_many"]})
+check("add_notes adds 40 notes to 40 new decks", lambda: call("add_notes", {"notes": [{"deck": f"Many::{i}", "fields": {"Front": f"many {i}"}} for i in range(40)]})["added"] == 40 or 1/0)
+check("... as one undo step", lambda: col.undo_status().undo == "AI assistant: add_notes" or 1/0)
+check("... which takes them all back, decks too (it took back one note)", lambda: call("undo", {}) and col.note_count() == _u0 and not col.decks.id_for_name("Many::0") or 1/0)
+check("... and the earlier write can still be undone", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("add_notes where every note is refused leaves no undo step", lambda: call("add_notes", {"notes": [{"fields": {"Front": ""}}] * 3})["added"] == 0 and col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+_ud = [col.decks.id(f"Preset deck {i}") for i in range(40)]; call("add_tags", {"note_ids": [e1.id], "tags": ["before_presets"]})
+_uc = lambda: {col.decks.get(d)["conf"] for d in _ud}
+check("set_deck_preset on 40 decks is one undo step", lambda: call("set_deck_preset", {"decks": _ud, "preset": "Forty"}) and _uc() != {1} and col.undo_status().undo == "AI assistant: set_deck_preset" or 1/0)
+check("... which puts all 40 back (it put back one)", lambda: call("undo", {}) and _uc() == {1} and col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+col.decks.remove(_ud)
+
+print("== get_due_cards for another deck once Anki has cleared its undo history")
+col.decks.select(1); _du = col.decks.id("Due after sync"); mk("due after sync", deck=_du)
+call("add_tags", {"note_ids": [e1.id], "tags": ["before_clear"]}); col.db.execute("update cards set mod = mod")   # clears it, as a sync or Check Media does
+check("the undo history is empty", lambda: col.undo_status().undo == "" or 1/0)
+check("get_due_cards works (it failed with UndoEmpty)", lambda: call("get_due_cards", {"deck": "Due after sync"})["new"] == 1 or 1/0)
+check("... and leaves no undo step and the current deck as it was", lambda: col.undo_status().undo == "" and col.decks.get_current_id() == 1 or 1/0)
+call("add_tags", {"note_ids": [e1.id], "tags": ["after_clear"]})
+check("... also after the next write, which stays the undo step", lambda: call("get_due_cards", {"deck": "Due after sync"}) and col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+
+print("== fields Anki's own Fields window won't delete")
+_flds = lambda nt: [f["name"] for f in col.models.by_name(nt)["flds"]]
+_rf = lambda nt, **k: call("note_type_fields", {"name": nt, "confirm_full_sync": True, **k})
+_c0, _i0 = _flds("Cloze"), _flds("Image Occlusion")
+check("deleting Cloze's Text is refused (it left a cloze type that can't make a card)", lambda: _rf("Cloze", remove=["Text"]), "needs the field Text")
+check("... also when renamed in the same call", lambda: _rf("Cloze", rename={"Text": "Words"}, remove=["Words"]), "needs the field Words")
+check("deleting Image Occlusion's shapes and picture is refused", lambda: _rf("Image Occlusion", remove=["Comments", "Occlusion", "Image"]), "needs the fields Occlusion, Image")
+check("... and nothing was deleted or renamed", lambda: (_flds("Cloze"), _flds("Image Occlusion")) == (_c0, _i0) or 1/0)
+check("the person isn't asked about it", lambda: tools.describe_change(col, "note_type_fields", {"name": "Cloze", "remove": ["Text"]}), "needs the field Text")
+check("a field that isn't needed is still deleted", lambda: "Comments" not in _rf("Image Occlusion", remove=["Comments"])["fields"] or 1/0)
+
+print("== tags given as something other than a list")
+_tf = mk("tags false"); call("update_notes", {"updates": [{"note_id": _tf.id, "tags": ["keep", "me"]}]})
+for _bad in (False, 0, True, 5, {"a": 1}):
+    check(f"update_notes tags {_bad!r} is refused (false and 0 erased the tags)", lambda _bad=_bad: call("update_notes", {"updates": [{"note_id": _tf.id, "tags": _bad}]}), "tags must be a list")
+check("... and the tags are still there", lambda: col.get_note(_tf.id).tags == ["keep", "me"] or 1/0)
+check("tags [] still clears them", lambda: call("update_notes", {"updates": [{"note_id": _tf.id, "tags": []}]}) and col.get_note(_tf.id).tags == [] or 1/0)
+
+print("== card id 0")
+call("add_tags", {"note_ids": [e1.id], "tags": ["before_card_0"]})
+check("answer_card of card 0 is refused plainly (it said the database was inconsistent)", lambda: call("answer_card", {"card_id": 0, "rating": 3}), "Card not found: 0")
+check("... and the earlier write can still be undone (the undo history was gone)", lambda: col.undo_status().undo == "AI assistant: add_tags" or 1/0)
+check("get_cards of card 0 too", lambda: call("get_cards", {"card_ids": [0]}), "Card not found: 0")
+
+print("== styling of a new cloze note type")
+_ct = lambda name, **k: call("create_note_type", {"name": name, "fields": ["Text"], "cloze": True, "templates": [{"name": "Cloze", "front": "{{cloze:Text}}", "back": "{{cloze:Text}}"}], **k})
+check("without css it gets Anki's cloze styling (the answer wasn't highlighted)", lambda: _ct("Styled cloze") and col.models.by_name("Styled cloze")["css"] == col.models.by_name("Cloze")["css"] and ".cloze" in col.models.by_name("Styled cloze")["css"] or 1/0)
+check("css that is given is used as it is", lambda: _ct("Own cloze", css=".card { color: red; }") and col.models.by_name("Own cloze")["css"] == ".card { color: red; }" or 1/0)
+
 print("== queues, names and statistics worked out by one query / one helper")
 _q = [mk(f"queue helper {i}").cards()[0].id for i in range(4)]
 call("cards_suspend", {"card_ids": [_q[0], _q[3]]}); call("cards_bury", {"card_ids": [_q[1]]})
@@ -958,6 +1268,68 @@ check("study_stats adds up ratings, time, new cards and young/mature retention (
       "ratings": {"again": 3, "hard": 1, "good": 3, "easy": 1}, "new_learned": 1, "retention_young": 0.6667, "retention_mature": 0.5} or 1/0)
 check("study_stats with no reviews: zeros, and no retention", lambda: _st("front:nothing_like_this") == {"days": 3, "reviews": 0, "minutes": 0.0,
       "ratings": {"again": 0, "hard": 0, "good": 0, "easy": 0}, "new_learned": 0, "retention_young": None, "retention_mature": None} or 1/0)
+
+print("== get_media names a picture by what it is, not by its file name")
+_heads = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff\xe0", "image/webp": b"RIFF\x24\0\0\0WEBPVP8 ", "image/gif": b"GIF89a"}
+def _sent(name, body):
+    got = call("get_media", {"filename": call("store_media", {"filename": name, "data_base64": base64.b64encode(body).decode()})["filename"]})
+    return (got.items[0]["mimeType"], base64.b64decode(got.items[0]["data"])) if isinstance(got, tools.Content) else (got["mime"], base64.b64decode(got["data_base64"]))
+for _mime, _head in _heads.items():
+    for _ext in ("png", "jpg", "webp", "gif"):
+        check(f"{_mime} in a .{_ext} file is sent as {_mime}", lambda: _sent(f"label_{_mime[6:]}.{_ext}", _head + b"0" * 20) == (_mime, _head + b"0" * 20) or 1/0)
+check("a picture without an extension is sent as a picture", lambda: _sent("labelless", _heads["image/png"] + b"1")[0] == "image/png" or 1/0)
+check("a .png that isn't a picture isn't sent as one", lambda: _sent("label_page.png", b"<html>no</html>") == ("application/octet-stream", b"<html>no</html>") or 1/0)
+check("other kinds keep the type of their name", lambda: (_sent("label.bmp", b"BM12")[0], _sent("label.mp3", b"ID3")[0], _sent("label.svg", b"<svg/>")[0]) == ("image/bmp", "audio/mpeg", "image/svg+xml") or 1/0)
+
+print("== a deck's own daily limits win over the preset's")
+_ol = call("create_deck", {"name": "Own limits"})["deck_id"]; call("set_deck_preset", {"decks": ["Own limits"], "preset": "Own limits preset"})
+for _i in range(8): mk(f"own limit {_i}", deck=_ol)
+_lim = lambda **k: (lambda d: (d.update(k), col.decks.save(d)))(col.decks.get(_ol))
+_per = lambda n, s="new": call("update_deck_options", {"deck": "Own limits", "changes": {s: {"perDay": n}}})
+_opt = lambda: call("get_deck_options", {"deck": "Own limits"})
+check("without them nothing is said", lambda: "note" not in _per(6) and "own_daily_limits" not in _opt() and call("get_due_cards", {"deck": "Own limits"})["new"] == 6 or 1/0)
+_lim(newLimit=3)
+check("update_deck_options says the deck's own limit still counts (it just said updated)", lambda: (lambda r: r["own_daily_limits"] == {"new": 3} and "its own daily limit" in r["note"])(_per(7)) or 1/0)
+check("... which it does", lambda: call("get_due_cards", {"deck": "Own limits"})["new"] == 3 or 1/0)
+check("get_deck_options shows it too", lambda: _opt()["own_daily_limits"] == {"new": 3} or 1/0)
+check("a change that isn't about that limit has no note", lambda: "note" not in _per(50, "rev") and "note" not in call("update_deck_options", {"deck": "Own limits", "changes": {"new": {"bury": True}}}) or 1/0)
+_lim(newLimit=None, reviewLimitToday={"limit": 4, "today": col.sched.today}, newLimitToday={"limit": 1, "today": col.sched.today - 1})
+check("a limit for today only counts today, yesterday's doesn't", lambda: _per(60, "rev")["own_daily_limits"] == {"review_today": 4} and "note" not in _per(7) or 1/0)
+_lim(newLimit=0, newLimitToday=None, reviewLimitToday=None)
+check("a deck's own limit of 0 is reported too", lambda: _opt()["own_daily_limits"] == {"new": 0} and _per(9)["own_daily_limits"] == {"new": 0} or 1/0)
+_lim(newLimit=None, newLimitToday={"limit": 1, "today": col.sched.today})
+check("for a limit for today only, the note says so", lambda: "only today" in _per(9)["note"] or 1/0)
+_lim(newLimitToday=None)
+
+print("== rename_tag with a space in the old name")
+_ra, _rb = mk("rename a", tags=["rheart"]), mk("rename b", tags=["rfailure", "rfailure::acute"])
+for _old in ("rheart rfailure", "rheart\u3000rfailure"):
+    check(f"rename_tag {_old!a} is refused (it renamed both tags, on every note)", lambda: call("rename_tag", {"old": _old, "new": "hf"}), "one tag at a time")
+check("... and both tags are as they were", lambda: (col.get_note(_ra.id).tags, col.get_note(_rb.id).tags) == (["rheart"], ["rfailure", "rfailure::acute"]) or 1/0)
+check("spaces around one tag are still fine", lambda: call("rename_tag", {"old": " rheart ", "new": "rhf"})["notes_changed"] == 1 and col.get_note(_ra.id).tags == ["rhf"] or 1/0)
+
+print("== tags with a no-break space (text copied from a web page)")
+_nb = "hnb\u00a0failure"
+_na, _nc = mk("nbsp a", tags=["hnb"]), mk("nbsp b"); call("add_tags", {"note_ids": [_nc.id], "tags": [_nb, _nb + "::acute", "keep"]})
+_ntags = lambda n: col.get_note(n.id).tags
+check("list_tags counts the note that has it (it said 0)", lambda: {d["tag"]: d["notes"] for d in call("list_tags", {"filter": "hnb*", "with_counts": True})} == {"hnb": 1, _nb: 1, _nb + "::acute": 1} or 1/0)
+check("rename_tag renames it and its children (it changed nothing)", lambda: call("rename_tag", {"old": _nb.upper(), "new": "hf"})["notes_changed"] == 1 and sorted(_ntags(_nc)) == ["hf", "hf::acute", "keep"] or 1/0)
+check("... in one undo step", lambda: call("undo", {}) and sorted(_ntags(_nc)) == [_nb, _nb + "::acute", "keep"] or 1/0)
+call("remove_tags", {"note_ids": [_na.id], "tags": [_nb]})
+check("remove_tags only touches the notes given", lambda: _nb in _ntags(_nc) and _ntags(_na) == ["hnb"] or 1/0)
+call("remove_tags", {"note_ids": [_na.id, _nc.id], "tags": [_nb, "nothing"]})
+check("remove_tags removes it and its children (it said done and removed nothing), and no look-alike", lambda: (_ntags(_nc), _ntags(_na)) == (["keep"], ["hnb"]) or 1/0)
+check("... in one undo step", lambda: call("undo", {}) and len(_ntags(_nc)) == 3 or 1/0)
+_ws = mk("ws edge"); _wt = lambda: col.get_note(_ws.id).tags
+for _w in ("wsp\n", "\twsp", "wsp\u00a0"):
+    call("add_tags", {"note_ids": [_ws.id], "tags": ["wsp", "keepw"]})
+    check(f"rename_tag {_w!a}: white space around a tag is ignored", lambda: call("rename_tag", {"old": _w, "new": "wsq"})["notes_changed"] == 1 and _wt() == ["keepw", "wsq"] or 1/0)
+    call("remove_tags", {"note_ids": [_ws.id], "tags": [_w.replace("wsp", "wsq")]})
+    check(f"remove_tags {_w!a}: the same", lambda: _wt() == ["keepw"] or 1/0)
+call("update_notes", {"updates": [{"note_id": _ws.id, "tags": ["STRASSE\u00a0x::kid"]}]})
+check("renaming a tag in other letters (ß for SS) keeps the child's name whole", lambda: call("rename_tag", {"old": "straße\u00a0x", "new": "road"}) and _wt() == ["road::kid"] or 1/0)
+call("update_notes", {"updates": [{"note_id": _ws.id, "tags": ["par::a\u00a0b"]}]})
+check("an ordinary parent of a no-break-space tag is still renamed and removed with it", lambda: call("rename_tag", {"old": "par", "new": "pbr"}) and _wt() == ["pbr::a\u00a0b"] and call("remove_tags", {"note_ids": [_ws.id], "tags": ["pbr"]}) and _wt() == [] or 1/0)
 
 print(f"\n{ok} passed, {fail} failed")
 col.close()
