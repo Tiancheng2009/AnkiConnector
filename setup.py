@@ -204,6 +204,7 @@ def ask_approval(name: str, host: str, known: bool) -> bool:
         allow = box.addButton("Allow", QMessageBox.ButtonRole.AcceptRole)
         deny = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(deny)
+        box.setTextFormat(Qt.TextFormat.PlainText)   # the app chose its own name: never show it as HTML
         _start_countdown(box, remote.APPROVAL_WAIT)
         box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
         box.finished.connect(lambda _result: finished(box, allow))
@@ -236,12 +237,15 @@ def change_text(app: str, title: str, details: str, can_undo: bool) -> tuple[str
 
 def ask_change(app: str, title: str, details: str, can_undo: bool) -> bool:
     """Runs on Anki's main thread (inside the tool call). Deny is the default; no answer in time means Deny."""
-    from aqt.qt import QMessageBox, QTimer
+    from aqt.qt import QMessageBox, Qt, QTimer
 
     from . import tools
 
     heading, message = change_text(app, title, details, can_undo)
     box = QMessageBox(QMessageBox.Icon.Warning, heading, message, parent=mw)
+    # Names come from the collection: with a note type called "Cards <b>new</b>", Qt took the whole question for HTML: the
+    # name lost its tags, and the lines saying what goes ran together.
+    box.setTextFormat(Qt.TextFormat.PlainText)
     allow = box.addButton("Allow", QMessageBox.ButtonRole.AcceptRole)
     deny = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(deny)

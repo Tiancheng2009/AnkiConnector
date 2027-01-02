@@ -1,7 +1,5 @@
 """Deck list hover buttons: when you hover a deck row, buttons appear just outside its right edge: send the deck to
-the AI to sort into subdecks, unsuspend every card in the deck, suspend every card in the deck, and suspend or
-unsuspend the deck's new cards (cards not yet learned) only: if any new card is still active they are all suspended,
-otherwise every suspended new card is unsuspended. Learning and review cards are never touched by that button.
+the AI to sort into subdecks, unsuspend every card in the deck, and suspend every card in the deck.
 The send button is there only while Anki is connected to the AI sidebar's AI (remote access online and that AI
 approved to use it): each time a row is hovered the bar asks Anki (AI_QUERY), so it follows the connection without
 the list being redrawn. A click sends the deck's id; its full name is looked up fresh then and sent, with
@@ -20,10 +18,9 @@ import re
 from typing import Any
 
 PREFIX = "aiconnector:deck:"
-SEND, SUSPEND, UNSUSPEND, NEW = "send", "suspend", "unsuspend", "new"
-ACTIONS = (SEND, SUSPEND, UNSUSPEND, NEW)
-_ARG = re.compile(r"^(send|suspend|unsuspend|new):(\d+)$")
-CARD_TYPE_NEW = 0
+SEND, SUSPEND, UNSUSPEND = "send", "suspend", "unsuspend"
+ACTIONS = (SEND, SUSPEND, UNSUSPEND)
+_ARG = re.compile(r"^(send|suspend|unsuspend):(\d+)$")
 AI_QUERY = PREFIX + "ai"  # the bar asks which AI the send button sends to ("" = none: the button is hidden)
 SEND_LABEL = "Send this deck to {ai} to sort into subdecks"
 SEND_SYMBOL = "\U0001F5C2\ufe0f"  # 🗂️ card index dividers: the deck sorted into subdecks
@@ -31,18 +28,16 @@ SEND_SYMBOL = "\U0001F5C2\ufe0f"  # 🗂️ card index dividers: the deck sorted
 BUTTONS = [  # (action, symbol, tooltip); the send button goes before them (buttons())
     (UNSUSPEND, "▶️", "Unsuspend every card in this deck and its subdecks"),
     (SUSPEND, "⏸️", "Suspend every card in this deck and its subdecks"),
-    (NEW, "\U0001F195", "New cards only: suspend them all, or unsuspend them if they're all suspended already"),
 ]
 NOT_CONNECTED = ("Not sent: Anki isn't connected to the AI sidebar's AI right now (AIConnector > Connect to AI...).")
 
 
-def done_text(what: str, n: int, name: str, new_only: bool = False) -> str:
+def done_text(what: str, n: int, name: str) -> str:
     """The note after a suspend / unsuspend click: how many cards changed and how to undo it, or that none needed to."""
-    kind = "new card" if new_only else "card"
     if n == 0:
-        return f"No {kind}s to {'suspend' if what == SUSPEND else 'unsuspend'} in {name}."
+        return f"No cards to {'suspend' if what == SUSPEND else 'unsuspend'} in {name}."
     verb = "Suspended" if what == SUSPEND else "Unsuspended"
-    return f"{verb} {n:,} {kind}{'s' if n != 1 else ''} in {name}. Edit > Undo puts {'it' if n == 1 else 'them'} back."
+    return f"{verb} {n:,} card{'s' if n != 1 else ''} in {name}. Edit > Undo puts {'it' if n == 1 else 'them'} back."
 
 DECK_JS = """
 <style>
@@ -186,28 +181,10 @@ def full_name(col: Any, deck_id: int) -> str | None:
 def _targets(col: Any, deck_id: int, action: str) -> list[int]:
     """Suspend: cards not suspended or buried. Unsuspend: only suspended cards (Anki's unsuspend would also release
     buried ones)."""
-    cids = deck_card_ids(col, deck_id)
-    if action == SUSPEND:
-        return [c for c in cids if col.get_card(c).queue not in (-1, -2, -3)]
-    return [c for c in cids if col.get_card(c).queue == -1]
-
-
-def new_card_toggle(col: Any, deck_id: int) -> tuple[str, list[int]]:
-    """What the new-cards button does: (SUSPEND, ids) when any new card is neither suspended nor buried, else
-    (UNSUSPEND, ids of the suspended new cards). Only new cards (type new) are ever chosen."""
-    cards = [col.get_card(c) for c in deck_card_ids(col, deck_id)]
-    new = [c for c in cards if c.type == CARD_TYPE_NEW]
-    active = [c.id for c in new if c.queue not in (-1, -2, -3)]
-    if active:
-        return SUSPEND, active
-    return UNSUSPEND, [c.id for c in new if c.queue == -1]
-
-
-def toggle_new(col: Any, deck_id: int) -> tuple[str, int]:
-    action, cids = new_card_toggle(col, deck_id)
-    if cids:
-        (col.sched.suspend_cards if action == SUSPEND else col.sched.unsuspend_cards)(cids)
-    return action, len(cids)
+    # One query, not a card load each: an AnKing deck has tens of thousands of cards.
+    wanted = "queue not in (-1, -2, -3)" if action == SUSPEND else "queue = -1"
+    ids = ",".join(map(str, deck_card_ids(col, deck_id)))
+    return col.db.list(f"select id from cards where id in ({ids}) and {wanted}")
 
 
 def suspend(col: Any, deck_id: int) -> int:
@@ -262,19 +239,15 @@ def _on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tup
 
     from aqt.operations import CollectionOp
 
-    changed: list[tuple[str, int]] = []
+    changed: list[int] = []
 
     def op(c: Any) -> Any:
-        if action == NEW:
-            what, cids = new_card_toggle(c, did)
-        else:
-            what, cids = action, _targets(c, did, action)
-        changed.append((what, len(cids)))
-        return c.sched.suspend_cards(cids) if what == SUSPEND else c.sched.unsuspend_cards(cids)
+        cids = _targets(c, did, action)
+        changed.append(len(cids))
+        return c.sched.suspend_cards(cids) if action == SUSPEND else c.sched.unsuspend_cards(cids)
 
     def done(_: Any) -> None:
-        what, n = changed[0]
-        tooltip(done_text(what, n, escape(name), action == NEW), period=4000)
+        tooltip(done_text(action, changed[0], escape(name)), period=4000)
 
     CollectionOp(mw, op).success(done).run_in_background()
     return True, None

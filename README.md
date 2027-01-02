@@ -492,9 +492,7 @@ Hover over a deck in Anki's deck list and small buttons appear just to the right
   message box already has text), a note says why.
 - **▶️** unsuspends every suspended card in the deck and its subdecks.
 - **⏸️** suspends every card in the deck and its subdecks.
-- **🆕** suspends every new card in the deck and its subdecks, or, when they're all suspended already,
-  unsuspends them. Learning and review cards are never touched.
-- After ▶️, ⏸️ or 🆕 a note says how many cards changed; **Edit > Undo** puts them back.
+- After ▶️ or ⏸️ a note says how many cards changed; **Edit > Undo** puts them back.
 
 Buried cards are left alone either way. A small message says how many cards changed, and **Edit > Undo** puts them
 back.

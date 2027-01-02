@@ -511,6 +511,20 @@ found = s.find_evidence(texts, answers, chunks, None)
 check("with no service at all, BM25 and the answer check still give verdicts",
       [s.verdict(e, chunks, {})["verdict"] for e in found["evidence"]][0] == "in")
 
+tops, real_top = [], s.BM25.top
+s.BM25.top = lambda self, q, k: tops.append(q) or real_top(self, q, k)
+real_batches, s._batches = s._batches, lambda n: [range(i, min(i + 2, n)) for i in range(0, n, 2)]
+def half(body):
+    if "rerank" in body or body["queries"][0] != texts[0]:
+        raise sc.SapbertError("gone")
+    return {"results": [[[j, 0.9] for j in row] for row in body["shortlist"]]}
+found = s.find_evidence(texts, answers, chunks, half)
+s.BM25.top, s._batches = real_top, real_batches
+check("BM25 searches the chunks once per card", tops == texts)
+check("a service lost after the first batch: that batch keeps its scores, the rest use BM25",
+      "sapbert" in found["evidence"][0][0] and not any("sapbert" in e for ev in found["evidence"][2:] for e in ev)
+      and "BM25 only" in found["note"])
+
 print("== the window")
 tmp = tempfile.mkdtemp()
 col = Collection(os.path.join(tmp, "c.anki2"))

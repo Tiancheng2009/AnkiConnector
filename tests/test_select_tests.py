@@ -52,7 +52,7 @@ check("no single changed file outside the shared core runs everything",
                                              ".github/workflows/release.yml", "sapbert_server/app.py"]))
 relay = st.select(["relay/src/index.js"])
 check("the relay's JavaScript runs the suites that start the relay (named by its folder)",
-      relay != "ALL" and "test_remote" in relay and len(relay) <= 9, relay)
+      relay != "ALL" and {"test_remote", "test_relay_feedback"} <= set(relay) and len(relay) <= 10, relay)
 check("... including the fast pieces suite for large images (relay/src/index.js and remote.py)",
       "test_remote_pieces" in relay and "test_remote_pieces" in st.select(["remote.py"]), relay)
 check("... and not suites that only use the word 'relay' as a dict key", "test_diagnostics" not in relay, relay)
@@ -124,7 +124,8 @@ check("the service's Python alone doesn't run it (the image is checked by the im
       LOCAL not in st.select(["sapbert_server/app.py"]))
 
 wf = open(os.path.join(ROOT, ".github", "workflows", "daily-tests.yml"), encoding="utf-8").read()
-check("the workflow runs on pushes to every branch except main", 'branches-ignore: ["main"]' in wf)
+check("the workflow runs on pushes to every branch except main and the cleanup lock (empty commits)",
+      'branches-ignore: ["main", "codeCleaner-running"]' in wf)
 check("scheduled and manual runs still run everything; pushes ask the selector",
       "want=ALL" in wf and "want=$(python scripts/select_tests.py --base origin/main)" in wf)
 check("the suites are worked out once, in a select job the others use",

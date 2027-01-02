@@ -242,6 +242,111 @@ call_as("Claude", "delete_decks", {"decks": ["Twice", "twice", str(_td)]})
 check("delete_decks [Twice, twice, its id] asks about 1 deck, named once (it said 3 decks)",
       asked[-1]["title"] == "delete 1 deck and the 1 card in them" and asked[-1]["details"].count("Twice") == 1)
 
+print("== update_note_type: a card type renamed and removed in one call")
+answers.clear()
+_nt("Renamed away", [("One", "F"), ("Two", "G")])
+for _i in range(3):
+    _x = col.new_note(col.models.by_name("Renamed away")); _x["F"] = f"f{_i}"; _x["G"] = "g" if _i == 0 else ""; col.add_note(_x, 1)
+_x = col.models.by_name("Renamed away")["id"]
+for _tpl, _rm, _n, _why in (([{"name": "One", "new_name": "New"}], "New", 3, "by its new name (it said 0 cards)"),
+                            ([{"name": "One", "new_name": "Old one"}, {"name": "Two", "new_name": "One"}], "One", 1, "whose name another card type had (it said that one's 3 cards)"),
+                            ([{"name": "Extra", "front": "x {{F}}", "back": "b"}], "Extra", 0, "added in the same call (no cards yet)"),
+                            ([], "Two", 1, "that isn't renamed")):
+    _count = lambda: col.db.scalar("select count() from cards c join notes n on n.id = c.nid where n.mid = ?", _x)
+    _b = _count(); answers.append(True)
+    call_as("Claude", "update_note_type", {"name": "Renamed away", "templates": _tpl, "remove_templates": [_rm], "confirm_full_sync": True})
+    check(f"the prompt counts the cards deleted with a card type {_why}", _b - _count() == _n and f"deleting {_n} card" in asked[-1]["details"])
+    if _b != _count(): col.undo()
+
+print("== update_note_type: the sort field given as its index")
+answers.clear(); _nt("Sorted", [("A", "F")])
+_sort = lambda v, yes: (answers.append(yes), call_as("Claude", "update_note_type", {"name": "Sorted", "sort_field": v, "confirm_full_sync": True}), answers.clear())[1]
+_sort("G", True); _n = len(asked)
+_sort(0, False)
+check("sort_field 0 (the first field) asks first (it was changed without asking)", len(asked) == _n + 1 and 'sort by "F"' in asked[-1]["details"])
+check("... and a No leaves the sort field alone", col.models.by_name("Sorted")["sortf"] == 1)
+_sort(0, True)
+check("... and a Yes changes it", col.models.by_name("Sorted")["sortf"] == 0)
+_sort(1, False)
+check("an index is shown as the field's name (it said sort by \"1\")", 'sort by "G"' in asked[-1]["details"])
+
+print("== update_note_type: card types that trade names in one call")
+answers.clear()
+def _trade(templates, **kw):
+    _nt("Trade", [("One", "F"), ("Two", "G")]); m = col.models.by_name("Trade")
+    x = col.new_note(m); x["F"] = "f"; x["G"] = "g"; col.add_note(x, 1); y = col.new_note(m); y["F"] = "only one"; col.add_note(y, 1)
+    answers.append(True); r = call_as("Claude", "update_note_type", {"name": "Trade", "templates": templates, "confirm_full_sync": True, **kw}); answers.clear()
+    out = [(t["name"], t["qfmt"]) for t in col.models.by_name("Trade")["tmpls"]]; left = col.db.scalar("select count() from cards where nid in (?, ?)", x.id, y.id)
+    col.models.remove(m["id"]); return out, left, asked[-1]["details"]
+_swap = [{"name": "One", "new_name": "Two"}, {"name": "Two", "new_name": "One"}]
+check("One and Two swap names (nothing changed, though it reported success)", _trade(_swap)[0] == [("Two", "F {{F}}"), ("One", "G {{G}}")])
+check("... whichever entry comes first", _trade(_swap[::-1])[0] == [("Two", "F {{F}}"), ("One", "G {{G}}")])
+check("a chain One -> Two -> Three renames both", _trade([_swap[0], {"name": "Two", "new_name": "Three"}])[0] == [("Two", "F {{F}}"), ("Three", "G {{G}}")])
+check("a second entry's new front goes to the card type that had the name", _trade([_swap[0], {**_swap[1], "front": "new {{G}}"}])[0] == [("Two", "F {{F}}"), ("One", "new {{G}}")])
+_o, _l, _d = _trade(_swap[:1], remove_templates=["Two"])
+check("One takes the name of the removed Two: Two's 1 card goes, not One's 2, and the prompt says so", (_o, _l) == ([("Two", "F {{F}}")], 2) and "deleting 1 card" in _d)
+check("an entry for a card type by its new name still edits it", _trade([{"name": "One", "new_name": "New"}, {"name": "New", "front": "z {{F}}"}])[0][0] == ("New", "z {{F}}"))
+
+print("== another call changes things while the question is on screen")
+answers.clear()
+def _meanwhile(name, args, do):
+    """Ask, let another app's call run while the prompt is open, then click Allow."""
+    def prompt(app, title, details, can_undo):
+        asked.append({"title": title, "details": details}); tools.ask_change = ask
+        assert not call_as("ChatGPT", *do)["result"]["isError"]
+        return True
+    tools.ask_change = prompt
+    try: return call_as("Claude", name, args)["result"]
+    finally: tools.ask_change = ask
+_junk = [note(f"junk {i}", "Junk") for i in range(3)]; _late = note("precious", "Kept")
+for _j in _junk: _j.tags = ["junk"]; col.update_note(_j)
+_r = _meanwhile("delete_notes", {"query": "tag:junk"}, ("add_tags", {"note_ids": [_late.id], "tags": ["junk"]}))
+check("a note tagged meanwhile isn't deleted: the person said yes to 3 (it deleted 4)", asked[-1]["title"].startswith("delete 3 notes")
+      and '"deleted_notes": 3' in _r["content"][0]["text"] and col.find_notes(f"nid:{_late.id}"))
+_junk = [note(f"more {i}", "Junk") for i in range(3)]; _late = note("precious too", "Kept")
+_r = _meanwhile("delete_decks", {"decks": ["Junk"]}, ("cards_move", {"card_ids": [_late.cards()[0].id], "deck": "Junk"}))
+check("a deck that got another card meanwhile isn't deleted", _r["isError"] and "changed while Anki was asking" in _r["content"][0]["text"]
+      and col.decks.id_for_name("Junk") and len(col.find_cards("deck:Junk")) == 4)
+check("... and the other call's change is still the one to undo", col.undo_status().undo == "AI assistant: cards_move")
+answers.append(True); _r = call_as("Claude", "delete_decks", {"decks": ["Junk"]})
+check("... asked again, it says 4 cards and deletes them", asked[-1]["title"] == "delete 1 deck and the 4 cards in them" and not col.decks.id_for_name("Junk"))
+_nt("Used later", [("A", "F")])
+_r = _meanwhile("delete_note_type", {"name": "Used later", "confirm_full_sync": True},
+                ("add_notes", {"notes": [{"note_type": "Used later", "fields": {"F": "new"}}]}))
+check("a note type that got its first note meanwhile isn't deleted (the prompt said 0 notes)", _r["isError"] and col.models.by_name("Used later") is not None)
+_late = note("goes away", "Kept")
+_r = _meanwhile("delete_decks", {"decks": ["Kept"]}, ("rename_deck", {"deck": "Kept", "new_name": "Renamed"}))
+check("a deck renamed meanwhile: refused, nothing deleted", _r["isError"] and "Nothing was changed" in _r["content"][0]["text"] and col.find_notes(f"nid:{_late.id}"))
+_r = _meanwhile("delete_decks", {"decks": ["Renamed"]}, ("add_tags", {"note_ids": [_late.id], "tags": ["elsewhere"]}))
+check("a change that doesn't touch what was asked about doesn't get in the way", not _r["isError"] and not col.decks.id_for_name("Renamed"))
+
+# The same words for other cards: one card leaves the deck and another arrives while the question is on screen.
+_out, _in = note("goes", "Swap"), note("arrives", "Elsewhere")
+def _swap(name, args, *steps):
+    def prompt(app, title, details, can_undo):
+        asked.append({"title": title, "details": details}); tools.ask_change = lambda *a: True
+        for s in steps: assert not call_as("ChatGPT", *s)["result"]["isError"]
+        return True
+    tools.ask_change = prompt
+    try: return call_as("Claude", name, args)["result"]
+    finally: tools.ask_change = ask
+_r = _swap("delete_decks", {"decks": ["Swap"]}, ("cards_move", {"card_ids": [_out.cards()[0].id], "deck": "Elsewhere"}),
+           ("cards_move", {"card_ids": [_in.cards()[0].id], "deck": "Swap"}))
+check("a deck with another card in it than when Anki asked isn't deleted (still 1 card: it was)", _r["isError"] and "changed while Anki was asking" in _r["content"][0]["text"]
+      and col.find_notes(f"nid:{_in.id}"))
+call_as("Claude", "create_note_type", {"name": "Two cards", "fields": ["P", "Q"], "templates": [{"name": "One", "front": "{{P}}", "back": "x"}, {"name": "Two", "front": "{{Q}}", "back": "x"}]})
+_r = _swap("update_note_type", {"name": "Two cards", "remove_templates": ["Two"], "confirm_full_sync": True},
+           ("update_note_type", {"name": "Two cards", "templates": [{"name": "One", "new_name": "Two"}, {"name": "Two", "new_name": "One"}]}))
+check("a card type whose name went to another one meanwhile isn't removed", _r["isError"] and [t["qfmt"] for t in col.models.by_name("Two cards")["tmpls"]] == ["{{P}}", "{{Q}}"])
+call_as("Claude", "create_note_type", {"name": "Swap from", "fields": ["F", "Keep", "Drop"], "templates": [{"name": "One", "front": "{{F}}", "back": "x"}]})
+call_as("Claude", "create_note_type", {"name": "Swap to", "fields": ["F", "Keep"], "templates": [{"name": "One", "front": "{{F}}", "back": "x"}]})
+_s = note("swapped", nt="Swap from"); _s["Keep"], _s["Drop"] = "precious", "junk"; col.update_note(_s)
+_ren = lambda a, b: ("note_type_fields", {"name": "Swap from", "rename": {a: b}, "confirm_full_sync": True})
+_r = _swap("change_note_type", {"note_ids": [_s.id], "new_note_type": "Swap to", "confirm_full_sync": True}, _ren("Keep", "tmp"), _ren("Drop", "Keep"), _ren("tmp", "Drop"))
+check("change_note_type: a field whose name went to another one meanwhile isn't emptied", _r["isError"] and "precious" in col.get_note(_s.id).fields)
+_r = _swap("update_note_type", {"name": "Basic", "css": ".card{color:blue}"}, ("add_notes", {"notes": [{"fields": {"Front": "meanwhile"}, "note_type": "Basic", "deck": "Default"}]}))
+check("a note added meanwhile doesn't get in the way of a styling change", not _r["isError"] and "blue" in col.models.by_name("Basic")["css"])
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

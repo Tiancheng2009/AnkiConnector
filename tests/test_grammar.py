@@ -113,6 +113,50 @@ check("grammar_fix_words can't break a shape ('rect' became 'react'), and still 
 r = G([fx(t9.id, "Back", "wrod", "word"), fx(t9.id, "Back", "lang", "land")]); t9.load()
 check("only text outside comments, styles, quoted attributes and [anki:] tags is fixed (src became word.png)", lambda: t9["Back"] == '<!-- a > wrod --><style>.wrod{color:red}</style><img alt="a > wrod" src="wrod.png">[anki:tts lang=en_US]word word[/anki:tts] x="word" <b>word</b>' or 1/0)
 check("an unfinished tag with many quotes doesn't hang the check", lambda: (lambda s: tools._plain("<" + 'a="b" ' * 3000) and __import__("time").time() - s < 5)(__import__("time").time()) or 1/0)
+print("== the medical mark in another shape still counts")
+for _k, _v in (("medical", "true"), ("medical", 1), ("medical", "True"), ("medical", "yes")):
+    t10 = add("pain over the ileum here", "", 1)
+    r = G([{**fx(t10.id, "Front", "ileum", "ilium"), _k: _v}]); t10.load()
+    check(f"{_k}={_v!r} keeps the medical checks on (the unconfirmed fix was applied)", lambda: (r["applied"] == [] and "medical spelling can't be confirmed" in r["refused"][0]["reason"] and "ileum" in t10["Front"]) or 1/0)
+    col.remove_notes([t10.id])
+t10 = add("a plian word and anothr", "", 1)
+for _k in ("Medical", "is_medical"):
+    check(f"a fix with the unknown key {_k} is refused, naming it", lambda: "unknown key " + _k in G([{"note_id": t10.id, "field": "Front", "word": "plian", "replacement": "plain", _k: True}])["refused"][0]["reason"] or 1/0)
+check("medical false, 'false' or null is an ordinary fix, and a refused entry can be sent back", lambda: [len(G([f])["applied"]) for f in (
+    {**fx(t10.id, "Front", "plian", "plain"), "medical": "false"}, {**fx(t10.id, "Front", "anothr", "another"), "medical": None, "reason": "x"})] == [1, 1] or 1/0)
+
+print("== a capital letter on its own")
+for i in range(3): add(f"Lisbon is a city {i}", "Crohn disease")
+for i in range(3): add(f"the word river {i}", "x")
+t11 = add("we flew to lisbon", "treat crohn disease by the River", 1)
+r = G([fx(t11.id, "Front", "lisbon", "Lisbon"), fx(t11.id, "Back", "crohn", "Crohn", True)]); t11.load()
+check("lisbon -> Lisbon applied, as 3 other notes write it (they counted as uses of 'lisbon')", lambda: (t11["Front"] == "we flew to Lisbon") or 1/0)
+check("... and the medical crohn -> Crohn, confirmed by the other notes", lambda: (t11["Back"].startswith("treat Crohn")) or 1/0)
+t12 = add("a river runs", "a nile cruise", 1)
+r = G([fx(t12.id, "Front", "river", "River"), fx(t12.id, "Back", "nile", "Nile", True)])["refused"]
+check("a spelling 3 other notes really use is still left alone", lambda: ("'river' is spelled this way in 3 other" in r[0]["reason"]) or 1/0)
+check("a medical capital no other note has still needs the user", lambda: ("can't be confirmed" in r[1]["reason"]) or 1/0)
+
+print("== words right after a web address")
+t13 = add("See https://a.org/somthing<br>Somthing cat, www.b.org/x&nbsp;flwer", '<a href="https://c.org/recieve">https://c.org/recieve?a=1&amp;b=recieve</a><div>recieve it</div>', 1)
+_shown = next(x for x in call("grammar_check_cards", {"limit": 0})["notes"] if x["note_id"] == t13.id)["fields"]
+check("they are shown (\"Somthing\", \"flwer\" and the next line's first word were left out)", lambda: _shown == {"Front": "See Somthing cat, flwer", "Back": "recieve it"} or 1/0)
+r = G([fx(t13.id, "Front", "Somthing", "Something"), fx(t13.id, "Front", "somthing", "something"), fx(t13.id, "Front", "flwer", "flower"), fx(t13.id, "Back", "recieve", "receive")]); t13.load()
+check("... and can be fixed, while the addresses stay as they are", lambda: (t13["Front"], t13["Back"]) == ("See https://a.org/somthing<br>Something cat, www.b.org/x&nbsp;flower",
+      '<a href="https://c.org/recieve">https://c.org/recieve?a=1&amp;b=recieve</a><div>receive it</div>') or 1/0)
+
+print("== Anki's preference 'Ignore accents in search'")
+from anki.config import Config
+for i in range(3): add(f"Sjögren syndrome {i}", "a résumé of it")
+t14 = add("dry eyes in Sjogrn", "my resumé", 1)
+_acc = lambda: [x["reason"].split(";")[0] for x in G([fx(t14.id, "Front", "Sjogrn", "Sjogren", True), fx(t14.id, "Back", "resumé", "resume")])["refused"]]
+_off = _acc(); t14.load(); t14["Back"] = "my resumé"; col.update_note(t14)
+col.set_config_bool(Config.Bool.IGNORE_ACCENTS_IN_SEARCH, True); _on = _acc(); t14.load()
+col.set_config_bool(Config.Bool.IGNORE_ACCENTS_IN_SEARCH, False)
+check("'Sjögren' in other notes doesn't confirm the medical spelling 'Sjogren' (it was applied)", lambda: "Sjogrn" in t14["Front"] and "isn't used in any other note" in _on[0] or 1/0)
+check("'résumé' in 3 other notes isn't a use of 'resumé', so that fix still goes through", lambda: t14["Back"] == "my resume" or 1/0)
+check("the answers are the same with the preference off and on", lambda: _off == _on and len(_on) == 1 or 1/0)
+
 print(f"\n{ok} passed, {fail} failed")
 col.close()
 sys.exit(1 if fail else 0)

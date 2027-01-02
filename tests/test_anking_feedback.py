@@ -56,6 +56,15 @@ check("not due midweek", not fb.due(WED, STATE, LOG))
 check("due the next Sunday", fb.due(SUN2, STATE, LOG))
 check("a missed Sunday is made up for after 7 days", fb.due(SUN + 8 * 86400 + 3600 * 0, STATE, LOG))
 
+big, limit = os.path.join(tmp, "big.jsonl"), fb.MAX_LOG_BYTES
+fb.MAX_LOG_BYTES = 1000
+for i in range(40):
+    fb.append({"i": i, "x": "é" * 20}, big)
+kept_i = [json.loads(x)["i"] for x in open(big, encoding="utf-8")]
+check("a log over the limit drops its oldest tries and keeps the newest, whole",
+      os.path.getsize(big) <= 1000 and kept_i == list(range(kept_i[0], 40)) and 0 < kept_i[0] < 30)
+fb.MAX_LOG_BYTES = limit
+
 def boom(_):
     raise RuntimeError("relay down")
 check("a failed upload doesn't raise", fb.maybe_upload(boom, SUN2, STATE, LOG) is False)

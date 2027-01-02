@@ -587,7 +587,7 @@ def handle_request(state: dict, item: dict) -> tuple[int, dict, bytes]:
             return _json({"error": "unauthorized"}, 401, challenge)
         try:
             msg = json.loads(body or b"null")
-        except ValueError:
+        except (ValueError, RecursionError):   # RecursionError: brackets nested too deep to read
             return _json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
         if isinstance(msg, list):   # a batch of messages
             out = [r for r in (handle_mcp(m, app) for m in msg) if r is not None] or None
@@ -603,7 +603,7 @@ def handle_request(state: dict, item: dict) -> tuple[int, dict, bytes]:
 def _register_client(body: bytes) -> tuple[int, dict, bytes]:
     try:
         meta = json.loads(body or b"{}")
-    except ValueError:
+    except (ValueError, RecursionError):
         return _json({"error": "invalid_client_metadata"}, 400)
     uris = meta.get("redirect_uris")
     if not isinstance(uris, list) or not uris or len(uris) > 10:

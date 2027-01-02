@@ -55,7 +55,7 @@ def launch(p):
 
 with sync_playwright() as p:
     browser = launch(p)
-    for AI in ("Claude", ""):  # with the AI connected: four buttons (send first); without: three
+    for AI in ("Claude", ""):  # with the AI connected: three buttons (send first); without: two
         MODE = "[AI connected] " if AI else "[no AI] "
         page = browser.new_page(viewport={"width": 800, "height": 400})
         page.set_content(HTML)
@@ -130,8 +130,9 @@ with sync_playwright() as p:
         b = bar_box(); r6 = row(6)
         check("moving down the list moves the bar to the row reached, at once", shown() and abs(b["y"] - r6["y"]) < 1, b)
         page.wait_for_timeout(300)
-        bt = button(2); got = click(bt["x"] + 5, bt["y"] + 5)
-        check("... and its button acts on that row", got == want(2, 6), got)
+        last = len(shown_buttons) - 1
+        bt = button(last); got = click(bt["x"] + 5, bt["y"] + 5)
+        check("... and its button acts on that row", got == want(last, 6), got)
 
         # A row cut across while heading for the bar: the bar waits; if the pointer stops on that row, the bar follows.
         reset()

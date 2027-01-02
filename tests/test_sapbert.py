@@ -444,5 +444,23 @@ if model_dir:
 else:
     print("(set SAPBERT_MODEL_DIR to also test the real model)")
 
+print("== an answer that doesn't fit its request is refused, whichever step asked")
+one = [{"matches": [{"note_id": 77, "score": 0.5}]}]
+req = {"_cards": [0], "_ids": [77]}
+steps = {"shortlist": lambda r: sc.apply(one, [req], [r]), "rerank": lambda r: sc.apply_rerank(one, [req], [r]),
+         "tags": lambda r: sc.apply_tags(one, [req], [r]), "search": lambda r: sc.apply_search(1, [req], [r], {77: "x"}, {})}
+for step, run_step in steps.items():
+    bad = [None, {}, {"results": []}, {"results": [[], []]}]
+    if step != "search":   # its rows hold note ids, not candidate indices
+        bad += [{"results": [[[1, 0.9]]]}, {"results": [[[-1, 0.9]]]}, {"results": [[["0", 0.9]]]}]
+    refused = 0
+    for answer in bad:
+        try:
+            run_step(answer)
+        except sc.SapbertError as e:
+            refused += "doesn't fit the request" in str(e)
+    check(f"{step}: refused ({refused} of {len(bad)})", refused == len(bad))
+check("... and one that fits is used", sc.apply_rerank(one, [req], [{"results": [[[0, 1.5]]]}])[0]["matches"][0]["medcpt"] == 1.5)
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

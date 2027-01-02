@@ -117,8 +117,13 @@ def on_main(fn: Callable[[], Any], timeout: float = MAIN_THREAD_TIMEOUT) -> Any:
     """Run fn on Anki's main thread and wait for its result."""
     done = threading.Event()
     box: dict[str, Any] = {}
+    lock = threading.Lock()
 
     def run() -> None:
+        with lock:
+            if "given_up" in box:   # the app was told this didn't happen, and may have sent it again
+                return
+            box["started"] = True
         try:
             box["value"] = fn()
         except BaseException as e:  # noqa: BLE001 - re-raised on the server thread
@@ -128,7 +133,13 @@ def on_main(fn: Callable[[], Any], timeout: float = MAIN_THREAD_TIMEOUT) -> Any:
 
     mw.taskman.run_on_main(run)
     if not done.wait(timeout):
-        raise TimeoutError("Anki did not respond in time (is a modal dialog open?).")
+        with lock:
+            if not done.is_set() and "started" not in box:
+                box["given_up"] = True
+                raise TimeoutError("Anki did not respond in time (is a modal dialog open?). Nothing was done.")
+        if not done.is_set():
+            raise TimeoutError("Anki is still working on this, and it may still go through. Check what changed before "
+                               "trying again.")
     if "error" in box:
         raise box["error"]
     return box["value"]
@@ -221,7 +232,8 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
         if host not in ("127.0.0.1", "localhost") or self.headers.get("Origin"):
             return False
-        return hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {_token}")
+        # As bytes: compare_digest raises for text with a non-ASCII character, and the app then got no reply at all.
+        return hmac.compare_digest(self.headers.get("Authorization", "").encode("utf-8", "replace"), f"Bearer {_token}".encode())
 
     def do_POST(self) -> None:
         if self.path.rstrip("/") != "/mcp":
@@ -230,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(401, {"error": "unauthorized"})
         try:
             msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-        except ValueError:
+        except (ValueError, RecursionError):   # RecursionError: brackets nested too deep to read
             return self._reply(400, _error(None, -32700, "Parse error"))
         if isinstance(msg, list):
             out: Any = [r for r in map(handle, msg) if r is not None] or None
