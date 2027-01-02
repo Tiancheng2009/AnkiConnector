@@ -72,9 +72,13 @@ bottom of the review screen that asks the AI about the front of the card you're 
 
 - **sidebar_ai** – `"chatgpt"` (default), `"claude"` or `"gemini"`.
 - **sidebar_prompt** – what Explain asks, put before the card. Empty (default) means the standard instructions:
-  help you learn and remember the card for USMLE Step 1, with at most 3 of the most important things Step 1 tests
-  about it, each with a quick way to remember it (in Histology mode, for a histology image or diagram those 3 are
-  the main things to look for to recognise it).
+  help you learn and remember the card for USMLE Step 1: its answer in one line, then
+  at most 3 of the most important things Step 1 tests about it, each with a quick way to remember it (in Histology
+  mode, for a histology image or diagram those 3 are the main things to look for to recognise it).
+- **sidebar_explain_model** – `"Sonnet"` (default): on Claude, Explain picks this model in the chat's model menu
+  the first time it sends a card after Anki starts (Sonnet answers quickly and costs less than Opus). `"Haiku"` or
+  `"Opus"` pick those instead; `""` leaves the chat's model alone. If it can't be picked, the card still goes, on
+  the model the chat was on, and the panel says why. A model you pick yourself afterwards is left alone.
 - **sidebar_histology_mode** – `false` (default): general instructions for any card. `true`: histology instructions,
   and the AI is told when the card's deck or tags mention histology.
 - **sidebar_projects** – your project with your lecture PDFs, per AI, e.g.

@@ -90,7 +90,7 @@ def flat(text):
     return re.sub(r"\n+", "\n", text or "").strip()
 DEFAULT_PROMPT = flat(DEFAULT_PROMPT)
 HISTOLOGY_PROMPT = flat(ast.literal_eval(re.search(r"^HISTOLOGY_PROMPT = (\(.*?\n\))", _src, re.S | re.M).group(1)))
-PROMPT = DEFAULT_PROMPT + "\nThe card:\n"
+PROMPT = DEFAULT_PROMPT + "\nThe card I'm reviewing:\n"
 def sent(name):
     r = dict((steps.get(name) or {}).get("last_sent") or {})
     if "text" in r:
@@ -115,7 +115,7 @@ check("plain card sent", sent("1 plain card: button").get("text") == PROMPT + "W
 check("answer showing: only the front is sent (Basic)",
       sent("1b plain card: answer showing").get("text") == PROMPT + "What does the mitral valve prevent?")
 check("picture card: text and the picture", sent("2 picture card") ==
-      {"text": PROMPT + "[image 1]\nName the valve marked in red.", "files": 1}, sent("2 picture card"))
+      {"text": PROMPT + "[image 1]\nName the valve marked in red.\n(Image 1 is attached.)", "files": 1}, sent("2 picture card"))
 check("cloze: the blank, not the answer",
       sent("3 cloze: question").get("text") == PROMPT + "The [...] is the heart's natural pacemaker.")
 check("answer showing: only the front is sent (Cloze, whose back doesn't repeat the front)",
@@ -135,6 +135,8 @@ check("the shortcut is Ctrl+Shift+K", (steps.get("shortcut") or {}).get("keys") 
 code = sent("5 code-looking card: shortcut, Claude").get("text", "")
 check("code-looking text arrives as plain text",
       "\\'); alert('card code ran'); //" in code and "<img src=x onerror=\"alert('card html ran')\">" in code, code)
+check("on Claude, Explain picked Sonnet in the chat's model menu before sending",
+      (steps.get("model after Explain") or {}).get("label") == "Sonnet 5.6", steps.get("model after Explain"))
 check("nothing ran in the chat page", (steps.get("no alert ran in the chat page") or {}).get("alerted") == [])
 check("the user's clipboard is back after every search",
       all(r.get("clipboard_after") == "my own clipboard text" for r in raw if "clipboard_after" in r))
@@ -144,7 +146,7 @@ histo = sent("6 histology card")
 check("histology card in Histology mode: the picture, with a note that it's histology, under the histology instructions",
       histo.get("files") == 1 and histo.get("text", "").startswith(HISTOLOGY_PROMPT)
       and "This card is from my histology studies." in histo.get("text", "")
-      and histo.get("text", "").endswith("Identify this tissue."), histo)
+      and histo.get("text", "").endswith("Identify this tissue.\n(Image 1 is attached.)"), histo)
 so = steps.get("sign out") or {}
 check("sign out deletes the saved sign-in and closes the sidebar",
       so.get("folder_existed") and so.get("folder_gone") and so.get("sidebar_closed") and so.get("menu_tick") is False, so)

@@ -44,19 +44,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # off by default). Users can also write their own there, which is used in either mode.
 # Both aim at one thing: learning and remembering the (up to) 3 things about the card that matter most for Step 1.
 DEFAULT_PROMPT = (
-    "Help me learn and remember this Anki flashcard for USMLE Step 1.\n"
-    "- Give at most 3 of the most important things Step 1 tests about it, most important first, "
-    "each in one or two short lines.\n"
-    "- For each one, add a quick way to remember it (a mnemonic, a picture, or a link to something I already know).\n"
-    "- Leave out background and details Step 1 doesn't test."
+    "I'm studying for USMLE Step 1. Help me learn and remember this Anki card.\n"
+    "1. Give its answer in one line (fill in any [...]).\n"
+    "2. Then teach me at most 3 of the most important things Step 1 tests about it, most important first, "
+    "one or two short lines each.\n"
+    "3. Give each one a quick way to remember it: a mnemonic, a vivid picture, or a link to something I already know.\n"
+    "Keep it short and high-yield: no background or details Step 1 doesn't test."
 )
 HISTOLOGY_PROMPT = (
-    "Help me learn and remember this Anki flashcard for USMLE Step 1.\n"
-    "- Give at most 3 of the most important things Step 1 tests about it, most important first, "
-    "each in one or two short lines.\n"
-    "- If it shows a histology image or diagram, make them the 3 main things to look for to recognise it.\n"
-    "- For each one, add a quick way to remember it (a mnemonic, a picture, or a link to something I already know).\n"
-    "- Leave out background and details Step 1 doesn't test."
+    "I'm studying for USMLE Step 1. Help me learn and remember this Anki card.\n"
+    "1. Give its answer in one line (fill in any [...]).\n"
+    "2. Then teach me at most 3 of the most important things Step 1 tests about it, most important first, "
+    "one or two short lines each. If it shows a histology image or diagram, make them the 3 main things to look for "
+    "to recognise it.\n"
+    "3. Give each one a quick way to remember it: a mnemonic, a vivid picture, or a link to something I already know.\n"
+    "Keep it short and high-yield: no background or details Step 1 doesn't test."
 )
 STANDARD_PROMPTS = (DEFAULT_PROMPT, HISTOLOGY_PROMPT)
 # Stands in for the card in the settings window's "What Explain sends" when you aren't reviewing.
@@ -71,6 +73,18 @@ OLD_DEFAULT_PROMPTS = {  # saved by earlier versions: upgraded
     "Explain this Anki flashcard.\n"
     "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
     "- Give at most 3 big main points.",
+    # this version's first Step 1 texts
+    "Help me learn and remember this Anki flashcard for USMLE Step 1.\n"
+    "- Give at most 3 of the most important things Step 1 tests about it, most important first, "
+    "each in one or two short lines.\n"
+    "- For each one, add a quick way to remember it (a mnemonic, a picture, or a link to something I already know).\n"
+    "- Leave out background and details Step 1 doesn't test.",
+    "Help me learn and remember this Anki flashcard for USMLE Step 1.\n"
+    "- Give at most 3 of the most important things Step 1 tests about it, most important first, "
+    "each in one or two short lines.\n"
+    "- If it shows a histology image or diagram, make them the 3 main things to look for to recognise it.\n"
+    "- For each one, add a quick way to remember it (a mnemonic, a picture, or a link to something I already know).\n"
+    "- Leave out background and details Step 1 doesn't test.",
 }
 DEFAULT_SHORTCUT = "Ctrl+Shift+K"  # unused by Anki (tests/test_sidebar.py checks Anki's own shortcuts)
 PYCMD = "aiconnector:search_card"
@@ -86,6 +100,7 @@ FIND_TRIES = 16        # a just-opened page needs a few seconds before its chat 
 SEND_POLL_MS = 300     # how often to look whether the card has gone out
 MODEL_POLL_MS = 400    # the deck sort's model pick: how long to let the page's model menu react between steps
 MODEL_LOOKS = 12       # ...and how many looks before giving up (about 5 s)
+MODEL_NAME_WIDTH = 760 # Claude's model button shows the model's name only in a page at least this wide (CSS px)
 SEND_WAIT_MS = 5000    # how long the box may keep the card after Enter before pressing again (slow sites, uploads)
 MAX_ENTERS = 6
 TIME_LIMIT_MS = 60000  # an Explain never runs longer than this, whatever the page does
@@ -131,6 +146,19 @@ def project_path(key: str) -> str | None:
 def histology_mode() -> bool:
     """Histology mode (off by default): Explain asks histology questions and says when a card is from histology."""
     return _config().get("sidebar_histology_mode", False) is True
+
+
+def explain_model(site_key: str) -> tuple[str, ...]:
+    """The model Explain picks in the chat's model menu first, where the site has one (Claude: Sonnet by default,
+    faster and cheaper than Opus for a card). sidebar_explain_model in the config picks another ("Haiku", "Opus"),
+    or "" to leave the chat's model alone."""
+    if site_key not in sidebar_sites.EXPLAIN_MODEL:
+        return ()
+    saved = _config().get("sidebar_explain_model")
+    if saved is None:
+        return sidebar_sites.EXPLAIN_MODEL[site_key]
+    word = str(saved).strip()
+    return (word,) if re.fullmatch(r"[A-Za-z][A-Za-z0-9 .-]{0,30}", word) else ()
 
 
 def standard_prompt(histology: bool | None = None) -> str:
@@ -514,6 +542,7 @@ class SidebarDock(QDockWidget):
         self.view.loadFinished.connect(self._load_finished)
         self.sign_in_note = False  # a note about the sign-in window, cleared once the chat page is reached
         self.sign_in_prompt = False  # the user just chose an AI that asks to sign in right away (prompt_sign_in)
+        self.explain_model_done = ""  # the AI whose model Explain has already picked (Sonnet on Claude) this session
         self.view.urlChanged.connect(self._url_changed)
         self.open_site(chosen_site())
         self.setMinimumWidth(SIDEBAR_MIN_WIDTH)
@@ -575,6 +604,8 @@ class SidebarDock(QDockWidget):
         url = project_url(key) or sidebar_sites.SITES[key]["url"]
         if key == self.site_key and url == getattr(self, "site_url", None):
             return
+        if key != self.site_key:
+            self.explain_model_done = ""
         self.site_key, self.site_url = key, url
         self.setWindowTitle(sidebar_sites.SITES[key]["name"])
         from aqt.qt import QUrl
@@ -708,8 +739,131 @@ class _Sender:
 
     def _guarded(self) -> None:
         self.guarded = True
+        # Claude: Explain asks Sonnet (quick, and cheaper than Opus), once per AI opened in this Anki session: after
+        # that the card goes straight in, and a model you pick yourself in the chat is left alone.
+        wants = explain_model(self.dock.site_key)
+        if not wants or self.dock.explain_model_done == self.dock.site_key:
+            return self._paste_card()
+        self.dock.explain_model_done = self.dock.site_key
+        # Claude's model button shows no name in a narrow page: zoom out while picking so it does (put back after).
+        self.zoom = self.dock.view.zoomFactor()
+        width = max(1, self.dock.view.width())
+        if width / self.zoom < MODEL_NAME_WIDTH:
+            self.dock.view.setZoomFactor(max(0.25, width / MODEL_NAME_WIDTH))
+        self._later(MODEL_POLL_MS, lambda: self._pick_model(wants, strict=False, then=self._model_picked))
+
+    def _unzoom(self) -> None:
+        zoom = getattr(self, "zoom", None)
+        if zoom is not None:
+            self.zoom = None
+            self.dock.view.setZoomFactor(zoom)
+
+    def _model_picked(self) -> None:
+        self._unzoom()
+        self._later(MODEL_POLL_MS, self._paste_card)  # the page lays out again at its own width first
+
+    def _paste_card(self) -> None:
         self.saved = _copy_mime(self.clipboard.mimeData())
         self._paste(lambda m: m.setText(self.text), lambda: self._later(PASTE_DELAY_MS, self._check_text))
+
+    # ---- picking the model first: the deck sort's (sidebar_sites.DECK_MODEL, strict: nothing is sent unless the
+    # page then shows it) and Explain's (explain_model(): if it can't be picked, the card goes on the chat's model)
+
+    def _pick_model(self, wants: tuple[str, ...], strict: bool, then: Callable[[], None]) -> None:
+        self.wants, self.strict, self.after_model = tuple(wants), strict, then
+        self.model = ""
+        self.model_note = ""
+        if not self.wants:
+            return then()
+        self.picked = ""          # the model word chosen in the menu, once it has been
+        self.model_looks = 0
+        self.opens = 0            # how many ways of opening the menu were tried (mouse, click, keyboard)
+        self.model_js = (json.dumps(self.site.get("model_button", [])), json.dumps(self.site.get("model_option", [])))
+        self._model_state()
+
+    def _shows(self, word: str, label: str) -> bool:
+        return bool(word) and re.search(rf"\b{re.escape(word)}\b", label or "", re.I) is not None
+
+    def _no_model(self, why: str) -> None:
+        buttons, options = self.model_js
+
+        def report(r: dict) -> None:
+            try:
+                os.makedirs(os.path.dirname(MODEL_REPORT), exist_ok=True)
+                with open(MODEL_REPORT, "w", encoding="utf-8") as f:
+                    f.write(f"{why}\nPage: {self.dock.view.url().toString().split('?')[0]}\n"
+                            + json.dumps(r, indent=1, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+            self._js("window.__aic.closeMenu()", lambda _r: None)
+            if not self.strict:  # Explain: still send the card, on the model the chat already has
+                self.model_note = f"{why}, so it went to the model the chat was on."
+                return self._later(MODEL_POLL_MS, self.after_model)
+            self._finish(f"{why}, so nothing was sent (it would have used a model other than "
+                         f"{' or '.join(self.wants)}).", error=True)
+
+        self._js(f"window.__aic.modelReport({buttons}, {options})", report)
+
+    def _model_state(self) -> None:
+        buttons, _ = self.model_js
+
+        def seen(r: dict) -> None:
+            label = r.get("label", "")
+            if r.get("found") and (self._shows(self.wants[0], label) or self._shows(self.picked, label)) \
+                    and not r.get("open"):
+                self.model = next(w for w in self.wants if self._shows(w, label))
+                return self.after_model()
+            self.model_looks += 1
+            if self.model_looks >= MODEL_LOOKS:
+                name = self.site["name"]
+                if not r.get("found"):
+                    return self._no_model(f"Couldn't find {name}'s model menu to pick {self.wants[0]}")
+                return self._no_model(f"{name} stayed on {label or 'another model'} instead of "
+                                      f"{self.picked or self.wants[0]}")
+            if not r.get("found"):  # the message box is drawn before its model button
+                return self._later(MODEL_POLL_MS, self._model_state)
+            if self.picked:  # chosen: wait for the button to show it (answering a "Switch model?" question)
+                return self._js("window.__aic.confirmSwitch()", lambda _r: self._later(MODEL_POLL_MS, self._model_state))
+            self._open_models()
+
+        self._js(f"window.__aic.model({buttons}, {self.args})", seen)
+
+    def _open_models(self) -> None:
+        buttons, _ = self.model_js
+        way, self.opens = self.opens, self.opens + 1
+        self.option_looks = 0
+        self.more_tried = False
+        self._js(f"window.__aic.openModels({buttons}, {way})",
+                 lambda r: self._later(MODEL_POLL_MS, self._choose) if r.get("pressed") else self._model_state())
+
+    def _choose(self) -> None:
+        buttons, options = self.model_js
+        call = (f"window.__aic.chooseModel({buttons}, {options}, {json.dumps(list(self.wants))}, "
+                f"{json.dumps(self.more_tried)})")
+
+        def chose(r: dict) -> None:
+            if r.get("chosen"):
+                self.picked = r["chosen"]
+                self.model_looks = 0
+                return self._later(MODEL_POLL_MS, self._model_state)  # checks the page now shows it
+            if r.get("more"):
+                self.more_tried = True
+                return self._later(MODEL_POLL_MS, self._choose)
+            self.option_looks += 1
+            if not r.get("rows"):
+                if self.option_looks < 3:
+                    return self._later(MODEL_POLL_MS, self._choose)  # the menu is still opening
+                if self.opens < 3:
+                    self._js("window.__aic.closeMenu()", lambda _r: None)
+                    return self._later(MODEL_POLL_MS, self._open_models)  # that way didn't open it: try the next
+                return self._no_model(f"{self.site['name']}'s model menu didn't open")
+            if self.option_looks < 3:
+                return self._later(MODEL_POLL_MS, self._choose)  # rows still coming in
+            self._no_model(f"{' and '.join(self.wants)} aren't in {self.site['name']}'s model menu"
+                           if len(self.wants) > 1 else f"{self.wants[0]} isn't in {self.site['name']}'s model menu")
+
+        self._js(call, chose)
+
 
     def _when_focused(self, then: Callable[[], None]) -> None:
         """Run `then` only if the message box has the keyboard focus right now (refocusing it once if not)."""
@@ -816,6 +970,9 @@ class _Sender:
             self.dock.run_js("window.__aic.guard(false)", lambda _r: None)
         if self.guessed and not error:
             print("AI Assistant Connector: sidebar used a guessed message box; the site may have changed.")
+        self._unzoom()
+        if not error and getattr(self, "model_note", ""):
+            message = f"{message} {self.model_note}".strip()
         self.dock.say(message, error)
         self.dock.sender = None
         if not error:
@@ -878,100 +1035,13 @@ class _QuietSender(_Sender):
 
     def _guarded(self) -> None:
         self.guarded = True
-        self.wants = sidebar_sites.DECK_MODEL.get(self.dock.site_key, ())
-        self.model = ""
-        if not self.wants:
-            return self._type()
-        self.picked = ""          # the model word chosen in the menu, once it has been
-        self.model_looks = 0
-        self.opens = 0            # how many ways of opening the menu were tried (mouse, click, keyboard)
-        self.model_js = (json.dumps(self.site.get("model_button", [])), json.dumps(self.site.get("model_option", [])))
-        self._model_state()
+        # The deck sort is strict: nothing is sent unless the page shows one of these models.
+        if sidebar_sites.DECK_MODEL.get(self.dock.site_key):
+            self.dock.explain_model_done = ""  # it may leave the chat on Haiku: the next Explain picks its model again
+        self._pick_model(sidebar_sites.DECK_MODEL.get(self.dock.site_key, ()), strict=True, then=self._type)
 
     def _type(self) -> None:
         self._js(f"window.__aic.insertText({self.args}, {json.dumps(self.text)})", self._typed)
-
-    # ---- picking the model first (sidebar_sites.DECK_MODEL): nothing is sent unless the page then shows it
-
-    def _shows(self, word: str, label: str) -> bool:
-        return bool(word) and re.search(rf"\b{re.escape(word)}\b", label or "", re.I) is not None
-
-    def _no_model(self, why: str) -> None:
-        buttons, options = self.model_js
-
-        def report(r: dict) -> None:
-            try:
-                os.makedirs(os.path.dirname(MODEL_REPORT), exist_ok=True)
-                with open(MODEL_REPORT, "w", encoding="utf-8") as f:
-                    f.write(f"{why}\nPage: {self.dock.view.url().toString().split('?')[0]}\n"
-                            + json.dumps(r, indent=1, ensure_ascii=False) + "\n")
-            except OSError:
-                pass
-            self._js("window.__aic.closeMenu()", lambda _r: None)
-            self._finish(f"{why}, so nothing was sent (it would have used a model other than "
-                         f"{' or '.join(self.wants)}).", error=True)
-
-        self._js(f"window.__aic.modelReport({buttons}, {options})", report)
-
-    def _model_state(self) -> None:
-        buttons, _ = self.model_js
-
-        def seen(r: dict) -> None:
-            label = r.get("label", "")
-            if r.get("found") and (self._shows(self.wants[0], label) or self._shows(self.picked, label)) \
-                    and not r.get("open"):
-                self.model = next(w for w in self.wants if self._shows(w, label))
-                return self._type()
-            self.model_looks += 1
-            if self.model_looks >= MODEL_LOOKS:
-                name = self.site["name"]
-                if not r.get("found"):
-                    return self._no_model(f"Couldn't find {name}'s model menu to pick {self.wants[0]}")
-                return self._no_model(f"{name} stayed on {label or 'another model'} instead of "
-                                      f"{self.picked or self.wants[0]}")
-            if not r.get("found"):  # the message box is drawn before its model button
-                return self._later(MODEL_POLL_MS, self._model_state)
-            if self.picked:  # chosen: wait for the button to show it (answering a "Switch model?" question)
-                return self._js("window.__aic.confirmSwitch()", lambda _r: self._later(MODEL_POLL_MS, self._model_state))
-            self._open_models()
-
-        self._js(f"window.__aic.model({buttons}, {self.args})", seen)
-
-    def _open_models(self) -> None:
-        buttons, _ = self.model_js
-        way, self.opens = self.opens, self.opens + 1
-        self.option_looks = 0
-        self.more_tried = False
-        self._js(f"window.__aic.openModels({buttons}, {way})",
-                 lambda r: self._later(MODEL_POLL_MS, self._choose) if r.get("pressed") else self._model_state())
-
-    def _choose(self) -> None:
-        buttons, options = self.model_js
-        call = (f"window.__aic.chooseModel({buttons}, {options}, {json.dumps(list(self.wants))}, "
-                f"{json.dumps(self.more_tried)})")
-
-        def chose(r: dict) -> None:
-            if r.get("chosen"):
-                self.picked = r["chosen"]
-                self.model_looks = 0
-                return self._later(MODEL_POLL_MS, self._model_state)  # checks the page now shows it
-            if r.get("more"):
-                self.more_tried = True
-                return self._later(MODEL_POLL_MS, self._choose)
-            self.option_looks += 1
-            if not r.get("rows"):
-                if self.option_looks < 3:
-                    return self._later(MODEL_POLL_MS, self._choose)  # the menu is still opening
-                if self.opens < 3:
-                    self._js("window.__aic.closeMenu()", lambda _r: None)
-                    return self._later(MODEL_POLL_MS, self._open_models)  # that way didn't open it: try the next
-                return self._no_model(f"{self.site['name']}'s model menu didn't open")
-            if self.option_looks < 3:
-                return self._later(MODEL_POLL_MS, self._choose)  # rows still coming in
-            self._no_model(f"{' and '.join(self.wants)} aren't in {self.site['name']}'s model menu"
-                           if len(self.wants) > 1 else f"{self.wants[0]} isn't in {self.site['name']}'s model menu")
-
-        self._js(call, chose)
 
     def _enter(self) -> None:
         def press(r: dict) -> None:
