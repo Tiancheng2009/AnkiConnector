@@ -364,9 +364,19 @@ follow-up question. To keep the panel open instead, tick **Keep the sidebar open
 
 **What Explain asks for** (to change it, open the settings and click **Edit the instructions and see what's sent**, under **What Explain asks**):
 
-- An explanation of the card in **at most 3 big main points**.
-- **Histology mode** (off by default; tick it in the settings, under **What Explain asks**): for a histology image or diagram, also the **3 main
-  things to look for** to recognise it, and if the card's deck or tags mention histology, the AI is told so.
+- Help to **learn and remember the card for USMLE Step 1**: first the card's answer in one line, then
+  **at most 3 of the most important things** Step 1 tests about it, most important first, each with a
+  quick way to remember it (a mnemonic, a vivid picture, or a link to something you already know), and no
+  background Step 1 doesn't test.
+- The card comes after the instructions, under **The card I'm reviewing:**, and if it has pictures the AI is told
+  they're attached.
+- **On Claude, Explain uses Sonnet**: quick and cheaper than Opus, with Claude's accuracy. The first Explain after
+  Anki starts picks Sonnet in the chat's model menu (if it can't, the card still goes on the chat's model and the
+  panel says why); a model you pick yourself after that is left alone. `sidebar_explain_model` in the add-on's
+  config picks another (`"Haiku"`, `"Opus"`), or `""` to never change it.
+- **Histology mode** (off by default; tick it in the settings, under **What Explain asks**): for a histology image or
+  diagram, those 3 things are the **3 main things to look for** to recognise it, and if the card's deck or tags
+  mention histology, the AI is told so.
 
 **Your lecture PDFs:** upload them once to a ChatGPT project, a Claude project or a Gemini Gem, then paste its
 address into **AI sidebar settings...** (under **Sidebar**, with that AI chosen). Explain then opens your project, so every card is answered

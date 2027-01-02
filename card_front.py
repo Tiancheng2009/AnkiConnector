@@ -18,6 +18,8 @@ MAX_IMAGES = 10
 # Put before the card when only its answer side could be read (the back doesn't repeat the front, and the front
 # wasn't on screen while the add-on could see it).
 ANSWER_SIDE_NOTE = "(This is the card with its answer showing.)"
+# Comes before the card in the message, after the instructions.
+CARD_LABEL = "The card I'm reviewing:"
 
 
 def _local_file(src: str, media_dir: str) -> str | None:
@@ -50,8 +52,11 @@ def message(prompt: str, text: str, image_count: int, context: str = "") -> str:
     """What goes into the chat box: the user's instructions, a note about the card (e.g. that it's histology), then
     the front of the card."""
     body = text or ("(The front of this card is only the attached image.)" if image_count else "(The front is empty.)")
+    if text and image_count:
+        body += "\n\n" + ("(Image 1 is attached.)" if image_count == 1
+                           else f"(Images 1 to {image_count} are attached, in that order.)")
     parts = [p for p in (prompt.strip(), context.strip()) if p]
-    parts.append(("The card:\n" if parts else "") + body)
+    parts.append((CARD_LABEL + "\n" if parts else "") + body)
     return "\n\n".join(parts)
 
 

@@ -11,7 +11,7 @@ Needs `pip install aqt==<Anki version>` and, on Linux, libegl1. Run from the rep
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
-import importlib.util, json, sys, tempfile, time, traceback, types
+import importlib.util, json, re, sys, tempfile, time, traceback, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import aqt
@@ -132,15 +132,22 @@ check("images numbered to match the attached files", "[image 1]" in text and "[i
 check("nothing outside the media folder", all(os.path.dirname(f) == os.path.realpath(media) for f in files))
 check("files outside the media folder, or not files, are never attached",
       card_front.resolve("[image 1] [image 2]", ["../../etc/passwd", "https://x/y.png"], media) == ("[image] [image]", []))
-check("message: instructions, then the card", card_front.message("Explain:", "Q", 0) == "Explain:\n\nThe card:\nQ")
+check("message: instructions, then the card", card_front.message("Explain:", "Q", 0) == "Explain:\n\nThe card I'm reviewing:\nQ")
 check("message: a note about the card goes between them",
       card_front.message("Explain:", "Q", 0, "This card is from my histology studies.")
-      == "Explain:\n\nThis card is from my histology studies.\n\nThe card:\nQ")
+      == "Explain:\n\nThis card is from my histology studies.\n\nThe card I'm reviewing:\nQ")
 check("histology spotted from the deck or tags",
       card_front.context_note("Med::Histology::Epithelia", []) and card_front.context_note("Pharm", ["histo_slide"])
       and card_front.context_note("Path", ["micrograph"]))
 check("no note for other cards", card_front.context_note("Cardio::Valves", ["anatomy", "high_yield"]) == "")
 check("image-only card still has text", "image" in card_front.message("", "", 1))
+check("one attached image is named after the card, so the AI knows it's there",
+      card_front.message("Explain:", "Q\n[image 1]", 1).endswith("[image 1]\n\n(Image 1 is attached.)"))
+check("several images: the note says how many and that they're in order",
+      card_front.message("Explain:", "[image 1] [image 2]", 2).endswith("(Images 1 to 2 are attached, in that order.)"))
+check("no images: no note about them", "attached" not in card_front.message("Explain:", "Q", 0))
+check("an image-only card already says the image is attached: no second note",
+      "Image 1 is attached" not in card_front.message("Explain:", "", 1))
 
 
 # ---------------------------------------------------------------- Explain with the answer showing
@@ -690,7 +697,7 @@ QApplication.clipboard().setMimeData(user_clip)
 search()
 sent = js("window.sent")
 check("the card was sent once, with the prompt first",
-      len(sent) == 1 and sent[0]["text"].startswith("Explain this Anki flashcard.") and "The card:" in sent[0]["text"]
+      len(sent) == 1 and sent[0]["text"].startswith(sidebar.DEFAULT_PROMPT.splitlines()[0]) and card_front.CARD_LABEL in sent[0]["text"]
       and "Frank-Starling law?" in sent[0]["text"], sent)
 check("box is empty afterwards", js("document.getElementById('prompt-textarea').innerText.trim()") == "")
 check("no error shown", dock.status.styleSheet().find("#c0392b") < 0, dock.status.text())
@@ -1159,6 +1166,88 @@ check("the shipped Claude selectors find the live page's model button", '[data-c
       in sidebar.sites()["sites"]["claude"].get("model_button", []))
 if os.path.exists(_report):
     os.remove(_report)
+
+print("explain: on Claude it picks Sonnet first (quick, cheaper than Opus), and still sends if it can't")
+check("Explain wants Sonnet on Claude; no other site has a model step",
+      sidebar_sites.EXPLAIN_MODEL == {"claude": ("Sonnet",)} and config.get("sidebar_explain_model") == "Sonnet"
+      and sidebar.explain_model("claude") == ("Sonnet",) and sidebar.explain_model("chatgpt") == ()
+      and sidebar.explain_model("gemini") == ())
+config["sidebar_explain_model"] = "Haiku"
+check("sidebar_explain_model picks another", sidebar.explain_model("claude") == ("Haiku",))
+config["sidebar_explain_model"] = ""
+check("... and empty leaves the chat's model alone", sidebar.explain_model("claude") == ())
+config["sidebar_explain_model"] = "<script>"
+check("... and nonsense isn't used", sidebar.explain_model("claude") == ())
+config.pop("sidebar_explain_model")
+check("missing from the config: Sonnet", sidebar.explain_model("claude") == ("Sonnet",))
+config["sidebar_explain_model"] = "Sonnet"
+_saved_state = mw.state
+mw.state = "review"
+show_card("<div>What does the mitral valve prevent?</div>")
+dock.show(); pump(0.3)
+def explain_run(**page):
+    if os.path.exists(_report):
+        os.remove(_report)
+    dock.explain_model_done = ""
+    open_page(chat_page(**page))
+    zooms = []
+    _set = dock.view.setZoomFactor
+    dock.view.setZoomFactor = lambda z: (zooms.append(z), _set(z))
+    t0 = time.time()
+    search()
+    dock.view.setZoomFactor = _set
+    return js("window.sent"), js("window.picked"), time.time() - t0, zooms
+sent, picked, took, zooms = explain_run(model="Opus 5.6")
+check("an Opus chat: Sonnet is picked, then the card is sent, once", len(sent) == 1 and picked == ["Sonnet 5.6"]
+      and sent[0]["text"].startswith(sidebar.DEFAULT_PROMPT.splitlines()[0]), (sent, picked, dock.status.text()))
+check("... nothing is said about the model when it worked", "model" not in dock.status.text(), dock.status.text())
+check("... the menu is closed again", js("document.querySelectorAll('[role=menu]').length") == 0)
+sent, picked, took, zooms = explain_run(model="Opus 5.6", narrow=True)
+check("a button that hides the name in a narrow panel: the page is zoomed out to pick, then put back",
+      len(sent) == 1 and picked == ["Sonnet 5.6"] and len(zooms) == 2 and zooms[0] < 1 and zooms[-1] == 1,
+      (sent, picked, zooms))
+check("... and the page is at its own zoom afterwards", dock.view.zoomFactor() == 1)
+sent, picked, took, zooms = explain_run(model="Sonnet 5.6")
+check("already on Sonnet: sent without touching the menu", len(sent) == 1 and js("window.menuOpens") == 0
+      and picked == [], (sent, picked))
+open_page(chat_page(model="Opus 5.6"))
+search()
+check("the next Explain in this session doesn't look at the model again (fast; your own pick is left alone)",
+      len(js("window.sent")) == 1 and js("window.menuOpens") == 0 and js("window.picked") == [])
+sent, picked, took, zooms = explain_run(model="Opus 5.6", locked=["Sonnet 5.6"], more=["Opus 4.1"])
+check("Sonnet asks to upgrade: no upgrade row pressed, and the card still goes, on the chat's model",
+      len(sent) == 1 and picked == [] and not js("window.upsell"), (sent, picked))
+check("... the panel says why, as a note rather than an error",
+      "Sonnet isn't in Claude's model menu" in dock.status.text() and "model the chat was on" in dock.status.text()
+      and "c0392b" not in dock.status.styleSheet(), dock.status.text())
+check("... what the page showed is saved for a fix", os.path.exists(_report))
+sent, picked, took, zooms = explain_run()
+check("no model menu on the page: the card still goes", len(sent) == 1 and "Couldn't find Claude's model menu"
+      in dock.status.text(), dock.status.text())
+sent, picked, took, zooms = explain_run(model="Opus 5.6", confirm=True)
+check("a \"Switch model?\" question: confirmed, then the card goes on Sonnet", len(sent) == 1 and picked == ["Sonnet 5.6"]
+      and js("document.querySelectorAll('[role=alertdialog]').length") == 0, (sent, picked))
+config["sidebar_explain_model"] = ""
+sent, picked, took, zooms = explain_run(model="Opus 5.6")
+check("sidebar_explain_model empty: the chat's model is left alone", len(sent) == 1 and js("window.menuOpens") == 0)
+config["sidebar_explain_model"] = "Sonnet"
+set_site("chatgpt")
+sent, picked, took, zooms = explain_run(model="GPT-5")
+check("ChatGPT: no model step", len(sent) == 1 and js("window.menuOpens") == 0)
+dock.explain_model_done = "claude"
+set_site("claude")
+check("switching AI forgets the pick: Claude gets its model picked again", dock.explain_model_done == "")
+sent, picked, took, zooms = explain_run(narrow=True)
+check("a pick that fails in a narrow panel still puts the zoom back and sends",
+      len(sent) == 1 and dock.view.zoomFactor() == 1 and (not zooms or zooms[-1] == 1), (sent, zooms))
+set_site("claude")
+dock.explain_model_done = "claude"
+open_page(chat_page(model="Opus 5.6"))
+res = quiet(sidebar.deck_message("Med::Pharm"))
+check("a deck sort (which leaves the chat on Haiku) makes the next Explain pick Sonnet again",
+      res.get("sent") is True and dock.explain_model_done == "")
+dock.hide(); pump(0.2)
+mw.state = _saved_state
 
 print("deck list: the 🗂️ button")
 deck_actions = load("deck_actions")
@@ -1714,13 +1803,35 @@ finally:
 
 print("settings")
 from aqt.qt import QPlainTextEdit, QPushButton, QDialogButtonBox, QLabel
-check("the standard instructions are general: at most 3 main points, nothing about histology",
-      "at most 3 big main points" in sidebar.DEFAULT_PROMPT and "histolog" not in sidebar.DEFAULT_PROMPT.lower())
-check("the histology instructions ask for 3 things to look for on histology and at most 3 main points",
+check("the standard instructions aim at Step 1: at most 3 most important things, each with a way to remember it",
+      all(w in sidebar.DEFAULT_PROMPT for w in ("learn and remember", "USMLE Step 1", "at most 3 of the most important",
+                                               "most important first", "quick way to remember it",
+                                               "no background"))
+      and "histolog" not in sidebar.DEFAULT_PROMPT.lower())
+check("the histology instructions make the 3 things what to look for, and still aim at Step 1 and remembering",
       "histology" in sidebar.HISTOLOGY_PROMPT and "3 main things to look for" in sidebar.HISTOLOGY_PROMPT
-      and "at most 3 big main points" in sidebar.HISTOLOGY_PROMPT)
+      and all(w in sidebar.HISTOLOGY_PROMPT for w in ("USMLE Step 1", "at most 3 of the most important",
+                                                     "quick way to remember it")))
+check("neither asks for more than 3 things: no number above 3 in them",
+      all(max(map(int, re.findall(r"\d+", t))) <= 3 for t in (sidebar.DEFAULT_PROMPT, sidebar.HISTOLOGY_PROMPT)))
+check("both ask for the card's answer in one line first, then the things to remember",
+      all("1. Give its answer in one line" in t and t.index("1. ") < t.index("2. ") < t.index("3. ")
+          for t in (sidebar.DEFAULT_PROMPT, sidebar.HISTOLOGY_PROMPT)))
+for _old in sorted(sidebar.OLD_DEFAULT_PROMPTS):   # every text an earlier version saved as standard
+    config["sidebar_prompt"] = _old
+    check(f"an earlier standard text is upgraded: {_old[:40]!r}", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+config["sidebar_prompt"] = ""
+check("the first Step 1 texts (plain and histology) are among them",
+      sum(t.startswith("Help me learn and remember this Anki flashcard for USMLE Step 1.")
+          for t in sidebar.OLD_DEFAULT_PROMPTS) == 2)
 check("neither asks to put lecture PDFs first",
       not any("lecture" in t.lower() for t in (sidebar.DEFAULT_PROMPT, sidebar.HISTOLOGY_PROMPT)))
+for _f in ("README.md", "config.md", "scripts/package.py"):   # the docs describe what Explain asks as it is now
+    _text = open(os.path.join(ROOT, _f), encoding="utf-8").read()
+    check(f"{_f} says Explain helps you learn and remember the card for Step 1, in at most 3 things",
+          "learn and remember the card for" in _text and "at most 3 of the most important things" in _text
+          and "quick way to remember it" in _text)
+    check(f"{_f} no longer describes the old '3 big main points' instructions", "big main points" not in _text)
 check("Histology mode is off by default", config.get("sidebar_histology_mode") is False
       and not sidebar.histology_mode() and sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
 config["sidebar_histology_mode"] = True
@@ -1754,6 +1865,15 @@ config["sidebar_prompt"] = ("Explain this Anki flashcard.\n"
     "- Use my lecture PDFs as the source if you have them (in this project or chat), and say which lecture. "
     "If they don't cover it, search the web and give at most 3 big main points.")
 check("the previous standard text (lecture PDFs first) is upgraded too", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+for _old in ("Explain this Anki flashcard.\n- Give at most 3 big main points.",
+             "Explain this Anki flashcard.\n"
+             "- If it shows a histology image or diagram, give the 3 main things to look for to recognise it.\n"
+             "- Give at most 3 big main points."):
+    config["sidebar_prompt"] = _old
+    check("the last standard text (3 big main points) is upgraded to the Step 1 one", sidebar.prompt_text() == sidebar.DEFAULT_PROMPT)
+    config["sidebar_histology_mode"] = True
+    check("... and to the histology one in Histology mode", sidebar.prompt_text() == sidebar.HISTOLOGY_PROMPT)
+    config["sidebar_histology_mode"] = False
 config["sidebar_prompt"] = ""
 seen = {}
 def settings_dialog():
@@ -2114,8 +2234,8 @@ seen2 = with_settings(look_not_reviewing)
 check("settings window opened and closed cleanly", "error" not in seen2, seen2.get("error"))
 check("settings has one 'What Explain sends to the AI' box, read-only", seen2.get("boxes") == 1
       and seen2.get("read_only") == [True] and seen2.get("label") is True, seen2)
-check("not reviewing: it shows the instructions, then 'The card:', then the stand-in card",
-      seen2.get("start") == sidebar.DEFAULT_PROMPT + "\n\nThe card:\n" + SAMPLE, repr(seen2.get("start")))
+check("not reviewing: it shows the instructions, then 'The card I'm reviewing:', then the stand-in card",
+      seen2.get("start") == sidebar.DEFAULT_PROMPT + "\n\nThe card I'm reviewing:\n" + SAMPLE, repr(seen2.get("start")))
 check("... exactly what card_front.message makes of them", seen2.get("start") == _msg(sidebar.DEFAULT_PROMPT, SAMPLE, 0))
 check("... and no card is read when not reviewing", _front_reads == [], _front_reads)
 check("editing the instructions updates it at once", seen2.get("set") == _msg("Quiz me", SAMPLE, 0), seen2.get("set"))

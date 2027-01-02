@@ -127,6 +127,9 @@ MAX_SELECTORS = 20
 # before sending, and sends nothing if it can't (Claude: Haiku uses the least, Sonnet if the menu has no Haiku; both
 # are on the free plan, Opus isn't). Fixed here in code, not in the json file.
 DECK_MODEL: dict[str, tuple[str, ...]] = {"claude": ("Haiku", "Sonnet")}
+# ...and what Explain picks first (sidebar.explain_model; sidebar_explain_model in the config changes it): Sonnet is
+# quick and costs less than Opus, with Claude's accuracy. If it can't be picked, the card still goes, on the chat's model.
+EXPLAIN_MODEL: dict[str, tuple[str, ...]] = {"claude": ("Sonnet",)}
 MODEL_PARTS = ("model_button", "model_option")
 MAX_VERSION = 1_000_000  # versions go up by one per fix; anything huge is a mistake or an attack
 MAX_SELECTOR_LEN = 300

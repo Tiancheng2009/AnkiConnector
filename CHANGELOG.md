@@ -4,6 +4,18 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **AI sidebar: Explain now helps you learn and remember the card for USMLE Step 1.** It asks for the card's answer
+  in one line, then at most 3 of the most important things Step 1 tests about it, most important first, each in a
+  line or two with a quick way to remember it (a mnemonic, a vivid picture, or a link to something you already
+  know), and no background Step 1 doesn't test. The card follows under "The card I'm reviewing:", and when it has
+  pictures the message says they're attached. In Histology mode, a histology image's 3 things are what to look for
+  to recognise it. If you kept the old standard instructions, they are upgraded; instructions you wrote yourself
+  are left alone.
+- **AI sidebar: on Claude, Explain uses Sonnet.** Sonnet answers quickly and costs less than Opus, with Claude's
+  accuracy. The first Explain after Anki starts picks it in Claude's model menu (zooming the page out for a moment
+  if the panel is too narrow to show the model's name); after that the card goes straight in, and a model you pick
+  yourself is left alone. If Sonnet can't be picked, the card still goes, on the chat's model, and the panel says
+  why. `sidebar_explain_model` in the config picks another model, or `""` to never change it.
 - **A rating or flag that isn't a whole number is refused.** Asked to answer a card with 2.9, the assistant's tool
   saved a 2 (Hard); flag 2.9 became orange. Now nothing is saved and the error says which numbers are allowed.
 - **Choosing Claude asks you to sign in right away.** Picking Claude (Tools > 🤖 AI sidebar > Use Claude, or in AI

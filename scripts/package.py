@@ -543,8 +543,9 @@ After Explain your keyboard stays on the card (Space, 1 to 4 and other keys keep
 
 What Explain asks, and the extras in the settings:
 
-- It asks for an explanation in at most 3 big main points. You can change that wording under **What Explain asks** (click **Edit the instructions and see what's sent**).
-- **Histology mode** (off): for a histology picture it also asks for the 3 main things to look for.
+- It helps you learn and remember the card for Step 1: the card's answer in one line, then at most 3 of the most important things Step 1 tests about it, each with a quick way to remember it. You can change that wording under **What Explain asks** (click **Edit the instructions and see what's sent**).
+- **On Claude, Explain uses Sonnet** (quick and cheaper than Opus). It picks it in Claude's model menu the first time; a model you pick yourself after that is left alone.
+- **Histology mode** (off): for a histology picture, those 3 things are the 3 main things to look for to recognise it.
 - **Your lecture PDFs:** upload them once to a ChatGPT project, Claude project or Gemini Gem, and paste its address into **AI sidebar settings...**. Explain then answers with your lectures at hand.
 - **To Step Deck:** the button just right of Explain (or **Ctrl+Shift+Y**) moves the card you are reviewing into your **AnKing Step Deck**. Only that card moves: if the note has several clozes, the others stay where they are. A card already in it or its subdecks stays put. One **Edit > Undo** puts it back. To send cards to another deck, choose it under **To Step Deck button** in **AI sidebar settings...**; the button then names that deck (for example **To Pharm**).
 - **Stay signed in:** untick it and nothing about your sign-in is saved, so closing Anki signs you out. **Tools > AI sidebar > Sign out of AI sidebar...** deletes the saved sign-in at any time.

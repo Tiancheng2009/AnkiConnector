@@ -14,6 +14,7 @@
     "sidebar_show_when_reviewing": false,
     "sidebar_keep_open": false,
     "sidebar_histology_mode": false,
+    "sidebar_explain_model": "Sonnet",
     "sidebar_shortcut": "Ctrl+Shift+K",
     "step_deck": "",
     "step_deck_shortcut": "Ctrl+Shift+Y",

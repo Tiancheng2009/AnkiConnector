@@ -46,6 +46,22 @@ function send() {
 box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
 document.querySelector('[data-testid=send-button]').addEventListener('click', send);
 </script></body></html>"""
+# Claude's stand-in also has a model menu (on Opus), so Explain's pick of Sonnet runs in real Anki.
+CLAUDE_MODELS = """<div data-cds="ModelSelector" style="position:absolute;bottom:60px;left:10px">
+<button type=button id=model aria-haspopup=menu aria-expanded=false style="width:160px;height:30px">Opus 5.6</button>
+</div><div id=menus></div><script>
+(() => { const b = document.getElementById('model'), menus = document.getElementById('menus');
+  const close = () => { menus.innerHTML = ''; b.setAttribute('aria-expanded', 'false'); };
+  b.addEventListener('click', () => { if (menus.firstChild) return close(); b.setAttribute('aria-expanded', 'true');
+    const m = document.createElement('div'); m.setAttribute('role', 'menu');
+    m.style.cssText = 'position:absolute;top:50px;left:10px;width:200px';
+    for (const n of ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5']) { const it = document.createElement('div');
+      it.setAttribute('role', 'menuitem'); it.tabIndex = -1; it.style.height = '24px'; it.textContent = n;
+      it.addEventListener('click', () => { b.textContent = n; close(); }); m.appendChild(it); }
+    menus.appendChild(m); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); }, true);
+})();
+</script>"""
 URLS = {"chatgpt": "https://chatgpt.com/", "claude": "https://claude.ai/new", "gemini": "https://gemini.google.com/app"}
 
 
@@ -61,7 +77,10 @@ def patch_sites():
             return
         self.site_key = key
         self.setWindowTitle(m.sidebar_sites.SITES[key]["name"])
-        self.view.setHtml(CHAT % {"name": m.sidebar_sites.SITES[key]["name"]}, QUrl(URLS[key]))
+        page = CHAT % {"name": m.sidebar_sites.SITES[key]["name"]}
+        if key == "claude":
+            page = page.replace("</body>", CLAUDE_MODELS + "</body>")
+        self.view.setHtml(page, QUrl(URLS[key]))
     m.SidebarDock.open_site = fake_open
 
 
@@ -229,6 +248,8 @@ def scenario():
         results.append({"step": "shortcut", "keys": act.shortcut().toString()})
         act.trigger()  # what the shortcut does; Qt maps the key press to this action
     yield from search("5 code-looking card: shortcut, Claude", shortcut)
+    results.append({"step": "model after Explain", "label": (yield ("js", m._dock.view,
+                                                             "document.getElementById('model').textContent"))})
     results.append({"step": "no alert ran in the chat page", "alerted": (yield ("js", m._dock.view, "window.alerted"))})
 
     # 6. Histology card (tagged "histology", a drawing of tissue), in Histology mode: the histology instructions and
