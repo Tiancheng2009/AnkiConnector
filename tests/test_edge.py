@@ -185,9 +185,10 @@ check("add_tags with an unknown note id refused", lambda: call("add_tags", {"not
 check("change_note_type with an unknown note id: clear error", lambda: call("change_note_type", {"note_ids": [_gh.id], "new_note_type": "Basic", "confirm_full_sync": True}), "Note not found")
 check("change_note_type with note_ids [] asks for a note id, not for a 'query' it doesn't take", lambda: call("change_note_type", {"note_ids": [], "new_note_type": "Basic", "confirm_full_sync": True}), "Pass at least one note id in note_ids")
 check("a card id given twice counts once", lambda: call("cards_flag", {"card_ids": [e1c, str(e1c)], "flag": 0})["cards"] == 1 or 1/0)
-for _fl in (-1, 8, 2**32, 10**30):
+for _fl in (-1, 8, 2**32, 10**30, 2.9, "2.9", "red", None):
     check(f"cards_flag flag {_fl} is refused clearly (not Anki's bare 'Value out of range')", lambda _fl=_fl: call("cards_flag", {"card_ids": [e1c], "flag": _fl}), "flag must be 0-7")
 check("cards_flag flag 7 still works", lambda: call("cards_flag", {"card_ids": [e1c], "flag": 7})["flag"] == 7 and col.get_card(e1c).user_flag() == 7 or 1/0)
+check("cards_flag takes \"3\" and 3.0 as 3", lambda: [call("cards_flag", {"card_ids": [e1c], "flag": f})["flag"] for f in ("3", 3.0)] == [3, 3] and col.get_card(e1c).user_flag() == 3 or 1/0)
 call("cards_flag", {"card_ids": [e1c], "flag": 0})
 
 print("== decks")
@@ -908,7 +909,7 @@ check("a note read with get_notes can still be sent back to update_notes and add
 
 print("== gui_answer takes 1-4 only")
 _pressed = []; mw.state = "review"; mw.reviewer = types.SimpleNamespace(state="answer", _answerCard=_pressed.append)
-for _r in (0, 5, -1):
+for _r in (2.9, 0, 5, -1):
     check(f"gui_answer rating {_r} refused, as answer_card refuses it (Anki would grade it Easy)", lambda: call("gui_answer", {"rating": _r}), "rating must be 1-4")
 check("... and nothing was pressed", lambda: _pressed == [] or 1/0)
 check("gui_answer 1-4 still press that button", lambda: [call("gui_answer", {"rating": r}) for r in (1, 2, 3, "4")] and _pressed == [1, 2, 3, 4] or 1/0)
