@@ -4,6 +4,8 @@ Each version's section is kept here; the GitHub release page carries only the in
 
 ## Unreleased
 
+- **A rating or flag that isn't a whole number is refused.** Asked to answer a card with 2.9, the assistant's tool
+  saved a 2 (Hard); flag 2.9 became orange. Now nothing is saved and the error says which numbers are allowed.
 - **Choosing Claude asks you to sign in right away.** Picking Claude (Tools > 🤖 AI sidebar > Use Claude, or in AI
   sidebar settings) opens the sidebar on Claude at once; if you aren't signed in yet, a note asks you to sign in there
   and then, so your first Explain doesn't stop at a sign-in page. Already signed in, nothing is said.

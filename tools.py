@@ -1274,12 +1274,21 @@ def cards_bury(col, a):
     return {"cards": len(cids), "buried": a.get("bury") is not False}
 
 
+def _whole(value) -> int | None:
+    """A whole number (3, 3.0 or "3"), or None: int() alone cuts 2.9 down to 2, a choice nobody made."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None if isinstance(value, float) and number != value else number
+
+
 @tool("cards_flag", "Set the flag on cards: 0 none, 1 red, 2 orange, 3 green, 4 blue, 5 pink, 6 turquoise, 7 purple.",
       {**CARDS, "flag": I("Flag number 0-7.")}, required=("flag",), writes=True)
 def cards_flag(col, a):
-    flag = int(a["flag"])
-    if not 0 <= flag <= 7:   # Anki: a bare "Value out of range: -1" (or 2**32), or "invalid flag"
-        raise ToolError(f"flag must be 0-7 (got {flag}). Nothing was changed.")
+    flag = _whole(a["flag"])
+    if flag is None or not 0 <= flag <= 7:   # Anki: a bare "Value out of range: -1" (or 2**32), or "invalid flag"
+        raise ToolError(f"flag must be 0-7 (got {a['flag']}). Nothing was changed.")
     cids = _card_ids(col, a)
     col.set_user_flag_for_cards(flag, cids)
     return {"cards": len(cids), "flag": flag}
@@ -1376,6 +1385,13 @@ def cards_edit(col, a):
 RATING = {1: "AGAIN", 2: "HARD", 3: "GOOD", 4: "EASY"}
 
 
+def _rating(value) -> int:
+    rating = _whole(value)
+    if rating not in RATING:   # also: Anki's reviewer reads any other number (0, 5) as Easy
+        raise ToolError("rating must be 1-4")
+    return rating
+
+
 @tool("get_due_cards", "Next cards Anki would show for a deck, in study order, with counts of what's due.",
       {"deck": S("Deck name or id (default: current deck)."), "limit": I("Max cards (default 10)."),
        "render": B("Include rendered question/answer.")})
@@ -1411,9 +1427,7 @@ def get_due_cards(col, a):
 def answer_card(col, a):
     from anki.scheduler.v3 import CardAnswer
 
-    rating = int(a["rating"])
-    if rating not in RATING:
-        raise ToolError("rating must be 1-4")
+    rating = _rating(a["rating"])
     card = _card(col, a["card_id"])
     # 0 seconds is 0 (as "0" already was), not the default 10.
     seconds = 10.0 if a.get("seconds") in (None, "") else float(a["seconds"])
@@ -2551,9 +2565,7 @@ def gui_show_answer(col, a):
 def gui_answer(col, a):
     if mw.state != "review" or mw.reviewer.state != "answer":
         raise ToolError("Show the answer first.")
-    rating = int(a["rating"])
-    if rating not in RATING:   # Anki's reviewer reads any other number (0, 5) as Easy
-        raise ToolError("rating must be 1-4")
+    rating = _rating(a["rating"])
     mw.reviewer._answerCard(rating)
     return "Answered."
 
